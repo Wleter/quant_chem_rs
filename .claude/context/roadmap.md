@@ -1,0 +1,452 @@
+# Roadmap
+
+The plan from an empty workspace to Hartree–Fock, coupled-cluster (CCSD, CCSD(T)) energies and
+potential energy curves/surfaces built from them.
+
+**Every decision (`D…`) and every feature (`F…`) is the author's to make.** Claude explains the
+options, pros and cons, and may give a recommendation. It never picks one itself, and never
+implements a feature whose required decisions are still `open`. When a task reaches an open
+decision, explain it from the section below (updated with anything learned since) and ask.
+Record the answer here (`decided: <choice> (<date>)`) and, for conventions, also in
+`workspace.md`.
+
+Reading order for Claude: "Principles", "Status summary" and the milestone being worked on always.
+Read the detailed sections of decisions/features only when they are relevant.
+
+Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan not yet agreed),
+`agreed`, `done`. When a milestone is agreed, its increments become checkboxes:
+`1. [x] <increment> — <one line>. (done: <commit or "uncommitted">)`. Note plan changes as
+`Deviations: <what and why>` under the milestone.
+
+---
+
+## Principles (decided by the author, 2026-12-14)
+
+1. **Pure Rust, no bindings to quantum-chemistry libraries.** No FFI wrappers of libcint,
+   libint, PySCF etc. Small, focused pure-Rust crates are acceptable after evaluation (see D1).
+   General pure-Rust dependencies (faer, rayon, serde) are normal dependencies, still agreed
+   case by case.
+2. **Modern user interaction.** Library-first API. A declarative input file in a modern format
+   with a published schema. Machine-readable structured output. Clear error messages pointing at
+   the offending input. No fixed-column formats, magic keywords or order-dependent cards as in
+   older codes. Every run records the fully resolved input (including defaults), program version
+   and git hash, so results are reproducible.
+3. **Performance matters.** This is a numerical project. Hot spots (integral kernels, Fock
+   build, integral transformation, CC contractions, (T)) are designed for speed from the start
+   and measured with benchmarks. See `skills/rust-dev-workflow/references/performance.md`.
+   Correctness first: every optimised path is tested against a simple reference path.
+
+## Status summary
+
+| ID | Decision | Needed by | Status |
+|----|----------|-----------|--------|
+| D1 | Integral engine (own algorithm vs. pure-Rust crate) | M2 | open |
+| D2 | Boys function evaluation | M2 | open |
+| D3 | Cartesian vs. spherical basis functions | M1 | open |
+| D4 | Component ordering and normalisation | M1 | open |
+| D5 | Basis-set source and format | M1 | open |
+| D6 | Units, physical constants, geometry input units | M0 | open |
+| D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | open |
+| D8 | Density-matrix convention | M4 | open |
+| D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | open |
+| D10 | Orthogonalisation of the AO basis | M4 | open |
+| D11 | Initial guess | M5 | open |
+| D12 | SCF convergence acceleration | M5 | open |
+| D13 | Point-group symmetry | M5 | open |
+| D14 | Tensor storage for post-HF | M10 | open |
+| D15 | Parallelism model | M0 | open |
+| D16 | Coupled-cluster formulation | M11 | open |
+| D17 | Frozen core | M10 | open |
+| D18 | Input file format | M6 | open |
+| D19 | Output formats | M6 | open |
+| D20 | User interface (CLI, library, Python) | M6 | open |
+| D21 | Error-handling policy | M0 | open (proposal in workspace.md) |
+| D22 | Reuse from `coupled_chan_rs` | M0 | open |
+| D23 | Crate layout | M0 | open |
+| D24 | PES scan specification and coordinates | M7 | open |
+| D25 | Build profile and CPU targeting | M0 | open |
+
+| Milestone | Status |
+|-----------|--------|
+| M0 Workspace infrastructure | proposed |
+| M1 Molecule and basis sets | proposed |
+| M2 One-electron integrals | proposed |
+| M3 Two-electron integrals | proposed |
+| M4 Minimal RHF | proposed |
+| M5 Robust SCF | proposed |
+| M6 Input, output, CLI | proposed |
+| M7 PES scans | proposed |
+| M8 UHF / ROHF | proposed |
+| M9 Performance pass for HF | proposed |
+| M10 AO→MO transformation and MP2 | proposed |
+| M11 CCSD | proposed |
+| M12 CCSD(T) | proposed |
+| M13 Interaction energies (counterpoise, CBS) | proposed |
+
+---
+
+## Milestones (proposed, to be agreed)
+
+Each milestone is split into increments of about one prompt each (~400 changed lines including
+tests and docs). Increments are a first sketch and are refined in the design step of each
+milestone. Verification lists the references each milestone is checked against.
+
+### M0 Workspace infrastructure — needs D6, D15, D21, D22, D23, D25
+1. Crate skeletons per D23, `.cargo/config.toml`/profiles per D25, approx-eq test macro (D22).
+2. Physical constants and element data (symbol, Z, standard masses, isotopes if needed).
+3. Error types per D21 and a benchmark harness (`diol` as in `coupled_chan_rs`, or `criterion`).
+
+### M1 Molecule and basis sets — needs D3, D4, D5, D6
+1. `Molecule`: atoms, charge, multiplicity, ghost atoms, nuclear repulsion energy. Reading
+   geometry from `.xyz`. Verification: nuclear repulsion vs. closed form/PySCF.
+2. Shells and contracted Gaussians, normalisation per D4, basis-set loader per D5.
+   Verification: STO-3G, 6-31G*, cc-pVDZ shells vs. Basis Set Exchange data, `S_μμ = 1`.
+
+### M2 One-electron integrals — needs D1, D2
+1. Boys function (if own engine) over all regimes. Verification: closed forms, high-precision
+   values.
+2. Overlap, kinetic, nuclear attraction. Verification: s-type closed forms, PySCF matrices
+   for H2O in STO-3G and cc-pVDZ.
+3. Cartesian→spherical transformation (if D3 requires it), dipole/multipole integrals.
+
+### M3 Two-electron integrals — needs D7
+1. ERI kernel for one shell quartet. Verification: s-type closed form, PySCF for a few
+   quartets up to the highest angular momentum.
+2. All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
+   tensor vs. PySCF for H2O/cc-pVDZ, positive semi-definiteness.
+3. First benchmark baseline (time per quartet class, total ERI time vs. PySCF on one thread).
+
+### M4 Minimal RHF — needs D8, D9, D10
+1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
+   Verification: H2 and HeH⁺ STO-3G (Szabo–Ostlund), H2O STO-3G (Crawford project 3),
+   H2O cc-pVDZ vs. PySCF to 1e-9 Eₕ.
+2. Results type (energies, orbitals, density) and convergence error type.
+
+### M5 Robust SCF — needs D11, D12, D13
+1. DIIS. Verification: same energies, fewer iterations. Test that the iteration count stays
+   bounded.
+2. Better initial guess (SAD or similar), damping/level shifting for hard cases.
+3. Stability check / linear-dependence handling, Mulliken/Löwdin charges and dipole moment.
+
+### M6 Input, output, CLI — needs D18, D19, D20
+1. Input schema (serde + schemars), validation with clear errors, resolved-input echo.
+2. Structured output and CLI binary for single-point calculations.
+
+### M7 PES scans — needs D24
+1. Scan specification: coordinates, grids, per-point geometry construction.
+2. Scan driver: guess from neighbouring point, failure of one point recorded and skipped,
+   parallel over points, streamed output, restart from partial output.
+   Verification: smooth H2 RHF curve, symmetric coordinates give symmetric energies.
+
+### M8 UHF / ROHF — needs D9
+1. UHF. Verification: H atom (exact −0.5 Eₕ basis limit), O2 triplet, CH2 vs. PySCF, `⟨S²⟩`.
+2. ROHF (if chosen in D9).
+
+### M9 Performance pass for HF
+1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
+   medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
+
+### M10 AO→MO transformation and MP2 — needs D14, D17
+1. Four-index transformation as successive quarter transformations (`N^5`, matrix products).
+   Verification: MO integrals vs. PySCF `ao2mo` (invariants only, because orbital phases are
+   arbitrary).
+2. RHF-MP2 (and UHF-MP2). Verification: H2O cc-pVDZ vs. PySCF, Crawford project 4.
+
+### M11 CCSD — needs D16
+1. Amplitude equations and intermediates per D16, iterative solver with DIIS.
+   Verification: H2O STO-3G (Crawford project 5), cc-pVDZ vs. PySCF, H2 CCSD = full CI.
+2. Performance of contractions as matrix products (GEMM), memory layout.
+
+### M12 CCSD(T)
+1. Perturbative triples. Verification: H2O vs. PySCF/Crawford project 6.
+2. Optimisation of the `N^7` triples loop (blocking, parallelism).
+
+### M13 Interaction energies and basis-set limit
+1. Counterpoise-corrected interaction energies from a dimer definition (ghost atoms).
+2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
+   Verification: He2 or Ar2 interaction energies vs. literature.
+
+### Later (not planned yet, see feature catalogue)
+Density fitting, effective core potentials, open-shell CCSD(T), analytic gradients and geometry
+optimisation, DFT, EOM-CCSD for excited states.
+
+---
+
+## Decisions in detail
+
+### D1 Integral engine
+*What it is:* computing the integrals over Gaussian basis functions (overlap, kinetic, nuclear
+attraction, electron repulsion). It is the foundation of everything and the main hot spot of HF.
+- **Own implementation, Obara–Saika / Head-Gordon–Pople** (OS: <https://doi.org/10.1063/1.450106>,
+  HGP: <https://doi.org/10.1063/1.455553>): recurrence relations over angular momentum.
+  Pro: most widely used, efficient for low/medium angular momentum, well documented.
+  Con: the recurrences are intricate, and fast code needs specialised kernels per angular momentum.
+- **Own implementation, McMurchie–Davidson** (<https://doi.org/10.1016/0021-9991(78)90092-X>):
+  expansion in Hermite Gaussians. Pro: simplest to write and understand, clean structure,
+  good for learning and as a reference. Con: slower than OS/HGP for high angular momentum.
+- **Own implementation, Rys quadrature** (<https://doi.org/10.1063/1.432807>): numerical
+  quadrature exact for polynomials. Pro: low memory, good for high angular momentum and for
+  derivatives. Con: needs Rys roots/weights (another numerical sub-problem).
+- **Pure-Rust crate.** Candidates found on 2026-12-14, not yet evaluated:
+  [`integral`](https://github.com/nmrtist/integral) (Apache-2.0, OS/HGP with SIMD kernels and
+  Rys, Cartesian and spherical, first derivatives) and
+  [`rustint-qc`](https://docs.rs/rustint-qc/latest/rustint/) (one- and two-electron integrals,
+  Obara–Saika). Pro: fast start, effort goes into methods. Con: dependency on a young,
+  single-maintainer project, its own conventions (ordering, normalisation) to adapt to, and
+  less control over performance and API.
+- *Possible combination:* McMurchie–Davidson first (simple, a correctness reference), then
+  OS/HGP specialised kernels as the fast path, tested against the first.
+  Or a crate now, own engine later.
+
+### D2 Boys function
+*What it is:* `F_m(T) = ∫₀¹ t^{2m} e^{−T t²} dt`, needed by all Coulomb integrals and evaluated
+millions of times. Options: pretabulated Taylor/Chebyshev interpolation with downward recursion
+(fast, standard). Series for small `T` with an asymptotic formula for large `T` (simple, slower).
+A crate (`boys` depends on GSL via bindings, so it conflicts with Principle 1). Mostly decided
+by D1. Accuracy target ~1e-14 relative.
+
+### D3 Cartesian vs. spherical functions
+*What it is:* a d shell has 6 Cartesian functions (`xx, xy, …`) or 5 pure spherical ones (the
+6th is an s-like contaminant). Basis sets are defined for one choice: Dunning `cc-pVXZ` uses
+spherical, older Pople sets like `6-31G*` traditionally use Cartesian d. Using the wrong one
+changes energies at the mEₕ level.
+- **Support both, compute in Cartesian, transform to spherical.** Standard approach (libcint,
+  PySCF). Pro: matches all references. Con: transformation step to write and test.
+- **Spherical only.** Pro: smaller basis, simpler downstream. Con: cannot reproduce Cartesian
+  Pople results.
+- **Cartesian only.** Simplest, but cannot match modern basis sets correctly.
+
+### D4 Component ordering and normalisation
+*What it is:* the order of functions within a shell and the norm of each. Purely conventional,
+but it must match when exchanging orbitals with other programs (Molden files for visualisation)
+or comparing matrices element by element.
+- Ordering options: PySCF/libcint (Cartesian lexicographic `xx, xy, xz, yy, yz, zz`; spherical
+  `m = −l..l`, but p as `x, y, z`), Molden (spherical `0, +1, −1, +2, −2, …`), or our own.
+  Recommendation: follow PySCF (easiest comparison with the main reference code) and convert
+  when writing other formats.
+- Normalisation of Cartesian components: all unit-normalised vs. axial `x^l` factor for all
+  (libcint). Affects only Cartesian bases.
+
+### D5 Basis-set source and format
+*What it is:* where the exponents and coefficients come from.
+- **Basis Set Exchange JSON files bundled in the repo** (downloaded once, versioned). Pro:
+  canonical modern source, structured format, easy serde parsing, works offline. Con: repo
+  size grows with the number of bundled sets.
+- **Embedded at compile time** (`include_str!` of the same files). Pro: single binary, no path
+  configuration. Con: rebuild to add a set; binary size.
+- **User-provided files in NWChem/Gaussian text format.** Pro: compatible with what other codes
+  publish. Con: legacy text formats need parsers. Possibly as an additional option.
+- Also choose: whether a user can define custom shells inline in the input (useful for
+  tests and special basis sets).
+
+### D6 Units, constants, geometry input
+*What it is:* internal units are Hartree atomic units in every serious code. The open questions
+are the CODATA version (2018 or 2022, which change the bohr–Å factor in the 10th digit) and the
+input geometry unit. Options: always Å, always bohr, or an explicit unit field with a default.
+Recommendation: explicit `units = "angstrom" | "bohr"` in the input. Possibly reuse
+`unit_systems` from `coupled_chan_rs` (D22).
+
+### D7 ERI notation and storage
+*What it is:* the `N⁴` electron-repulsion integrals dominate memory and time. Notation:
+chemists' `(ij|kl)` (standard in SCF codes) vs. physicists' `⟨ij|kl⟩` (common in CC
+derivations). Storage options:
+- **In-core, 8-fold packed.** Memory `~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500.
+  Pro: simple, fast for small systems, needed by conventional CC anyway.
+  Con: hard memory limit.
+- **Direct SCF.** Recompute integrals every iteration, with screening. Pro: no memory limit.
+  Con: more compute and more complex code.
+- **Density fitting (RI).** Approximate `(ij|kl)` by 3-index quantities with an auxiliary
+  basis. Pro: memory `N²·N_aux`, large speedups, standard for large systems. Con: small
+  controlled error (~µEₕ), needs auxiliary basis sets. Cholesky decomposition is a similar
+  alternative that needs no auxiliary basis.
+- Recommendation for the first version: chemists' notation, in-core packed. DF later as a feature.
+
+### D8 Density-matrix convention
+Closed-shell `P = 2 C_occ C_occᵀ` (Szabo–Ostlund; `P` counts electrons, `tr(PS) = N`) vs.
+`D = C_occ C_occᵀ` with the factor 2 in the formulas. Pro of `P`: matches Szabo–Ostlund
+formulas directly. Pro of `D`: same form for RHF and UHF spin densities. Mostly taste, but
+mixing them gives wrong energies, so pick one.
+
+### D9 HF variants
+- **RHF**: closed shells, required for everything.
+- **UHF**: open shells, α and β orbitals different. Simple, robust. Con: spin contamination
+  (`⟨S²⟩` wrong), which affects open-shell CC references.
+- **ROHF**: open shells with spin-pure reference. Needed for RCCSD(T) on open-shell systems
+  (radicals, many atom–molecule PES). Con: Fock-operator conventions are ambiguous and the
+  implementation is trickier.
+Decide which are in scope and their order (suggestion: RHF → UHF → ROHF).
+
+### D10 Orthogonalisation
+*What it is:* the AO basis is not orthonormal and must be transformed by `X` with
+`Xᵀ S X = 1`. **Symmetric** (`S^{-1/2}`): keeps orbitals closest to the AOs, but fails with
+near-linear dependence (diffuse basis sets, aug-cc-pVXZ at long range, which matters for PES
+tails). **Canonical**: drops eigenvectors of `S` below a threshold, robust. Recommendation:
+canonical with a threshold (~1e-8), symmetric when no eigenvalue is dropped.
+
+### D11 Initial guess
+Core Hamiltonian (trivial, poor for larger molecules), generalised Wolfsberg–Helmholz,
+superposition of atomic densities (SAD: standard, robust, needs atomic calculations or
+tabulated densities), superposition of atomic potentials (SAP: modern, simple, robust), and for
+PES scans the previous point's density (continuity). Decide which to implement, and the default.
+
+### D12 SCF convergence acceleration
+DIIS (Pulay; standard, essential), damping, level shifting (helps oscillating or open-shell
+cases), EDIIS/ADIIS (more robust far from convergence), second-order SCF (quadratic
+convergence, complex). Suggestion: DIIS + damping + level shifting first.
+
+### D13 Point-group symmetry
+*What it is:* using molecular symmetry to block-diagonalise matrices and label states.
+- **None.** Pro: simple, every geometry along a PES is treated identically. Con: no state
+  labels, no speedup, possible symmetry breaking.
+- **Abelian groups (D2h and subgroups).** Standard in Molpro/CFOUR. Pro: speedups, state
+  labels, symmetry-constrained states (essential for following specific electronic states
+  along a curve). Con: substantial complexity everywhere (orbital/integral blocking).
+- Recommendation: none initially, designed so that it can be added later. Decide whether
+  state-selected PES (e.g. Σ vs. Π states of a diatomic) are a goal, because that requires
+  symmetry.
+
+### D14 Tensor storage for post-HF
+MP2/CC work with 4-index tensors (`t_ij^ab`, `(ia|jb)`, …). Options: own small dense tensor
+type over `Vec<f64>` with explicit index layouts and contractions mapped to faer matrix
+multiplies (full control, the usual approach in hand-written CC codes); `ndarray` (general
+n-dimensional arrays, contractions still have to be mapped to GEMM by hand, and it adds a
+second array library); a tensor-contraction crate (convenient, but performance and maintenance
+unknown). Recommendation: own thin tensor type + faer GEMM.
+
+### D15 Parallelism
+Shared-memory threading with `rayon` (standard in Rust). Coarse-grained parallelism (over
+shell quartets with thread-local Fock accumulators, over PES points) vs. relying on faer's
+internal parallel GEMM. Question: should PES scans parallelise over points (simplest, nearly
+perfect scaling) or within a point, or both with a configurable split? Distributed memory (MPI)
+is probably out of scope.
+
+### D16 Coupled-cluster formulation
+- **Spin-orbital CCSD** (Stanton–Gauss–Watts–Bartlett, <https://doi.org/10.1063/1.460620>; the
+  Crawford projects follow it). Pro: simplest equations, works for any reference (RHF, UHF), easy
+  to verify. Con: much more memory and time (spin orbitals double every index, `16×` memory
+  for 4-index tensors). Fine up to ~100 basis functions.
+- **Closed-shell spin-adapted CCSD** (RHF reference). Pro: fastest, production standard.
+  Con: more complex equations, closed shell only.
+- **Open-shell: UHF-CCSD(T) or RHF-based RCCSD(T)** (Knowles–Hampel–Werner,
+  <https://doi.org/10.1063/1.465990>, the Molpro method widely used for atom–molecule PES).
+  Pro: needed for radicals and open-shell PES. Con: largest implementation effort.
+- Possible route: spin-orbital first as a correctness reference, then closed-shell
+  spin-adapted as the fast path, open-shell later.
+
+### D17 Frozen core
+Excluding core orbitals from correlation (standard for valence basis sets like cc-pVXZ; core
+correlation needs cc-pCVXZ). Decide default (frozen core by element row, as most codes do,
+or all-electron) and how it's specified.
+
+### D18 Input file format
+- **TOML.** Pro: readable, comments, typed values, the Rust ecosystem standard (Cargo).
+  Con: deeply nested structures are clumsy. A geometry is best given as an inline
+  multi-line `xyz` string or an external file reference.
+- **YAML.** Pro: compact, common in scientific workflows. Con: indentation-sensitive,
+  implicit typing pitfalls, large spec.
+- **JSON / JSON5.** Pro: universal, trivial to generate from scripts. Con: plain JSON has no
+  comments, which is unfriendly for hand-written input. JSON5 fixes that but has less tooling.
+- In all cases: published JSON Schema (via `schemars`) for editor autocompletion and
+  validation, `deny_unknown_fields`, units in field names or values. `coupled_chan_rs`
+  accepts JSON/JSON5/TOML, so supporting the same set would keep the two projects consistent.
+
+### D19 Output formats
+- **JSON** for single-point results (energies, orbital energies, properties, resolved input,
+  version, timing).
+- **JSON Lines** for scans: one line per point, appended as computed. Robust to crashes,
+  allows restart, same as `coupled_chan_rs`'s `DataSaver` (easy to feed PES into it).
+- **Arrow/Parquet** (pure-Rust crates). Pro: efficient for large grids, read directly by
+  pandas/polars. Con: binary, extra dependency.
+- **HDF5.** Common in science, but the Rust crate binds the C library (conflicts with
+  Principle 1 in spirit).
+- **Molden/cube files** for orbital visualisation in existing viewers. Old format, but the
+  de-facto exchange standard for viewers.
+- Plus a human-readable log (progress, convergence) to stderr, not mixed into data output.
+
+### D20 User interface
+Library-first (every feature usable from Rust), a CLI binary (`clap`, subcommands such as
+`run`, `schema`, `basis list`), optional Python bindings via PyO3 later (scripting, Jupyter).
+Decide whether the CLI is the main interface and whether Python is a goal.
+
+### D21 Error-handling policy
+See the proposal in `workspace.md` (panic on broken invariants, `Result` for external input and
+recoverable numerical failures such as SCF non-convergence in a scan). Needs confirmation.
+
+### D22 Reuse from `coupled_chan_rs`
+Candidates: `cc_math_utils::assert_approx_eq!` (testing), `cc_matrix_utils` (allocation-free
+faer routines), `unit_systems` (dimensioned units). Options: path/git dependency (single source,
+but couples the projects' versions), copy (independent, but duplicated maintenance), or
+extract into a shared crate both use (cleanest long term, more work now).
+
+### D23 Crate layout
+A first proposal (to be discussed): `qc_core` (constants, elements, errors, shared math),
+`qc_basis` (molecule, shells, basis loading), `qc_integrals`, `qc_scf`, `qc_post_hf`
+(transformation, MP2, CC), `qc_pes` (scans, interaction energies), `qc_cli`. Alternative: fewer,
+larger crates (simpler at the start, longer compile times later). Crate prefix also to decide.
+
+### D24 PES scan specification
+*What it is:* how the user describes which geometries to compute.
+- Coordinates: Cartesian with a displaced fragment, internal coordinates / Z-matrix, Jacobi
+  coordinates `(R, r, θ)` for atom–diatom systems (the natural input for `coupled_chan_rs`
+  potentials).
+- Grids: explicit lists, ranges (linear/log), tensor products of several coordinates.
+- Per-point policy: guess propagation along the scan, failure handling, restart from partial
+  output, which energies to store (HF, MP2, CCSD, (T) separately, all components).
+
+### D25 Build profile and CPU targeting
+`-C target-cpu=native` (as in `coupled_chan_rs`): fastest, but binaries don't run on other
+CPUs (cluster nodes!). Alternative: a fixed baseline (`x86-64-v3`) with optional native builds.
+Release profile: `lto = "fat"`, `codegen-units = 1` (faster code, slower builds).
+
+---
+
+## Feature catalogue
+
+What each feature is for, so it can be chosen in or out. `core` = needed for the goal of HF +
+CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on research needs.
+
+| ID | Feature | What it is for | Class | Status |
+|----|---------|----------------|-------|--------|
+| F1 | Molecule, element data, xyz input, ghost atoms | Geometry definition, counterpoise | core | open |
+| F2 | Gaussian basis sets, loader, normalisation | Everything | core | open |
+| F3 | One-electron integrals (S, T, V) | Hamiltonian | core | open |
+| F4 | ERIs with screening | Hamiltonian, Fock build | core | open |
+| F5 | Multipole integrals | Dipole moments, properties | recommended | open |
+| F6 | RHF | Closed-shell reference | core | open |
+| F7 | UHF | Open-shell reference, bond breaking | recommended | open |
+| F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | open |
+| F9 | DIIS, damping, level shift | SCF convergence | core | open |
+| F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | open |
+| F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | open |
+| F12 | Population analysis, dipole | Physical interpretation | optional | open |
+| F13 | AO→MO transformation | All correlated methods | core | open |
+| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | open |
+| F15 | CCSD | Accurate correlation | core | open |
+| F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
+| F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
+| F18 | Point-group symmetry (D2h subgroups) | Speed, state labels, state-selected PES | later | open |
+| F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | later | open |
+| F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
+| F21 | PES scan driver | Potential curves/surfaces | core | open |
+| F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |
+| F23 | CBS extrapolation | Basis-set-limit interaction energies | recommended | open |
+| F24 | Output compatible with `coupled_chan_rs` | Feed PES into scattering calculations | recommended | open |
+| F25 | Molden/cube export | Visualise orbitals | optional | open |
+| F26 | Analytic gradients, geometry optimisation | Equilibrium geometries | later | open |
+| F27 | DFT | Cheaper correlation for large systems | later | open |
+| F28 | EOM-CCSD | Excited-state PES | later | open |
+| F29 | Python bindings (PyO3) | Scripting, notebooks | optional | open |
+
+Notes on the less obvious ones:
+- **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
+  than at the neighbouring point, causing jumps in the curve. Stability analysis detects that.
+- **F20** All-electron calculations on heavy atoms are expensive and miss relativistic effects.
+  ECPs replace core electrons with a potential and are standard for alkali/alkaline-earth atoms
+  in ultracold-physics PES. They need extra integral types (semi-local projector integrals).
+- **F22** In a dimer calculation each monomer borrows the partner's basis functions, which
+  artificially lowers the energy (basis-set superposition error). Counterpoise computes the
+  monomers in the full dimer basis using ghost atoms (Boys–Bernardi,
+  <https://doi.org/10.1080/00268977000101561>).
+- **F23** Correlation energy converges slowly with basis size (`~X^-3` for cc-pVXZ). Two
+  calculations (e.g. X = 3, 4) extrapolate to the limit (Helgaker et al. 1997,
+  <https://doi.org/10.1063/1.473863>).
