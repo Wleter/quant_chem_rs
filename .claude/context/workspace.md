@@ -25,16 +25,24 @@ Full text in `roadmap.md` "Principles":
 
 | Crate | Path | Purpose |
 |-------|------|---------|
-| `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!` |
+| `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
 | `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; so far Boys function (reference + `BoysTable`) |
-| `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion |
+| `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
 
 ## Dependency layers
 
 `qc_utils`, `qc_integral` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
-dev-dependency). Workspace dependencies: `faer`, `thiserror` 2, `criterion`, `qc_utils` (path),
-`unit_systems` (git, `coupled_chan_rs` rev `b887e13`, feature `au`; declared, not used by any
-crate yet).
+dev-dependency so far). Workspace dependencies: `faer`, `thiserror` 2, `serde` (derive),
+`serde_json`, `schemars` 1.2, `jsonschema` 0.63 (no default features, `resolve-file`; no HTTP),
+`json5` 1.3, `criterion`, `qc_utils` (path), `unit_systems` (git, `coupled_chan_rs` rev
+`448834e`, feature `au`; used by `qc_molecule`).
+
+Input sections are validated against their generated schema with
+`qc_utils::input::deserialize_validated` before conversion, so errors carry dotted paths
+(`atoms.1.element`). `anyOf`/`oneOf` violations (enums with data, untagged enums, optional
+structs) are skipped and left to serde, as in `coupled_chan_rs` `cc_calculations::problems`;
+serde's error then has no path. Prefer input shapes that avoid `anyOf`/`oneOf` where a flat
+struct with a checked combination works (as `MoleculeInput` does).
 
 ## Decided conventions
 
@@ -46,10 +54,14 @@ crate yet).
 - Test helper: `assert_approx_eq!` copied from `cc_math_utils` into `qc_utils` (D22).
 - Units: Hartree atomic units internally (bohr, Eₕ). Conversions and constants only through
   `unit_systems` (CODATA 2022) from `coupled_chan_rs`, git dependency pinned by `rev` to a
-  commit of its `experimental` branch, currently `b887e13` (D6, D22). Bump the `rev` only
+  commit of its `experimental` branch, currently `448834e` (bumped by the author 2026-12-14;
+  D6, D22). Bump the `rev` only
   deliberately. Geometry input: explicit required `unit` for the whole geometry (`bohr`,
   `Angstrom`, `nm`, `pm`); `.xyz` files in Å. PySCF uses CODATA 2010 bohr, so PySCF reference
   geometries are given in bohr.
+- serde and schemars: always derive `Serialize`/`Deserialize`/`JsonSchema` (author's
+  preference, 2026-12-14). Custom behaviour through attributes (`#[serde(try_from/into)]`,
+  `#[schemars(extend(...), description = ...)]`), not hand-written impls or `schema_with`.
 - Input files (D18): JSON5 main, also TOML/JSON/JSONC by extension; schemas generated with
   `schemars`, referenced via `$schema`; style as `coupled_chan_rs/inputs/` and
   `coupled_chan_cli`. Single quantities as `[value, "unit"]` (`unit_systems::Scalar`).
@@ -64,7 +76,10 @@ crate yet).
   `gto` with `l ≥ 2` without override. Other formats are converted to this JSON with a Python
   tool based on the `basis_set_exchange` library (D5).
 - Approved dependencies (add when first used): `serde`, `serde_json`, `schemars` 1.x,
-  `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`.
+  `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`. `jsonschema` 0.63 for
+  validating input against generated schemas, always with
+  `default-features = false, features = ["resolve-file"]` (no web dependency; author's
+  instruction 2026-12-14).
 
 Each further decision from `roadmap.md` (D3–D10, D14, D16–D17, …) is recorded here as one
 line once the author makes it, e.g. `ERI notation: chemists' (ij|kl), 8-fold packed (D7)`.

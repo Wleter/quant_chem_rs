@@ -124,9 +124,14 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
 1. [x] `qc_molecule`: element table (symbol ↔ Z, 1–118), `Atom`, `Molecule` (bohr), charge/
    multiplicity validation, nuclear repulsion. Verification: PySCF `energy_nuc` for H2O (bohr
    geometry), ghost-atom case. (done: uncommitted)
-2. [ ] Molecule input types (serde + schemars), unit conversion via `unit_systems`, `.xyz`
+2. [x] Molecule input types (serde + schemars), unit conversion via `unit_systems`, `.xyz`
    reading, errors pointing at the bad entry. Verification: JSON5 example, Å→bohr, xyz vs.
-   explicit atoms, error cases (unknown element/unit, bad multiplicity).
+   explicit atoms, error cases (unknown element/unit, bad multiplicity). (done: uncommitted)
+   Deviation: schema validation with `jsonschema` (author's request) as a shared helper
+   `qc_utils::input::deserialize_validated` (feature `input`), so error locations (dotted paths)
+   come from the schema; `anyOf`/`oneOf` errors skipped and left to serde, `enum` errors
+   rewritten, as in `coupled_chan_rs` (author's pointer, 2026-12-14). Geometry fields flat in `molecule` (`unit` + `atoms` or `xyz_file`), checked in
+   `to_molecule`, to avoid `anyOf` schemas that hide inner errors. ~700 lines (over plan).
 3. [ ] `qc_basis`: BSE JSON parser (string numbers → `f64`, sp and general contractions split,
    `sto`/ECP rejected), inline shells in the same shell format, given per element like a small
    BSE `elements` map (decided 2026-12-14; per-atom shells possibly later). Fixtures: STO-3G and cc-pVDZ for
@@ -343,7 +348,7 @@ Geometry input unit: explicit and required (one `unit` field for the whole geome
 `unit_systems`); `.xyz` files are in Å by the format's convention.
 Decided: Hartree atomic units internally (bohr, Eₕ, …). Units and constants come from
 `unit_systems` of `coupled_chan_rs` as a git dependency pinned to a commit of its `experimental`
-branch (currently `b887e13`, feature `au`), which uses CODATA 2022 and provides the Hartree
+branch (currently `448834e`, feature `au`), which uses CODATA 2022 and provides the Hartree
 atomic-units table. Still open: the geometry input unit (always Å, always bohr, or an explicit
 unit field with a default), decided with the input format (M1/M6).
 
