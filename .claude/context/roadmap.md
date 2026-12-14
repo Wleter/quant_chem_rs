@@ -201,7 +201,8 @@ Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to 
 
 ### Later (not planned yet, see feature catalogue)
 Density fitting, effective core potentials, open-shell CCSD(T), analytic gradients and geometry
-optimisation, DFT, EOM-CCSD for excited states.
+optimisation, DFT, EOM-CCSD for excited states, a faster Obara–Saika / Head-Gordon–Pople
+integral engine (F30).
 
 ---
 
@@ -469,6 +470,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F27 | DFT | Cheaper correlation for large systems | later | open |
 | F28 | EOM-CCSD | Excited-state PES | later | open |
 | F29 | Python bindings (PyO3) | Scripting, notebooks | optional | open |
+| F30 | Obara–Saika / Head-Gordon–Pople integral engine | Faster ERIs, especially at higher angular momentum | later | wanted by the author (2026-12-14), not scheduled |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
@@ -483,3 +485,9 @@ Notes on the less obvious ones:
 - **F23** Correlation energy converges slowly with basis size (`~X^-3` for cc-pVXZ). Two
   calculations (e.g. X = 3, 4) extrapolate to the limit (Helgaker et al. 1997,
   <https://doi.org/10.1063/1.473863>).
+- **F30** A second, faster integral engine added later beside McMurchie–Davidson (D1): Obara–Saika
+  recurrences (<https://doi.org/10.1063/1.450106>) with the Head-Gordon–Pople horizontal
+  recurrence (<https://doi.org/10.1063/1.455553>), specialised kernels for low angular momentum.
+  The McMurchie–Davidson engine stays as the reference path it is tested against. Needs its own
+  design and increments when scheduled (after the HF performance pass, M9, shows where the time
+  goes).
