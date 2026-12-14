@@ -3,7 +3,16 @@ name = "qc_utils"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+input = ["dep:serde", "dep:serde_json", "dep:schemars", "dep:jsonschema", "dep:thiserror"]
+
 [dependencies]
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+jsonschema = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 
 [dev-dependencies]
 faer.workspace = true

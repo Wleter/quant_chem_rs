@@ -1,7 +1,12 @@
 //! Small helpers shared by the `qc_*` crates.
 //!
-//! Currently this holds the approximate floating-point comparison macros [`approx_eq!`] and
-//! [`assert_approx_eq!`], copied from `cc_math_utils` of the sibling project `coupled_chan_rs`.
+//! - The approximate floating-point comparison macros [`approx_eq!`] and [`assert_approx_eq!`],
+//!   copied from `cc_math_utils` of the sibling project `coupled_chan_rs`.
+//! - With feature `input`: [`input::deserialize_validated`], which checks input sections against
+//!   their generated JSON Schema before deserialising them.
+
+#[cfg(feature = "input")]
+pub mod input;
 
 /// Asserts that two `f64` values are approximately equal in the sense of [`approx_eq!`].
 ///

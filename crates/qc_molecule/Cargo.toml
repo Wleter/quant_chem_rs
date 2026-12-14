@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+schemars.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+unit_systems.workspace = true
 
 [dev-dependencies]
-qc_utils.workspace = true
+json5.workspace = true
+qc_utils = { workspace = true, features = ["input"] }
+serde_json.workspace = true

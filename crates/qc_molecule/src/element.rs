@@ -3,6 +3,11 @@
 use std::fmt;
 use std::str::FromStr;
 
+use schemars::JsonSchema;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 /// Element symbols, index `Z − 1` holds the symbol of atomic number `Z`.
@@ -32,7 +37,18 @@ const SYMBOLS: [&str; 118] = [
 /// assert_eq!(oxygen, Element::from_atomic_number(8).unwrap());
 /// assert_eq!(oxygen.to_string(), "O");
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+///
+/// # Serialisation
+///
+/// An element is (de)serialised as its symbol. Deserialisation ignores ASCII case like
+/// [`Element::from_symbol`]. The JSON Schema is stricter: it lists the symbols in conventional
+/// capitalisation, so that editors suggest and enforce them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(
+    description = "Element symbol, e.g. \"H\" or \"He\".",
+    extend("enum" = SYMBOLS.as_slice())
+)]
 pub struct Element {
     /// Always in `1..=118`.
     atomic_number: u8,
@@ -87,6 +103,22 @@ impl FromStr for Element {
     /// Parses an element symbol, see [`Element::from_symbol`].
     fn from_str(symbol: &str) -> Result<Self, Self::Err> {
         Self::from_symbol(symbol).ok_or_else(|| UnknownElementError(symbol.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Element {
+    type Error = UnknownElementError;
+
+    /// Parses an element symbol, see [`Element::from_symbol`]. Used by deserialisation.
+    fn try_from(symbol: String) -> Result<Self, Self::Error> {
+        symbol.parse()
+    }
+}
+
+impl From<Element> for String {
+    /// Returns the element symbol. Used by serialisation.
+    fn from(element: Element) -> Self {
+        element.symbol().to_owned()
     }
 }
 

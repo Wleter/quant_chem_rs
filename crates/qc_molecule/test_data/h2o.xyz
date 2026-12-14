@@ -1,0 +1,5 @@
+3
+water, same geometry as h2o_ghost.json5 without the ghost atom
+O 0.0 0.0 0.1173
+H 0.0 0.7572 -0.4692
+H 0.0 -0.7572 -0.4692

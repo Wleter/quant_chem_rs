@@ -1,0 +1,12 @@
+// Water with a ghost helium atom, geometry in angstrom. Same water geometry as `h2o.xyz`.
+{
+  charge: 0,
+  multiplicity: 1,
+  unit: "Angstrom",
+  atoms: [
+    { element: "O", position: [0.0, 0.0, 0.1173] },
+    { element: "H", position: [0.0, 0.7572, -0.4692] },
+    { element: "H", position: [0.0, -0.7572, -0.4692] },
+    { element: "He", position: [0.0, 0.0, 3.0], ghost: true },
+  ],
+}
