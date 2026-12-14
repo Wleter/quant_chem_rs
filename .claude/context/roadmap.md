@@ -40,10 +40,10 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 
 | ID | Decision | Needed by | Status |
 |----|----------|-----------|--------|
-| D1 | Integral engine (own algorithm vs. pure-Rust crate) | M2 | open |
-| D2 | Boys function evaluation | M2 | open |
-| D3 | Cartesian vs. spherical basis functions | M1 | open |
-| D4 | Component ordering and normalisation | M1 | open |
+| D1 | Integral engine (own algorithm vs. pure-Rust crate) | M2 | decided: own McMurchie–Davidson (2026-12-14) |
+| D2 | Boys function evaluation | M2 | decided: series/asymptotic reference + tabulated Taylor fast path (2026-12-14) |
+| D3 | Cartesian vs. spherical basis functions | M1 | decided: both, compute Cartesian, transform (2026-12-14) |
+| D4 | Component ordering and normalisation | M1 | decided: PySCF/libcint convention (2026-12-14) |
 | D5 | Basis-set source and format | M1 | open |
 | D6 | Units, physical constants, geometry input units | M0 | open |
 | D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | open |
@@ -60,9 +60,9 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D18 | Input file format | M6 | open |
 | D19 | Output formats | M6 | open |
 | D20 | User interface (CLI, library, Python) | M6 | open |
-| D21 | Error-handling policy | M0 | open (proposal in workspace.md) |
-| D22 | Reuse from `coupled_chan_rs` | M0 | open |
-| D23 | Crate layout | M0 | open |
+| D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
+| D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils` (2026-12-14) |
+| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils` (2026-12-14) |
 | D24 | PES scan specification and coordinates | M7 | open |
 | D25 | Build profile and CPU targeting | M0 | open |
 
@@ -70,8 +70,8 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 |-----------|--------|
 | M0 Workspace infrastructure | proposed |
 | M1 Molecule and basis sets | proposed |
-| M2 One-electron integrals | proposed |
-| M3 Two-electron integrals | proposed |
+| M2 One-electron integrals | agreed |
+| M3 Two-electron integrals | partly agreed (increment 2 needs D7) |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -94,7 +94,7 @@ milestone. Verification lists the references each milestone is checked against.
 ### M0 Workspace infrastructure — needs D6, D15, D21, D22, D23, D25
 1. Crate skeletons per D23, `.cargo/config.toml`/profiles per D25, approx-eq test macro (D22).
 2. Physical constants and element data (symbol, Z, standard masses, isotopes if needed).
-3. Error types per D21 and a benchmark harness (`diol` as in `coupled_chan_rs`, or `criterion`).
+3. Error types per D21 (`thiserror`/`anyhow`). Benchmark harness decided: `criterion` (2026-12-14).
 
 ### M1 Molecule and basis sets — needs D3, D4, D5, D6
 1. `Molecule`: atoms, charge, multiplicity, ghost atoms, nuclear repulsion energy. Reading
@@ -102,19 +102,52 @@ milestone. Verification lists the references each milestone is checked against.
 2. Shells and contracted Gaussians, normalisation per D4, basis-set loader per D5.
    Verification: STO-3G, 6-31G*, cc-pVDZ shells vs. Basis Set Exchange data, `S_μμ = 1`.
 
-### M2 One-electron integrals — needs D1, D2
-1. Boys function (if own engine) over all regimes. Verification: closed forms, high-precision
-   values.
-2. Overlap, kinetic, nuclear attraction. Verification: s-type closed forms, PySCF matrices
-   for H2O in STO-3G and cc-pVDZ.
-3. Cartesian→spherical transformation (if D3 requires it), dipole/multipole integrals.
+### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
+- Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).
+  Out of scope for now: derivatives, ECPs, 3-index DF integrals, multipoles (F5, later).
+- Method: McMurchie–Davidson (doi 10.1016/0021-9991(78)90092-X; Helgaker–Jørgensen–Olsen
+  ch. 9, verify equation numbers before citing). Hermite expansion coefficients `E_t^{ij}` by
+  recurrence → S, T. Hermite Coulomb integrals `R_{tuv}` from the Boys function → V = Σ E·R,
+  `(ab|cd) = Σ E^{ab}_{tuv} (−1)^{τ+ν+φ} R_{t+τ,u+ν,v+φ} E^{cd}_{τνφ}`.
+- Placement: `qc_integral` owns `Shell { center, l, exponents, coefficients }` and
+  `PointCharge` and depends on no molecule crate; a later basis crate produces `Shell`s. Pure
+  atomic units (bohr, Eₕ) at its interface, so it does not need D6. `Shell::new` returns a
+  `thiserror` error for inconsistent data. Test helpers (`assert_approx_eq!`) in `qc_utils`.
+- API sketch: `boys(m_max, t, out)`, `overlap(&[Shell]) -> Mat<f64>`, `kinetic`,
+  `nuclear_attraction(&[Shell], &[PointCharge])`, `EriEngine::shell_quartet(&mut self, bra:
+  &ShellPair, ket: &ShellPair, out: &mut [f64])` with reused scratch buffers.
+- Performance: per-geometry shell-pair data (p, P, K_ab, all E coefficients, SoA). Per quartet:
+  Boys → `R_{tuv}` in preallocated scratch → contraction over ket primitive pairs into a
+  `[tuv] × (cd)` intermediate → bra contraction as a small matrix product. No allocation in
+  kernels. Threading (D15) and Schwarz screening with M3.2. `criterion` benchmarks.
+- Verification: Boys closed form `F₀ = ½√(π/T) erf(√T)`, recurrence identities, mpmath values,
+  both regimes and the switch point. s-type closed forms, `S_μμ = 1`, PySCF `int1e_*`/`int2e`
+  for H2O STO-3G (inline shells) and for an atom with d/f/g shells, 8-fold ERI symmetry,
+  translation invariance. cc-pVDZ comparisons once a basis loader exists (M1, D5).
 
-### M3 Two-electron integrals — needs D7
-1. ERI kernel for one shell quartet. Verification: s-type closed form, PySCF for a few
-   quartets up to the highest angular momentum.
+### M2 One-electron integrals — agreed (2026-12-14)
+1. [x] `qc_utils` (`assert_approx_eq!` copied from `cc_math_utils`), `qc_integral` skeleton,
+   Boys reference path (series small T, asymptotic large T, downward recursion). Verification:
+   `F₀` closed form, recurrence identities, mpmath values. (done: uncommitted)
+2. [x] Boys fast path (pretabulated grid, Taylor interpolation, downward recursion) tested
+   against the reference path over all regimes; first `criterion` benchmark. (done: uncommitted)
+3. [ ] `Shell` type with PySCF normalisation, Hermite `E` coefficients, S and T (Cartesian).
+   Verification: s-type closed forms, PySCF H2O STO-3G.
+4. [ ] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
+   STO-3G.
+5. [ ] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
+   PySCF spherical matrices for an atom/molecule with d/f/g shells.
+
+Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
+`F₀` closed form is covered by the mpmath values (std has no `erf`).
+
+### M3 Two-electron integrals — increments 1 and 3 agreed (2026-12-14), 2 needs D7
+1. [ ] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
+   form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance.
 2. All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
    tensor vs. PySCF for H2O/cc-pVDZ, positive semi-definiteness.
-3. First benchmark baseline (time per quartet class, total ERI time vs. PySCF on one thread).
+3. [ ] Shell-pair precomputation and optimised ERI path tested against increment 1;
+   `criterion` baseline (time per quartet class, total vs. PySCF on one thread).
 
 ### M4 Minimal RHF — needs D8, D9, D10
 1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
@@ -174,7 +207,7 @@ optimisation, DFT, EOM-CCSD for excited states.
 
 ## Decisions in detail
 
-### D1 Integral engine
+### D1 Integral engine — decided: own McMurchie–Davidson implementation in crate `qc_integral` (2026-12-14)
 *What it is:* computing the integrals over Gaussian basis functions (overlap, kinetic, nuclear
 attraction, electron repulsion). It is the foundation of everything and the main hot spot of HF.
 - **Own implementation, Obara–Saika / Head-Gordon–Pople** (OS: <https://doi.org/10.1063/1.450106>,
@@ -198,14 +231,14 @@ attraction, electron repulsion). It is the foundation of everything and the main
   OS/HGP specialised kernels as the fast path, tested against the first.
   Or a crate now, own engine later.
 
-### D2 Boys function
+### D2 Boys function — decided: (c) simple reference path (series for small T, asymptotic for large T, downward recursion) plus pretabulated-grid Taylor fast path tested against it (2026-12-14)
 *What it is:* `F_m(T) = ∫₀¹ t^{2m} e^{−T t²} dt`, needed by all Coulomb integrals and evaluated
 millions of times. Options: pretabulated Taylor/Chebyshev interpolation with downward recursion
 (fast, standard). Series for small `T` with an asymptotic formula for large `T` (simple, slower).
 A crate (`boys` depends on GSL via bindings, so it conflicts with Principle 1). Mostly decided
 by D1. Accuracy target ~1e-14 relative.
 
-### D3 Cartesian vs. spherical functions
+### D3 Cartesian vs. spherical functions — decided: support both, integrals computed in Cartesian and transformed to spherical (2026-12-14)
 *What it is:* a d shell has 6 Cartesian functions (`xx, xy, …`) or 5 pure spherical ones (the
 6th is an s-like contaminant). Basis sets are defined for one choice: Dunning `cc-pVXZ` uses
 spherical, older Pople sets like `6-31G*` traditionally use Cartesian d. Using the wrong one
@@ -216,7 +249,7 @@ changes energies at the mEₕ level.
   Pople results.
 - **Cartesian only.** Simplest, but cannot match modern basis sets correctly.
 
-### D4 Component ordering and normalisation
+### D4 Component ordering and normalisation — decided: PySCF/libcint convention (Cartesian lexicographic, spherical m = −l..l with p as x, y, z, axial x^l normalisation of Cartesian components) (2026-12-14)
 *What it is:* the order of functions within a shell and the norm of each. Purely conventional,
 but it must match when exchanging orbitals with other programs (Molden files for visualisation)
 or comparing matrices element by element.
@@ -368,17 +401,17 @@ Library-first (every feature usable from Rust), a CLI binary (`clap`, subcommand
 `run`, `schema`, `basis list`), optional Python bindings via PyO3 later (scripting, Jupyter).
 Decide whether the CLI is the main interface and whether Python is a goal.
 
-### D21 Error-handling policy
+### D21 Error-handling policy — decided: proposal in workspace.md confirmed; library crates use `thiserror` for typed errors, application crates `anyhow` (2026-12-14)
 See the proposal in `workspace.md` (panic on broken invariants, `Result` for external input and
 recoverable numerical failures such as SCF non-convergence in a scan). Needs confirmation.
 
-### D22 Reuse from `coupled_chan_rs`
+### D22 Reuse from `coupled_chan_rs` — partly decided: `assert_approx_eq!` copied into a new crate `qc_utils` (2026-12-14); `unit_systems`/`cc_matrix_utils` still open
 Candidates: `cc_math_utils::assert_approx_eq!` (testing), `cc_matrix_utils` (allocation-free
 faer routines), `unit_systems` (dimensioned units). Options: path/git dependency (single source,
 but couples the projects' versions), copy (independent, but duplicated maintenance), or
 extract into a shared crate both use (cleanest long term, more work now).
 
-### D23 Crate layout
+### D23 Crate layout — partly decided: crate prefix `qc_`, integral engine crate named `qc_integral` (singular), which owns `Shell`/`PointCharge`; shared helpers in `qc_utils` (2026-12-14). Remaining layout open.
 A first proposal (to be discussed): `qc_core` (constants, elements, errors, shared math),
 `qc_basis` (molecule, shells, basis loading), `qc_integrals`, `qc_scf`, `qc_post_hf`
 (transformation, MP2, CC), `qc_pes` (scans, interaction energies), `qc_cli`. Alternative: fewer,
