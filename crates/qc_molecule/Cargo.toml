@@ -1,0 +1,10 @@
+[package]
+name = "qc_molecule"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+qc_utils.workspace = true

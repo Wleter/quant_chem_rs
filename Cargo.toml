@@ -2,6 +2,7 @@
 members = [
     "crates/qc_utils",
     "crates/qc_integral",
+    "crates/qc_molecule",
 ]
 resolver = "3"
 
@@ -11,10 +12,14 @@ edition = "2024"
 
 [workspace.dependencies]
 faer = "0.24"
+thiserror = "2"
 
 criterion = "0.8.2"
 
 qc_utils = { path = "crates/qc_utils" }
+
+# Pinned to the head of the `experimental` branch on 2026-12-14. Bump `rev` deliberately.
+unit_systems = { git = "https://github.com/Wleter/coupled_chan_rs.git", rev = "448834e8a56df14a32ae5cb8a97873ac8d64ad1a", features = ["au"] }
 
 
 [profile.dev.package.faer]
