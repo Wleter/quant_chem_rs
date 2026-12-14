@@ -4,11 +4,10 @@
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
 built from single-point energies. The project has just started (crates `qc_utils`, `qc_integral`
-with the Boys function only). The plan, all open decisions and the feature catalogue are in
-`roadmap.md`.
+with the Boys function only, `qc_molecule` with molecules and nuclear repulsion). The plan, all
+open decisions and the feature catalogue are in `roadmap.md`.
 
-Edition 2024, resolver 3. `faer` 0.24 is the only workspace dependency so far (built at
-`opt-level = 3` in dev profile). Formatting: `cargo +nightly fmt --all` with `rustfmt.toml`
+Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile. Formatting: `cargo +nightly fmt --all` with `rustfmt.toml`
 (`max_width = 125`, `comment_width = 100`, module-granularity vertical imports, wrapped comments,
 formatted doc-comment code), same as `coupled_chan_rs`. No `.cargo/config.toml` yet (roadmap D25).
 
@@ -28,11 +27,14 @@ Full text in `roadmap.md` "Principles":
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!` |
 | `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; so far Boys function (reference + `BoysTable`) |
+| `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion |
 
 ## Dependency layers
 
-`qc_utils` and `qc_integral` are independent leaf crates (`qc_integral` uses `qc_utils` only as
-a dev-dependency). Workspace dependencies: `faer`, `criterion`, `qc_utils` (path).
+`qc_utils`, `qc_integral` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
+dev-dependency). Workspace dependencies: `faer`, `thiserror` 2, `criterion`, `qc_utils` (path),
+`unit_systems` (git, `coupled_chan_rs` rev `b887e13`, feature `au`; declared, not used by any
+crate yet).
 
 ## Decided conventions
 
@@ -42,7 +44,27 @@ a dev-dependency). Workspace dependencies: `faer`, `criterion`, `qc_utils` (path
 - Basis functions: Cartesian and spherical supported; integrals computed in Cartesian, then transformed (D3).
 - Ordering/normalisation: PySCF/libcint — Cartesian lexicographic (`xx, xy, xz, yy, yz, zz`), spherical `m = −l..l` but p as `x, y, z`, Cartesian components with axial `x^l` normalisation (D4).
 - Test helper: `assert_approx_eq!` copied from `cc_math_utils` into `qc_utils` (D22).
+- Units: Hartree atomic units internally (bohr, Eₕ). Conversions and constants only through
+  `unit_systems` (CODATA 2022) from `coupled_chan_rs`, git dependency pinned by `rev` to a
+  commit of its `experimental` branch, currently `b887e13` (D6, D22). Bump the `rev` only
+  deliberately. Geometry input: explicit required `unit` for the whole geometry (`bohr`,
+  `Angstrom`, `nm`, `pm`); `.xyz` files in Å. PySCF uses CODATA 2010 bohr, so PySCF reference
+  geometries are given in bohr.
+- Input files (D18): JSON5 main, also TOML/JSON/JSONC by extension; schemas generated with
+  `schemars`, referenced via `$schema`; style as `coupled_chan_rs/inputs/` and
+  `coupled_chan_cli`. Single quantities as `[value, "unit"]` (`unit_systems::Scalar`).
+- Molecule: kept as given (no recentring); ghost atoms have basis functions, no charge.
+- AO order: atoms in input order, per atom shells by `l` ascending, file order within equal `l`
+  (matches PySCF).
 - Benchmarks: `criterion`.
+- Basis sets: user-provided Basis Set Exchange "complete" JSON files following the BSE JSON
+  Schema (numbers as strings, sp shells fused as `[0, 1]`); no bundled basis library, only test
+  fixtures; strict serde validation; shells can also be given inline in the input.
+  Cartesian/spherical per the file's `function_type`, optional input override, error for plain
+  `gto` with `l ≥ 2` without override. Other formats are converted to this JSON with a Python
+  tool based on the `basis_set_exchange` library (D5).
+- Approved dependencies (add when first used): `serde`, `serde_json`, `schemars` 1.x,
+  `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`.
 
 Each further decision from `roadmap.md` (D3–D10, D14, D16–D17, …) is recorded here as one
 line once the author makes it, e.g. `ERI notation: chemists' (ij|kl), 8-fold packed (D7)`.
@@ -67,6 +89,7 @@ Same rules as proposed for `coupled_chan_rs`:
 |-------|------|
 | `qc_utils` | `qc_utils.md` |
 | `qc_integral` | `qc_integral.md` |
+| `qc_molecule` | `qc_molecule.md` |
 
 ## Build and test notes
 

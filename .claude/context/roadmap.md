@@ -44,8 +44,8 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D2 | Boys function evaluation | M2 | decided: series/asymptotic reference + tabulated Taylor fast path (2026-12-14) |
 | D3 | Cartesian vs. spherical basis functions | M1 | decided: both, compute Cartesian, transform (2026-12-14) |
 | D4 | Component ordering and normalisation | M1 | decided: PySCF/libcint convention (2026-12-14) |
-| D5 | Basis-set source and format | M1 | open |
-| D6 | Units, physical constants, geometry input units | M0 | open |
+| D5 | Basis-set source and format | M1 | decided: user-provided BSE JSON (BSE schema), Python converters for other formats (2026-12-14) |
+| D6 | Units, physical constants, geometry input units | M0 | decided: Hartree a.u. internally, `unit_systems` (CODATA 2022), explicit input unit (2026-12-14) |
 | D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | open |
 | D8 | Density-matrix convention | M4 | open |
 | D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | open |
@@ -57,19 +57,19 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D15 | Parallelism model | M0 | open |
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
-| D18 | Input file format | M6 | open |
+| D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
 | D19 | Output formats | M6 | open |
 | D20 | User interface (CLI, library, Python) | M6 | open |
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
-| D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils` (2026-12-14) |
-| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils` (2026-12-14) |
+| D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
+| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis` (2026-12-14) |
 | D24 | PES scan specification and coordinates | M7 | open |
 | D25 | Build profile and CPU targeting | M0 | open |
 
 | Milestone | Status |
 |-----------|--------|
 | M0 Workspace infrastructure | proposed |
-| M1 Molecule and basis sets | proposed |
+| M1 Molecule and basis sets | agreed |
 | M2 One-electron integrals | agreed |
 | M3 Two-electron integrals | partly agreed (increment 2 needs D7) |
 | M4 Minimal RHF | proposed |
@@ -96,11 +96,43 @@ milestone. Verification lists the references each milestone is checked against.
 2. Physical constants and element data (symbol, Z, standard masses, isotopes if needed).
 3. Error types per D21 (`thiserror`/`anyhow`). Benchmark harness decided: `criterion` (2026-12-14).
 
-### M1 Molecule and basis sets — needs D3, D4, D5, D6
-1. `Molecule`: atoms, charge, multiplicity, ghost atoms, nuclear repulsion energy. Reading
-   geometry from `.xyz`. Verification: nuclear repulsion vs. closed form/PySCF.
-2. Shells and contracted Gaussians, normalisation per D4, basis-set loader per D5.
-   Verification: STO-3G, 6-31G*, cc-pVDZ shells vs. Basis Set Exchange data, `S_μμ = 1`.
+### M1 Molecule and basis sets — agreed (2026-12-14)
+Design:
+- Crates: `qc_molecule` (elements, `Atom`, `Molecule`, input types; no integral dependency) and
+  `qc_basis` (BSE JSON parser, inline shells, shells for a molecule; depends on `qc_molecule`,
+  `qc_integral`).
+- Input (D18 style), molecule part: `charge`, `multiplicity`, required geometry `unit`
+  (`unit_systems` length names: `bohr`, `Angstrom`, `nm`, `pm`) applying to all `atoms`
+  (`{ element, position: [x, y, z], ghost? }`), or alternatively an `.xyz` file (standard
+  format, Å). Basis part: `file` (BSE JSON), optional `function_type` override, optional inline
+  shells.
+- Molecule kept as given (no recentring/reorientation). Ghost atoms: basis functions, no nuclear
+  charge. Charge/multiplicity consistency is validated (`Result`).
+- AO order: atoms in input order; per atom shells sorted by `l` ascending, file order within
+  equal `l` (PySCF order, checked with PySCF 2.15.1 on 2026-12-14).
+- Cartesian/spherical: follow the file's `function_type` per shell; input `function_type`
+  overrides; error only for a plain `gto` shell with `l ≥ 2` and no override.
+- BSE files validated by strict serde types (`deny_unknown_fields`), no JSON Schema crate.
+- Not in M1: masses/isotopes, ECPs (F20), CLI and file-format reading (M6; M1 tests use `json5`
+  as a dev-dependency).
+- Dependencies (approved): `serde`, `serde_json`, `schemars` 1.x, `thiserror`, `unit_systems`
+  features `serde` + `schemars`; dev `json5`.
+- PySCF uses `BOHR = 0.52917721092` Å (CODATA 2010), we use CODATA 2022: reference geometries
+  for PySCF comparisons are given in bohr.
+
+Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
+1. [x] `qc_molecule`: element table (symbol ↔ Z, 1–118), `Atom`, `Molecule` (bohr), charge/
+   multiplicity validation, nuclear repulsion. Verification: PySCF `energy_nuc` for H2O (bohr
+   geometry), ghost-atom case. (done: uncommitted)
+2. [ ] Molecule input types (serde + schemars), unit conversion via `unit_systems`, `.xyz`
+   reading, errors pointing at the bad entry. Verification: JSON5 example, Å→bohr, xyz vs.
+   explicit atoms, error cases (unknown element/unit, bad multiplicity).
+3. [ ] `qc_basis`: BSE JSON parser (string numbers → `f64`, sp and general contractions split,
+   `sto`/ECP rejected), inline shells in the same shell format, given per element like a small
+   BSE `elements` map (decided 2026-12-14; per-atom shells possibly later). Fixtures: STO-3G and cc-pVDZ for
+   H, O. Also verifies the general-contraction layout on cc-pVDZ.
+4. [ ] Basis on a molecule → `Vec<Shell>` in the AO order above, `function_type` handling.
+   Verification: shell/AO counts and order vs. PySCF for H2O cc-pVDZ, `S_μμ = 1`.
 
 ### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
 - Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).
@@ -261,7 +293,40 @@ or comparing matrices element by element.
 - Normalisation of Cartesian components: all unit-normalised vs. axial `x^l` factor for all
   (libcint). Affects only Cartesian bases.
 
-### D5 Basis-set source and format
+### D5 Basis-set source and format — decided: user-provided Basis Set Exchange JSON files; other formats converted to that JSON by Python tools (2026-12-14)
+
+**Decision details.**
+- The user supplies basis-set files; the repo does not ship a basis library. Only small test
+  fixtures (e.g. STO-3G, cc-pVDZ for H, O) are committed under the crate's test data, so tests
+  need no network.
+- Format: the BSE "complete" JSON (website download "JSON", python `bse.get_basis(..., fmt='json')`).
+  Its JSON Schema (draft-07, BSD-3-Clause, repo MolSSI-BSE/basis_set_exchange,
+  `basis_set_exchange/schema/complete-schema.json` + `common-definitions.json` via `$ref`) is
+  the format definition our serde types follow. Facts checked 2026-12-14:
+  - top level: `molssi_bse_schema {schema_type: "complete", schema_version: "0.1"}`, `name`,
+    `names`, `version`, `description`, `revision_date`, `revision_description`, `family`,
+    `tags`, `role`, `auxiliaries`, `function_types`, `elements` (all required,
+    no additional properties);
+  - `elements` keyed by Z as a string (`"8"`); each has `references` and optionally
+    `electron_shells`, `ecp_electrons`, `ecp_potentials`;
+  - shell: `function_type` (`gto`, `gto_spherical`, `gto_cartesian`, `sto`), `region`,
+    `angular_momentum` (array; sp shell = one shell with `[0, 1]`), `exponents` (array of
+    **strings**), `coefficients` (array of rows of strings, one entry per exponent).
+  - Not yet verified: that a single-`l` shell with several coefficient rows is a general
+    contraction (as in Dunning sets). Check on a real cc-pVDZ download when implementing.
+- Handling: parse number strings to `f64` with errors naming element and shell; split fused
+  shells (`[0, 1]`) and general contractions into separate contracted shells; reject `sto` and
+  ECP data with a clear error until F20.
+- Conversion of other formats (NWChem, Gaussian94, Molpro, Turbomole, GAMESS, Dalton, CP2K, …)
+  to this JSON: a Python tool using the `basis_set_exchange` library
+  (`bse.convert_formatted_basis_file(in, out, in_fmt=..., out_fmt='json')` or CLI
+  `bse convert-basis`); added to `pyproject.toml` when the tool is written. Whether `json` is
+  accepted as an output format name for conversion is unverified.
+- Decided with the M1 design (2026-12-14): Cartesian vs. spherical follows the file per shell,
+  with an optional input override, and is an error only for plain `gto` with `l ≥ 2` and no
+  override; BSE files are validated by strict serde types only (no JSON Schema crate); shells
+  can also be given inline in the input.
+
 *What it is:* where the exponents and coefficients come from.
 - **Basis Set Exchange JSON files bundled in the repo** (downloaded once, versioned). Pro:
   canonical modern source, structured format, easy serde parsing, works offline. Con: repo
@@ -273,7 +338,15 @@ or comparing matrices element by element.
 - Also choose: whether a user can define custom shells inline in the input (useful for
   tests and special basis sets).
 
-### D6 Units, constants, geometry input
+### D6 Units, constants, geometry input — decided (2026-12-14)
+Geometry input unit: explicit and required (one `unit` field for the whole geometry, names from
+`unit_systems`); `.xyz` files are in Å by the format's convention.
+Decided: Hartree atomic units internally (bohr, Eₕ, …). Units and constants come from
+`unit_systems` of `coupled_chan_rs` as a git dependency pinned to a commit of its `experimental`
+branch (currently `b887e13`, feature `au`), which uses CODATA 2022 and provides the Hartree
+atomic-units table. Still open: the geometry input unit (always Å, always bohr, or an explicit
+unit field with a default), decided with the input format (M1/M6).
+
 *What it is:* internal units are Hartree atomic units in every serious code. The open questions
 are the CODATA version (2018 or 2022, which change the bohr–Å factor in the 10th digit) and the
 input geometry unit. Options: always Å, always bohr, or an explicit unit field with a default.
@@ -372,7 +445,12 @@ Excluding core orbitals from correlation (standard for valence basis sets like c
 correlation needs cc-pCVXZ). Decide default (frozen core by element row, as most codes do,
 or all-electron) and how it's specified.
 
-### D18 Input file format
+### D18 Input file format — decided: as `coupled_chan_cli` (2026-12-14)
+JSON5 as the main format, TOML, JSON and JSONC also accepted (chosen by file extension).
+JSON Schemas generated with `schemars` and referenced by `$schema` in input files for editor
+validation and completion. Physical values with explicit units from `unit_systems`
+(`[value, "unit"]` for single quantities, one `unit` field for a geometry). Example inputs in
+`coupled_chan_rs/inputs/`, parsing in `coupled_chan_rs/crates/coupled_chan_cli/src/problem.rs`.
 - **TOML.** Pro: readable, comments, typed values, the Rust ecosystem standard (Cargo).
   Con: deeply nested structures are clumsy. A geometry is best given as an inline
   multi-line `xyz` string or an external file reference.
@@ -406,13 +484,13 @@ Decide whether the CLI is the main interface and whether Python is a goal.
 See the proposal in `workspace.md` (panic on broken invariants, `Result` for external input and
 recoverable numerical failures such as SCF non-convergence in a scan). Needs confirmation.
 
-### D22 Reuse from `coupled_chan_rs` — partly decided: `assert_approx_eq!` copied into a new crate `qc_utils` (2026-12-14); `unit_systems`/`cc_matrix_utils` still open
+### D22 Reuse from `coupled_chan_rs` — partly decided: `assert_approx_eq!` copied into a new crate `qc_utils` (2026-12-14); `unit_systems` used as a git dependency pinned to a commit of the `experimental` branch (2026-12-14, see D6); `cc_matrix_utils` still open
 Candidates: `cc_math_utils::assert_approx_eq!` (testing), `cc_matrix_utils` (allocation-free
 faer routines), `unit_systems` (dimensioned units). Options: path/git dependency (single source,
 but couples the projects' versions), copy (independent, but duplicated maintenance), or
 extract into a shared crate both use (cleanest long term, more work now).
 
-### D23 Crate layout — partly decided: crate prefix `qc_`, integral engine crate named `qc_integral` (singular), which owns `Shell`/`PointCharge`; shared helpers in `qc_utils` (2026-12-14). Remaining layout open.
+### D23 Crate layout — partly decided: crate prefix `qc_`, integral engine crate named `qc_integral` (singular), which owns `Shell`/`PointCharge`; shared helpers in `qc_utils` (2026-12-14); `qc_molecule` (molecule, elements, input types) and `qc_basis` (BSE parser, shells for a molecule) (2026-12-14). Remaining layout open.
 A first proposal (to be discussed): `qc_core` (constants, elements, errors, shared math),
 `qc_basis` (molecule, shells, basis loading), `qc_integrals`, `qc_scf`, `qc_post_hf`
 (transformation, MP2, CC), `qc_pes` (scans, interaction energies), `qc_cli`. Alternative: fewer,
