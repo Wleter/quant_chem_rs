@@ -1,4 +1,8 @@
 [workspace]
+members = [
+    "crates/qc_utils",
+    "crates/qc_integral",
+]
 resolver = "3"
 
 [workspace.package]
@@ -7,6 +11,10 @@ edition = "2024"
 
 [workspace.dependencies]
 faer = "0.24"
+
+criterion = "0.8.2"
+
+qc_utils = { path = "crates/qc_utils" }
 
 
 [profile.dev.package.faer]

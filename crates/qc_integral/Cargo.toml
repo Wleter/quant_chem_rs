@@ -1,0 +1,14 @@
+[package]
+name = "qc_integral"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+criterion.workspace = true
+qc_utils.workspace = true
+
+[[bench]]
+name = "boys"
+harness = false

@@ -1,0 +1,9 @@
+[package]
+name = "qc_utils"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+faer.workspace = true

@@ -1,0 +1,9 @@
+[project]
+name = "quant-chem-rs"
+version = "0.1.0"
+description = "Reference-value scripts for the quant_chem_rs tests"
+requires-python = ">=3.14"
+dependencies = [
+    "mpmath>=1.4.1",
+    "pyscf>=2.15.1",
+]
