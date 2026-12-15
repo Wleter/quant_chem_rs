@@ -11,9 +11,9 @@
 
 use std::f64::consts::PI;
 
-use faer::{
-    Mat,
-    MatRef,
+use qc_matrix::{
+    Matrix,
+    MatrixRef,
 };
 
 use crate::boys::BoysTable;
@@ -58,7 +58,7 @@ pub struct PointCharge {
 /// assert!((s[(2, 2)] - 1.0).abs() < 1e-14 && s[(0, 1)].abs() < 1e-14);
 /// # Ok::<(), qc_integral::ShellError>(())
 /// ```
-pub fn overlap(shells: &[Shell]) -> Mat<f64> {
+pub fn overlap(shells: &[Shell]) -> Matrix {
     symmetric_matrix(shells, &mut Overlap)
 }
 
@@ -67,7 +67,7 @@ pub fn overlap(shells: &[Shell]) -> Mat<f64> {
 /// The Laplacian acts on the ket. With `G_j = x^j exp(−β x²)` (centre at the origin),
 /// `∂²G_j/∂x² = j(j − 1) G_{j−2} − 2β(2j + 1) G_j + 4β² G_{j+2}`, so each direction needs the
 /// one-dimensional overlaps up to `j + 2`.
-pub fn kinetic(shells: &[Shell]) -> Mat<f64> {
+pub fn kinetic(shells: &[Shell]) -> Matrix {
     symmetric_matrix(shells, &mut Kinetic { beta: 0.0 })
 }
 
@@ -83,7 +83,7 @@ pub fn kinetic(shells: &[Shell]) -> Mat<f64> {
 /// # Panics
 ///
 /// Panics if a charge position is not finite.
-pub fn nuclear_attraction(shells: &[Shell], charges: &[PointCharge]) -> Mat<f64> {
+pub fn nuclear_attraction(shells: &[Shell], charges: &[PointCharge]) -> Matrix {
     assert!(
         charges.iter().all(|c| c.position.iter().all(|x| x.is_finite())),
         "point charge positions must be finite"
@@ -228,7 +228,7 @@ fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 
 ///
 /// Each block is computed over Cartesian components and transformed to real solid harmonics on
 /// the side of each spherical shell with `l ≥ 2`.
-fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) -> Mat<f64> {
+fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) -> Matrix {
     let offsets: Vec<usize> = shells
         .iter()
         .scan(0, |offset, shell| {
@@ -238,11 +238,11 @@ fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) ->
         })
         .collect();
     let n = shells.iter().map(Shell::n_functions).sum();
-    let mut matrix = Mat::zeros(n, n);
+    let mut matrix = Matrix::zeros(n, n);
 
     // Transformations for every l up to the largest of a spherical shell, used for l ≥ 2.
     let l_max_spherical = shells.iter().filter(|s| s.kind() == ShellKind::Spherical).map(Shell::l).max();
-    let transformations: Vec<Mat<f64>> = (0..=l_max_spherical.unwrap_or(0)).map(cartesian_to_spherical).collect();
+    let transformations: Vec<Matrix> = (0..=l_max_spherical.unwrap_or(0)).map(cartesian_to_spherical).collect();
     let transformation =
         |shell: &Shell| (shell.kind() == ShellKind::Spherical && shell.l() >= 2).then(|| &transformations[shell.l()]);
 
@@ -254,7 +254,7 @@ fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) ->
             block.resize(shell_a.n_cartesian() * shell_b.n_cartesian(), 0.0);
             shell_pair_block(shell_a, shell_b, operator, &mut e, &mut block);
 
-            let cartesian = MatRef::from_row_major_slice(&block, shell_a.n_cartesian(), shell_b.n_cartesian());
+            let cartesian = MatrixRef::from_row_major_slice(&block, shell_a.n_cartesian(), shell_b.n_cartesian());
             let rows = match transformation(shell_a) {
                 Some(c) => c * cartesian,
                 None => cartesian.to_owned(),
@@ -336,8 +336,8 @@ mod tests {
     const POTENTIAL_TOLERANCE: f64 = 1e-12;
 
     /// Asserts `|computed − reference| ≤ tolerance` elementwise.
-    fn assert_matrix_close(computed: Mat<f64>, reference: Mat<f64>, tolerance: f64, what: &str) {
-        let zeros = Mat::zeros(reference.nrows(), reference.ncols());
+    fn assert_matrix_close(computed: Matrix, reference: Matrix, tolerance: f64, what: &str) {
+        let zeros = Matrix::zeros(reference.nrows(), reference.ncols());
         // A zero reference makes the macro compare absolutely.
         assert_approx_eq!(mat => computed - reference, zeros, tolerance, "{what}");
     }
@@ -416,7 +416,7 @@ mod tests {
             "doubled charge",
         );
         let n = HIGH_L.n_functions();
-        assert_eq!(nuclear_attraction(&shells, &[]), Mat::<f64>::zeros(n, n), "no charges");
+        assert_eq!(nuclear_attraction(&shells, &[]), Matrix::zeros(n, n), "no charges");
     }
 
     #[test]
@@ -464,7 +464,7 @@ mod tests {
             )
             .unwrap();
             let n = 2 * l + 1;
-            assert_matrix_close(overlap(&[shell]), Mat::identity(n, n), MATRIX_TOLERANCE, &format!("l = {l}"));
+            assert_matrix_close(overlap(&[shell]), Matrix::identity(n), MATRIX_TOLERANCE, &format!("l = {l}"));
         }
     }
 
@@ -493,18 +493,19 @@ mod tests {
 
         let n_rows = mixed.iter().map(Shell::n_functions).sum();
         let n_cols = HIGH_L.n_functions();
-        let mut t = Mat::zeros(n_rows, n_cols);
+        let mut t = Matrix::zeros(n_rows, n_cols);
         let (mut row, mut col) = (0, 0);
         for shell in &mixed {
             let block = match shell.kind() {
                 ShellKind::Spherical => cartesian_to_spherical(shell.l()),
-                ShellKind::Cartesian => Mat::identity(shell.n_cartesian(), shell.n_cartesian()),
+                ShellKind::Cartesian => Matrix::identity(shell.n_cartesian()),
             };
-            t.submatrix_mut(row, col, block.nrows(), block.ncols()).copy_from(&block);
+            t.submatrix_mut(row, col, block.nrows(), block.ncols())
+                .copy_from(block.as_ref());
             (row, col) = (row + block.nrows(), col + block.ncols());
         }
 
-        let transform = |m: Mat<f64>| &t * m * t.transpose();
+        let transform = |m: Matrix| &t * m * t.transpose();
         assert_matrix_close(overlap(&mixed), transform(overlap(&cartesian)), MATRIX_TOLERANCE, "overlap");
         assert_matrix_close(kinetic(&mixed), transform(kinetic(&cartesian)), MATRIX_TOLERANCE, "kinetic");
         assert_matrix_close(
@@ -562,8 +563,8 @@ mod tests {
                 offset -= shell.n_functions();
                 permutation.extend(offset..offset + shell.n_functions());
             }
-            let check = |name: &str, original: Mat<f64>, swapped: Mat<f64>, tolerance: f64| {
-                let permuted = Mat::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
+            let check = |name: &str, original: Matrix, swapped: Matrix, tolerance: f64| {
+                let permuted = Matrix::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
                 assert_matrix_close(permuted, original, tolerance, &format!("{:?} {name}", shells[0].kind()));
             };
             check("overlap", overlap(&shells), overlap(&reversed), MATRIX_TOLERANCE);

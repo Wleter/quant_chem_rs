@@ -1319,9 +1319,16 @@ name = "qc_integral"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "faer",
+ "qc_matrix",
  "qc_utils",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "qc_matrix"
+version = "0.1.0"
+dependencies = [
+ "faer",
 ]
 
 [[package]]
@@ -1341,7 +1348,6 @@ dependencies = [
 name = "qc_utils"
 version = "0.1.0"
 dependencies = [
- "faer",
  "jsonschema",
  "schemars",
  "serde",

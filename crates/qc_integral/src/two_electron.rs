@@ -23,7 +23,7 @@
 
 use std::f64::consts::PI;
 
-use faer::Mat;
+use qc_matrix::Matrix;
 
 use crate::boys::boys_reference;
 use crate::hermite::{
@@ -164,7 +164,7 @@ fn hermite_terms(e: &[HermiteE; 3], i: [usize; 3], j: [usize; 3]) -> impl Iterat
 /// Applies `transformation` (`n_new × dims[axis]`) to index `axis` of the row-major array
 /// `block` of shape `dims`, returning the array with that index replaced by one of length
 /// `n_new`.
-fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Mat<f64>) -> Vec<f64> {
+fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Matrix) -> Vec<f64> {
     let outer: usize = dims[..axis].iter().product();
     let inner: usize = dims[axis + 1..].iter().product();
     let (n_new, n_old) = (transformation.nrows(), transformation.ncols());

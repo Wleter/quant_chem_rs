@@ -15,7 +15,7 @@
 //! constant of `S_lm` and only the signs of the formula enter. The resulting functions agree with
 //! PySCF/libcint (checked up to g).
 
-use faer::Mat;
+use qc_matrix::Matrix;
 
 use crate::shell::{
     cartesian_components,
@@ -30,14 +30,14 @@ use crate::shell::{
 /// A block of integrals over Cartesian components transforms as `C_a · block · C_bᵀ`. For s and
 /// p the result is the identity, which keeps p in the order `x, y, z` (rather than `m = −1, 0, 1`,
 /// i.e. `y, z, x`), as in PySCF.
-pub(crate) fn cartesian_to_spherical(l: usize) -> Mat<f64> {
+pub(crate) fn cartesian_to_spherical(l: usize) -> Matrix {
     let n_cart = n_cartesian(l);
     if l <= 1 {
-        return Mat::identity(n_cart, n_cart);
+        return Matrix::identity(n_cart);
     }
     let components: Vec<[usize; 3]> = cartesian_components(l).collect();
 
-    let mut transformation = Mat::zeros(2 * l + 1, n_cart);
+    let mut transformation = Matrix::zeros(2 * l + 1, n_cart);
     for (row, m) in (-(l as isize)..=l as isize).enumerate() {
         let m_abs = m.unsigned_abs();
         let w_start = usize::from(m < 0);
@@ -147,18 +147,18 @@ mod tests {
         for l in 0..=6 {
             let components: Vec<[usize; 3]> = cartesian_components(l).collect();
             let n = components.len();
-            let overlaps = Mat::from_fn(n, n, |a, b| component_overlap(l, components[a], components[b]));
+            let overlaps = Matrix::from_fn(n, n, |a, b| component_overlap(l, components[a], components[b]));
             let c = cartesian_to_spherical(l);
             let product = &c * &overlaps * c.transpose();
-            let identity = Mat::<f64>::identity(2 * l + 1, 2 * l + 1);
+            let identity = Matrix::identity(2 * l + 1);
             // Absolute comparison through the zero branch of the macro.
-            assert_approx_eq!(mat => product - identity, Mat::<f64>::zeros(2 * l + 1, 2 * l + 1), 1e-14, "l = {l}");
+            assert_approx_eq!(mat => product - identity, Matrix::zeros(2 * l + 1, 2 * l + 1), 1e-14, "l = {l}");
         }
     }
 
     #[test]
     fn test_s_and_p_are_identity() {
-        assert_eq!(cartesian_to_spherical(0), Mat::<f64>::identity(1, 1));
-        assert_eq!(cartesian_to_spherical(1), Mat::<f64>::identity(3, 3));
+        assert_eq!(cartesian_to_spherical(0), Matrix::identity(1));
+        assert_eq!(cartesian_to_spherical(1), Matrix::identity(3));
     }
 }

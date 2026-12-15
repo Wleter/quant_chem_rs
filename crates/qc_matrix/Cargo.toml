@@ -1,0 +1,7 @@
+[package]
+name = "qc_matrix"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+faer.workspace = true

@@ -1,6 +1,6 @@
 //! Test fixtures: shell data and reference matrices of generated reference systems.
 
-use faer::Mat;
+use qc_matrix::Matrix;
 
 use crate::{
     PointCharge,
@@ -51,10 +51,10 @@ impl System {
     }
 
     /// Returns one of the reference matrices of this system as a square matrix.
-    pub(crate) fn matrix(&self, values: &[f64]) -> Mat<f64> {
+    pub(crate) fn matrix(&self, values: &[f64]) -> Matrix {
         let n = self.n_functions();
         assert_eq!(values.len(), n * n, "reference matrix size");
-        Mat::from_fn(n, n, |i, j| values[i * n + j])
+        Matrix::from_fn(n, n, |i, j| values[i * n + j])
     }
 }
 

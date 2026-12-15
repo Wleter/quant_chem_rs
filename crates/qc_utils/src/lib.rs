@@ -110,6 +110,36 @@ macro_rules! approx_eq {
 
 #[cfg(test)]
 mod tests {
+    /// Minimal matrix for the `mat =>` form, which needs only `nrows`, `ncols` and `[(i, j)]`.
+    #[derive(Clone)]
+    struct Grid {
+        rows: Vec<Vec<f64>>,
+    }
+
+    impl Grid {
+        fn new<const R: usize, const C: usize>(rows: [[f64; C]; R]) -> Self {
+            Self {
+                rows: rows.iter().map(|r| r.to_vec()).collect(),
+            }
+        }
+
+        fn nrows(&self) -> usize {
+            self.rows.len()
+        }
+
+        fn ncols(&self) -> usize {
+            self.rows.first().map_or(0, Vec::len)
+        }
+    }
+
+    impl std::ops::Index<(usize, usize)> for Grid {
+        type Output = f64;
+
+        fn index(&self, (i, j): (usize, usize)) -> &f64 {
+            &self.rows[i][j]
+        }
+    }
+
     #[test]
     fn test_approx_eq() {
         assert!(approx_eq!(1f64, 1.0 + 1e-10, 1e-9));
@@ -168,23 +198,23 @@ mod tests {
 
     #[test]
     fn test_assert_approx_eq_mat() {
-        let x = faer::mat![[1.0, 0.0], [2.0, 3.0]];
+        let x = Grid::new([[1.0, 0.0], [2.0, 3.0]]);
 
-        assert_approx_eq!(mat => x, faer::mat![[1.0, 1e-10], [2.0, 3.0 + 1e-9]], 1e-9);
+        assert_approx_eq!(mat => x, Grid::new([[1.0, 1e-10], [2.0, 3.0 + 1e-9]]), 1e-9);
         assert_approx_eq!(mat => x, x.clone(), 1e-9, "same matrix");
     }
 
     #[test]
     #[should_panic(expected = "failed (tolerance 1e-9): step 7 (at (1, 0))")]
     fn test_assert_approx_eq_mat_message() {
-        let x = faer::mat![[1.0, 0.0], [2.0, 3.0]];
+        let x = Grid::new([[1.0, 0.0], [2.0, 3.0]]);
 
-        assert_approx_eq!(mat => x, faer::mat![[1.0, 0.0], [2.1, 3.0]], 1e-9, "step {}", 7);
+        assert_approx_eq!(mat => x, Grid::new([[1.0, 0.0], [2.1, 3.0]]), 1e-9, "step {}", 7);
     }
 
     #[test]
     #[should_panic(expected = "shapes differ")]
     fn test_assert_approx_eq_mat_shape() {
-        assert_approx_eq!(mat => faer::Mat::<f64>::zeros(2, 2), faer::Mat::<f64>::zeros(2, 3), 1e-9);
+        assert_approx_eq!(mat => Grid::new([[0.0; 2]; 2]), Grid::new([[0.0; 3]; 2]), 1e-9);
     }
 }
