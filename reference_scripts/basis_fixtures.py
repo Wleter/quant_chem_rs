@@ -28,7 +28,10 @@ FIXTURES = {
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for file_name, (basis, elements) in FIXTURES.items():
+        # `get_basis` is untyped: it returns a dict without `fmt` and a str with it.
         text = bse.get_basis(basis, elements=elements, fmt="json")
+        if not isinstance(text, str):
+            raise TypeError(f"expected JSON text from basis_set_exchange, got {type(text).__name__}")
         (OUTPUT_DIR / file_name).write_text(text if text.endswith("\n") else text + "\n")
         print(f"{file_name}: {basis} for Z = {elements} (basis_set_exchange {bse.__version__})")
 
