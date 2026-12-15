@@ -1,4 +1,4 @@
-<!-- synced: d4884a2 -->
+<!-- synced: 98c1df3 -->
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,

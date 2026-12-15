@@ -3,9 +3,10 @@
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. The project has just started (crates `qc_utils`, `qc_integral`
-with the Boys function, shells and S/T, `qc_molecule` with molecules and nuclear repulsion). The plan, all
-open decisions and the feature catalogue are in `roadmap.md`.
+built from single-point energies. Early stage: crates `qc_utils`, `qc_integral` (Boys function,
+shells, one-electron integrals S/T/V, Cartesian and spherical), `qc_molecule` (molecules,
+nuclear repulsion), `qc_basis` (BSE basis-set files). The plan, all open decisions and the
+feature catalogue are in `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile. Formatting: `cargo +nightly fmt --all` with `rustfmt.toml`
 (`max_width = 125`, `comment_width = 100`, module-granularity vertical imports, wrapped comments,
@@ -28,14 +29,17 @@ Full text in `roadmap.md` "Principles":
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
 | `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, Cartesian S, T, V |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
+| `qc_basis` | `crates/qc_basis` | BSE "complete" JSON basis sets → `ContractedShell`s per element; ECP/STO elements rejected on lookup |
 
 ## Dependency layers
 
 `qc_utils`, `qc_integral` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
-dev-dependency so far). Workspace dependencies: `faer`, `thiserror` 2, `serde` (derive),
-`serde_json`, `schemars` 1.2, `jsonschema` 0.66 (no default features, `resolve-file`; no HTTP),
-`json5` 1.3, `criterion`, `qc_utils` (path), `unit_systems` (git, `coupled_chan_rs` rev
-`448834e`, feature `au`; used by `qc_molecule`).
+dev-dependency so far). `qc_basis` depends on `qc_integral` and `qc_molecule`. Workspace
+dependencies: `faer`, `thiserror` 2, `serde` (derive), `serde_json`, `schemars` 1.2,
+`jsonschema` 0.66 (no default features, `resolve-file`; no HTTP), `json5` 1.3, `criterion`,
+`qc_utils`, `qc_integral`, `qc_molecule` (path), `unit_systems` (git, `coupled_chan_rs` rev
+`448834e`, feature `au`; used by `qc_molecule`). Python (`pyproject.toml`): `mpmath`, `pyscf`,
+`basis-set-exchange` (fixture generation, later the format converter; added 2026-12-15).
 
 Input sections are validated against their generated schema with
 `qc_utils::input::deserialize_validated` before conversion, so errors carry dotted paths
@@ -105,6 +109,7 @@ Same rules as proposed for `coupled_chan_rs`:
 | `qc_utils` | `qc_utils.md` |
 | `qc_integral` | `qc_integral.md` |
 | `qc_molecule` | `qc_molecule.md` |
+| `qc_basis` | `qc_basis.md` |
 
 ## Build and test notes
 
