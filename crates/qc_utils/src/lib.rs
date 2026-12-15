@@ -4,9 +4,13 @@
 //!   copied from `cc_math_utils` of the sibling project `coupled_chan_rs`.
 //! - With feature `input`: `input::deserialize_validated`, which checks input sections against
 //!   their generated JSON Schema before deserialising them.
+//! - With feature `memory`: `memory::MemoryBudget`, which tracks and limits the total size of the
+//!   large allocations of a calculation.
 
 #[cfg(feature = "input")]
 pub mod input;
+#[cfg(feature = "memory")]
+pub mod memory;
 
 /// Asserts that two `f64` values are approximately equal in the sense of [`approx_eq!`].
 ///

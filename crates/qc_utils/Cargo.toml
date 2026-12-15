@@ -6,6 +6,7 @@ edition.workspace = true
 [features]
 default = []
 input = ["dep:serde", "dep:serde_json", "dep:schemars", "dep:jsonschema", "dep:thiserror"]
+memory = ["dep:thiserror"]
 
 [dependencies]
 serde = { workspace = true, optional = true }
