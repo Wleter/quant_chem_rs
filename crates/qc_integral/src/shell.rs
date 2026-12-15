@@ -1,26 +1,26 @@
-//! Contracted Cartesian Gaussian shells and their component ordering and normalisation.
+//! Contracted Gaussian shells, Cartesian or spherical, and their component ordering and
+//! normalisation.
 
 use thiserror::Error;
 
-/// A shell of contracted Cartesian Gaussian functions with common centre, angular momentum and
-/// radial contraction.
+/// A shell of contracted Gaussian functions with common centre, angular momentum and radial
+/// contraction.
 ///
-/// The shell holds the `(l + 1)(l + 2) / 2` functions
+/// # Cartesian functions
+///
+/// A [`ShellKind::Cartesian`] shell holds the `(l + 1)(l + 2) / 2` functions
 ///
 /// ```text
-/// φ_{ijk}(r) = N_{ijk} (x − A_x)^i (y − A_y)^j (z − A_z)^k Σ_p c_p exp(−α_p |r − A|²),
+/// φ_{ijk}(r) = N (x − A_x)^i (y − A_y)^j (z − A_z)^k Σ_p c_p exp(−α_p |r − A|²),
 /// i + j + k = l,
 /// ```
 ///
-/// in lexicographic order of `(i, j, k)` from `x^l` downwards: `x, y, z` for p and
-/// `xx, xy, xz, yy, yz, zz` for d (see [`cartesian_components`]).
-///
-/// # Normalisation
+/// in the order of [`cartesian_components`]: `x, y, z` for p and `xx, xy, xz, yy, yz, zz` for d.
 ///
 /// The contraction coefficients passed to [`Shell::new`] refer to normalised primitives, as in
 /// basis-set libraries. The shell then scales the contraction so that the axial functions
-/// `x^l`, `y^l`, `z^l` have unit norm. The same factor is used for all components, so a general
-/// component `x^i y^j z^k` has the norm
+/// `x^l`, `y^l`, `z^l` have unit norm. The same factor `N` is used for all components, so a
+/// general component `x^i y^j z^k` has the norm
 ///
 /// ```text
 /// ⟨φ_{ijk}|φ_{ijk}⟩ = (2i − 1)!! (2j − 1)!! (2k − 1)!! / (2l − 1)!!,
@@ -29,13 +29,35 @@ use thiserror::Error;
 /// for example `1/3` for `xy`. Up to p this agrees with PySCF/libcint. For `l ≥ 2` libcint only
 /// normalises the radial part, so its functions are larger by `√(4π / (2l + 1))`.
 ///
+/// # Spherical functions
+///
+/// A [`ShellKind::Spherical`] shell holds the `2l + 1` real solid harmonics times the same
+/// radial contraction, in the order `m = −l, …, l`, each normalised to one. p shells keep the
+/// Cartesian order `x, y, z`, and s and p shells are identical for both kinds. Order and signs
+/// follow PySCF/libcint, e.g. `xy, yz, z² − (x² + y²)/2, xz, x² − y²` (up to normalisation)
+/// for d.
+///
 /// All quantities are in atomic units (bohr, bohr⁻²).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shell {
     center: [f64; 3],
     l: usize,
+    kind: ShellKind,
     exponents: Vec<f64>,
     coefficients: Vec<f64>,
+}
+
+/// Whether the functions of a [`Shell`] are Cartesian monomials or real solid harmonics.
+///
+/// Basis sets are defined for one of the two: e.g. Dunning's cc-pVXZ sets use spherical
+/// functions and Pople's 6-31G* traditionally Cartesian d functions. Using the other kind gives
+/// a different basis and changes energies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShellKind {
+    /// `(l + 1)(l + 2) / 2` Cartesian functions (6 for d, 10 for f).
+    Cartesian,
+    /// `2l + 1` real solid harmonics (5 for d, 7 for f).
+    Spherical,
 }
 
 /// Error returned by [`Shell::new`] for inconsistent shell data.
@@ -65,8 +87,8 @@ pub enum ShellError {
 }
 
 impl Shell {
-    /// Creates a shell at `center` (bohr) with angular momentum `l` from primitive `exponents`
-    /// (bohr⁻²) and contraction `coefficients` for normalised primitives.
+    /// Creates a shell of `kind` at `center` (bohr) with angular momentum `l` from primitive
+    /// `exponents` (bohr⁻²) and contraction `coefficients` for normalised primitives.
     ///
     /// The stored coefficients include the primitive and contraction normalisation described on
     /// [`Shell`], see [`Shell::coefficients`].
@@ -80,19 +102,32 @@ impl Shell {
     /// # Examples
     ///
     /// ```
-    /// use qc_integral::Shell;
+    /// use qc_integral::{
+    ///     Shell,
+    ///     ShellKind,
+    /// };
     ///
     /// // Hydrogen 1s in STO-3G.
-    /// let shell = Shell::new(
+    /// let s = Shell::new(
     ///     [0.0; 3],
     ///     0,
+    ///     ShellKind::Spherical,
     ///     vec![3.42525091, 0.62391373, 0.1688554],
     ///     vec![0.15432897, 0.53532814, 0.44463454],
     /// )?;
-    /// assert_eq!(shell.n_cartesian(), 1);
+    /// assert_eq!(s.n_functions(), 1);
+    ///
+    /// let d = Shell::new([0.0; 3], 2, ShellKind::Spherical, vec![0.8], vec![1.0])?;
+    /// assert_eq!((d.n_functions(), d.n_cartesian()), (5, 6));
     /// # Ok::<(), qc_integral::ShellError>(())
     /// ```
-    pub fn new(center: [f64; 3], l: usize, exponents: Vec<f64>, coefficients: Vec<f64>) -> Result<Self, ShellError> {
+    pub fn new(
+        center: [f64; 3],
+        l: usize,
+        kind: ShellKind,
+        exponents: Vec<f64>,
+        coefficients: Vec<f64>,
+    ) -> Result<Self, ShellError> {
         if exponents.len() != coefficients.len() {
             return Err(ShellError::LengthMismatch {
                 n_exponents: exponents.len(),
@@ -133,6 +168,7 @@ impl Shell {
         Ok(Self {
             center,
             l,
+            kind,
             exponents,
             coefficients,
         })
@@ -146,6 +182,11 @@ impl Shell {
     /// Returns the angular momentum `l`.
     pub fn l(&self) -> usize {
         self.l
+    }
+
+    /// Returns whether the functions are Cartesian or spherical.
+    pub fn kind(&self) -> ShellKind {
+        self.kind
     }
 
     /// Returns the primitive exponents in bohr⁻².
@@ -162,7 +203,19 @@ impl Shell {
         &self.coefficients
     }
 
-    /// Returns the number of Cartesian functions, `(l + 1)(l + 2) / 2`.
+    /// Returns the number of functions of the shell: `(l + 1)(l + 2) / 2` if Cartesian, `2l + 1`
+    /// if spherical.
+    pub fn n_functions(&self) -> usize {
+        match self.kind {
+            ShellKind::Cartesian => n_cartesian(self.l),
+            ShellKind::Spherical => 2 * self.l + 1,
+        }
+    }
+
+    /// Returns the number of Cartesian components, `(l + 1)(l + 2) / 2`, for either kind.
+    ///
+    /// Integrals are computed over the Cartesian components and then transformed for spherical
+    /// shells.
     pub fn n_cartesian(&self) -> usize {
         n_cartesian(self.l)
     }
@@ -206,8 +259,12 @@ pub fn cartesian_components(l: usize) -> impl Iterator<Item = [usize; 3]> {
 /// Returns `∫ x^{2l} exp(−s |r|²) d³r = (2l − 1)!! / (2s)^l · (π / s)^{3/2}`, the squared norm of
 /// `x^l exp(−α r²)` for `s = 2α`.
 fn axial_norm(l: usize, s: f64) -> f64 {
-    let double_factorial: f64 = (1..2 * l).step_by(2).map(|k| k as f64).product();
-    double_factorial / (2.0 * s).powi(l as i32) * (std::f64::consts::PI / s).powf(1.5)
+    odd_double_factorial(l) / (2.0 * s).powi(l as i32) * (std::f64::consts::PI / s).powf(1.5)
+}
+
+/// Returns `(2n − 1)!! = 1 · 3 ⋯ (2n − 1)`, with `(−1)!! = 1` for `n = 0`.
+pub(crate) fn odd_double_factorial(n: usize) -> f64 {
+    (1..2 * n).step_by(2).map(|k| k as f64).product()
 }
 
 #[cfg(test)]
@@ -215,7 +272,26 @@ mod tests {
     use super::*;
 
     fn shell(exponents: Vec<f64>, coefficients: Vec<f64>) -> Result<Shell, ShellError> {
-        Shell::new([0.0; 3], 1, exponents, coefficients)
+        Shell::new([0.0; 3], 1, ShellKind::Cartesian, exponents, coefficients)
+    }
+
+    #[test]
+    fn test_n_functions() {
+        for (l, cartesian, spherical) in [(0, 1, 1), (1, 3, 3), (2, 6, 5), (3, 10, 7), (4, 15, 9)] {
+            let new = |kind| Shell::new([0.0; 3], l, kind, vec![1.0], vec![1.0]).unwrap();
+            let (c, s) = (new(ShellKind::Cartesian), new(ShellKind::Spherical));
+            assert_eq!((c.n_functions(), c.n_cartesian()), (cartesian, cartesian), "l = {l}");
+            assert_eq!((s.n_functions(), s.n_cartesian()), (spherical, cartesian), "l = {l}");
+            assert_eq!((c.kind(), s.kind()), (ShellKind::Cartesian, ShellKind::Spherical));
+            // The radial contraction does not depend on the kind.
+            assert_eq!(c.coefficients(), s.coefficients());
+        }
+    }
+
+    #[test]
+    fn test_odd_double_factorial() {
+        let values: Vec<f64> = (0..6).map(odd_double_factorial).collect();
+        assert_eq!(values, [1.0, 1.0, 3.0, 15.0, 105.0, 945.0]);
     }
 
     #[test]
@@ -236,7 +312,7 @@ mod tests {
         // `x^l exp(−α r²)` normalised to 1: N² = (4α)^l / (2l − 1)!! · (2α / π)^{3/2}.
         let alpha = 0.7_f64;
         for (l, double_factorial) in [(0, 1.0), (1, 1.0), (2, 3.0), (3, 15.0), (4, 105.0)] {
-            let shell = Shell::new([0.0; 3], l, vec![alpha], vec![2.5]).unwrap();
+            let shell = Shell::new([0.0; 3], l, ShellKind::Cartesian, vec![alpha], vec![2.5]).unwrap();
             let expected =
                 ((4.0 * alpha).powi(l as i32) / double_factorial * (2.0 * alpha / std::f64::consts::PI).powf(1.5)).sqrt();
             qc_utils::assert_approx_eq!(shell.coefficients()[0], expected, 1e-14, "l = {l}");
@@ -245,7 +321,7 @@ mod tests {
 
     #[test]
     fn test_contraction_sign_is_kept() {
-        let shell = Shell::new([0.0; 3], 0, vec![1.0, 0.2], vec![-0.4, -0.9]).unwrap();
+        let shell = Shell::new([0.0; 3], 0, ShellKind::Cartesian, vec![1.0, 0.2], vec![-0.4, -0.9]).unwrap();
         assert!(shell.coefficients().iter().all(|&c| c < 0.0));
     }
 
@@ -261,7 +337,7 @@ mod tests {
         );
         let center = [0.0, f64::NAN, 0.0];
         assert!(matches!(
-            Shell::new(center, 0, vec![1.0], vec![1.0]),
+            Shell::new(center, 0, ShellKind::Cartesian, vec![1.0], vec![1.0]),
             Err(ShellError::NonFiniteCenter { .. })
         ));
         for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {

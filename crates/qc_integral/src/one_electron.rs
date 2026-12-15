@@ -1,15 +1,20 @@
-//! One-electron integrals over contracted Cartesian shells: overlap, kinetic energy and
-//! attraction to point charges.
+//! One-electron integrals over contracted shells: overlap, kinetic energy and attraction to
+//! point charges.
 //!
 //! Each matrix is indexed by basis functions in shell order, with the functions of a shell in
-//! the order of [`cartesian_components`]. Shell pairs are expanded in Hermite Gaussians (see
-//! the `hermite` module): with the one-dimensional overlaps `S_ij = E_0^{ij} √(π / p)` the
-//! overlap and kinetic integrals factorise into products over `x`, `y` and `z`, and the
-//! potential of a point charge becomes a sum over Hermite Coulomb integrals `R_{tuv}`.
+//! its own order (see [`Shell`]): Cartesian components for Cartesian shells, real solid
+//! harmonics for spherical ones. Integrals are computed over Cartesian components and then
+//! transformed (`spherical` module). Shell pairs are expanded in Hermite Gaussians (`hermite`
+//! module): with the one-dimensional overlaps `S_ij = E_0^{ij} √(π / p)` the overlap and kinetic
+//! integrals factorise into products over `x`, `y` and `z`, and the potential of a point charge
+//! becomes a sum over Hermite Coulomb integrals `R_{tuv}`.
 
 use std::f64::consts::PI;
 
-use faer::Mat;
+use faer::{
+    Mat,
+    MatRef,
+};
 
 use crate::boys::BoysTable;
 use crate::hermite::{
@@ -18,8 +23,10 @@ use crate::hermite::{
 };
 use crate::shell::{
     Shell,
+    ShellKind,
     cartesian_components,
 };
+use crate::spherical::cartesian_to_spherical;
 
 /// A point charge, such as a nucleus, as a source of an electrostatic potential.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,30 +37,32 @@ pub struct PointCharge {
     pub position: [f64; 3],
 }
 
-/// Returns the overlap matrix `S_μν = ⟨φ_μ|φ_ν⟩` of the Cartesian functions of `shells`.
+/// Returns the overlap matrix `S_μν = ⟨φ_μ|φ_ν⟩` of the functions of `shells`.
 ///
-/// The diagonal is 1 for the axial functions `x^l`, `y^l`, `z^l` and smaller for the others
-/// (see the normalisation on [`Shell`]).
+/// The diagonal is 1 for spherical functions and for the axial Cartesian functions `x^l`, `y^l`,
+/// `z^l`, and smaller for the other Cartesian ones (see the normalisation on [`Shell`]).
 ///
 /// # Examples
 ///
 /// ```
 /// use qc_integral::{
 ///     Shell,
+///     ShellKind,
 ///     overlap,
 /// };
 ///
-/// let p = Shell::new([0.0; 3], 1, vec![0.8], vec![1.0])?;
-/// let s = overlap(&[p]);
-/// assert!((s[(0, 0)] - 1.0).abs() < 1e-14 && s[(0, 1)] == 0.0);
+/// // The five spherical d functions on one centre are orthonormal.
+/// let d = Shell::new([0.0; 3], 2, ShellKind::Spherical, vec![0.8], vec![1.0])?;
+/// let s = overlap(&[d]);
+/// assert_eq!(s.nrows(), 5);
+/// assert!((s[(2, 2)] - 1.0).abs() < 1e-14 && s[(0, 1)].abs() < 1e-14);
 /// # Ok::<(), qc_integral::ShellError>(())
 /// ```
 pub fn overlap(shells: &[Shell]) -> Mat<f64> {
     symmetric_matrix(shells, &mut Overlap)
 }
 
-/// Returns the kinetic-energy matrix `T_μν = ⟨φ_μ|−½∇²|φ_ν⟩` (Eₕ) of the Cartesian functions of
-/// `shells`.
+/// Returns the kinetic-energy matrix `T_μν = ⟨φ_μ|−½∇²|φ_ν⟩` (Eₕ) of the functions of `shells`.
 ///
 /// The Laplacian acts on the ket. With `G_j = x^j exp(−β x²)` (centre at the origin),
 /// `∂²G_j/∂x² = j(j − 1) G_{j−2} − 2β(2j + 1) G_j + 4β² G_{j+2}`, so each direction needs the
@@ -63,7 +72,7 @@ pub fn kinetic(shells: &[Shell]) -> Mat<f64> {
 }
 
 /// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C Z_C / |r − C||φ_ν⟩` (Eₕ) of the potential energy of an
-/// electron in the field of the point `charges`, over the Cartesian functions of `shells`.
+/// electron in the field of the point `charges`, over the functions of `shells`.
 ///
 /// With the nuclei as charges this is the nuclear-attraction matrix. For a primitive pair with
 /// Gaussian product exponent `p` and centre `P`, the integral of each charge is
@@ -216,31 +225,48 @@ fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 
 }
 
 /// Builds the symmetric matrix of a one-electron operator from its shell-pair blocks.
+///
+/// Each block is computed over Cartesian components and transformed to real solid harmonics on
+/// the side of each spherical shell with `l ≥ 2`.
 fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) -> Mat<f64> {
     let offsets: Vec<usize> = shells
         .iter()
         .scan(0, |offset, shell| {
             let start = *offset;
-            *offset += shell.n_cartesian();
+            *offset += shell.n_functions();
             Some(start)
         })
         .collect();
-    let n = shells.iter().map(Shell::n_cartesian).sum();
+    let n = shells.iter().map(Shell::n_functions).sum();
     let mut matrix = Mat::zeros(n, n);
+
+    // Transformations for every l up to the largest of a spherical shell, used for l ≥ 2.
+    let l_max_spherical = shells.iter().filter(|s| s.kind() == ShellKind::Spherical).map(Shell::l).max();
+    let transformations: Vec<Mat<f64>> = (0..=l_max_spherical.unwrap_or(0)).map(cartesian_to_spherical).collect();
+    let transformation =
+        |shell: &Shell| (shell.kind() == ShellKind::Spherical && shell.l() >= 2).then(|| &transformations[shell.l()]);
 
     let mut e: [HermiteE; 3] = Default::default();
     let mut block = Vec::new();
     for (a, (shell_a, &offset_a)) in shells.iter().zip(&offsets).enumerate() {
         for (shell_b, &offset_b) in shells[a..].iter().zip(&offsets[a..]) {
-            let n_b = shell_b.n_cartesian();
             block.clear();
-            block.resize(shell_a.n_cartesian() * n_b, 0.0);
+            block.resize(shell_a.n_cartesian() * shell_b.n_cartesian(), 0.0);
             shell_pair_block(shell_a, shell_b, operator, &mut e, &mut block);
 
-            for (i, row) in block.chunks_exact(n_b).enumerate() {
-                for (j, &value) in row.iter().enumerate() {
-                    matrix[(offset_a + i, offset_b + j)] = value;
-                    matrix[(offset_b + j, offset_a + i)] = value;
+            let cartesian = MatRef::from_row_major_slice(&block, shell_a.n_cartesian(), shell_b.n_cartesian());
+            let rows = match transformation(shell_a) {
+                Some(c) => c * cartesian,
+                None => cartesian.to_owned(),
+            };
+            let transformed = match transformation(shell_b) {
+                Some(c) => rows * c.transpose(),
+                None => rows,
+            };
+            for i in 0..transformed.nrows() {
+                for j in 0..transformed.ncols() {
+                    matrix[(offset_a + i, offset_b + j)] = transformed[(i, j)];
+                    matrix[(offset_b + j, offset_a + i)] = transformed[(i, j)];
                 }
             }
         }
@@ -288,8 +314,11 @@ mod tests {
     use super::reference_values::{
         H2O_STO3G,
         HIGH_L,
+        HIGH_L_SPHERICAL,
     };
     use super::*;
+    use crate::shell::odd_double_factorial;
+    use crate::test_utils::System;
 
     /// Relative tolerance for closed forms and identities without cancellation.
     const TOLERANCE: f64 = 1e-12;
@@ -320,8 +349,8 @@ mod tests {
         let (a, b) = (1.3_f64, 0.4_f64);
         let center_b = [0.3, -0.5, 0.9];
         let shells = [
-            Shell::new([0.0; 3], 0, vec![a], vec![1.0]).unwrap(),
-            Shell::new(center_b, 0, vec![b], vec![1.0]).unwrap(),
+            Shell::new([0.0; 3], 0, ShellKind::Cartesian, vec![a], vec![1.0]).unwrap(),
+            Shell::new(center_b, 0, ShellKind::Cartesian, vec![b], vec![1.0]).unwrap(),
         ];
         let (p, mu) = (a + b, a * b / (a + b));
         let r2: f64 = center_b.iter().map(|x| x * x).sum();
@@ -354,8 +383,8 @@ mod tests {
         // Boys argument p R² exercises the asymptotic branch.
         let center = [0.3, -0.2, 0.1];
         let shells = [
-            Shell::new(center, 0, vec![1.1, 0.3], vec![0.5, 0.6]).unwrap(),
-            Shell::new(center, 1, vec![0.8, 0.2], vec![0.4, 0.7]).unwrap(),
+            Shell::new(center, 0, ShellKind::Cartesian, vec![1.1, 0.3], vec![0.5, 0.6]).unwrap(),
+            Shell::new(center, 1, ShellKind::Cartesian, vec![0.8, 0.2], vec![0.4, 0.7]).unwrap(),
         ];
         let charge = PointCharge {
             charge: 3.0,
@@ -393,7 +422,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "point charge positions must be finite")]
     fn test_non_finite_charge_position_panics() {
-        let shell = Shell::new([0.0; 3], 0, vec![1.0], vec![1.0]).unwrap();
+        let shell = Shell::new([0.0; 3], 0, ShellKind::Cartesian, vec![1.0], vec![1.0]).unwrap();
         let charge = PointCharge {
             charge: 1.0,
             position: [0.0, f64::NAN, 0.0],
@@ -404,20 +433,96 @@ mod tests {
     #[test]
     fn test_overlap_diagonal_normalisation() {
         // ⟨x^i y^j z^k|x^i y^j z^k⟩ = (2i − 1)!! (2j − 1)!! (2k − 1)!! / (2l − 1)!!.
-        let double_factorial = |n: usize| (1..2 * n).step_by(2).map(|k| k as f64).product::<f64>();
+        let df = odd_double_factorial;
         for l in 0..=5 {
-            let shell = Shell::new([0.2, -0.1, 0.4], l, vec![3.1, 0.9, 0.25], vec![0.2, 0.5, 0.4]).unwrap();
+            let shell = Shell::new(
+                [0.2, -0.1, 0.4],
+                l,
+                ShellKind::Cartesian,
+                vec![3.1, 0.9, 0.25],
+                vec![0.2, 0.5, 0.4],
+            )
+            .unwrap();
             let s = overlap(&[shell]);
             for (n, [i, j, k]) in cartesian_components(l).enumerate() {
-                let expected = double_factorial(i) * double_factorial(j) * double_factorial(k) / double_factorial(l);
+                let expected = df(i) * df(j) * df(k) / df(l);
                 assert_approx_eq!(s[(n, n)], expected, TOLERANCE, "l = {l}, component {n}");
             }
         }
     }
 
     #[test]
+    fn test_spherical_shell_is_orthonormal() {
+        // The 2l + 1 functions of a contracted spherical shell are orthonormal, for every l.
+        for l in 0..=6 {
+            let shell = Shell::new(
+                [0.2, -0.1, 0.4],
+                l,
+                ShellKind::Spherical,
+                vec![3.1, 0.9, 0.25],
+                vec![0.2, 0.5, 0.4],
+            )
+            .unwrap();
+            let n = 2 * l + 1;
+            assert_matrix_close(overlap(&[shell]), Mat::identity(n, n), MATRIX_TOLERANCE, &format!("l = {l}"));
+        }
+    }
+
+    /// Returns the shells of `system` with the kind of shell `i` set to `kind(i)`.
+    fn shells_with_kinds(system: &System, kind: impl Fn(usize) -> ShellKind) -> Vec<Shell> {
+        let data = system.shells.iter().enumerate();
+        data.map(|(i, s)| Shell::new(s.center, s.l, kind(i), s.exponents.to_vec(), s.coefficients.to_vec()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn test_mixed_kinds() {
+        // For any mix of kinds, M = T M_cart Tᵀ, where M_cart is the matrix over the Cartesian
+        // versions of the shells and T is block diagonal with `cartesian_to_spherical(l)` for
+        // the spherical shells and the identity for the Cartesian ones. Alternating kinds give
+        // spherical–Cartesian, Cartesian–spherical and equal-kind blocks of all sizes.
+        let alternating = |i: usize| {
+            if i.is_multiple_of(2) {
+                ShellKind::Spherical
+            } else {
+                ShellKind::Cartesian
+            }
+        };
+        let mixed = shells_with_kinds(&HIGH_L, alternating);
+        let cartesian = HIGH_L.shells();
+
+        let n_rows = mixed.iter().map(Shell::n_functions).sum();
+        let n_cols = HIGH_L.n_functions();
+        let mut t = Mat::zeros(n_rows, n_cols);
+        let (mut row, mut col) = (0, 0);
+        for shell in &mixed {
+            let block = match shell.kind() {
+                ShellKind::Spherical => cartesian_to_spherical(shell.l()),
+                ShellKind::Cartesian => Mat::identity(shell.n_cartesian(), shell.n_cartesian()),
+            };
+            t.submatrix_mut(row, col, block.nrows(), block.ncols()).copy_from(&block);
+            (row, col) = (row + block.nrows(), col + block.ncols());
+        }
+
+        let transform = |m: Mat<f64>| &t * m * t.transpose();
+        assert_matrix_close(overlap(&mixed), transform(overlap(&cartesian)), MATRIX_TOLERANCE, "overlap");
+        assert_matrix_close(kinetic(&mixed), transform(kinetic(&cartesian)), MATRIX_TOLERANCE, "kinetic");
+        assert_matrix_close(
+            nuclear_attraction(&mixed, HIGH_L.charges),
+            transform(nuclear_attraction(&cartesian, HIGH_L.charges)),
+            POTENTIAL_TOLERANCE,
+            "nuclear attraction",
+        );
+    }
+
+    #[test]
     fn test_one_electron_vs_pyscf() {
-        for (name, system) in [("H2O STO-3G", &H2O_STO3G), ("high l", &HIGH_L)] {
+        let systems = [
+            ("H2O STO-3G", &H2O_STO3G),
+            ("high l", &HIGH_L),
+            ("high l spherical", &HIGH_L_SPHERICAL),
+        ];
+        for (name, system) in systems {
             let shells = system.shells();
             let what = |operator: &str| format!("{name} {operator}");
             assert_matrix_close(
@@ -444,29 +549,32 @@ mod tests {
     #[test]
     fn test_shell_order_permutation() {
         // Reversing the shell order swaps bra and ket of every off-diagonal block, so the
-        // recurrences run with the angular momenta exchanged. The matrices must only permute.
-        let shells = HIGH_L.shells();
-        let reversed: Vec<Shell> = shells.iter().rev().cloned().collect();
-        let n = HIGH_L.n_functions();
-        // Basis-function index in the reversed order for each original index.
-        let mut permutation = Vec::with_capacity(n);
-        let mut offset = n;
-        for shell in &shells {
-            offset -= shell.n_cartesian();
-            permutation.extend(offset..offset + shell.n_cartesian());
+        // recurrences run with the angular momenta exchanged and spherical shells are
+        // transformed on the other side. The matrices must only permute.
+        for system in [&HIGH_L, &HIGH_L_SPHERICAL] {
+            let shells = system.shells();
+            let reversed: Vec<Shell> = shells.iter().rev().cloned().collect();
+            let n = system.n_functions();
+            // Basis-function index in the reversed order for each original index.
+            let mut permutation = Vec::with_capacity(n);
+            let mut offset = n;
+            for shell in &shells {
+                offset -= shell.n_functions();
+                permutation.extend(offset..offset + shell.n_functions());
+            }
+            let check = |name: &str, original: Mat<f64>, swapped: Mat<f64>, tolerance: f64| {
+                let permuted = Mat::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
+                assert_matrix_close(permuted, original, tolerance, &format!("{:?} {name}", shells[0].kind()));
+            };
+            check("overlap", overlap(&shells), overlap(&reversed), MATRIX_TOLERANCE);
+            check("kinetic", kinetic(&shells), kinetic(&reversed), MATRIX_TOLERANCE);
+            check(
+                "nuclear attraction",
+                nuclear_attraction(&shells, system.charges),
+                nuclear_attraction(&reversed, system.charges),
+                POTENTIAL_TOLERANCE,
+            );
         }
-        let check = |name: &str, original: Mat<f64>, swapped: Mat<f64>, tolerance: f64| {
-            let permuted = Mat::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
-            assert_matrix_close(permuted, original, tolerance, name);
-        };
-        check("overlap", overlap(&shells), overlap(&reversed), MATRIX_TOLERANCE);
-        check("kinetic", kinetic(&shells), kinetic(&reversed), MATRIX_TOLERANCE);
-        check(
-            "nuclear attraction",
-            nuclear_attraction(&shells, HIGH_L.charges),
-            nuclear_attraction(&reversed, HIGH_L.charges),
-            POTENTIAL_TOLERANCE,
-        );
     }
 
     #[test]

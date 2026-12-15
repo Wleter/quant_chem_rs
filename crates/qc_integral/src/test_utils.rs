@@ -5,6 +5,7 @@ use faer::Mat;
 use crate::{
     PointCharge,
     Shell,
+    ShellKind,
 };
 
 /// One shell as written by a reference script, with the coefficients for normalised primitives
@@ -12,6 +13,7 @@ use crate::{
 pub(crate) struct ShellData {
     pub(crate) center: [f64; 3],
     pub(crate) l: usize,
+    pub(crate) kind: ShellKind,
     pub(crate) exponents: &'static [f64],
     pub(crate) coefficients: &'static [f64],
 }
@@ -30,12 +32,12 @@ impl System {
     pub(crate) fn shells(&self) -> Vec<Shell> {
         self.shells
             .iter()
-            .map(|s| Shell::new(s.center, s.l, s.exponents.to_vec(), s.coefficients.to_vec()).unwrap())
+            .map(|s| Shell::new(s.center, s.l, s.kind, s.exponents.to_vec(), s.coefficients.to_vec()).unwrap())
             .collect()
     }
 
     pub(crate) fn n_functions(&self) -> usize {
-        self.shells.iter().map(|s| crate::n_cartesian(s.l)).sum()
+        self.shells().iter().map(Shell::n_functions).sum()
     }
 
     /// Returns one of the reference matrices of this system as a square matrix.
