@@ -1,7 +1,8 @@
 # Todo list
 
-Possible logic/numerical errors, unsoundness and style issues found while working on the code.
-Missing documentation is not tracked here (for now).
+Possible logic/numerical errors, unsoundness and style issues found while working on the code,
+and planned work the author asked to track (last section). Missing documentation is not
+tracked here (for now).
 
 Entry format: `- [ ] **crate** `file:line` — issue. Failing case / why it matters. (found: <commit>)`
 Remove an entry once it is fixed (mention the fix in the change summary).
@@ -28,4 +29,19 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   a matrix-scale-relative tolerance or an absolute form of `assert_approx_eq!` in `qc_utils`
   instead of the local helper. The same absolute 1e-13 check is repeated in
   `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise). (found: d4884a2)
+
+## Planned work (author's requests)
+
+- [ ] **workspace** — parallel shared-memory and distributed CPU calculations, and GPU
+  acceleration (author, 2026-12-15; roadmap D15). Prerequisite: abstract the dense linear-algebra
+  backend so that the numerical crates don't depend directly on faer, and so that matrices can
+  later be distributed or live on a GPU. faer is used today in `qc_integral` (`one_electron.rs`
+  returns `faer::Mat`, block transforms with `MatRef`; `spherical.rs`; `test_utils.rs`) and in
+  `qc_utils` (`assert_approx_eq!` `mat =>` form, generic over indexing). Needs a design (which
+  operations the abstraction covers, how the ERI/J-K abstraction of D7 fits in) before the
+  SCF code (M4) grows on top of faer types. (added: 0a70140)
+- [ ] **workspace** — measure `--profile release-lto` (fat LTO, 1 codegen unit) against
+  `--release` once there are real calculations (e.g. RHF/CCSD benchmarks), and decide whether
+  it becomes the default for production builds (author, 2026-12-15; roadmap D25). (added:
+  0a70140)
 

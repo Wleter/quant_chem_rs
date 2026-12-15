@@ -46,7 +46,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D4 | Component ordering and normalisation | M1 | decided: PySCF/libcint ordering, axial `x^l` = 1 Cartesian normalisation (2026-12-14, normalisation confirmed 2026-12-15) |
 | D5 | Basis-set source and format | M1 | decided: user-provided BSE JSON (BSE schema), Python converters for other formats (2026-12-14) |
 | D6 | Units, physical constants, geometry input units | M0 | decided: Hartree a.u. internally, `unit_systems` (CODATA 2022), explicit input unit (2026-12-14) |
-| D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | open |
+| D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | decided: chemists' `(ij\|kl)`, in-core first, behind an abstraction that direct SCF and DF can implement later (2026-12-15) |
 | D8 | Density-matrix convention | M4 | open |
 | D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | open |
 | D10 | Orthogonalisation of the AO basis | M4 | open |
@@ -54,7 +54,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D12 | SCF convergence acceleration | M5 | open |
 | D13 | Point-group symmetry | M5 | open |
 | D14 | Tensor storage for post-HF | M10 | open |
-| D15 | Parallelism model | M0 | open |
+| D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted, so the faer backend gets abstracted (todo list) |
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
@@ -64,7 +64,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis` (2026-12-14) |
 | D24 | PES scan specification and coordinates | M7 | open |
-| D25 | Build profile and CPU targeting | M0 | open |
+| D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -204,7 +204,7 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
 Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
 `F₀` closed form is covered by the mpmath values (std has no `erf`).
 
-### M3 Two-electron integrals — increments 1 and 3 agreed (2026-12-14), 2 needs D7
+### M3 Two-electron integrals — increments 1 and 3 agreed (2026-12-14), 2 unblocked by D7 (2026-12-15)
 1. [ ] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
    form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance.
 2. All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
@@ -394,7 +394,14 @@ input geometry unit. Options: always Å, always bohr, or an explicit unit field 
 Recommendation: explicit `units = "angstrom" | "bohr"` in the input. Possibly reuse
 `unit_systems` from `coupled_chan_rs` (D22).
 
-### D7 ERI notation and storage
+### D7 ERI notation and storage — decided (2026-12-15)
+Decided: chemists' notation `(ij|kl) = ∫∫ φ_i(1) φ_j(1) r₁₂⁻¹ φ_k(2) φ_l(2)`. First version
+in-core (8-fold packed), but SCF must not depend on the storage: the Fock build goes through an
+abstraction (e.g. a J/K builder taking densities and returning Coulomb/exchange matrices) whose
+first implementation is in-core, so that direct SCF and density fitting (F19) can be added as
+further implementations without touching the SCF code. The exact shape is part of the M3.2/M4
+design. Whether CC code uses physicists' `⟨ij|kl⟩` internally is left to the CC design (D16).
+
 *What it is:* the `N⁴` electron-repulsion integrals dominate memory and time. Notation:
 chemists' `(ij|kl)` (standard in SCF codes) vs. physicists' `⟨ij|kl⟩` (common in CC
 derivations). Storage options:
@@ -467,6 +474,12 @@ shell quartets with thread-local Fock accumulators, over PES points) vs. relying
 internal parallel GEMM. Question: should PES scans parallelise over points (simplest, nearly
 perfect scaling) or within a point, or both with a configurable split? Distributed memory (MPI)
 is probably out of scope.
+
+Author direction (2026-12-15): parallel shared-memory and distributed CPU calculations as well
+as GPU acceleration are wanted eventually, so distributed memory is in scope after all. Code
+should therefore not be tied to faer: dense linear algebra goes through a thin backend
+abstraction (see the todo list). The concrete model (rayon split, MPI library, GPU API) is
+still open.
 
 ### D16 Coupled-cluster formulation
 - **Spin-orbital CCSD** (Stanton–Gauss–Watts–Bartlett, <https://doi.org/10.1063/1.460620>; the
@@ -546,7 +559,12 @@ larger crates (simpler at the start, longer compile times later). Crate prefix a
 - Per-point policy: guess propagation along the scan, failure handling, restart from partial
   output, which energies to store (HF, MP2, CCSD, (T) separately, all components).
 
-### D25 Build profile and CPU targeting
+### D25 Build profile and CPU targeting — decided (2026-12-15)
+Decided: `-C target-cpu=native` for all builds (`.cargo/config.toml`), plain `release` profile
+kept, and an extra profile `release-lto` (`inherits = "release"`, `lto = "fat"`,
+`codegen-units = 1`) whose speed-up over `release` is to be measured once real calculations
+exist (todo list).
+
 `-C target-cpu=native` (as in `coupled_chan_rs`): fastest, but binaries don't run on other
 CPUs (cluster nodes!). Alternative: a fixed baseline (`x86-64-v3`) with optional native builds.
 Release profile: `lto = "fat"`, `codegen-units = 1` (faster code, slower builds).

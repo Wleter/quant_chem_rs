@@ -77,6 +77,13 @@ that may be a number or a string is a newtype over `serde_json::Value` with
 - AO order: atoms in input order, per atom shells by `l` ascending, file order within equal `l`
   (matches PySCF).
 - Benchmarks: `criterion`.
+- ERIs: chemists' notation `(ij|kl)`; in-core 8-fold packed first, used through an abstraction
+  (Fock/J-K build) that direct SCF and density fitting can implement later (D7, 2026-12-15).
+- Build: `-C target-cpu=native` for every build (`.cargo/config.toml`); profile `release-lto`
+  (fat LTO, 1 codegen unit) beside `release`, benefit to be measured (D25, 2026-12-15).
+- Parallelism direction: shared-memory and distributed CPU plus GPU wanted eventually; keep
+  numerical code from depending more on faer types than necessary until the backend
+  abstraction is designed (D15 still open, todo list).
 - Basis sets: user-provided Basis Set Exchange "complete" JSON files following the BSE JSON
   Schema (numbers as strings, sp shells fused as `[0, 1]`); no bundled basis library, only test
   fixtures; strict serde validation; shells can also be given inline in the input.
