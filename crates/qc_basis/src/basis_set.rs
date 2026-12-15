@@ -262,8 +262,9 @@ impl BasisSet {
         self.elements.insert(element, entry);
     }
 
-    /// Declares the functions of every shell Cartesian or spherical.
-    pub(crate) fn set_kind(&mut self, kind: ShellKind) {
+    /// Declares the functions of every shell Cartesian or spherical, replacing what the basis
+    /// data says. This is the `function_type` override of the basis input.
+    pub fn set_kind(&mut self, kind: ShellKind) {
         for entry in self.elements.values_mut() {
             if let ElementEntry::Shells(shells) = entry {
                 shells.iter_mut().for_each(|shell| shell.kind = Some(kind));

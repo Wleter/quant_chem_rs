@@ -55,7 +55,7 @@ def to_axial_normalisation(mol: gto.Mole, matrix: np.ndarray) -> np.ndarray:
     for shell in range(mol.nbas):
         l = mol.bas_angular(shell)
         factor = np.sqrt((2 * l + 1) / (4 * np.pi)) if l >= 2 else 1.0
-        scale += [factor] * ((l + 1) * (l + 2) // 2)
+        scale += [factor] * ((l + 1) * (l + 2) // 2) * mol.bas_nctr(shell)
     scale = np.array(scale)
     return matrix * scale[:, None] * scale[None, :]
 
