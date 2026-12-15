@@ -9,20 +9,21 @@
 //!
 //! Basis functions come in contracted [`Shell`]s of Cartesian or spherical functions
 //! ([`ShellKind`]). [`overlap`], [`kinetic`] and [`nuclear_attraction`] (for a list of
-//! [`PointCharge`]s) return the one-electron matrices over a list of shells.
+//! [`PointCharge`]s) return the one-electron matrices over a list of shells, and [`EriTensor`]
+//! holds all electron-repulsion integrals in memory.
 
 pub mod boys;
+mod eri_tensor;
 mod hermite;
 mod one_electron;
 mod shell;
 mod spherical;
-// Not used outside tests until the full ERI tensor (roadmap M3.2) is built from it.
-#[allow(dead_code)]
 mod two_electron;
 
 #[cfg(test)]
 pub(crate) mod test_utils;
 
+pub use eri_tensor::EriTensor;
 pub use one_electron::{
     PointCharge,
     kinetic,

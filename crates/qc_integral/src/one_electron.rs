@@ -25,6 +25,7 @@ use crate::shell::{
     Shell,
     ShellKind,
     cartesian_components,
+    function_offsets,
 };
 use crate::spherical::cartesian_to_spherical;
 
@@ -229,14 +230,7 @@ fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 
 /// Each block is computed over Cartesian components and transformed to real solid harmonics on
 /// the side of each spherical shell with `l ≥ 2`.
 fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) -> Matrix {
-    let offsets: Vec<usize> = shells
-        .iter()
-        .scan(0, |offset, shell| {
-            let start = *offset;
-            *offset += shell.n_functions();
-            Some(start)
-        })
-        .collect();
+    let offsets = function_offsets(shells);
     let n = shells.iter().map(Shell::n_functions).sum();
     let mut matrix = Matrix::zeros(n, n);
 

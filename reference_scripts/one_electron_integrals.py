@@ -85,7 +85,13 @@ def print_matrix(field: str, matrix: np.ndarray) -> None:
 
 
 def print_shells(mol: gto.Mole) -> None:
-    """Prints the `shells` field of a Rust test system: one `ShellData` per shell of `mol`."""
+    """Prints the `shells` field of a Rust test system: one `ShellData` per contracted function
+    of `mol`.
+
+    A general contraction (one PySCF shell with several coefficient columns) becomes one
+    `ShellData` per column, in column order. PySCF orders the functions of such a shell column by
+    column, so the AO order is unchanged.
+    """
     print("    shells: &[")
     kind = "ShellKind::Cartesian" if mol.cart else "ShellKind::Spherical"
     shell = 0
@@ -93,13 +99,15 @@ def print_shells(mol: gto.Mole) -> None:
         # `_basis` holds the coefficients as given, before PySCF's renormalisation. PySCF orders
         # an atom's shells by `l`, keeping the given order within equal `l` (stable sort).
         for l, *primitives in sorted(mol._basis[mol.atom_symbol(atom)], key=lambda entry: entry[0]):
+            n_columns = len(primitives[0]) - 1
             assert mol.bas_atom(shell) == atom and mol.bas_angular(shell) == l
-            assert all(len(p) == 2 for p in primitives), "one contraction per shell expected"
+            assert mol.bas_nctr(shell) == n_columns and all(len(p) == n_columns + 1 for p in primitives)
             center = mol.atom_coord(atom)
             exponents = [p[0] for p in primitives]
-            coefficients = [p[1] for p in primitives]
-            print(f"        ShellData {{ center: [{rust_floats(center)}], l: {l}, kind: {kind}, "
-                  f"exponents: &[{rust_floats(exponents)}], coefficients: &[{rust_floats(coefficients)}] }},")
+            for column in range(1, n_columns + 1):
+                coefficients = [p[column] for p in primitives]
+                print(f"        ShellData {{ center: [{rust_floats(center)}], l: {l}, kind: {kind}, "
+                      f"exponents: &[{rust_floats(exponents)}], coefficients: &[{rust_floats(coefficients)}] }},")
             shell += 1
     assert shell == mol.nbas
     print("    ],")

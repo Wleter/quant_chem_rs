@@ -71,3 +71,22 @@ pub(crate) struct EriSystem {
     pub(crate) shells: &'static [ShellData],
     pub(crate) quartets: &'static [Quartet],
 }
+
+/// A basis with reference elements of its whole electron-repulsion tensor.
+pub(crate) struct EriTensorSystem {
+    pub(crate) shells: &'static [ShellData],
+    /// Unique elements `(ij|kl)` (`i ≥ j`, `k ≥ l`, `ij ≥ kl`) with their indices.
+    pub(crate) elements: &'static [([usize; 4], f64)],
+    /// Number of unique elements of the whole tensor.
+    pub(crate) n_unique: usize,
+    /// Sum of all unique elements.
+    pub(crate) sum: f64,
+    /// Sum of the squares of all unique elements.
+    pub(crate) sum_of_squares: f64,
+}
+
+impl EriTensorSystem {
+    pub(crate) fn shells(&self) -> Vec<Shell> {
+        self.shells.iter().map(ShellData::shell).collect()
+    }
+}

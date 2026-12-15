@@ -221,6 +221,18 @@ impl Shell {
     }
 }
 
+/// Returns the index of the first function of each shell in a basis made of `shells` in order.
+pub(crate) fn function_offsets(shells: &[Shell]) -> Vec<usize> {
+    shells
+        .iter()
+        .scan(0, |offset, shell| {
+            let start = *offset;
+            *offset += shell.n_functions();
+            Some(start)
+        })
+        .collect()
+}
+
 /// Returns the number of Cartesian components of angular momentum `l`, `(l + 1)(l + 2) / 2`.
 pub fn n_cartesian(l: usize) -> usize {
     (l + 1) * (l + 2) / 2
