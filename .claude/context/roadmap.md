@@ -231,11 +231,14 @@ Design of increment 2 (author, 2026-12-15):
    public ERI API is left to increment 2. Also a far-field (Gauss law) check. ~450 lines plus a
    generated reference file. (done: 9917bee)
 Before 2a (author, 2026-12-15): [x] crate `qc_matrix` (D26) with own matrix types, and all
-crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: uncommitted)
-2a. [ ] Packed ERI tensor, Schwarz factors, loop over unique quartets with the M3.1 kernel.
+crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: 400296b)
+2a. [x] Packed ERI tensor, Schwarz factors, loop over unique quartets with the M3.1 kernel.
    Verification: full H2O/STO-3G tensor vs. PySCF (406 unique values); H2O/cc-pVDZ pair
    matrix positive semi-definite and selected elements vs. PySCF; screened quartets bounded by
-   `τ`.
+   `τ`. Done as `qc_integral::EriTensor` (`compute(shells, τ)`, `get`, `as_slice`,
+   `DEFAULT_SCREENING_THRESHOLD`). Also sums of all unique cc-pVDZ elements vs. PySCF.
+   Deviation: screening tested on a distant STO-3G water dimer, because H2O cc-pVDZ has no
+   quartet below 1e-3. (done: uncommitted)
 2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
    random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
    and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.

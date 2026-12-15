@@ -1,4 +1,4 @@
-<!-- synced: 9917bee (+ uncommitted qc_matrix) -->
+<!-- synced: 400296b -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -30,7 +30,7 @@ Full text in `roadmap.md` "Principles":
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
 | `qc_matrix` | `crates/qc_matrix` | Own dense `f64` matrix types (`Matrix`, `MatrixRef`, `MatrixMut`), column-major; the only crate that uses faer (D26) |
-| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, S, T, V (Cartesian and spherical) |
+| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, S, T, V (Cartesian and spherical), in-core `EriTensor` (8-fold packed, Schwarz screening) |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
 | `qc_basis` | `crates/qc_basis` | BSE "complete" JSON basis sets → `ContractedShell`s per element; ECP/STO elements rejected on lookup; inline shells; `molecule_shells` in AO order |
 

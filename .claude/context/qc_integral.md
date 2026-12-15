@@ -1,10 +1,11 @@
-<!-- synced: 9917bee (+ uncommitted qc_matrix migration) -->
+<!-- synced: 400296b (+ uncommitted M3.2a) -->
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,
 M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell` (Cartesian or
 spherical), Hermite `E` coefficients and `R_{tuv}`, overlap, kinetic and point-charge potential
-matrices, Cartesian→spherical transformation, reference ERI kernel for one shell quartet. Pure atomic units at the interface.
+matrices, Cartesian→spherical transformation, reference ERI kernel for one shell quartet,
+in-core 8-fold packed `EriTensor` with Schwarz screening. Pure atomic units at the interface.
 
 **Depends on (internal):** `qc_matrix`; external `thiserror` (dev: `qc_utils`, `criterion`) ·
 **Used by:** none yet
@@ -14,7 +15,7 @@ matrices, Cartesian→spherical transformation, reference ERI kernel for one she
 ### `src/lib.rs`
 Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellKind`,
 `ShellError`, `cartesian_components`, `n_cartesian`, `overlap`, `kinetic`,
-`nuclear_attraction`, `PointCharge`. `test_utils` (cfg(test)).
+`nuclear_attraction`, `PointCharge`, `EriTensor`. `test_utils` (cfg(test)).
 
 ### `src/shell.rs`
 - `Shell { center, l: usize, kind, exponents, coefficients }` (private fields, accessors) —
@@ -29,6 +30,8 @@ Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellK
   NonFiniteCoefficient, ZeroNorm}` (ZeroNorm also covers a non-finite norm).
 - `n_cartesian(l)`, `cartesian_components(l)` — iterator of `[i, j, k]`, descending `i` then `j`
   (PySCF order).
+- `function_offsets(&[Shell]) -> Vec<usize>` (crate-private) — first function index per shell;
+  used by `one_electron::symmetric_matrix` and `EriTensor::compute`.
 - `axial_norm(l, s)` (private) — `∫ x^{2l} exp(−s r²) d³r`.
 
 ### `src/hermite.rs` (private)
@@ -66,7 +69,32 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
 - `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, `prepare`,
   then `integral` per component pair times `c_a c_b · factor`.
 
-### `src/two_electron.rs` (private, `allow(dead_code)` until M3.2 uses it)
+### `src/eri_tensor.rs` (private, `EriTensor` re-exported)
+- `EriTensor { n_functions, values }` (`Clone, Debug, PartialEq`) — unique `(ij|kl)` with
+  `i ≥ j`, `k ≥ l`, `ij ≥ kl` at `ij(ij+1)/2 + kl`, `ij = i(i+1)/2 + j` (PySCF `s8` layout).
+  `DEFAULT_SCREENING_THRESHOLD = 1e-12`; `compute(&[Shell], screening_threshold)` (panics for
+  negative/non-finite τ; τ = 0 computes all), `n_functions`, `get(i, j, k, l)` (any index order,
+  range-checked), `as_slice` (packed).
+- `compute`: shell pairs `a ≥ b` in pair-index order, Schwarz bounds `Q_ab = max √(μν|μν)` from
+  the kernel on `(ab|ab)` (always computed, also for τ = 0), loop over pairs `cd ≤ ab`, skip if
+  `Q_ab Q_cd < τ` (zeros stay), else `electron_repulsion_quartet` + `store_block`.
+- Private: `triangle_len`, `symmetric_index(i, j)` (orders the pair), `schwarz_bound`,
+  `store_block(values, block, starts, dims, same_pair)` — takes entries with `i ≥ j`, `k ≥ l`
+  and, for `ab = cd`, `ij ≥ kl`; stores at the symmetric index (for `ab ≠ cd`, pairs within
+  one shell `a = c` can have `ij < kl`). Each unique element is written exactly once.
+- Serial, reference kernel (no screening inside a quartet, Boys reference path); full
+  allocation `~N⁴/8` up front.
+
+### `src/eri_tensor/reference_values.rs` (cfg(test), generated, `rustfmt::skip`)
+`H2O_STO3G` (Cartesian, all 406 unique elements) and `H2O_CCPVDZ` (spherical, PySCF's own
+cc-pVDZ, general contractions split into one shell per column, 24 functions, 300 sampled
+elements, seed 2026), each with `n_unique`, `sum`, `sum_of_squares` of all unique elements
+(`test_utils::EriTensorSystem`). Regenerate with `uv run reference_scripts/eri_tensor.py >
+crates/qc_integral/src/eri_tensor/reference_values.rs`. `print_shells` in
+`one_electron_integrals.py` now splits general contractions (output of the other scripts
+unchanged).
+
+### `src/two_electron.rs` (private)
 - Module docs: chemists' notation, MD formula `2π^{5/2}/(pq√(p+q)) Σ E^{ab}_{tuv} Σ (−1)^{τ+ν+φ}
   E^{cd}_{τνφ} R_{t+τ,u+ν,v+φ}(α = pq/(p+q), P − Q)`.
 - `electron_repulsion_quartet([&Shell; 4]) -> Vec<f64>` (crate-private, M3.1 reference path):
@@ -98,7 +126,7 @@ crates/qc_integral/src/one_electron/reference_values.rs`.
 `ShellData { center, l, kind, exponents, coefficients }` with `shell()`,
 `System { shells, charges, overlap, kinetic, nuclear_attraction }` with
 `shells()`, `n_functions()`, `matrix(values)`. `Quartet { shells: [usize; 4], values }`,
-`EriSystem { shells, quartets }`.
+`EriSystem { shells, quartets }`. `EriTensorSystem { shells, elements: &[([usize; 4], f64)], n_unique, sum, sum_of_squares }` with `shells()`.
 
 ### `src/boys.rs`
 - `boys_reference(t, values: &mut [f64])` (fn) — `F_0..F_{len−1}(T)`, no tables; series for
@@ -163,6 +191,14 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
   quartets, Cartesian and spherical: worst absolute deviation 3.2e-16 (elements ≤ 1.13), tested
   at 1e-14 absolute; all 8 permutational symmetries on mixed-kind quartets and translation
   invariance agree to 9e-17.
+- `EriTensor` (M3.2a), τ = 0: H2O STO-3G all 406 unique elements and H2O cc-pVDZ 300 sampled
+  elements vs. PySCF, worst absolute deviation 9.2e-15 (STO-3G element 0.53, 1.7e-14 rel.; not
+  checked which code carries it), tested at 2e-14 absolute; sum and sum of squares of all
+  unique elements within 5.1e-15 rel. (tested 1e-13); packed order and all 8 index orders of
+  `get`; pair matrix (300 × 300, cc-pVDZ) positive semi-definite by pivoted Cholesky (rank 279,
+  residual 2e-13 < 1e-11); screening on an STO-3G water dimer 15 bohr apart: every changed
+  element is 0 and below τ, drops 1787 / 2251 / 2251 of 5565 elements at τ = 1e-12 / 1e-6 /
+  1e-3.
 
 - `boys_reference` vs. mpmath (50 digits), `m ≤ 32`, `0 ≤ T ≤ 1e5`: worst relative error
   2.8e-15 (T = 1e5, m = 31, asymptotic upward product); series branch worst 2.4e-15
@@ -172,6 +208,9 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
 - `F_m(0) = 1/(2m+1)` exactly; downward recursion identity in both branches; monotonic in `m`, `T`.
 
 ## Performance
+
+EriTensor build with the M3.1 reference kernel (2026-12-15, release, 1 thread, τ = 0): H2O
+STO-3G 2.8 ms, H2O cc-pVDZ (24 functions) 55 ms. No baseline comparison yet (M3.3).
 
 Baseline (2026-12-14, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
 

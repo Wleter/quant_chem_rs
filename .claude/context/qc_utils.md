@@ -1,4 +1,4 @@
-<!-- synced: 9917bee (+ uncommitted qc_matrix migration) -->
+<!-- synced: 400296b -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros, copied

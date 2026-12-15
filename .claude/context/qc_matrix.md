@@ -1,4 +1,4 @@
-<!-- synced: 9917bee (+ uncommitted qc_matrix) -->
+<!-- synced: 400296b -->
 # qc_matrix
 
 Dense real (`f64`) matrices for the workspace, hiding the linear-algebra backend (roadmap D26).
