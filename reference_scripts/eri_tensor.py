@@ -22,7 +22,7 @@ Usage (from the repository root):
 
 import numpy as np
 import pyscf
-from one_electron_integrals import H2O_ATOMS, axial_scale, print_shells, rust_floats
+from one_electron_integrals import H2O_ATOMS, axial_scale, print_shells
 from pyscf import gto
 
 N_SAMPLES = 300
