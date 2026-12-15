@@ -9,7 +9,13 @@
 //! Violations of `anyOf`/`oneOf` (enums with data, untagged enums, optional structs) are not
 //! reported: the validator only says that no variant matched, which doesn't help the user. Such
 //! values are left to serde, whose error names the variant problem. This follows
-//! `coupled_chan_rs/crates/cc_calculations/src/problems.rs`.
+//! `coupled_chan_rs/crates/cc_calculations/src/problems.rs`. The exception is a `oneOf` whose
+//! alternatives are all constants, the schema of an enum of unit variants with doc comments: it
+//! is reported like an `enum`, with the allowed values.
+//!
+//! An `Option` field gets an `anyOf` schema (the value or `null`), which hides errors inside it.
+//! For an optional field with `#[serde(default)]`, `#[schemars(with = "T")]` gives it the plain
+//! schema of `T` instead.
 
 use std::fmt;
 
@@ -92,14 +98,12 @@ pub fn deserialize_validated<T: DeserializeOwned + JsonSchema>(value: Value) -> 
 /// Converts a validator error into a readable violation, or `None` for `anyOf`/`oneOf` errors.
 fn violation(error: &jsonschema::ValidationError<'_>) -> Option<SchemaViolation> {
     let message = match error.kind() {
-        ValidationErrorKind::AnyOf { .. } | ValidationErrorKind::OneOfNotValid { .. } => return None,
+        ValidationErrorKind::AnyOf { context } | ValidationErrorKind::OneOfNotValid { context } => {
+            not_allowed(error.instance(), &constant_alternatives(context)?)
+        }
         ValidationErrorKind::Enum { options } => {
             let allowed: Vec<String> = options.as_array().into_iter().flatten().map(Value::to_string).collect();
-            format!(
-                "{} is not one of the allowed values: {}",
-                error.instance(),
-                allowed.join(", ")
-            )
+            not_allowed(error.instance(), &allowed)
         }
         _ => error.to_string(),
     };
@@ -108,6 +112,28 @@ fn violation(error: &jsonschema::ValidationError<'_>) -> Option<SchemaViolation>
         path: readable_path(&error.instance_path().to_string()),
         message,
     })
+}
+
+fn not_allowed(instance: &Value, allowed: &[String]) -> String {
+    format!("{instance} is not one of the allowed values: {}", allowed.join(", "))
+}
+
+/// Returns the allowed values if every alternative of a failed `anyOf`/`oneOf` is a `const`, as
+/// schemars generates for enums of unit variants with doc comments; otherwise `None`.
+/// `context` holds the errors of each alternative.
+fn constant_alternatives(context: &[Vec<jsonschema::ValidationError<'_>>]) -> Option<Vec<String>> {
+    if context.is_empty() {
+        return None;
+    }
+    context
+        .iter()
+        .map(|errors| {
+            errors.iter().find_map(|error| match error.kind() {
+                ValidationErrorKind::Constant { expected_value } => Some(expected_value.to_string()),
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 /// Turns a JSON pointer (`/atoms/1/element`) into `atoms.1.element`, and `""` into `(root)`.
@@ -144,6 +170,19 @@ mod tests {
         mode: Mode,
         #[serde(default)]
         shape: Option<Shape>,
+        #[serde(default)]
+        #[schemars(with = "Colour")]
+        colour: Option<Colour>,
+    }
+
+    /// An enum with documented variants, whose schema is a `oneOf` of constants.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum Colour {
+        /// Red.
+        Red,
+        /// Blue.
+        Blue,
     }
 
     #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -202,6 +241,23 @@ mod tests {
                 message: r#""medium" is not one of the allowed values: "fast", "slow""#.to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn documented_enum_violation_lists_allowed_values() {
+        let section: Section = deserialize_validated(json!({ "name": "a", "count": 1, "colour": "blue" })).unwrap();
+        assert!(matches!(section.colour, Some(Colour::Blue)));
+
+        for (value, shown) in [(json!("green"), r#""green""#), (json!(1), "1")] {
+            let violations = violations(json!({ "name": "a", "count": 1, "colour": value }));
+            assert_eq!(
+                violations,
+                [SchemaViolation {
+                    path: "colour".to_owned(),
+                    message: format!(r#"{shown} is not one of the allowed values: "red", "blue""#),
+                }]
+            );
+        }
     }
 
     #[test]

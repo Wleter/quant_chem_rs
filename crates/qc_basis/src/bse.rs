@@ -8,8 +8,12 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use schemars::JsonSchema;
 use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,13 +102,20 @@ pub(crate) struct BseShell {
     pub(crate) coefficients: Vec<Vec<String>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// The type of the functions of a shell entry, as named in BSE files.
+///
+/// Used in basis-set files and in inline shells of the input (see
+/// [`InlineShell`](crate::input::InlineShell)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum FunctionType {
-    /// Gaussian functions without a stated Cartesian or spherical form.
+pub enum FunctionType {
+    /// Gaussian functions without a stated Cartesian or spherical form (`gto`). Such shells
+    /// with `l ≥ 2` need the `function_type` of the basis input.
     Gto,
+    /// Spherical Gaussian functions (`gto_spherical`).
     GtoSpherical,
+    /// Cartesian Gaussian functions (`gto_cartesian`).
     GtoCartesian,
-    /// Slater-type functions.
+    /// Slater-type functions (`sto`), not supported: elements using them can't be used.
     Sto,
 }

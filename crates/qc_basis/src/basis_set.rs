@@ -1,4 +1,4 @@
-//! Basis sets per element, read from Basis Set Exchange JSON files.
+//! Basis sets per element, read from Basis Set Exchange JSON files or built from inline input.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -21,7 +21,8 @@ use crate::bse::{
 /// A basis set: contracted shells for each element it defines.
 ///
 /// Read from a Basis Set Exchange (BSE) "complete" JSON file with [`BasisSet::from_bse_json`]
-/// or [`BasisSet::read_bse_json`]. Fused shells (e.g. sp) and general contractions of the file
+/// or [`BasisSet::read_bse_json`], or built from the `basis` input section with
+/// [`BasisInput::to_basis_set`](crate::input::BasisInput::to_basis_set). Fused shells (e.g. sp) and general contractions of the file
 /// are split into one [`ContractedShell`] per angular momentum and contracted function, kept in
 /// file order.
 ///
@@ -51,7 +52,7 @@ pub struct BasisSet {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum ElementEntry {
+pub(crate) enum ElementEntry {
     Shells(Vec<ContractedShell>),
     EffectiveCorePotential,
     SlaterFunctions,
@@ -77,8 +78,9 @@ impl ContractedShell {
         self.l
     }
 
-    /// Returns whether the file declares the functions Cartesian (`gto_cartesian`) or spherical
-    /// (`gto_spherical`), or `None` for plain `gto`.
+    /// Returns whether the functions are declared Cartesian (`gto_cartesian`) or spherical
+    /// (`gto_spherical`), or `None` for plain `gto`. The `function_type` of the basis input
+    /// ([`BasisInput`](crate::input::BasisInput)) overrides the declaration of every shell.
     pub fn kind(&self) -> Option<ShellKind> {
         self.kind
     }
@@ -114,7 +116,8 @@ pub enum BseParseError {
     },
 }
 
-/// Inconsistent data in one shell entry of a BSE file, see [`BseParseError::Shell`].
+/// Inconsistent data in one shell entry of a BSE file or of inline input, see
+/// [`BseParseError::Shell`] and [`BasisInputError::Shell`](crate::input::BasisInputError::Shell).
 ///
 /// Coefficient rows are 0-based positions in the entry's `coefficients`.
 #[derive(Clone, Debug, PartialEq, Error)]
@@ -122,7 +125,8 @@ pub enum ShellDataError {
     /// The angular momenta, exponents or coefficient rows are empty.
     #[error("empty angular momentum, exponent or coefficient list")]
     Empty,
-    /// A number string does not parse as a finite `f64`.
+    /// A number is not a finite `f64`: a string that doesn't parse as one, or an inline value
+    /// that is neither a number nor a string. `value` is the string, or the value as JSON.
     #[error("`{value}` is not a finite number")]
     InvalidNumber { value: String },
     /// An exponent is zero or negative.
@@ -243,6 +247,29 @@ impl BasisSet {
             None => Err(ElementLookupError::Missing { basis, element }),
         }
     }
+
+    /// Returns a basis set without elements.
+    pub(crate) fn empty(name: String, version: String) -> Self {
+        Self {
+            name,
+            version,
+            elements: BTreeMap::new(),
+        }
+    }
+
+    /// Sets the data of `element`, replacing any previous data.
+    pub(crate) fn set_element(&mut self, element: Element, entry: ElementEntry) {
+        self.elements.insert(element, entry);
+    }
+
+    /// Declares the functions of every shell Cartesian or spherical.
+    pub(crate) fn set_kind(&mut self, kind: ShellKind) {
+        for entry in self.elements.values_mut() {
+            if let ElementEntry::Shells(shells) = entry {
+                shells.iter_mut().for_each(|shell| shell.kind = Some(kind));
+            }
+        }
+    }
 }
 
 /// Converts the data of one element, or returns `None` if it has no electron shells and no
@@ -254,38 +281,73 @@ fn element_entry(element: Element, data: &BseElement) -> Result<Option<ElementEn
     let Some(bse_shells) = &data.electron_shells else {
         return Ok(None);
     };
-    if bse_shells.iter().any(|s| s.function_type == FunctionType::Sto) {
-        return Ok(Some(ElementEntry::SlaterFunctions));
+    let entries: Vec<ShellEntry<'_, String>> = bse_shells.iter().map(BseShell::entry).collect();
+    convert_shells(&entries)
+        .map(Some)
+        .map_err(|(shell, error)| BseParseError::Shell { element, shell, error })
+}
+
+/// A number of a shell entry before conversion to `f64`.
+pub(crate) trait ShellNumber {
+    /// Returns the value, or [`ShellDataError::InvalidNumber`] if it is not a finite number.
+    fn to_f64(&self) -> Result<f64, ShellDataError>;
+}
+
+impl ShellNumber for String {
+    fn to_f64(&self) -> Result<f64, ShellDataError> {
+        parse_number(self)
+    }
+}
+
+/// The fields of one shell entry of a basis-set file or of inline input, in the BSE layout.
+pub(crate) struct ShellEntry<'a, N> {
+    pub(crate) function_type: FunctionType,
+    pub(crate) angular_momentum: &'a [usize],
+    pub(crate) exponents: &'a [N],
+    pub(crate) coefficients: &'a [Vec<N>],
+}
+
+impl BseShell {
+    fn entry(&self) -> ShellEntry<'_, String> {
+        ShellEntry {
+            function_type: self.function_type,
+            angular_momentum: &self.angular_momentum,
+            exponents: &self.exponents,
+            coefficients: &self.coefficients,
+        }
+    }
+}
+
+/// Converts the shell entries of one element.
+///
+/// If any entry has Slater-type functions the element is marked unsupported without checking
+/// its data further. Errors carry the 0-based index of the failing entry.
+pub(crate) fn convert_shells<N: ShellNumber>(
+    entries: &[ShellEntry<'_, N>],
+) -> Result<ElementEntry, (usize, ShellDataError)> {
+    if entries.iter().any(|e| e.function_type == FunctionType::Sto) {
+        return Ok(ElementEntry::SlaterFunctions);
     }
     let mut shells = Vec::new();
-    for (index, bse_shell) in bse_shells.iter().enumerate() {
-        let split = split_shell(bse_shell).map_err(|error| BseParseError::Shell {
-            element,
-            shell: index,
-            error,
-        })?;
-        shells.extend(split);
+    for (index, entry) in entries.iter().enumerate() {
+        shells.extend(split_shell(entry).map_err(|error| (index, error))?);
     }
-    Ok(Some(ElementEntry::Shells(shells)))
+    Ok(ElementEntry::Shells(shells))
 }
 
 /// Splits a Gaussian shell entry into one contracted shell per coefficient row.
 ///
 /// With one angular momentum every row is a contracted function of that `l` (general
 /// contraction). With several, row `i` belongs to the `i`-th angular momentum (fused shell).
-fn split_shell(shell: &BseShell) -> Result<Vec<ContractedShell>, ShellDataError> {
+fn split_shell<N: ShellNumber>(shell: &ShellEntry<'_, N>) -> Result<Vec<ContractedShell>, ShellDataError> {
     if shell.angular_momentum.is_empty() || shell.exponents.is_empty() || shell.coefficients.is_empty() {
         return Err(ShellDataError::Empty);
     }
-    let exponents = shell
-        .exponents
-        .iter()
-        .map(|s| parse_number(s))
-        .collect::<Result<Vec<_>, _>>()?;
+    let exponents = shell.exponents.iter().map(N::to_f64).collect::<Result<Vec<_>, _>>()?;
     if let Some(&exponent) = exponents.iter().find(|&&a| a <= 0.0) {
         return Err(ShellDataError::NonPositiveExponent { exponent });
     }
-    let angular_momenta: Vec<usize> = match shell.angular_momentum.as_slice() {
+    let angular_momenta: Vec<usize> = match shell.angular_momentum {
         &[l] => vec![l; shell.coefficients.len()],
         many if many.len() == shell.coefficients.len() => many.to_vec(),
         many => {
@@ -303,12 +365,12 @@ fn split_shell(shell: &BseShell) -> Result<Vec<ContractedShell>, ShellDataError>
     };
 
     let mut shells = Vec::with_capacity(angular_momenta.len());
-    for (row, (l, coefficient_strings)) in angular_momenta.into_iter().zip(&shell.coefficients).enumerate() {
-        if coefficient_strings.len() != exponents.len() {
+    for (row, (l, row_coefficients)) in angular_momenta.into_iter().zip(shell.coefficients).enumerate() {
+        if row_coefficients.len() != exponents.len() {
             return Err(ShellDataError::RowLength {
                 row,
                 expected: exponents.len(),
-                found: coefficient_strings.len(),
+                found: row_coefficients.len(),
             });
         }
         let mut contracted = ContractedShell {
@@ -317,8 +379,8 @@ fn split_shell(shell: &BseShell) -> Result<Vec<ContractedShell>, ShellDataError>
             exponents: Vec::new(),
             coefficients: Vec::new(),
         };
-        for (&exponent, string) in exponents.iter().zip(coefficient_strings) {
-            let coefficient = parse_number(string)?;
+        for (&exponent, number) in exponents.iter().zip(row_coefficients) {
+            let coefficient = number.to_f64()?;
             if coefficient != 0.0 {
                 contracted.exponents.push(exponent);
                 contracted.coefficients.push(coefficient);
@@ -332,7 +394,7 @@ fn split_shell(shell: &BseShell) -> Result<Vec<ContractedShell>, ShellDataError>
     Ok(shells)
 }
 
-fn parse_number(value: &str) -> Result<f64, ShellDataError> {
+pub(crate) fn parse_number(value: &str) -> Result<f64, ShellDataError> {
     value
         .parse::<f64>()
         .ok()

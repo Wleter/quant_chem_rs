@@ -6,9 +6,13 @@
 //! the [`ContractedShell`]s of each element, with fused (sp) shells and general contractions
 //! split into separate contracted shells. Exponents are in bohr⁻² and contraction coefficients
 //! refer to normalised primitives, as in the file.
+//!
+//! The [`input`] module holds the `basis` section of input files: a BSE file, shells written
+//! inline per element, or both.
 
 mod basis_set;
 mod bse;
+pub mod input;
 
 pub use basis_set::{
     BasisFileError,
@@ -18,3 +22,4 @@ pub use basis_set::{
     ElementLookupError,
     ShellDataError,
 };
+pub use bse::FunctionType;
