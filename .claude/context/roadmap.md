@@ -70,7 +70,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 |-----------|--------|
 | M0 Workspace infrastructure | proposed |
 | M1 Molecule and basis sets | agreed |
-| M2 One-electron integrals | agreed |
+| M2 One-electron integrals | done (2026-12-15, M2.4–5 uncommitted) |
 | M3 Two-electron integrals | partly agreed (increment 2 needs D7) |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
@@ -178,8 +178,11 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
 4. [x] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
    STO-3G and `HIGH_L` with an off-atom charge, Gauss law for a distant charge. (done:
    uncommitted)
-5. [ ] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
-   PySCF spherical matrices for an atom/molecule with d/f/g shells.
+5. [x] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
+   PySCF spherical matrices for an atom/molecule with d/f/g shells. (done: uncommitted)
+   API (author, 2026-12-15): the kind is a required argument per shell,
+   `Shell::new(center, l, kind, exponents, coefficients)` with
+   `enum ShellKind { Cartesian, Spherical }`; integral matrices use each shell's kind.
 
 Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
 `F₀` closed form is covered by the mpmath values (std has no `erf`).

@@ -2,9 +2,9 @@
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,
-M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell`, Hermite `E`
-coefficients and `R_{tuv}`, Cartesian overlap, kinetic and point-charge potential matrices.
-Pure atomic units at the interface.
+M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell` (Cartesian or
+spherical), Hermite `E` coefficients and `R_{tuv}`, overlap, kinetic and point-charge potential
+matrices, Cartesian→spherical transformation. Pure atomic units at the interface.
 
 **Depends on (internal):** none; external `faer`, `thiserror` (dev: `qc_utils`, `criterion`) ·
 **Used by:** none yet
@@ -12,16 +12,19 @@ Pure atomic units at the interface.
 ## Files
 
 ### `src/lib.rs`
-Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellError`,
-`cartesian_components`, `n_cartesian`, `overlap`, `kinetic`, `nuclear_attraction`,
-`PointCharge`. `test_utils` (cfg(test)).
+Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellKind`,
+`ShellError`, `cartesian_components`, `n_cartesian`, `overlap`, `kinetic`,
+`nuclear_attraction`, `PointCharge`. `test_utils` (cfg(test)).
 
 ### `src/shell.rs`
-- `Shell { center, l: usize, exponents, coefficients }` (private fields, accessors) —
-  `new(center, l, exponents, coefficients) -> Result<_, ShellError>`. Input coefficients are
-  for normalised primitives (BSE convention); stored coefficients multiply unnormalised
+- `Shell { center, l: usize, kind, exponents, coefficients }` (private fields, accessors) —
+  `new(center, l, kind, exponents, coefficients) -> Result<_, ShellError>`. Input coefficients
+  are for normalised primitives (BSE convention); stored coefficients multiply unnormalised
   `x^l exp(−α r²)` and include primitive norm and contraction renormalisation so that
-  `⟨x^l|x^l⟩ = 1` (axial convention, D4). `n_cartesian()`.
+  `⟨x^l|x^l⟩ = 1` (axial convention, D4), independent of `kind`. `n_functions()` (by kind),
+  `n_cartesian()`.
+- `ShellKind::{Cartesian, Spherical}` (`Copy`, `Eq`, `Hash`).
+- `odd_double_factorial(n) = (2n−1)!!` (crate-private, used by `axial_norm`, `spherical`).
 - `ShellError::{NoPrimitives, LengthMismatch, NonFiniteCenter, InvalidExponent,
   NonFiniteCoefficient, ZeroNorm}` (ZeroNorm also covers a non-finite norm).
 - `n_cartesian(l)`, `cartesian_components(l)` — iterator of `[i, j, k]`, descending `i` then `j`
@@ -38,6 +41,14 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
 `n_max−1..0`, each `tuv` raised in its first non-zero direction (`raised`, private).
 `values()` — the `n = 0` block (`(t dim + u) dim + v`). Buffer reused.
 
+### `src/spherical.rs` (private)
+- `cartesian_to_spherical(l) -> Mat<f64>` — `(2l+1) × n_cart`, row `m + l` = normalised real
+  solid harmonic `S_lm` in Cartesian components; identity for `l ≤ 1` (p stays `x, y, z`).
+  HJO 6.4 polynomial (signs only) then numerical row normalisation with `component_overlap`
+  (axial convention). Matches PySCF order and signs (tested to g).
+- Private: `cartesian_index(l, [i, j, k]) = (l−i)(l−i+1)/2 + k`, `component_overlap`,
+  `binomial`.
+
 ### `src/one_electron.rs`
 - `PointCharge { charge, position }` (pub fields, `Copy`; charge > 0 for nuclei, bohr).
 - `overlap(&[Shell])`, `kinetic(&[Shell])`, `nuclear_attraction(&[Shell], &[PointCharge])`
@@ -48,20 +59,23 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
   `4β² S_{i,j+2} − 2β(2j+1) S_{ij} + j(j−1) S_{i,j−2}`, `EXTRA_J = 2`), `NuclearAttraction`
   (`prepare` sums `Z_C R_{tuv}(P − C)` over all charges into `weighted`, factor `−2π/p`;
   `integral` = `Σ_{tuv} E_t E_u E_v weighted_tuv`). `PrimitivePair { beta, p, center, l_total }`.
-- `symmetric_matrix(shells, &mut operator)` (private) — loops over shell pairs `a ≤ b`,
-  fills both triangles; one `[HermiteE; 3]` and one block buffer reused for all pairs.
+- `symmetric_matrix(shells, &mut operator)` (private) — offsets by `n_functions`; loops over
+  shell pairs `a ≤ b`, Cartesian block → `C_a · block · C_bᵀ` (faer products, allocates small
+  matrices per pair; only for spherical shells with `l ≥ 2`, transformations precomputed per
+  `l`), fills both triangles; one `[HermiteE; 3]` and one block buffer reused for all pairs.
 - `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, `prepare`,
   then `integral` per component pair times `c_a c_b · factor`.
 
 ### `src/one_electron/reference_values.rs` (cfg(test), generated, `rustfmt::skip`)
-`H2O_STO3G` and `HIGH_L` (`test_utils::System`: shells, charges, row-major S, T, V). PySCF
-2.15.1, `cart=True`, bohr, converted to axial normalisation (`√((2l+1)/(4π))` per `l ≥ 2`
-index). V = `int1e_nuc` + `−Z int1e_rinv` for extra charges (`HIGH_L`: −0.7 at
+`H2O_STO3G`, `HIGH_L` (Cartesian) and `HIGH_L_SPHERICAL` (`test_utils::System`: shells with
+kind, charges, row-major S, T, V). PySCF 2.15.1, bohr; Cartesian matrices converted to axial
+normalisation (`√((2l+1)/(4π))` per `l ≥ 2` index), spherical ones unchanged. V = `int1e_nuc` + `−Z int1e_rinv` for extra charges (`HIGH_L`: −0.7 at
 (0.5, −1.2, 0.8)). Regenerate with `uv run reference_scripts/one_electron_integrals.py >
 crates/qc_integral/src/one_electron/reference_values.rs`.
 
 ### `src/test_utils.rs` (cfg(test))
-`ShellData`, `System { shells, charges, overlap, kinetic, nuclear_attraction }` with
+`ShellData { center, l, kind, exponents, coefficients }`,
+`System { shells, charges, overlap, kinetic, nuclear_attraction }` with
 `shells()`, `n_functions()`, `matrix(values)`.
 
 ### `src/boys.rs`
@@ -116,6 +130,10 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
   asymptotic Boys branch); linearity in the charges; PySCF V for both systems: worst absolute
   deviation 2.2e-13 on an f–f diagonal of −16.9 Eₕ (1.3e-14 rel.; H2O 4.6e-14), identical with
   `boys_reference` instead of the table, tested absolutely at 1e-12.
+- Spherical (M2.5): explicit d rows; `C G Cᵀ = 1` for `l ≤ 6`; contracted spherical shell
+  overlap = identity for `l ≤ 6`; PySCF spherical S, T, V for `HIGH_L_SPHERICAL` (s–g/p–f)
+  within the same tolerances (1e-13, 1e-12); mixed kinds `M = T M_cart Tᵀ`; reversed shell
+  order for both kinds.
 
 - `boys_reference` vs. mpmath (50 digits), `m ≤ 32`, `0 ≤ T ≤ 1e5`: worst relative error
   2.8e-15 (T = 1e5, m = 31, asymptotic upward product); series branch worst 2.4e-15

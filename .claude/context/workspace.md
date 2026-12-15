@@ -49,7 +49,7 @@ struct with a checked combination works (as `MoleculeInput` does).
 - Integral engine: own McMurchie–Davidson in crate `qc_integral` (D1).
 - Crate names: prefix `qc_`. `qc_integral` owns `Shell`/`PointCharge` (pure atomic units), `qc_utils` holds shared helpers (D23, rest open).
 - Boys function: series/asymptotic reference path + tabulated Taylor fast path tested against it (D2).
-- Basis functions: Cartesian and spherical supported; integrals computed in Cartesian, then transformed (D3).
+- Basis functions: Cartesian and spherical supported; integrals computed in Cartesian, then transformed (D3). Kind per shell, required in `Shell::new(center, l, kind, …)` (`ShellKind`, author 2026-12-15).
 - Ordering/normalisation: PySCF/libcint — Cartesian lexicographic (`xx, xy, xz, yy, yz, zz`), spherical `m = −l..l` but p as `x, y, z`, Cartesian components with axial `x^l` normalisation for every `l` (`⟨x^l|x^l⟩ = 1`, dxy norm 1/3). This differs from PySCF for `l ≥ 2` (PySCF: `⟨x^l|x^l⟩ = 4π/(2l+1)`); compare Cartesian matrices with PySCF after scaling by `√((2l+1)/(4π))` per `l ≥ 2` index (D4, confirmed 2026-12-15).
 - Test helper: `assert_approx_eq!` copied from `cc_math_utils` into `qc_utils` (D22).
 - Units: Hartree atomic units internally (bohr, Eₕ). Conversions and constants only through
