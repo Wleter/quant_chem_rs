@@ -43,7 +43,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D1 | Integral engine (own algorithm vs. pure-Rust crate) | M2 | decided: own McMurchie–Davidson (2026-12-14) |
 | D2 | Boys function evaluation | M2 | decided: series/asymptotic reference + tabulated Taylor fast path (2026-12-14) |
 | D3 | Cartesian vs. spherical basis functions | M1 | decided: both, compute Cartesian, transform (2026-12-14) |
-| D4 | Component ordering and normalisation | M1 | decided: PySCF/libcint convention (2026-12-14) |
+| D4 | Component ordering and normalisation | M1 | decided: PySCF/libcint ordering, axial `x^l` = 1 Cartesian normalisation (2026-12-14, normalisation confirmed 2026-12-15) |
 | D5 | Basis-set source and format | M1 | decided: user-provided BSE JSON (BSE schema), Python converters for other formats (2026-12-14) |
 | D6 | Units, physical constants, geometry input units | M0 | decided: Hartree a.u. internally, `unit_systems` (CODATA 2022), explicit input unit (2026-12-14) |
 | D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | open |
@@ -137,7 +137,8 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
    BSE `elements` map (decided 2026-12-14; per-atom shells possibly later). Fixtures: STO-3G and cc-pVDZ for
    H, O. Also verifies the general-contraction layout on cc-pVDZ.
 4. [ ] Basis on a molecule → `Vec<Shell>` in the AO order above, `function_type` handling.
-   Verification: shell/AO counts and order vs. PySCF for H2O cc-pVDZ, `S_μμ = 1`.
+   Verification: shell/AO counts and order vs. PySCF for H2O cc-pVDZ, `S_μμ = 1` (spherical;
+   Cartesian per the axial convention of D4).
 
 ### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
 - Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).
@@ -158,7 +159,7 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
   `[tuv] × (cd)` intermediate → bra contraction as a small matrix product. No allocation in
   kernels. Threading (D15) and Schwarz screening with M3.2. `criterion` benchmarks.
 - Verification: Boys closed form `F₀ = ½√(π/T) erf(√T)`, recurrence identities, mpmath values,
-  both regimes and the switch point. s-type closed forms, `S_μμ = 1`, PySCF `int1e_*`/`int2e`
+  both regimes and the switch point. s-type closed forms, normalisation (D4), PySCF `int1e_*`/`int2e`
   for H2O STO-3G (inline shells) and for an atom with d/f/g shells, 8-fold ERI symmetry,
   translation invariance. cc-pVDZ comparisons once a basis loader exists (M1, D5).
 
@@ -168,8 +169,12 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
    `F₀` closed form, recurrence identities, mpmath values. (done: uncommitted)
 2. [x] Boys fast path (pretabulated grid, Taylor interpolation, downward recursion) tested
    against the reference path over all regimes; first `criterion` benchmark. (done: uncommitted)
-3. [ ] `Shell` type with PySCF normalisation, Hermite `E` coefficients, S and T (Cartesian).
-   Verification: s-type closed forms, PySCF H2O STO-3G.
+3. [x] `Shell` type with axial normalisation (D4), Hermite `E` coefficients, S and T
+   (Cartesian). Verification: s-type closed forms, PySCF H2O STO-3G and a two-centre s–g
+   system. (done: uncommitted)
+   Deviation: PySCF's Cartesian normalisation turned out to differ from D4 for `l ≥ 2`; the
+   author kept the axial convention (D4, 2026-12-15), references are rescaled in the script.
+   ~750 lines incl. tests and a generated reference file (over plan).
 4. [ ] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
    STO-3G.
 5. [ ] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
@@ -297,6 +302,12 @@ or comparing matrices element by element.
   when writing other formats.
 - Normalisation of Cartesian components: all unit-normalised vs. axial `x^l` factor for all
   (libcint). Affects only Cartesian bases.
+- Finding (2026-12-15, PySCF 2.15.1, `cart=True`, `int1e_ovlp`): libcint does **not** use the
+  axial convention for `l ≥ 2`. s and p are unit-normalised, but from d upward only the radial
+  part is normalised, so `⟨x^l|x^l⟩ = 4π/(2l+1)` (dxx 2.513, dxy 0.838). Spherical functions are
+  unit-normalised. Author's choice (2026-12-15): keep axial `x^l` = 1 for every `l` (so dxy has
+  norm 1/3). Cartesian matrices are compared with PySCF after scaling each `l ≥ 2` index by
+  `√((2l+1)/(4π))`. Energies are unaffected.
 
 ### D5 Basis-set source and format — decided: user-provided Basis Set Exchange JSON files; other formats converted to that JSON by Python tools (2026-12-14)
 

@@ -4,7 +4,7 @@
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
 built from single-point energies. The project has just started (crates `qc_utils`, `qc_integral`
-with the Boys function only, `qc_molecule` with molecules and nuclear repulsion). The plan, all
+with the Boys function, shells and S/T, `qc_molecule` with molecules and nuclear repulsion). The plan, all
 open decisions and the feature catalogue are in `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile. Formatting: `cargo +nightly fmt --all` with `rustfmt.toml`
@@ -26,7 +26,7 @@ Full text in `roadmap.md` "Principles":
 | Crate | Path | Purpose |
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
-| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; so far Boys function (reference + `BoysTable`) |
+| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, Cartesian S and T |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
 
 ## Dependency layers
@@ -50,7 +50,7 @@ struct with a checked combination works (as `MoleculeInput` does).
 - Crate names: prefix `qc_`. `qc_integral` owns `Shell`/`PointCharge` (pure atomic units), `qc_utils` holds shared helpers (D23, rest open).
 - Boys function: series/asymptotic reference path + tabulated Taylor fast path tested against it (D2).
 - Basis functions: Cartesian and spherical supported; integrals computed in Cartesian, then transformed (D3).
-- Ordering/normalisation: PySCF/libcint — Cartesian lexicographic (`xx, xy, xz, yy, yz, zz`), spherical `m = −l..l` but p as `x, y, z`, Cartesian components with axial `x^l` normalisation (D4).
+- Ordering/normalisation: PySCF/libcint — Cartesian lexicographic (`xx, xy, xz, yy, yz, zz`), spherical `m = −l..l` but p as `x, y, z`, Cartesian components with axial `x^l` normalisation for every `l` (`⟨x^l|x^l⟩ = 1`, dxy norm 1/3). This differs from PySCF for `l ≥ 2` (PySCF: `⟨x^l|x^l⟩ = 4π/(2l+1)`); compare Cartesian matrices with PySCF after scaling by `√((2l+1)/(4π))` per `l ≥ 2` index (D4, confirmed 2026-12-15).
 - Test helper: `assert_approx_eq!` copied from `cc_math_utils` into `qc_utils` (D22).
 - Units: Hartree atomic units internally (bohr, Eₕ). Conversions and constants only through
   `unit_systems` (CODATA 2022) from `coupled_chan_rs`, git dependency pinned by `rev` to a
