@@ -54,7 +54,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D12 | SCF convergence acceleration | M5 | open |
 | D13 | Point-group symmetry | M5 | open |
 | D14 | Tensor storage for post-HF | M10 | open |
-| D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted, so the faer backend gets abstracted (todo list) |
+| D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
@@ -65,6 +65,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis` (2026-12-14) |
 | D24 | PES scan specification and coordinates | M7 | open |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
+| D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -211,15 +212,33 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
 Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
 `F₀` closed form is covered by the mpmath values (std has no `erf`).
 
-### M3 Two-electron integrals — in progress; increments 1 and 3 agreed (2026-12-14), 2 unblocked by D7 (2026-12-15)
+### M3 Two-electron integrals — in progress; agreed (1, 3: 2026-12-14; 2a, 2b: 2026-12-15)
+Design of increment 2 (author, 2026-12-15):
+- Storage: 8-fold packed (`ij = i(i+1)/2 + j`, `i ≥ j`, then the same over pair indices),
+  memory `~N⁴/8` doubles. Type in `qc_integral` (e.g. `EriTensor::compute(&[Shell], τ)`,
+  `get(i, j, k, l)`); the quartet kernel stays crate-private.
+- Schwarz screening: `Q_ab = max √(ab|ab)` per shell pair, skip quartets with `Q_ab Q_cd < τ`,
+  default `τ = 1e-12`, configurable; element-by-element tests with `τ = 0`.
+- J/K: `J[D]_μν = Σ (μν|λσ) D_λσ`, `K[D]_μν = Σ (μλ|νσ) D_λσ`, linear in `D`, so independent
+  of D8. Trait in a new crate `qc_scf` (part of D23), sketch
+  `fn build(&mut self, densities: &[MatrixRef], request: JkRequest) -> Vec<Jk>` with `JkRequest
+  { J, K, JK }`, J and K separate, used as `&mut dyn`; first implementation in-core over the
+  packed tensor. Matrices at the interface are `qc_matrix` types (D26), not faer.
+- Not in M3.2: direct SCF, density fitting, parallelism (D15), fast kernel (increment 3).
 1. [x] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
    form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance. Done as
    crate-private `two_electron::electron_repulsion_quartet` (each shell's kind honoured); the
    public ERI API is left to increment 2. Also a far-field (Gauss law) check. ~450 lines plus a
-   generated reference file. (done: uncommitted)
-2. [ ] All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
-   tensor vs. PySCF for H2O/cc-pVDZ, positive semi-definiteness. Before implementing: agree
-   the in-core storage type and the J/K-builder abstraction D7 asks for (short design).
+   generated reference file. (done: 9917bee)
+Before 2a (author, 2026-12-15): [x] crate `qc_matrix` (D26) with own matrix types, and all
+crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: uncommitted)
+2a. [ ] Packed ERI tensor, Schwarz factors, loop over unique quartets with the M3.1 kernel.
+   Verification: full H2O/STO-3G tensor vs. PySCF (406 unique values); H2O/cc-pVDZ pair
+   matrix positive semi-definite and selected elements vs. PySCF; screened quartets bounded by
+   `τ`.
+2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
+   random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
+   and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.
 3. [ ] Shell-pair precomputation and optimised ERI path tested against increment 1;
    `criterion` baseline (time per quartet class, total vs. PySCF on one thread).
 
@@ -578,6 +597,19 @@ exist (todo list).
 `-C target-cpu=native` (as in `coupled_chan_rs`): fastest, but binaries don't run on other
 CPUs (cluster nodes!). Alternative: a fixed baseline (`x86-64-v3`) with optional native builds.
 Release profile: `lto = "fat"`, `codegen-units = 1` (faster code, slower builds).
+
+### D26 Dense matrix type and backend — decided (2026-12-15)
+Decided: own types in crate `qc_matrix`, so that only this crate knows the backend (faer
+today; later possibly distributed or GPU backends, D15).
+- Internals: `Matrix` owns a plain `Vec<f64>` (not a newtype over `faer::Mat`, whose columns
+  may be padded); faer is used for heavy operations through zero-copy views.
+- Layout: column-major, as BLAS/LAPACK, cuBLAS, ScaLAPACK and faer.
+- Elements: `f64` only; a generic element type (f32/complex, e.g. mixed precision on GPU) is
+  in the todo list.
+- Owned `Matrix` plus borrowed `MatrixRef` / `MatrixMut` from the start (densities passed by
+  reference to J/K, shell-pair blocks written into larger matrices, row-major slices wrapped
+  without copying).
+Rejected: faer types in the public API of numerical crates (would tie every crate to faer).
 
 ---
 

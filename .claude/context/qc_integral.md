@@ -1,4 +1,4 @@
-<!-- synced: 2c6308c (+ uncommitted M3.1) -->
+<!-- synced: 9917bee (+ uncommitted qc_matrix migration) -->
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,
@@ -6,7 +6,7 @@ M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell` 
 spherical), Hermite `E` coefficients and `R_{tuv}`, overlap, kinetic and point-charge potential
 matrices, Cartesian→spherical transformation, reference ERI kernel for one shell quartet. Pure atomic units at the interface.
 
-**Depends on (internal):** none; external `faer`, `thiserror` (dev: `qc_utils`, `criterion`) ·
+**Depends on (internal):** `qc_matrix`; external `thiserror` (dev: `qc_utils`, `criterion`) ·
 **Used by:** none yet
 
 ## Files
@@ -42,7 +42,7 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
 `values()` — the `n = 0` block (`(t dim + u) dim + v`). Buffer reused.
 
 ### `src/spherical.rs` (private)
-- `cartesian_to_spherical(l) -> Mat<f64>` — `(2l+1) × n_cart`, row `m + l` = normalised real
+- `cartesian_to_spherical(l) -> Matrix` — `(2l+1) × n_cart`, row `m + l` = normalised real
   solid harmonic `S_lm` in Cartesian components; identity for `l ≤ 1` (p stays `x, y, z`).
   HJO 6.4 polynomial (signs only) then numerical row normalisation with `component_overlap`
   (axial convention). Matches PySCF order and signs (tested to g).
@@ -52,7 +52,7 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
 ### `src/one_electron.rs`
 - `PointCharge { charge, position }` (pub fields, `Copy`; charge > 0 for nuclei, bohr).
 - `overlap(&[Shell])`, `kinetic(&[Shell])`, `nuclear_attraction(&[Shell], &[PointCharge])`
-  `-> Mat<f64>` (Cartesian, shell order). `nuclear_attraction` asserts finite positions and
+  `-> Matrix` (Cartesian, shell order). `nuclear_attraction` asserts finite positions and
   builds a `BoysTable::new(2 l_max)` per call (~0.1 ms).
 - Private trait `PrimitiveIntegral { const EXTRA_J; prepare(&PrimitivePair) -> factor;
   integral(e, a, b) }` with impls `Overlap`, `Kinetic` (Laplacian on ket,
@@ -60,7 +60,7 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
   (`prepare` sums `Z_C R_{tuv}(P − C)` over all charges into `weighted`, factor `−2π/p`;
   `integral` = `Σ_{tuv} E_t E_u E_v weighted_tuv`). `PrimitivePair { beta, p, center, l_total }`.
 - `symmetric_matrix(shells, &mut operator)` (private) — offsets by `n_functions`; loops over
-  shell pairs `a ≤ b`, Cartesian block → `C_a · block · C_bᵀ` (faer products, allocates small
+  shell pairs `a ≤ b`, Cartesian block → `C_a · block · C_bᵀ` (`qc_matrix` products, allocates small
   matrices per pair; only for spherical shells with `l ≥ 2`, transformations precomputed per
   `l`), fills both triangles; one `[HermiteE; 3]` and one block buffer reused for all pairs.
 - `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, `prepare`,

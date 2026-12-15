@@ -1,4 +1,4 @@
-<!-- synced: 2c6308c -->
+<!-- synced: 9917bee (+ uncommitted qc_matrix) -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -29,17 +29,18 @@ Full text in `roadmap.md` "Principles":
 | Crate | Path | Purpose |
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
+| `qc_matrix` | `crates/qc_matrix` | Own dense `f64` matrix types (`Matrix`, `MatrixRef`, `MatrixMut`), column-major; the only crate that uses faer (D26) |
 | `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, S, T, V (Cartesian and spherical) |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
 | `qc_basis` | `crates/qc_basis` | BSE "complete" JSON basis sets → `ContractedShell`s per element; ECP/STO elements rejected on lookup; inline shells; `molecule_shells` in AO order |
 
 ## Dependency layers
 
-`qc_utils`, `qc_integral` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
-dev-dependency so far). `qc_basis` depends on `qc_integral` and `qc_molecule`. Workspace
-dependencies: `faer`, `thiserror` 2, `serde` (derive), `serde_json`, `schemars` 1.2,
+`qc_utils`, `qc_matrix` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
+dev-dependency so far). `qc_integral` depends on `qc_matrix`; `qc_basis` on `qc_integral` and
+`qc_molecule`. Workspace dependencies: `faer` (only in `qc_matrix`), `thiserror` 2, `serde` (derive), `serde_json`, `schemars` 1.2,
 `jsonschema` 0.66 (no default features, `resolve-file`; no HTTP), `json5` 1.3, `criterion`,
-`qc_utils`, `qc_integral`, `qc_molecule` (path), `unit_systems` (git, `coupled_chan_rs` rev
+`qc_utils`, `qc_matrix`, `qc_integral`, `qc_molecule` (path), `unit_systems` (git, `coupled_chan_rs` rev
 `448834e`, feature `au`; used by `qc_molecule`). Python (`pyproject.toml`): `mpmath`, `pyscf`,
 `basis-set-exchange` (fixture generation, later the format converter; added 2026-12-15).
 
@@ -83,9 +84,18 @@ that may be a number or a string is a newtype over `serde_json::Value` with
   (Fock/J-K build) that direct SCF and density fitting can implement later (D7, 2026-12-15).
 - Build: `-C target-cpu=native` for every build (`.cargo/config.toml`); profile `release-lto`
   (fat LTO, 1 codegen unit) beside `release`, benefit to be measured (D25, 2026-12-15).
-- Parallelism direction: shared-memory and distributed CPU plus GPU wanted eventually; keep
-  numerical code from depending more on faer types than necessary until the backend
-  abstraction is designed (D15 still open, todo list).
+- Parallelism direction: shared-memory and distributed CPU plus GPU wanted eventually (D15
+  still open).
+- Dense matrices (D26, 2026-12-15): own types in `qc_matrix` — `Matrix` owns a column-major
+  `Vec<f64>`, borrowed views `MatrixRef` (column- or row-major strides) and `MatrixMut`
+  (column-major blocks); `f64` only for now (generic element type tracked in the todo list).
+  faer is the backend, used only inside `qc_matrix` through zero-copy views; no other crate
+  names faer types. New matrix operations are added to `qc_matrix` when first needed.
+- In-core ERIs and J/K (M3.2, 2026-12-15): 8-fold packed ERI tensor in `qc_integral`; Schwarz
+  screening with default threshold `1e-12`, configurable (tests compare with `τ = 0`); the J/K
+  abstraction is a trait (`JkBuilder`-like, several symmetric densities in, J and/or K per
+  density out, J and K separate, used as `&mut dyn`) in a new crate `qc_scf` with the in-core
+  implementation; its matrices are `qc_matrix` types.
 - Basis sets: user-provided Basis Set Exchange "complete" JSON files following the BSE JSON
   Schema (numbers as strings, sp shells fused as `[0, 1]`); no bundled basis library, only test
   fixtures; strict serde validation; shells can also be given inline in the input.
@@ -126,6 +136,7 @@ Same rules as proposed for `coupled_chan_rs`:
 | `qc_integral` | `qc_integral.md` |
 | `qc_molecule` | `qc_molecule.md` |
 | `qc_basis` | `qc_basis.md` |
+| `qc_matrix` | `qc_matrix.md` |
 
 ## Build and test notes
 

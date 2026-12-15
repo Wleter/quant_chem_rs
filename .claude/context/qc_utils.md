@@ -1,4 +1,4 @@
-<!-- synced: 0a70140 -->
+<!-- synced: 9917bee (+ uncommitted qc_matrix migration) -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros, copied
@@ -6,8 +6,8 @@ from `coupled_chan_rs/crates/cc_math_utils` (roadmap D22), and (feature `input`)
 deserialisation of input sections.
 
 **Depends on (internal):** none; feature `input` pulls `serde`, `serde_json`, `schemars`,
-`jsonschema` (no default features, `resolve-file` only, so no HTTP stack), `thiserror` (dev:
-`faer`) · **Used by:** `qc_integral` (dev), `qc_molecule` (dev, with `input`), `qc_basis` (dev, with `input`)
+`jsonschema` (no default features, `resolve-file` only, so no HTTP stack), `thiserror` (no
+dev-dependencies) · **Used by:** `qc_integral` (dev), `qc_molecule` (dev, with `input`), `qc_basis` (dev, with `input`)
 
 ## Files
 
@@ -36,7 +36,7 @@ deserialisation of input sections.
 
 ## Verification
 
-Macro unit tests copied with the macros (faer matrix forms ungated). Input: valid sections
+Macro unit tests copied with the macros; the `mat =>` form is tested on a local `Grid` type (no matrix dependency). Input: valid sections
 (unit enum, internally tagged enum), all violations with dotted paths (missing/unknown field at
 root, range, array item type), enum message, documented-enum message (wrong string and wrong
 type, through an `Option` with `schemars(with)`), error inside a data enum left to serde,

@@ -28,22 +28,19 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   unchecked, an mpmath evaluation of that element would settle it). To be revisited: possibly
   a matrix-scale-relative tolerance or an absolute form of `assert_approx_eq!` in `qc_utils`
   instead of the local helper. The same absolute 1e-13 check is repeated in
-  `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise). (found: d4884a2)
-
-- [ ] **qc_basis** `src/basis_set.rs:25` — a doc-comment paragraph is not formatted as
-  `cargo +nightly fmt --all` wants (line over `comment_width`), so every fmt run rewraps it.
-  Fix by committing the formatted version. (found: 2c6308c)
+  `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise) and in
+  `qc_integral/src/two_electron.rs` (`assert_close`, slices, 1e-14). (found: d4884a2)
 
 ## Planned work (author's requests)
 
 - [ ] **workspace** — parallel shared-memory and distributed CPU calculations, and GPU
-  acceleration (author, 2026-12-15; roadmap D15). Prerequisite: abstract the dense linear-algebra
-  backend so that the numerical crates don't depend directly on faer, and so that matrices can
-  later be distributed or live on a GPU. faer is used today in `qc_integral` (`one_electron.rs`
-  returns `faer::Mat`, block transforms with `MatRef`; `spherical.rs`; `test_utils.rs`) and in
-  `qc_utils` (`assert_approx_eq!` `mat =>` form, generic over indexing). Needs a design (which
-  operations the abstraction covers, how the ERI/J-K abstraction of D7 fits in) before the
-  SCF code (M4) grows on top of faer types. (added: 0a70140)
+  acceleration (author, 2026-12-15; roadmap D15). The prerequisite is done: faer is hidden
+  behind the `qc_matrix` types (D26, all crates migrated). Still open: how distributed or GPU
+  matrices fit in (separate types beside `Matrix`, or a backend trait that `qc_matrix`
+  operations dispatch on), and the parallelism model itself. (added: 0a70140)
+- [ ] **qc_matrix** — generic element type (`Matrix<T>` over f32/f64/complex, e.g. for mixed
+  precision on GPU or complex orbitals), extending today's `f64`-only types (author's
+  request with D26, 2026-12-15). (added: 9917bee)
 - [ ] **workspace** — measure `--profile release-lto` (fat LTO, 1 codegen unit) against
   `--release` once there are real calculations (e.g. RHF/CCSD benchmarks), and decide whether
   it becomes the default for production builds (author, 2026-12-15; roadmap D25). (added:
