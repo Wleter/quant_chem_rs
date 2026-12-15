@@ -26,14 +26,14 @@ Full text in `roadmap.md` "Principles":
 | Crate | Path | Purpose |
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
-| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, Cartesian S and T |
+| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, Cartesian S, T, V |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
 
 ## Dependency layers
 
 `qc_utils`, `qc_integral` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
 dev-dependency so far). Workspace dependencies: `faer`, `thiserror` 2, `serde` (derive),
-`serde_json`, `schemars` 1.2, `jsonschema` 0.63 (no default features, `resolve-file`; no HTTP),
+`serde_json`, `schemars` 1.2, `jsonschema` 0.66 (no default features, `resolve-file`; no HTTP),
 `json5` 1.3, `criterion`, `qc_utils` (path), `unit_systems` (git, `coupled_chan_rs` rev
 `448834e`, feature `au`; used by `qc_molecule`).
 
@@ -76,7 +76,7 @@ struct with a checked combination works (as `MoleculeInput` does).
   `gto` with `l ≥ 2` without override. Other formats are converted to this JSON with a Python
   tool based on the `basis_set_exchange` library (D5).
 - Approved dependencies (add when first used): `serde`, `serde_json`, `schemars` 1.x,
-  `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`. `jsonschema` 0.63 for
+  `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`. `jsonschema` 0.66 (bumped by the author 2026-12-15) for
   validating input against generated schemas, always with
   `default-features = false, features = ["resolve-file"]` (no web dependency; author's
   instruction 2026-12-14).

@@ -1,9 +1,10 @@
-<!-- synced: 633e18b -->
+<!-- synced: d4884a2 -->
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,
 M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell`, Hermite `E`
-coefficients, Cartesian overlap and kinetic matrices. Pure atomic units at the interface.
+coefficients and `R_{tuv}`, Cartesian overlap, kinetic and point-charge potential matrices.
+Pure atomic units at the interface.
 
 **Depends on (internal):** none; external `faer`, `thiserror` (dev: `qc_utils`, `criterion`) ·
 **Used by:** none yet
@@ -12,7 +13,8 @@ coefficients, Cartesian overlap and kinetic matrices. Pure atomic units at the i
 
 ### `src/lib.rs`
 Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellError`,
-`cartesian_components`, `n_cartesian`, `overlap`, `kinetic`. `test_utils` (cfg(test)).
+`cartesian_components`, `n_cartesian`, `overlap`, `kinetic`, `nuclear_attraction`,
+`PointCharge`. `test_utils` (cfg(test)).
 
 ### `src/shell.rs`
 - `Shell { center, l: usize, exponents, coefficients }` (private fields, accessors) —
@@ -31,24 +33,36 @@ Crate docs (method, citations), module declarations. Re-exports `Shell`, `ShellE
 `((i (j_max+1) + j) t_len + t)`, `t_len = i_max + j_max + 1`. `compute(i_max, j_max, a, b,
 x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, then `j` per `i`.
 `get(i, j, t)` (zero for `t > i + j`).
+`HermiteCoulomb` — `R^n_{tuv}` table, layout `((n dim + t) dim + u) dim + v`, `dim = n_max + 1`;
+`compute(p, pc = P − C, boys = F_0..F_{n_max})`: `R^n_000 = (−2p)^n F_n`, then levels
+`n_max−1..0`, each `tuv` raised in its first non-zero direction (`raised`, private).
+`values()` — the `n = 0` block (`(t dim + u) dim + v`). Buffer reused.
 
 ### `src/one_electron.rs`
-- `overlap(&[Shell]) -> Mat<f64>`, `kinetic(&[Shell]) -> Mat<f64>` (Cartesian, shell order).
-- `symmetric_matrix(shells, extra_j, primitive)` (private) — loops over shell pairs `a ≤ b`,
+- `PointCharge { charge, position }` (pub fields, `Copy`; charge > 0 for nuclei, bohr).
+- `overlap(&[Shell])`, `kinetic(&[Shell])`, `nuclear_attraction(&[Shell], &[PointCharge])`
+  `-> Mat<f64>` (Cartesian, shell order). `nuclear_attraction` asserts finite positions and
+  builds a `BoysTable::new(2 l_max)` per call (~0.1 ms).
+- Private trait `PrimitiveIntegral { const EXTRA_J; prepare(&PrimitivePair) -> factor;
+  integral(e, a, b) }` with impls `Overlap`, `Kinetic` (Laplacian on ket,
+  `4β² S_{i,j+2} − 2β(2j+1) S_{ij} + j(j−1) S_{i,j−2}`, `EXTRA_J = 2`), `NuclearAttraction`
+  (`prepare` sums `Z_C R_{tuv}(P − C)` over all charges into `weighted`, factor `−2π/p`;
+  `integral` = `Σ_{tuv} E_t E_u E_v weighted_tuv`). `PrimitivePair { beta, p, center, l_total }`.
+- `symmetric_matrix(shells, &mut operator)` (private) — loops over shell pairs `a ≤ b`,
   fills both triangles; one `[HermiteE; 3]` and one block buffer reused for all pairs.
-- `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, prefactor
-  `c_a c_b (π/p)^{3/2}`, closure per component pair. Kinetic: Laplacian on ket,
-  `4β² S_{i,j+2} − 2β(2j+1) S_{ij} + j(j−1) S_{i,j−2}` per direction (`extra_j = 2`).
+- `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, `prepare`,
+  then `integral` per component pair times `c_a c_b · factor`.
 
 ### `src/one_electron/reference_values.rs` (cfg(test), generated, `rustfmt::skip`)
-`H2O_STO3G` and `HIGH_L` (`test_utils::System`: shells + row-major S, T). PySCF 2.15.1,
-`cart=True`, bohr, converted to axial normalisation (`√((2l+1)/(4π))` per `l ≥ 2` index).
-Regenerate with `uv run reference_scripts/one_electron_integrals.py >
+`H2O_STO3G` and `HIGH_L` (`test_utils::System`: shells, charges, row-major S, T, V). PySCF
+2.15.1, `cart=True`, bohr, converted to axial normalisation (`√((2l+1)/(4π))` per `l ≥ 2`
+index). V = `int1e_nuc` + `−Z int1e_rinv` for extra charges (`HIGH_L`: −0.7 at
+(0.5, −1.2, 0.8)). Regenerate with `uv run reference_scripts/one_electron_integrals.py >
 crates/qc_integral/src/one_electron/reference_values.rs`.
 
 ### `src/test_utils.rs` (cfg(test))
-`ShellData`, `System { shells, overlap, kinetic }` with `shells()`, `n_functions()`,
-`matrix(values)`.
+`ShellData`, `System { shells, charges, overlap, kinetic, nuclear_attraction }` with
+`shells()`, `n_functions()`, `matrix(values)`.
 
 ### `src/boys.rs`
 - `boys_reference(t, values: &mut [f64])` (fn) — `F_0..F_{len−1}(T)`, no tables; series for
@@ -84,6 +98,7 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
 - Cartesian axial normalisation for every `l` (`⟨x^i y^j z^k|·⟩ = (2i−1)!!(2j−1)!!(2k−1)!!/(2l−1)!!`);
   differs from PySCF by `√(4π/(2l+1))` per function for `l ≥ 2` (D4).
 - Hermite recurrences with `X_PA = −b X_AB / p`, `X_PB = a X_AB / p`, `X_AB = A − B`.
+- `R_{tuv}` with `X_PC = P − C`; V sign: `V = −Σ_C Z_C ⟨1/|r − C|⟩` (electron charge −1).
 
 - `F_m(T) = ∫₀¹ t^{2m} exp(−T t²) dt`; output slice length defines the highest order.
 - Grid points are always computed as `i as f64 * GRID_SPACING` in both `new` and `evaluate`.
@@ -96,6 +111,11 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
   two-centre `HIGH_L` system: worst absolute deviation 1.4e-14 (T diagonal ≈ 29 Eₕ), tested
   absolutely at 1e-13 because small off-diagonal elements carry cancellation (relative 1.6e-12
   on an element of 2e-5). Reversed shell order gives the permuted matrices (bra/ket swap).
+- V (M2.4): `R_{tuv}` vs. explicit chain-rule derivatives up to third order (1e-14); s–s
+  closed form; Gauss law for a charge at 60 bohr (s diagonal and sum of p diagonals = −Z/R,
+  asymptotic Boys branch); linearity in the charges; PySCF V for both systems: worst absolute
+  deviation 2.2e-13 on an f–f diagonal of −16.9 Eₕ (1.3e-14 rel.; H2O 4.6e-14), identical with
+  `boys_reference` instead of the table, tested absolutely at 1e-12.
 
 - `boys_reference` vs. mpmath (50 digits), `m ≤ 32`, `0 ≤ T ≤ 1e5`: worst relative error
   2.8e-15 (T = 1e5, m = 31, asymptotic upward product); series branch worst 2.4e-15

@@ -171,12 +171,13 @@ Increments (1–3 now, 4 after M2.3 because it needs `Shell`):
    against the reference path over all regimes; first `criterion` benchmark. (done: uncommitted)
 3. [x] `Shell` type with axial normalisation (D4), Hermite `E` coefficients, S and T
    (Cartesian). Verification: s-type closed forms, PySCF H2O STO-3G and a two-centre s–g
-   system. (done: uncommitted)
+   system. (done: d4884a2)
    Deviation: PySCF's Cartesian normalisation turned out to differ from D4 for `l ≥ 2`; the
    author kept the axial convention (D4, 2026-12-15), references are rescaled in the script.
    ~750 lines incl. tests and a generated reference file (over plan).
-4. [ ] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
-   STO-3G.
+4. [x] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
+   STO-3G and `HIGH_L` with an off-atom charge, Gauss law for a distant charge. (done:
+   uncommitted)
 5. [ ] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
    PySCF spherical matrices for an atom/molecule with d/f/g shells.
 
