@@ -16,7 +16,7 @@
 //! }
 //! ```
 //!
-//! Deserialise it with [`qc_utils::input::deserialize_validated`] to get every schema violation
+//! Deserialise it with `qc_utils::input::deserialize_validated` to get every schema violation
 //! with its location (e.g. `atoms.1.element`), then call [`MoleculeInput::to_molecule`].
 
 use std::path::{

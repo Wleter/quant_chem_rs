@@ -1,4 +1,5 @@
-//! Hermite expansion coefficients `E_t^{ij}` of products of one-dimensional Cartesian Gaussians.
+//! Hermite Gaussians: expansion coefficients `E_t^{ij}` of products of one-dimensional Cartesian
+//! Gaussians ([`HermiteE`]) and Hermite Coulomb integrals `R_{tuv}` ([`HermiteCoulomb`]).
 //!
 //! For two primitives with exponents `a`, `b` on centres `A_x`, `B_x`, the product
 //!
@@ -18,8 +19,28 @@
 //! ```
 //!
 //! where `X_PA = P_x − A_x = −b X_AB / p`, `X_PB = P_x − B_x = a X_AB / p`, and `E_t^{ij} = 0`
-//! for `t < 0` or `t > i + j`. See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure
-//! Theory* (2000), chapter 9.
+//! for `t < 0` or `t > i + j`.
+//!
+//! The Coulomb integral of a three-dimensional Hermite Gaussian `Λ_{tuv} = Λ_t Λ_u Λ_v` with a
+//! point `C` is
+//!
+//! ```text
+//! ∫ Λ_{tuv}(r) / |r − C| d³r = (2π / p) R_{tuv},
+//! R_{tuv} = (∂/∂P_x)^t (∂/∂P_y)^u (∂/∂P_z)^v F_0(p |P − C|²),
+//! ```
+//!
+//! with the Boys function `F_0`. The derivatives follow from the auxiliary integrals
+//! `R^n_{000} = (−2p)^n F_n(p |P − C|²)` and the recurrences
+//!
+//! ```text
+//! R^n_{t+1,u,v} = t R^{n+1}_{t−1,u,v} + X_PC R^{n+1}_{tuv},
+//! R^n_{t,u+1,v} = u R^{n+1}_{t,u−1,v} + Y_PC R^{n+1}_{tuv},
+//! R^n_{t,u,v+1} = v R^{n+1}_{t,u,v−1} + Z_PC R^{n+1}_{tuv},
+//! ```
+//!
+//! with `X_PC = P_x − C_x` etc. and `R_{tuv} = R^0_{tuv}`.
+//!
+//! See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 
 /// Table of the coefficients `E_t^{ij}` for `i ≤ i_max`, `j ≤ j_max`, all `t`, for one
 /// primitive pair and one Cartesian direction.
@@ -86,6 +107,88 @@ impl HermiteE {
             let upper = if t < n { self.values[source + t + 1] } else { 0.0 };
             self.values[target + t] = half_inv_p * lower + x * same + (t + 1) as f64 * upper;
         }
+    }
+}
+
+/// Table of the Hermite Coulomb integrals `R_{tuv}` for `t + u + v ≤ n_max`, for one Gaussian
+/// exponent `p` and one separation `P − C`.
+///
+/// The buffer is kept between calls of [`HermiteCoulomb::compute`], so reusing one table does
+/// not allocate once it has grown to the largest size needed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HermiteCoulomb {
+    dim: usize,
+    /// `R^n_{tuv}` at `((n dim + t) dim + u) dim + v` with `dim = n_max + 1`. Entries with
+    /// `t + u + v > n_max − n` are zero. The `n = 0` block, the first `dim³` entries, holds the
+    /// final `R_{tuv}`.
+    values: Vec<f64>,
+}
+
+impl HermiteCoulomb {
+    /// Fills the table for `t + u + v ≤ n_max` with `n_max = boys.len() − 1`, the exponent `p`
+    /// and `pc = P − C` (bohr).
+    ///
+    /// `boys` must hold `F_0(T), …, F_{n_max}(T)` at `T = p |P − C|²`.
+    pub(crate) fn compute(&mut self, p: f64, pc: [f64; 3], boys: &[f64]) {
+        let n_max = boys.len() - 1;
+        let dim = n_max + 1;
+        self.dim = dim;
+        self.values.clear();
+        self.values.resize(dim.pow(4), 0.0);
+
+        let mut power = 1.0;
+        for (n, &f) in boys.iter().enumerate() {
+            let index = self.index(n, 0, 0, 0);
+            self.values[index] = power * f;
+            power *= -2.0 * p;
+        }
+
+        // Level n needs t + u + v ≤ n_max − n and reads level n + 1 one order lower. Every
+        // index is raised in the first direction with a non-zero power, so each entry has
+        // exactly one recurrence.
+        for n in (0..n_max).rev() {
+            let order = n_max - n;
+            for t in 0..=order {
+                for u in 0..=order - t {
+                    for v in 0..=order - t - u {
+                        let value = if t > 0 {
+                            self.raised(n, [t, u, v], 0, pc[0])
+                        } else if u > 0 {
+                            self.raised(n, [t, u, v], 1, pc[1])
+                        } else if v > 0 {
+                            self.raised(n, [t, u, v], 2, pc[2])
+                        } else {
+                            continue;
+                        };
+                        let index = self.index(n, t, u, v);
+                        self.values[index] = value;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns the `R_{tuv}` block, `R_{tuv}` at `(t dim + u) dim + v` with `dim = n_max + 1`.
+    pub(crate) fn values(&self) -> &[f64] {
+        &self.values[..self.dim.pow(3)]
+    }
+
+    fn index(&self, n: usize, t: usize, u: usize, v: usize) -> usize {
+        ((n * self.dim + t) * self.dim + u) * self.dim + v
+    }
+
+    /// Returns `R^n_{tuv}` from level `n + 1` by the recurrence lowering index `k` of `tuv`
+    /// (which must be positive), with `x = P_k − C_k`.
+    fn raised(&self, n: usize, tuv: [usize; 3], k: usize, x: f64) -> f64 {
+        let mut lower = tuv;
+        lower[k] -= 1;
+        let mut value = x * self.values[self.index(n + 1, lower[0], lower[1], lower[2])];
+        if lower[k] > 0 {
+            let mut lowest = lower;
+            lowest[k] -= 1;
+            value += lower[k] as f64 * self.values[self.index(n + 1, lowest[0], lowest[1], lowest[2])];
+        }
+        value
     }
 }
 
@@ -183,5 +286,58 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_hermite_coulomb_explicit_derivatives() {
+        // Derivatives of F_0(p r²) by the chain rule with dF_n/dT = −F_{n+1}, written with
+        // q = −2p. All directions and mixed derivatives up to third order.
+        let p = 1.3;
+        let [x, y, z] = [0.4, -0.7, 0.25];
+        let mut f = [0.0; 4];
+        crate::boys::boys_reference(p * (x * x + y * y + z * z), &mut f);
+        let q = -2.0 * p;
+        let mut r = HermiteCoulomb::default();
+        r.compute(p, [x, y, z], &f);
+        let dim = f.len();
+        assert_eq!(r.values().len(), dim.pow(3));
+        let get = |t: usize, u: usize, v: usize| r.values()[(t * dim + u) * dim + v];
+
+        let cases = [
+            ([0, 0, 0], f[0]),
+            ([1, 0, 0], x * q * f[1]),
+            ([0, 1, 0], y * q * f[1]),
+            ([0, 0, 1], z * q * f[1]),
+            ([2, 0, 0], q * f[1] + x * x * q * q * f[2]),
+            ([0, 2, 0], q * f[1] + y * y * q * q * f[2]),
+            ([0, 0, 2], q * f[1] + z * z * q * q * f[2]),
+            ([1, 1, 0], x * y * q * q * f[2]),
+            ([1, 0, 1], x * z * q * q * f[2]),
+            ([0, 1, 1], y * z * q * q * f[2]),
+            ([3, 0, 0], 3.0 * x * q * q * f[2] + x.powi(3) * q.powi(3) * f[3]),
+            ([0, 0, 3], 3.0 * z * q * q * f[2] + z.powi(3) * q.powi(3) * f[3]),
+            ([2, 1, 0], y * q * q * f[2] + x * x * y * q.powi(3) * f[3]),
+            ([0, 1, 2], y * q * q * f[2] + z * z * y * q.powi(3) * f[3]),
+            ([1, 1, 1], x * y * z * q.powi(3) * f[3]),
+        ];
+        for ([t, u, v], expected) in cases {
+            assert_approx_eq!(get(t, u, v), expected, 1e-14, "R_{t}{u}{v}");
+        }
+    }
+
+    #[test]
+    fn test_hermite_coulomb_reuse_with_smaller_size() {
+        let mut f_large = [0.0; 7];
+        crate::boys::boys_reference(2.0, &mut f_large);
+        let mut f_small = [0.0; 3];
+        crate::boys::boys_reference(0.6, &mut f_small);
+
+        let mut reused = HermiteCoulomb::default();
+        reused.compute(1.0, [0.5, 0.3, -1.2], &f_large);
+        reused.compute(0.8, [0.2, -0.4, 0.6], &f_small);
+        let mut fresh = HermiteCoulomb::default();
+        fresh.compute(0.8, [0.2, -0.4, 0.6], &f_small);
+        assert_eq!(reused.values().len(), 27);
+        assert_eq!(reused.values(), fresh.values());
     }
 }

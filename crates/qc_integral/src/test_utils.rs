@@ -2,7 +2,10 @@
 
 use faer::Mat;
 
-use crate::Shell;
+use crate::{
+    PointCharge,
+    Shell,
+};
 
 /// One shell as written by a reference script, with the coefficients for normalised primitives
 /// as passed to [`Shell::new`].
@@ -13,12 +16,14 @@ pub(crate) struct ShellData {
     pub(crate) coefficients: &'static [f64],
 }
 
-/// A basis with reference one-electron matrices, row-major in the order of its Cartesian
-/// functions.
+/// A basis and point charges with reference one-electron matrices, row-major in the order of
+/// the Cartesian functions.
 pub(crate) struct System {
     pub(crate) shells: &'static [ShellData],
+    pub(crate) charges: &'static [PointCharge],
     pub(crate) overlap: &'static [f64],
     pub(crate) kinetic: &'static [f64],
+    pub(crate) nuclear_attraction: &'static [f64],
 }
 
 impl System {

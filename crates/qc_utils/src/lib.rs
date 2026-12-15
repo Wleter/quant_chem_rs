@@ -2,7 +2,7 @@
 //!
 //! - The approximate floating-point comparison macros [`approx_eq!`] and [`assert_approx_eq!`],
 //!   copied from `cc_math_utils` of the sibling project `coupled_chan_rs`.
-//! - With feature `input`: [`input::deserialize_validated`], which checks input sections against
+//! - With feature `input`: `input::deserialize_validated`, which checks input sections against
 //!   their generated JSON Schema before deserialising them.
 
 #[cfg(feature = "input")]

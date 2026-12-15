@@ -7,8 +7,9 @@
 //! J. Comput. Phys. 26, 218 (1978), <https://doi.org/10.1016/0021-9991(78)90092-X>, and
 //! Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 //!
-//! Basis functions come in contracted Cartesian [`Shell`]s. [`overlap`] and [`kinetic`] return
-//! the one-electron matrices over a list of shells.
+//! Basis functions come in contracted Cartesian [`Shell`]s. [`overlap`], [`kinetic`] and
+//! [`nuclear_attraction`] (for a list of [`PointCharge`]s) return the one-electron matrices over
+//! a list of shells.
 
 pub mod boys;
 mod hermite;
@@ -19,7 +20,9 @@ mod shell;
 pub(crate) mod test_utils;
 
 pub use one_electron::{
+    PointCharge,
     kinetic,
+    nuclear_attraction,
     overlap,
 };
 pub use shell::{
