@@ -46,7 +46,11 @@ Input sections are validated against their generated schema with
 (`atoms.1.element`). `anyOf`/`oneOf` violations (enums with data, untagged enums, optional
 structs) are skipped and left to serde, as in `coupled_chan_rs` `cc_calculations::problems`;
 serde's error then has no path. Prefer input shapes that avoid `anyOf`/`oneOf` where a flat
-struct with a checked combination works (as `MoleculeInput` does).
+struct with a checked combination works (as `MoleculeInput` does). Exceptions handled: unit
+enums with documented variants (`oneOf` of `const`s) are reported like `enum`; optional enum
+fields use `#[serde(default)]` + `#[schemars(with = "T")]` to avoid `anyOf [T, null]`. A value
+that may be a number or a string is a newtype over `serde_json::Value` with
+`#[schemars(extend("type" = ["number", "string"]))]` (`qc_basis::input::InlineNumber`).
 
 ## Decided conventions
 

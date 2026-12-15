@@ -1,46 +1,68 @@
-<!-- synced: 98c1df3 -->
+<!-- synced: 80cd1c4 (+ uncommitted M1.4) -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
-files (roadmap D5, M1.3). Entry points: `BasisSet::from_bse_json`, `BasisSet::read_bse_json`,
-`BasisSet::shells(element)`. Placing shells on a molecule (M1.5) and the `basis` input section
-with inline shells (M1.4) are not implemented yet.
+files (roadmap D5, M1.3) and/or written inline in the `basis` input section (M1.4). Entry
+points: `BasisSet::from_bse_json`, `BasisSet::read_bse_json`, `input::BasisInput::to_basis_set`,
+`BasisSet::shells(element)`. Placing shells on a molecule (M1.5) is not implemented yet.
 
 **Depends on (internal):** `qc_integral` (`ShellKind`), `qc_molecule` (`Element`); external
-`serde`, `serde_json`, `thiserror` (dev: `qc_utils`) · **Used by:** none yet
+`schemars`, `serde`, `serde_json`, `thiserror` (dev: `json5`, `qc_utils` with `input`) ·
+**Used by:** none yet
 
 ## Files
 
 ### `src/lib.rs`
-Crate docs; re-exports `BasisSet`, `ContractedShell`, `BseParseError`, `ShellDataError`,
-`BasisFileError`, `ElementLookupError`.
+Crate docs; `pub mod input`; re-exports `BasisSet`, `ContractedShell`, `BseParseError`,
+`ShellDataError`, `BasisFileError`, `ElementLookupError`, `FunctionType`.
 
 ### `src/bse.rs` (private)
 Serde types following the BSE schema 0.1 (`complete-schema.json`, `common-definitions.json`):
 `BseFile` (all 13 top-level fields required, `deny_unknown_fields`), `SchemaInfo` (`schema_type`
 must be `complete`), `Auxiliary` (untagged string | list), `BseElement` (`references`, optional
 `electron_shells`, `ecp_electrons`, `ecp_potentials` as `Vec<IgnoredAny>`), `Reference`,
-`BseShell` (number strings), `FunctionType::{Gto, GtoSpherical, GtoCartesian, Sto}`. Unused
-metadata fields carry `#[allow(dead_code, reason)]`; metadata enums (role, region, tags) are
-plain strings, not checked against the schema's enums.
+`BseShell` (number strings). Public `FunctionType::{Gto, GtoSpherical, GtoCartesian, Sto}`
+(snake_case, Serialize + JsonSchema, shared with inline shells). Unused metadata fields carry
+`#[allow(dead_code, reason)]`; metadata enums (role, region, tags) are plain strings.
 
 ### `src/basis_set.rs`
 - `BasisSet { name, version, elements: BTreeMap<Element, ElementEntry> }` — `from_bse_json`,
   `read_bse_json`, `name`, `version`, `elements()` (incl. unsupported), `shells(element) ->
-  Result<&[ContractedShell], ElementLookupError>`.
-- `ElementEntry::{Shells, EffectiveCorePotential, SlaterFunctions}` (private). Unsupported per
-  element (author, 2026-12-15): their shell data is not converted or checked. Elements with
-  only `references` are dropped (lookup gives `Missing`).
+  Result<&[ContractedShell], ElementLookupError>`; crate-private `empty(name, version)`,
+  `set_element` (replaces), `set_kind` (sets `kind` of every shell, for the input override).
+- `ElementEntry::{Shells, EffectiveCorePotential, SlaterFunctions}` (`pub(crate)`). Unsupported
+  per element (author, 2026-12-15): their shell data is not converted or checked. File elements
+  with only `references` are dropped (lookup gives `Missing`).
 - `ContractedShell { l, kind: Option<ShellKind>, exponents, coefficients }` (getters) — one
   contracted function; coefficients for normalised primitives as in the file; primitives with
   coefficient exactly 0 omitted; `kind` `None` = plain `gto`.
-- `split_shell` (private) — one `l` → one shell per coefficient row (general contraction);
-  several `l` → row `i` for `l_i` (fused sp), else `RowCount`. File order kept (no sorting by
-  `l`; AO order is M1.5's job).
+- Shared conversion of file and inline shells: `ShellNumber` trait (`to_f64`; impl for
+  `String` via `parse_number`, for `InlineNumber`), `ShellEntry<'a, N>` (borrowed BSE-layout
+  fields), `convert_shells(&[ShellEntry]) -> Result<ElementEntry, (index, ShellDataError)>`
+  (`sto` anywhere → `SlaterFunctions`), `split_shell` — one `l` → one shell per coefficient
+  row (general contraction); several `l` → row `i` for `l_i` (fused sp), else `RowCount`. File
+  order kept (no sorting by `l`; AO order is M1.5's job).
 - Errors: `BseParseError::{Json(serde_json::Error), ElementKey { key }, Shell { element, shell
   (0-based entry), error }}`, `ShellDataError::{Empty, InvalidNumber, NonPositiveExponent,
   RowLength, RowCount, ZeroRow}`, `BasisFileError::{Io, Parse}` (as `qc_molecule::XyzError`),
   `ElementLookupError::{Missing, EffectiveCorePotential, SlaterFunctions}` (with basis name).
+
+### `src/input.rs`
+- `BasisInput { file: Option<PathBuf>, function_type: Option<ShellKindInput>, elements:
+  Option<BTreeMap<String, InlineElement>> }` (`deny_unknown_fields`; `function_type` has
+  `schemars(with)` so its errors keep a path). `to_basis_set(base_dir)`: file resolved against
+  `base_dir`; no file → name `inline`, version `""`; inline elements replace file entries
+  (author, 2026-12-15); then the override sets every shell's kind.
+- `ShellKindInput::{Cartesian, Spherical}` → `ShellKind`.
+- `InlineElement { references: Option<Value> (ignored), electron_shells }`, `InlineShell {
+  function_type: FunctionType (required, as in BSE), region: Option<String> (ignored),
+  angular_momentum, exponents, coefficients }` — a BSE element block pastes unchanged.
+- `InlineNumber(pub Value)` — schema `{"type": ["number", "string"]}`; numbers via `as_f64`,
+  strings via `parse_number`, other values → `InvalidNumber { value: JSON text }`.
+- Keys: symbol (ASCII case ignored) or atomic number (`element_from_key`).
+- `BasisInputError::{NoBasis, File(BasisFileError), ElementKey, DuplicateElement { first,
+  second } (keys in string order), NoShells { key }, Shell { key, shell, error }}`; messages
+  name the input path (`elements.H.electron_shells.0`).
 
 ### `test_data/` (generated by `uv run reference_scripts/basis_fixtures.py`, bse 0.12)
 `sto-3g_h_o.json`, `cc-pvdz_h_o.json`, `def2-svp_h_i.json` (I with ECP).
@@ -60,3 +82,8 @@ plain strings, not checked against the schema's enums.
 - Every `ShellDataError` variant, error message with element and shell index, schema
   violations (schema type, unknown/missing fields, number not a string, unknown function type),
   invalid element keys, file I/O and parse errors.
+- Input: file + inline H (mixed number styles, fused sp) + Cartesian override (also applied to
+  the file's `gto_spherical` d); cc-pVDZ O block pasted as `elements["8"]` equals the file's
+  O shells; every `BasisInputError` variant; non-number value without schema validation;
+  schema violations with paths and enum messages; serialisation round trip keeps number
+  styles.
