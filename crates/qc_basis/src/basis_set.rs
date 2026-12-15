@@ -1,0 +1,594 @@
+//! Basis sets per element, read from Basis Set Exchange JSON files.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+use qc_integral::ShellKind;
+use qc_molecule::Element;
+use thiserror::Error;
+
+use crate::bse::{
+    BseElement,
+    BseFile,
+    BseShell,
+    FunctionType,
+};
+
+/// A basis set: contracted shells for each element it defines.
+///
+/// Read from a Basis Set Exchange (BSE) "complete" JSON file with [`BasisSet::from_bse_json`]
+/// or [`BasisSet::read_bse_json`]. Fused shells (e.g. sp) and general contractions of the file
+/// are split into one [`ContractedShell`] per angular momentum and contracted function, kept in
+/// file order.
+///
+/// Elements with an effective core potential or Slater-type functions are accepted when
+/// reading, but [`BasisSet::shells`] returns an error for them, since neither is supported yet.
+///
+/// # Examples
+///
+/// ```no_run
+/// use std::path::Path;
+///
+/// use qc_basis::BasisSet;
+/// use qc_molecule::Element;
+///
+/// let basis = BasisSet::read_bse_json(Path::new("cc-pvdz.json"))?;
+/// let oxygen = Element::from_symbol("O").unwrap();
+/// for shell in basis.shells(oxygen)? {
+///     println!("l = {}, {} primitives", shell.l(), shell.exponents().len());
+/// }
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct BasisSet {
+    name: String,
+    version: String,
+    elements: BTreeMap<Element, ElementEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum ElementEntry {
+    Shells(Vec<ContractedShell>),
+    EffectiveCorePotential,
+    SlaterFunctions,
+}
+
+/// One contracted Gaussian shell of a basis set, not yet placed on an atom.
+///
+/// The coefficients refer to normalised primitives, as in the basis-set file; they become the
+/// coefficients of a [`qc_integral::Shell`] once the shell is placed on an atom. Primitives
+/// whose coefficient in this contraction is exactly zero are left out (general contractions
+/// list every primitive in every contracted function).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContractedShell {
+    l: usize,
+    kind: Option<ShellKind>,
+    exponents: Vec<f64>,
+    coefficients: Vec<f64>,
+}
+
+impl ContractedShell {
+    /// Returns the angular momentum `l`.
+    pub fn l(&self) -> usize {
+        self.l
+    }
+
+    /// Returns whether the file declares the functions Cartesian (`gto_cartesian`) or spherical
+    /// (`gto_spherical`), or `None` for plain `gto`.
+    pub fn kind(&self) -> Option<ShellKind> {
+        self.kind
+    }
+
+    /// Returns the primitive exponents in bohr⁻².
+    pub fn exponents(&self) -> &[f64] {
+        &self.exponents
+    }
+
+    /// Returns the contraction coefficients, for normalised primitives.
+    pub fn coefficients(&self) -> &[f64] {
+        &self.coefficients
+    }
+}
+
+/// Error returned by [`BasisSet::from_bse_json`] for text that is not a valid BSE basis set.
+#[derive(Debug, Error)]
+pub enum BseParseError {
+    /// The text is not JSON of the BSE "complete" format: a syntax error, a missing or unknown
+    /// field, or a value of the wrong type. The message names the line and column.
+    #[error("not a valid BSE \"complete\" JSON file: {0}")]
+    Json(serde_json::Error),
+    /// A key of `elements` is not an atomic number from 1 to 118.
+    #[error("element key `{key}` is not an atomic number from 1 to 118")]
+    ElementKey { key: String },
+    /// The data of a shell entry is inconsistent. `shell` is the 0-based position in the
+    /// element's `electron_shells`.
+    #[error("{element}, electron shell {shell}: {error}")]
+    Shell {
+        element: Element,
+        shell: usize,
+        error: ShellDataError,
+    },
+}
+
+/// Inconsistent data in one shell entry of a BSE file, see [`BseParseError::Shell`].
+///
+/// Coefficient rows are 0-based positions in the entry's `coefficients`.
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum ShellDataError {
+    /// The angular momenta, exponents or coefficient rows are empty.
+    #[error("empty angular momentum, exponent or coefficient list")]
+    Empty,
+    /// A number string does not parse as a finite `f64`.
+    #[error("`{value}` is not a finite number")]
+    InvalidNumber { value: String },
+    /// An exponent is zero or negative.
+    #[error("exponent {exponent} is not positive")]
+    NonPositiveExponent { exponent: f64 },
+    /// A coefficient row does not have one entry per exponent.
+    #[error("coefficient row {row} has {found} entries for {expected} exponents")]
+    RowLength { row: usize, expected: usize, found: usize },
+    /// A fused shell (several angular momenta) does not have exactly one coefficient row per
+    /// angular momentum.
+    #[error("{n_angular_momenta} angular momenta need one coefficient row each, found {n_rows} rows")]
+    RowCount { n_angular_momenta: usize, n_rows: usize },
+    /// All coefficients of a row are zero.
+    #[error("coefficient row {row} is all zero")]
+    ZeroRow { row: usize },
+}
+
+/// Error returned by [`BasisSet::read_bse_json`].
+#[derive(Debug, Error)]
+pub enum BasisFileError {
+    /// The file couldn't be read.
+    #[error("could not read basis set file `{}`", path.display())]
+    Io { path: PathBuf, source: io::Error },
+    /// The file content isn't a valid BSE basis set. The parse error is part of the message
+    /// rather than a `source`, so error chains don't print it twice.
+    #[error("invalid basis set file `{}`: {error}", path.display())]
+    Parse { path: PathBuf, error: BseParseError },
+}
+
+/// Error returned by [`BasisSet::shells`] for an element the basis set can't provide.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum ElementLookupError {
+    /// The basis set has no data for the element.
+    #[error("basis set `{basis}` has no functions for {element}")]
+    Missing { basis: String, element: Element },
+    /// The basis set uses an effective core potential for the element.
+    #[error("basis set `{basis}` uses an effective core potential for {element}, which is not supported yet")]
+    EffectiveCorePotential { basis: String, element: Element },
+    /// The basis set uses Slater-type functions for the element.
+    #[error("basis set `{basis}` uses Slater-type functions for {element}, which are not supported")]
+    SlaterFunctions { basis: String, element: Element },
+}
+
+impl BasisSet {
+    /// Parses a basis set from the text of a BSE "complete" JSON file.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BseParseError`] if the text does not follow the BSE schema, an element key is
+    /// not an atomic number, or a shell entry is inconsistent (see [`ShellDataError`]).
+    /// Elements with an effective core potential or Slater-type functions are not checked
+    /// beyond the schema; they are only rejected by [`BasisSet::shells`].
+    pub fn from_bse_json(text: &str) -> Result<Self, BseParseError> {
+        let file: BseFile = serde_json::from_str(text).map_err(BseParseError::Json)?;
+        let mut elements = BTreeMap::new();
+        for (key, data) in &file.elements {
+            let element = key
+                .parse()
+                .ok()
+                .and_then(Element::from_atomic_number)
+                .ok_or_else(|| BseParseError::ElementKey { key: key.clone() })?;
+            if let Some(entry) = element_entry(element, data)? {
+                elements.insert(element, entry);
+            }
+        }
+        Ok(Self {
+            name: file.name,
+            version: file.version,
+            elements,
+        })
+    }
+
+    /// Reads a basis set from a BSE "complete" JSON file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BasisFileError::Io`] if the file can't be read and [`BasisFileError::Parse`]
+    /// for the errors of [`BasisSet::from_bse_json`].
+    pub fn read_bse_json(path: &Path) -> Result<Self, BasisFileError> {
+        let text = std::fs::read_to_string(path).map_err(|source| BasisFileError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::from_bse_json(&text).map_err(|error| BasisFileError::Parse {
+            path: path.to_path_buf(),
+            error,
+        })
+    }
+
+    /// Returns the name of the basis set, e.g. `cc-pVDZ`.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns the BSE version of the basis set data.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Returns the elements the file has data for, including unsupported ones, in order of
+    /// atomic number.
+    pub fn elements(&self) -> impl Iterator<Item = Element> + '_ {
+        self.elements.keys().copied()
+    }
+
+    /// Returns the shells of `element` in file order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ElementLookupError`] if the basis set has no data for `element` or uses an
+    /// effective core potential or Slater-type functions for it.
+    pub fn shells(&self, element: Element) -> Result<&[ContractedShell], ElementLookupError> {
+        let basis = self.name.clone();
+        match self.elements.get(&element) {
+            Some(ElementEntry::Shells(shells)) => Ok(shells),
+            Some(ElementEntry::EffectiveCorePotential) => Err(ElementLookupError::EffectiveCorePotential { basis, element }),
+            Some(ElementEntry::SlaterFunctions) => Err(ElementLookupError::SlaterFunctions { basis, element }),
+            None => Err(ElementLookupError::Missing { basis, element }),
+        }
+    }
+}
+
+/// Converts the data of one element, or returns `None` if it has no electron shells and no
+/// effective core potential (only references), which the schema allows.
+fn element_entry(element: Element, data: &BseElement) -> Result<Option<ElementEntry>, BseParseError> {
+    if data.ecp_electrons.is_some() || data.ecp_potentials.is_some() {
+        return Ok(Some(ElementEntry::EffectiveCorePotential));
+    }
+    let Some(bse_shells) = &data.electron_shells else {
+        return Ok(None);
+    };
+    if bse_shells.iter().any(|s| s.function_type == FunctionType::Sto) {
+        return Ok(Some(ElementEntry::SlaterFunctions));
+    }
+    let mut shells = Vec::new();
+    for (index, bse_shell) in bse_shells.iter().enumerate() {
+        let split = split_shell(bse_shell).map_err(|error| BseParseError::Shell {
+            element,
+            shell: index,
+            error,
+        })?;
+        shells.extend(split);
+    }
+    Ok(Some(ElementEntry::Shells(shells)))
+}
+
+/// Splits a Gaussian shell entry into one contracted shell per coefficient row.
+///
+/// With one angular momentum every row is a contracted function of that `l` (general
+/// contraction). With several, row `i` belongs to the `i`-th angular momentum (fused shell).
+fn split_shell(shell: &BseShell) -> Result<Vec<ContractedShell>, ShellDataError> {
+    if shell.angular_momentum.is_empty() || shell.exponents.is_empty() || shell.coefficients.is_empty() {
+        return Err(ShellDataError::Empty);
+    }
+    let exponents = shell
+        .exponents
+        .iter()
+        .map(|s| parse_number(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(&exponent) = exponents.iter().find(|&&a| a <= 0.0) {
+        return Err(ShellDataError::NonPositiveExponent { exponent });
+    }
+    let angular_momenta: Vec<usize> = match shell.angular_momentum.as_slice() {
+        &[l] => vec![l; shell.coefficients.len()],
+        many if many.len() == shell.coefficients.len() => many.to_vec(),
+        many => {
+            return Err(ShellDataError::RowCount {
+                n_angular_momenta: many.len(),
+                n_rows: shell.coefficients.len(),
+            });
+        }
+    };
+    let kind = match shell.function_type {
+        FunctionType::Gto => None,
+        FunctionType::GtoSpherical => Some(ShellKind::Spherical),
+        FunctionType::GtoCartesian => Some(ShellKind::Cartesian),
+        FunctionType::Sto => unreachable!("elements with Slater-type shells are not split"),
+    };
+
+    let mut shells = Vec::with_capacity(angular_momenta.len());
+    for (row, (l, coefficient_strings)) in angular_momenta.into_iter().zip(&shell.coefficients).enumerate() {
+        if coefficient_strings.len() != exponents.len() {
+            return Err(ShellDataError::RowLength {
+                row,
+                expected: exponents.len(),
+                found: coefficient_strings.len(),
+            });
+        }
+        let mut contracted = ContractedShell {
+            l,
+            kind,
+            exponents: Vec::new(),
+            coefficients: Vec::new(),
+        };
+        for (&exponent, string) in exponents.iter().zip(coefficient_strings) {
+            let coefficient = parse_number(string)?;
+            if coefficient != 0.0 {
+                contracted.exponents.push(exponent);
+                contracted.coefficients.push(coefficient);
+            }
+        }
+        if contracted.exponents.is_empty() {
+            return Err(ShellDataError::ZeroRow { row });
+        }
+        shells.push(contracted);
+    }
+    Ok(shells)
+}
+
+fn parse_number(value: &str) -> Result<f64, ShellDataError> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite())
+        .ok_or_else(|| ShellDataError::InvalidNumber { value: value.to_owned() })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{
+        Value,
+        json,
+    };
+
+    use super::*;
+
+    const STO_3G: &str = include_str!("../test_data/sto-3g_h_o.json");
+    const CC_PVDZ: &str = include_str!("../test_data/cc-pvdz_h_o.json");
+    const DEF2_SVP: &str = include_str!("../test_data/def2-svp_h_i.json");
+
+    fn element(symbol: &str) -> Element {
+        Element::from_symbol(symbol).unwrap()
+    }
+
+    /// Returns `(l, kind, number of primitives)` of each shell.
+    fn layout(shells: &[ContractedShell]) -> Vec<(usize, Option<ShellKind>, usize)> {
+        shells.iter().map(|s| (s.l(), s.kind(), s.exponents().len())).collect()
+    }
+
+    /// Returns a minimal valid BSE file whose only element, H, has the given shell entries.
+    fn file_with_shells(shells: Value) -> String {
+        json!({
+            "molssi_bse_schema": { "schema_type": "complete", "schema_version": "0.1" },
+            "name": "test", "names": ["test"], "version": "1", "description": "test",
+            "revision_date": "2026-12-15", "revision_description": "", "family": "test",
+            "tags": [], "role": "orbital", "auxiliaries": { "rifit": "x", "jkfit": ["y", "z"] },
+            "function_types": ["gto"],
+            "elements": { "1": { "references": [], "electron_shells": shells } },
+        })
+        .to_string()
+    }
+
+    fn shell(angular_momentum: Value, exponents: Value, coefficients: Value) -> Value {
+        json!([{
+            "function_type": "gto", "region": "", "angular_momentum": angular_momentum,
+            "exponents": exponents, "coefficients": coefficients,
+        }])
+    }
+
+    fn shell_error(text: &str) -> ShellDataError {
+        match BasisSet::from_bse_json(text) {
+            Err(BseParseError::Shell { error, .. }) => error,
+            other => panic!("expected a shell error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_sto_3g_splits_sp_shell() {
+        let basis = BasisSet::from_bse_json(STO_3G).unwrap();
+        assert_eq!((basis.name(), basis.version()), ("STO-3G", "1"));
+        assert_eq!(basis.elements().collect::<Vec<_>>(), [element("H"), element("O")]);
+
+        let h = basis.shells(element("H")).unwrap();
+        assert_eq!(layout(h), [(0, None, 3)]);
+        assert_eq!(h[0].exponents(), [3.425250914, 0.6239137298, 0.1688554040]);
+        assert_eq!(h[0].coefficients(), [0.1543289673, 0.5353281423, 0.4446345422]);
+
+        // 1s, then the fused 2sp entry as 2s and 2p with shared exponents.
+        let o = basis.shells(element("O")).unwrap();
+        assert_eq!(layout(o), [(0, None, 3), (0, None, 3), (1, None, 3)]);
+        assert_eq!(o[1].exponents(), o[2].exponents());
+        assert_eq!(o[1].coefficients(), [-0.09996722919, 0.3995128261, 0.7001154689]);
+        assert_eq!(o[2].coefficients(), [0.1559162750, 0.6076837186, 0.3919573931]);
+    }
+
+    #[test]
+    fn test_cc_pvdz_splits_general_contractions() {
+        let basis = BasisSet::from_bse_json(CC_PVDZ).unwrap();
+        let spherical = Some(ShellKind::Spherical);
+        // [2s1p] for H and [3s2p1d] for O. The last row of each general contraction is a single
+        // primitive (all other coefficients zero), which is kept without the zeros.
+        let h = basis.shells(element("H")).unwrap();
+        assert_eq!(layout(h), [(0, None, 4), (0, None, 1), (1, None, 1)]);
+        assert_eq!(h[1].exponents(), [0.1220]);
+        assert_eq!(h[1].coefficients(), [1.0]);
+
+        let o = basis.shells(element("O")).unwrap();
+        let expected = [
+            (0, None, 9),
+            (0, None, 9),
+            (0, None, 1),
+            (1, None, 4),
+            (1, None, 1),
+            (2, spherical, 1),
+        ];
+        assert_eq!(layout(o), expected);
+        assert_eq!(o[1].coefficients()[7..], [0.557368, 0.572759]);
+        assert_eq!(o[2].exponents(), [0.3023]);
+        assert_eq!(o[5].exponents(), [1.185]);
+    }
+
+    #[test]
+    fn test_unsupported_elements() {
+        // def2-SVP uses an effective core potential for iodine; hydrogen stays usable.
+        let basis = BasisSet::from_bse_json(DEF2_SVP).unwrap();
+        assert_eq!(basis.elements().collect::<Vec<_>>(), [element("H"), element("I")]);
+        assert!(basis.shells(element("H")).is_ok());
+        assert_eq!(
+            basis.shells(element("I")),
+            Err(ElementLookupError::EffectiveCorePotential {
+                basis: "def2-SVP".into(),
+                element: element("I")
+            })
+        );
+
+        // A Slater-type shell makes only its element unusable; its data is not checked further.
+        let sto = CC_PVDZ.replacen("\"function_type\": \"gto\"", "\"function_type\": \"sto\"", 1);
+        let basis = BasisSet::from_bse_json(&sto).unwrap();
+        assert!(matches!(
+            basis.shells(element("H")),
+            Err(ElementLookupError::SlaterFunctions { .. })
+        ));
+        assert_eq!(basis.shells(element("O")).unwrap().len(), 6);
+
+        assert_eq!(
+            basis.shells(element("He")),
+            Err(ElementLookupError::Missing {
+                basis: "cc-pVDZ".into(),
+                element: element("He")
+            })
+        );
+    }
+
+    #[test]
+    fn test_minimal_file_and_kinds() {
+        let shells = json!([
+            { "function_type": "gto_cartesian", "region": "", "angular_momentum": [2],
+              "exponents": ["0.8"], "coefficients": [["1.0"]] },
+            { "function_type": "gto_spherical", "region": "", "angular_momentum": [3],
+              "exponents": ["0.5", "0.1"], "coefficients": [["0.3", "0.7"]] },
+        ]);
+        let basis = BasisSet::from_bse_json(&file_with_shells(shells)).unwrap();
+        let h = basis.shells(element("H")).unwrap();
+        assert_eq!(
+            layout(h),
+            [(2, Some(ShellKind::Cartesian), 1), (3, Some(ShellKind::Spherical), 2)]
+        );
+    }
+
+    #[test]
+    fn test_shell_data_errors() {
+        let one = |l: Value, e: Value, c: Value| file_with_shells(shell(l, e, c));
+        let invalid = |value: &str| ShellDataError::InvalidNumber { value: value.into() };
+
+        assert_eq!(shell_error(&one(json!([0]), json!(["x"]), json!([["1.0"]]))), invalid("x"));
+        assert_eq!(
+            shell_error(&one(json!([0]), json!(["1.0"]), json!([["nan"]]))),
+            invalid("nan")
+        );
+        assert_eq!(
+            shell_error(&one(json!([0]), json!(["inf"]), json!([["1.0"]]))),
+            invalid("inf")
+        );
+        assert_eq!(
+            shell_error(&one(json!([0]), json!(["0.0"]), json!([["1.0"]]))),
+            ShellDataError::NonPositiveExponent { exponent: 0.0 }
+        );
+        assert_eq!(
+            shell_error(&one(json!([0]), json!(["1.0", "0.5"]), json!([["1.0", "0.2"], ["1.0"]]))),
+            ShellDataError::RowLength {
+                row: 1,
+                expected: 2,
+                found: 1
+            }
+        );
+        assert_eq!(
+            shell_error(&one(json!([0, 1]), json!(["1.0"]), json!([["1.0"]]))),
+            ShellDataError::RowCount {
+                n_angular_momenta: 2,
+                n_rows: 1
+            }
+        );
+        assert_eq!(
+            shell_error(&one(json!([]), json!(["1.0"]), json!([["1.0"]]))),
+            ShellDataError::Empty
+        );
+        assert_eq!(
+            shell_error(&one(
+                json!([0]),
+                json!(["1.0", "0.5"]),
+                json!([["1.0", "0.2"], ["0.0", "0E0"]])
+            )),
+            ShellDataError::ZeroRow { row: 1 }
+        );
+
+        // The error names the element and the 0-based shell entry.
+        let text = file_with_shells(json!([
+            { "function_type": "gto", "region": "", "angular_momentum": [0],
+              "exponents": ["1.0"], "coefficients": [["1.0"]] },
+            { "function_type": "gto", "region": "", "angular_momentum": [1],
+              "exponents": ["-1.0"], "coefficients": [["1.0"]] },
+        ]));
+        let error = BasisSet::from_bse_json(&text).unwrap_err();
+        assert_eq!(error.to_string(), "H, electron shell 1: exponent -1 is not positive");
+    }
+
+    #[test]
+    fn test_schema_errors() {
+        let valid: Value =
+            serde_json::from_str(&file_with_shells(shell(json!([0]), json!(["1.0"]), json!([["1.0"]])))).unwrap();
+        let modified = |edit: &dyn Fn(&mut Value)| {
+            let mut value = valid.clone();
+            edit(&mut value);
+            BasisSet::from_bse_json(&value.to_string())
+        };
+        assert!(modified(&|_| {}).is_ok());
+
+        let json_error = |edit: &dyn Fn(&mut Value)| matches!(modified(edit), Err(BseParseError::Json(_)));
+        assert!(json_error(&|v| v["molssi_bse_schema"]["schema_type"] = json!("component")));
+        assert!(json_error(&|v| v["unknown"] = json!(1)));
+        assert!(json_error(&|v| v["elements"]["1"]["electron_shells"][0]["unknown"] = json!(1)));
+        assert!(json_error(&|v| {
+            v.as_object_mut().unwrap().remove("role");
+        }));
+        assert!(json_error(
+            &|v| v["elements"]["1"]["electron_shells"][0]["exponents"] = json!([1.0])
+        ));
+        assert!(json_error(
+            &|v| v["elements"]["1"]["electron_shells"][0]["function_type"] = json!("gaussian")
+        ));
+
+        for key in ["0", "119", "H", "-1"] {
+            let result = modified(&|v| {
+                let data = v["elements"].as_object_mut().unwrap().remove("1").unwrap();
+                v["elements"][key] = data;
+            });
+            assert!(
+                matches!(&result, Err(BseParseError::ElementKey { key: k }) if k == key),
+                "key {key}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_read_bse_json() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let basis = BasisSet::read_bse_json(&dir.join("test_data/cc-pvdz_h_o.json")).unwrap();
+        assert_eq!(basis, BasisSet::from_bse_json(CC_PVDZ).unwrap());
+
+        let missing = dir.join("test_data/does_not_exist.json");
+        assert!(matches!(BasisSet::read_bse_json(&missing), Err(BasisFileError::Io { path, .. }) if path == missing));
+
+        // Any existing non-BSE file gives a parse error with its path.
+        let not_bse = dir.join("Cargo.toml");
+        let error = BasisSet::read_bse_json(&not_bse).unwrap_err();
+        assert!(matches!(&error, BasisFileError::Parse { path, error: BseParseError::Json(_) } if *path == not_bse));
+        assert!(error.to_string().starts_with("invalid basis set file"));
+    }
+}

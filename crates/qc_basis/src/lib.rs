@@ -1,0 +1,20 @@
+//! Gaussian basis sets: reading Basis Set Exchange files and the shells they define per element.
+//!
+//! Basis sets come from user-provided files in the Basis Set Exchange (BSE,
+//! <https://www.basissetexchange.org>) "complete" JSON format, the format of the website's
+//! "JSON" download and of `basis_set_exchange.get_basis(..., fmt="json")`. [`BasisSet`] holds
+//! the [`ContractedShell`]s of each element, with fused (sp) shells and general contractions
+//! split into separate contracted shells. Exponents are in bohr⁻² and contraction coefficients
+//! refer to normalised primitives, as in the file.
+
+mod basis_set;
+mod bse;
+
+pub use basis_set::{
+    BasisFileError,
+    BasisSet,
+    BseParseError,
+    ContractedShell,
+    ElementLookupError,
+    ShellDataError,
+};

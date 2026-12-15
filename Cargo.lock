@@ -1301,6 +1301,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_basis"
+version = "0.1.0"
+dependencies = [
+ "qc_integral",
+ "qc_molecule",
+ "qc_utils",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "qc_integral"
 version = "0.1.0"
 dependencies = [

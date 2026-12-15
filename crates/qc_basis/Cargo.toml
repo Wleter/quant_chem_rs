@@ -1,0 +1,14 @@
+[package]
+name = "qc_basis"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_integral.workspace = true
+qc_molecule.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+qc_utils.workspace = true
