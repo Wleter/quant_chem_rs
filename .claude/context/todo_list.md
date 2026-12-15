@@ -26,5 +26,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   diagonal of −16.9 Eₕ, not caused by the Boys table; which code carries the error is
   unchecked, an mpmath evaluation of that element would settle it). To be revisited: possibly
   a matrix-scale-relative tolerance or an absolute form of `assert_approx_eq!` in `qc_utils`
-  instead of the local helper. (found: d4884a2)
+  instead of the local helper. The same absolute 1e-13 check is repeated in
+  `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise). (found: d4884a2)
 

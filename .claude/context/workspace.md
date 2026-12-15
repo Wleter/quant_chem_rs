@@ -121,4 +121,8 @@ Same rules as proposed for `coupled_chan_rs`:
   `nix develop ~/Documents/nixos#rust --command cargo ...` (same flake as `coupled_chan_rs/.envrc`).
 - Python reference scripts live in `reference_scripts/`; dependencies (mpmath, pyscf) in
   `pyproject.toml`, pinned by `uv.lock`, env in gitignored `.venv`: `uv run reference_scripts/<script>.py`.
+  Scripts may import helpers from each other (`molecule_shells.py` uses `rust_floats` and
+  `to_axial_normalisation` from `one_electron_integrals.py`). Type check:
+  `uvx pyright --pythonpath .venv/bin/python reference_scripts/` (0 errors). Generated Rust
+  files are included as `#[rustfmt::skip] mod reference_values;`.
 - Benchmarks: `cargo bench -p <crate> --bench <name>` (criterion 0.8, workspace dependency).

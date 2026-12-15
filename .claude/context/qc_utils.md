@@ -1,4 +1,4 @@
-<!-- synced: 80cd1c4 (+ uncommitted M1.4 change to input.rs) -->
+<!-- synced: 0a70140 -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros, copied

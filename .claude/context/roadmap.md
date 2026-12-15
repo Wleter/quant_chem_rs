@@ -69,7 +69,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | Milestone | Status |
 |-----------|--------|
 | M0 Workspace infrastructure | proposed |
-| M1 Molecule and basis sets | agreed |
+| M1 Molecule and basis sets | done (last increment uncommitted) |
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | partly agreed (increment 2 needs D7) |
 | M4 Minimal RHF | proposed |
@@ -148,10 +148,14 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
    Both styles work: numbers are `InlineNumber(Value)` with schema type `["number","string"]`
    (violations keep their path). Deviation: `qc_utils::input::violation` now reports a `oneOf`
    of constants (schemars' form of documented unit enums) like `enum`, so enum errors keep
-   their path. ~600 changed lines (over plan). (done: uncommitted)
-5. [ ] Basis on a molecule → `Vec<Shell>` in the AO order above, `function_type` handling.
+   their path. ~600 changed lines (over plan). (done: d50fd47)
+5. [x] Basis on a molecule → `Vec<Shell>` in the AO order above, `function_type` handling.
    Verification: shell/AO counts and order vs. PySCF for H2O cc-pVDZ, `S_μμ = 1` (spherical;
-   Cartesian per the axial convention of D4).
+   Cartesian per the axial convention of D4). Done as `BasisSet::molecule_shells`; verified
+   with the full overlap matrix vs. PySCF (spherical and Cartesian override), PySCF fed the
+   fixture data (`reference_scripts/molecule_shells.py`). `BasisSet::set_kind` made public
+   (library form of the override). Plain `gto` s/p → `ShellKind::Cartesian` (identical
+   functions). (done: uncommitted)
 
 ### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
 - Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).

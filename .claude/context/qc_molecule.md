@@ -6,7 +6,7 @@ nuclear repulsion energy, in atomic units (bohr, Eₕ). The `molecule` input sec
 schemars, explicit length unit or `.xyz` file) and its conversion to `Molecule`.
 
 **Depends on (internal):** none; external `unit_systems`, `serde`, `schemars`, `thiserror`
-(dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** none yet (`qc_basis` planned)
+(dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** `qc_basis`
 
 ## Files
 
