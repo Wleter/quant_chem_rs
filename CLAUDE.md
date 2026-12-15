@@ -25,6 +25,10 @@ conventions and the agreed development plan live in `.claude/context/`. Read `wo
   to maintain, in increments small enough to review properly.
 - Follow standard Rust API guidelines and idioms, and match the style already in the workspace.
   Keep things DRY: search for an existing helper before writing a new one.
+- The same care applies to the Python reference scripts (`reference_scripts/`): idiomatic,
+  documented, type-annotated code that is clean under a type checker
+  (`uvx pyright --pythonpath .venv/bin/python reference_scripts/` reports 0 errors). Narrow the
+  results of untyped libraries explicitly (e.g. `isinstance`) instead of ignoring the errors.
 - Numbers must be right before they are fast. Every method is checked against independent
   reference values (literature, PySCF/Psi4 output, closed forms) before it counts as done.
 - And then they must be fast. This is a numerical project. Hot spots (integrals, Fock build,
