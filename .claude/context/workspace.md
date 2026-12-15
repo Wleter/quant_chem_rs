@@ -1,16 +1,18 @@
-<!-- synced: 57ab6c9 -->
+<!-- synced: 2c6308c -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
 built from single-point energies. Early stage: crates `qc_utils`, `qc_integral` (Boys function,
 shells, one-electron integrals S/T/V, Cartesian and spherical), `qc_molecule` (molecules,
-nuclear repulsion), `qc_basis` (BSE basis-set files). The plan, all open decisions and the
+nuclear repulsion), `qc_basis` (BSE basis-set files, shells for a molecule). M1 and M2 are
+done, M3 (ERIs) is in progress. The plan, all open decisions and the
 feature catalogue are in `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile. Formatting: `cargo +nightly fmt --all` with `rustfmt.toml`
 (`max_width = 125`, `comment_width = 100`, module-granularity vertical imports, wrapped comments,
-formatted doc-comment code), same as `coupled_chan_rs`. No `.cargo/config.toml` yet (roadmap D25).
+formatted doc-comment code), same as `coupled_chan_rs`. `.cargo/config.toml` sets
+`-C target-cpu=native`; extra profile `release-lto` (D25).
 
 ## Principles (decided)
 
@@ -27,9 +29,9 @@ Full text in `roadmap.md` "Principles":
 | Crate | Path | Purpose |
 |-------|------|---------|
 | `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
-| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, Cartesian S, T, V |
+| `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, S, T, V (Cartesian and spherical) |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
-| `qc_basis` | `crates/qc_basis` | BSE "complete" JSON basis sets → `ContractedShell`s per element; ECP/STO elements rejected on lookup |
+| `qc_basis` | `crates/qc_basis` | BSE "complete" JSON basis sets → `ContractedShell`s per element; ECP/STO elements rejected on lookup; inline shells; `molecule_shells` in AO order |
 
 ## Dependency layers
 
@@ -89,7 +91,10 @@ that may be a number or a string is a newtype over `serde_json::Value` with
   fixtures; strict serde validation; shells can also be given inline in the input.
   Cartesian/spherical per the file's `function_type`, optional input override, error for plain
   `gto` with `l ≥ 2` without override. Other formats are converted to this JSON with a Python
-  tool based on the `basis_set_exchange` library (D5).
+  tool based on the `basis_set_exchange` library (D5). An element with ECP or `sto` data
+  lets the file parse but is an error when used (per element, 2026-12-15). Inline shells
+  accept BSE style (Z keys, string numbers) and symbol keys / JSON numbers; an element given
+  inline replaces the file's entry (2026-12-15).
 - Approved dependencies (add when first used): `serde`, `serde_json`, `schemars` 1.x,
   `thiserror`, `unit_systems` features `serde` + `schemars`; dev `json5`. `jsonschema` 0.66 (bumped by the author 2026-12-15) for
   validating input against generated schemas, always with

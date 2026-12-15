@@ -30,6 +30,10 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   instead of the local helper. The same absolute 1e-13 check is repeated in
   `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise). (found: d4884a2)
 
+- [ ] **qc_basis** `src/basis_set.rs:25` — a doc-comment paragraph is not formatted as
+  `cargo +nightly fmt --all` wants (line over `comment_width`), so every fmt run rewraps it.
+  Fix by committing the formatted version. (found: 2c6308c)
+
 ## Planned work (author's requests)
 
 - [ ] **workspace** — parallel shared-memory and distributed CPU calculations, and GPU

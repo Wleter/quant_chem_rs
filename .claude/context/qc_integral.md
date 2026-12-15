@@ -1,10 +1,10 @@
-<!-- synced: 98c1df3 -->
+<!-- synced: 2c6308c (+ uncommitted M3.1) -->
 # qc_integral
 
 Molecular integrals over Gaussian basis functions by the McMurchie–Davidson method (roadmap D1,
 M2/M3). So far: Boys function (reference path and tabulated fast path), `Shell` (Cartesian or
 spherical), Hermite `E` coefficients and `R_{tuv}`, overlap, kinetic and point-charge potential
-matrices, Cartesian→spherical transformation. Pure atomic units at the interface.
+matrices, Cartesian→spherical transformation, reference ERI kernel for one shell quartet. Pure atomic units at the interface.
 
 **Depends on (internal):** none; external `faer`, `thiserror` (dev: `qc_utils`, `criterion`) ·
 **Used by:** none yet
@@ -66,6 +66,27 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
 - `shell_pair_block` (private) — per primitive pair: three `HermiteE::compute`, `prepare`,
   then `integral` per component pair times `c_a c_b · factor`.
 
+### `src/two_electron.rs` (private, `allow(dead_code)` until M3.2 uses it)
+- Module docs: chemists' notation, MD formula `2π^{5/2}/(pq√(p+q)) Σ E^{ab}_{tuv} Σ (−1)^{τ+ν+φ}
+  E^{cd}_{τνφ} R_{t+τ,u+ν,v+φ}(α = pq/(p+q), P − Q)`.
+- `electron_repulsion_quartet([&Shell; 4]) -> Vec<f64>` (crate-private, M3.1 reference path):
+  row-major over the functions of a, b, c, d (d fastest), each shell's kind honoured. Per
+  primitive quartet: `boys_reference`, `HermiteCoulomb` with the reduced exponent, then for each
+  ket component pair the sums `W_{tuv} = Σ (−1)^{τνφ} E^{cd} R` over `t+u+v ≤ l_bra`
+  (`bra_dim³` cube), then the bra contraction `Σ E^{ab}_{tuv} W_{tuv}`. Ket `E` recomputed for
+  every bra primitive pair, scratch allocated per call (deliberately simple).
+- Private: `component_pairs`, `pair_center`, `fill_hermite_e`, `hermite_terms` (iterator of
+  `([t,u,v], E_t E_u E_v)`), `transform_axis(block, dims: [usize; 4], axis, C)` — spherical
+  transformation of one index of a 4-index row-major array.
+
+### `src/two_electron/reference_values.rs` (cfg(test), generated, `rustfmt::skip`)
+`ERI`, `ERI_SPHERICAL` (`test_utils::EriSystem`): four centres (A s–g, B p f, C s d, D p,
+two-primitive shells), 8 quartets (one to four centres, g on bra and ket, L up to 11), PySCF
+`int2e` with `shls_slice`, Cartesian values scaled to axial normalisation per index. Regenerate
+with `uv run reference_scripts/two_electron_integrals.py >
+crates/qc_integral/src/two_electron/reference_values.rs` (imports `axial_scale`,
+`print_shells`, `rust_floats` from `one_electron_integrals.py`).
+
 ### `src/one_electron/reference_values.rs` (cfg(test), generated, `rustfmt::skip`)
 `H2O_STO3G`, `HIGH_L` (Cartesian) and `HIGH_L_SPHERICAL` (`test_utils::System`: shells with
 kind, charges, row-major S, T, V). PySCF 2.15.1, bohr; Cartesian matrices converted to axial
@@ -74,9 +95,10 @@ normalisation (`√((2l+1)/(4π))` per `l ≥ 2` index), spherical ones unchange
 crates/qc_integral/src/one_electron/reference_values.rs`.
 
 ### `src/test_utils.rs` (cfg(test))
-`ShellData { center, l, kind, exponents, coefficients }`,
+`ShellData { center, l, kind, exponents, coefficients }` with `shell()`,
 `System { shells, charges, overlap, kinetic, nuclear_attraction }` with
-`shells()`, `n_functions()`, `matrix(values)`.
+`shells()`, `n_functions()`, `matrix(values)`. `Quartet { shells: [usize; 4], values }`,
+`EriSystem { shells, quartets }`.
 
 ### `src/boys.rs`
 - `boys_reference(t, values: &mut [f64])` (fn) — `F_0..F_{len−1}(T)`, no tables; series for
@@ -134,6 +156,13 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
   overlap = identity for `l ≤ 6`; PySCF spherical S, T, V for `HIGH_L_SPHERICAL` (s–g/p–f)
   within the same tolerances (1e-13, 1e-12); mixed kinds `M = T M_cart Tᵀ`; reversed shell
   order for both kinds.
+
+- ERI reference path (M3.1): (aa|bb) of s primitives vs. Coulomb law of Gaussian charges
+  `2√(γ/π) F_0(γR²)` and one-centre `2√(α/π)` (1e-12 rel.); distant densities `Σ_k (p_k p_k|ss)
+  = 3/R` (Cartesian) and `Σ_m (d_m d_m|ss) = 5/R` (spherical) at 60 bohr; PySCF `int2e` for 8
+  quartets, Cartesian and spherical: worst absolute deviation 3.2e-16 (elements ≤ 1.13), tested
+  at 1e-14 absolute; all 8 permutational symmetries on mixed-kind quartets and translation
+  invariance agree to 9e-17.
 
 - `boys_reference` vs. mpmath (50 digits), `m ≤ 32`, `0 ≤ T ≤ 1e5`: worst relative error
   2.8e-15 (T = 1e5, m = 31, asymptotic upward product); series branch worst 2.4e-15

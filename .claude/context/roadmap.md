@@ -68,10 +68,10 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 
 | Milestone | Status |
 |-----------|--------|
-| M0 Workspace infrastructure | proposed |
-| M1 Molecule and basis sets | done (last increment uncommitted) |
+| M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
+| M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | partly agreed (increment 2 needs D7) |
+| M3 Two-electron integrals | in progress; increments 1, 3 agreed, 2 needs the storage/J-K shape (D7) |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -85,18 +85,25 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 
 ---
 
-## Milestones (proposed, to be agreed)
+## Milestones
 
-Each milestone is split into increments of about one prompt each (~400 changed lines including
+M0–M3 are agreed or done (see each heading); M4 onwards are proposals to be agreed. Each milestone is split into increments of about one prompt each (~400 changed lines including
 tests and docs). Increments are a first sketch and are refined in the design step of each
 milestone. Verification lists the references each milestone is checked against.
 
-### M0 Workspace infrastructure — needs D6, D15, D21, D22, D23, D25
-1. Crate skeletons per D23, `.cargo/config.toml`/profiles per D25, approx-eq test macro (D22).
-2. Physical constants and element data (symbol, Z, standard masses, isotopes if needed).
-3. Error types per D21 (`thiserror`/`anyhow`). Benchmark harness decided: `criterion` (2026-12-14).
+### M0 Workspace infrastructure — done in substance (2026-12-15)
+Never planned as its own increments; the work was done inside M1/M2 when first needed.
+1. [x] Crate skeletons per D23 (with M1/M2), `.cargo/config.toml` and `release-lto` profile
+   per D25 (done: 2c6308c), `assert_approx_eq!` in `qc_utils` (D22, done: 7c45e56).
+2. [x] Constants via `unit_systems` (D6) and element data (symbol ↔ Z) in `qc_molecule`
+   (done: e05aebe). Standard masses and isotopes deferred until needed (properties, scans
+   with mass-weighted coordinates).
+3. [x] Error types per D21: `thiserror` enums per library crate (done with M1/M2); `anyhow`
+   arrives with the first application crate (M6). `criterion` benchmark harness in use
+   (done: 7c45e56).
+Still open: D15 (parallelism model), the rest of D23 (crates from M4 on).
 
-### M1 Molecule and basis sets — agreed (2026-12-14)
+### M1 Molecule and basis sets — done (agreed 2026-12-14, done 1f8f9fd)
 Design:
 - Crates: `qc_molecule` (elements, `Atom`, `Molecule`, input types; no integral dependency) and
   `qc_basis` (BSE JSON parser, inline shells, shells for a molecule; depends on `qc_molecule`,
@@ -155,7 +162,7 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
    with the full overlap matrix vs. PySCF (spherical and Cartesian override), PySCF fed the
    fixture data (`reference_scripts/molecule_shells.py`). `BasisSet::set_kind` made public
    (library form of the override). Plain `gto` s/p → `ShellKind::Cartesian` (identical
-   functions). (done: uncommitted)
+   functions). (done: 1f8f9fd)
 
 ### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
 - Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).
@@ -180,7 +187,7 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
   for H2O STO-3G (inline shells) and for an atom with d/f/g shells, 8-fold ERI symmetry,
   translation invariance. cc-pVDZ comparisons once a basis loader exists (M1, D5).
 
-### M2 One-electron integrals — agreed (2026-12-14)
+### M2 One-electron integrals — done (agreed 2026-12-14, done 98c1df3)
 1. [x] `qc_utils` (`assert_approx_eq!` copied from `cc_math_utils`), `qc_integral` skeleton,
    Boys reference path (series small T, asymptotic large T, downward recursion). Verification:
    `F₀` closed form, recurrence identities, mpmath values. (done: 7c45e56)
@@ -204,11 +211,15 @@ Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is n
 Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
 `F₀` closed form is covered by the mpmath values (std has no `erf`).
 
-### M3 Two-electron integrals — increments 1 and 3 agreed (2026-12-14), 2 unblocked by D7 (2026-12-15)
-1. [ ] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
-   form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance.
-2. All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
-   tensor vs. PySCF for H2O/cc-pVDZ, positive semi-definiteness.
+### M3 Two-electron integrals — in progress; increments 1 and 3 agreed (2026-12-14), 2 unblocked by D7 (2026-12-15)
+1. [x] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
+   form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance. Done as
+   crate-private `two_electron::electron_repulsion_quartet` (each shell's kind honoured); the
+   public ERI API is left to increment 2. Also a far-field (Gauss law) check. ~450 lines plus a
+   generated reference file. (done: uncommitted)
+2. [ ] All ERIs with 8-fold symmetry and Schwarz screening, storage per D7. Verification: full
+   tensor vs. PySCF for H2O/cc-pVDZ, positive semi-definiteness. Before implementing: agree
+   the in-core storage type and the J/K-builder abstraction D7 asks for (short design).
 3. [ ] Shell-pair precomputation and optimised ERI path tested against increment 1;
    `criterion` baseline (time per quartet class, total vs. PySCF on one thread).
 
@@ -385,8 +396,7 @@ Geometry input unit: explicit and required (one `unit` field for the whole geome
 Decided: Hartree atomic units internally (bohr, Eₕ, …). Units and constants come from
 `unit_systems` of `coupled_chan_rs` as a git dependency pinned to a commit of its `experimental`
 branch (currently `448834e`, feature `au`), which uses CODATA 2022 and provides the Hartree
-atomic-units table. Still open: the geometry input unit (always Å, always bohr, or an explicit
-unit field with a default), decided with the input format (M1/M6).
+atomic-units table.
 
 *What it is:* internal units are Hartree atomic units in every serious code. The open questions
 are the CODATA version (2018 or 2022, which change the bohr–Å factor in the 10th digit) and the
@@ -536,7 +546,7 @@ Decide whether the CLI is the main interface and whether Python is a goal.
 
 ### D21 Error-handling policy — decided: proposal in workspace.md confirmed; library crates use `thiserror` for typed errors, application crates `anyhow` (2026-12-14)
 See the proposal in `workspace.md` (panic on broken invariants, `Result` for external input and
-recoverable numerical failures such as SCF non-convergence in a scan). Needs confirmation.
+recoverable numerical failures such as SCF non-convergence in a scan). Confirmed 2026-12-14.
 
 ### D22 Reuse from `coupled_chan_rs` — partly decided: `assert_approx_eq!` copied into a new crate `qc_utils` (2026-12-14); `unit_systems` used as a git dependency pinned to a commit of the `experimental` branch (2026-12-14, see D6); `cc_matrix_utils` still open
 Candidates: `cc_math_utils::assert_approx_eq!` (testing), `cc_matrix_utils` (allocation-free
@@ -578,10 +588,10 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 
 | ID | Feature | What it is for | Class | Status |
 |----|---------|----------------|-------|--------|
-| F1 | Molecule, element data, xyz input, ghost atoms | Geometry definition, counterpoise | core | open |
-| F2 | Gaussian basis sets, loader, normalisation | Everything | core | open |
-| F3 | One-electron integrals (S, T, V) | Hamiltonian | core | open |
-| F4 | ERIs with screening | Hamiltonian, Fock build | core | open |
+| F1 | Molecule, element data, xyz input, ghost atoms | Geometry definition, counterpoise | core | done (M1) |
+| F2 | Gaussian basis sets, loader, normalisation | Everything | core | done (M1) |
+| F3 | One-electron integrals (S, T, V) | Hamiltonian | core | done (M2) |
+| F4 | ERIs with screening | Hamiltonian, Fock build | core | in progress (M3) |
 | F5 | Multipole integrals | Dipole moments, properties | recommended | open |
 | F6 | RHF | Closed-shell reference | core | open |
 | F7 | UHF | Open-shell reference, bond breaking | recommended | open |

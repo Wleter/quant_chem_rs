@@ -1,4 +1,4 @@
-<!-- synced: 7c45e56 -->
+<!-- synced: d1c0dbf -->
 # qc_molecule
 
 Elements, atoms (including ghost atoms) and validated molecules with charge, multiplicity and
