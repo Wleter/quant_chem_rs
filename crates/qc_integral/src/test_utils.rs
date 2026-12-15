@@ -18,6 +18,19 @@ pub(crate) struct ShellData {
     pub(crate) coefficients: &'static [f64],
 }
 
+impl ShellData {
+    pub(crate) fn shell(&self) -> Shell {
+        Shell::new(
+            self.center,
+            self.l,
+            self.kind,
+            self.exponents.to_vec(),
+            self.coefficients.to_vec(),
+        )
+        .unwrap()
+    }
+}
+
 /// A basis and point charges with reference one-electron matrices, row-major in the order of
 /// the Cartesian functions.
 pub(crate) struct System {
@@ -30,10 +43,7 @@ pub(crate) struct System {
 
 impl System {
     pub(crate) fn shells(&self) -> Vec<Shell> {
-        self.shells
-            .iter()
-            .map(|s| Shell::new(s.center, s.l, s.kind, s.exponents.to_vec(), s.coefficients.to_vec()).unwrap())
-            .collect()
+        self.shells.iter().map(ShellData::shell).collect()
     }
 
     pub(crate) fn n_functions(&self) -> usize {
@@ -46,4 +56,18 @@ impl System {
         assert_eq!(values.len(), n * n, "reference matrix size");
         Mat::from_fn(n, n, |i, j| values[i * n + j])
     }
+}
+
+/// Reference electron-repulsion integrals of one shell quartet.
+pub(crate) struct Quartet {
+    /// Indices of the four shells `(ab|cd)` in [`EriSystem::shells`].
+    pub(crate) shells: [usize; 4],
+    /// `(ab|cd)` row-major over the functions of `a`, `b`, `c`, `d`.
+    pub(crate) values: &'static [f64],
+}
+
+/// A basis with reference electron-repulsion integrals of selected shell quartets.
+pub(crate) struct EriSystem {
+    pub(crate) shells: &'static [ShellData],
+    pub(crate) quartets: &'static [Quartet],
 }

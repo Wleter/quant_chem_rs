@@ -22,9 +22,9 @@ use crate::bse::{
 ///
 /// Read from a Basis Set Exchange (BSE) "complete" JSON file with [`BasisSet::from_bse_json`]
 /// or [`BasisSet::read_bse_json`], or built from the `basis` input section with
-/// [`BasisInput::to_basis_set`](crate::input::BasisInput::to_basis_set). Fused shells (e.g. sp) and general contractions of the file
-/// are split into one [`ContractedShell`] per angular momentum and contracted function, kept in
-/// file order.
+/// [`BasisInput::to_basis_set`](crate::input::BasisInput::to_basis_set). Fused shells (e.g. sp) and
+/// general contractions of the file are split into one [`ContractedShell`] per angular momentum and
+/// contracted function, kept in file order.
 ///
 /// Elements with an effective core potential or Slater-type functions are accepted when
 /// reading, but [`BasisSet::shells`] returns an error for them, since neither is supported yet.

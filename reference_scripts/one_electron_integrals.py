@@ -48,15 +48,19 @@ HIGH_L_BASIS = {
 HIGH_L_EXTRA_CHARGES = [(-0.7, (0.5, -1.2, 0.8))]
 
 
+def axial_scale(mol: gto.Mole, shell: int) -> np.ndarray:
+    """Factors converting the Cartesian functions of `shell` from libcint's normalisation to the
+    axial one of `qc_integral` (all 1 for spherical shells and for l < 2)."""
+    l = mol.bas_angular(shell)
+    factor = np.sqrt((2 * l + 1) / (4 * np.pi)) if mol.cart and l >= 2 else 1.0
+    n_functions = (l + 1) * (l + 2) // 2 if mol.cart else 2 * l + 1
+    return np.full(n_functions * mol.bas_nctr(shell), factor)
+
+
 def to_axial_normalisation(mol: gto.Mole, matrix: np.ndarray) -> np.ndarray:
     if not mol.cart:
         return matrix
-    scale = []
-    for shell in range(mol.nbas):
-        l = mol.bas_angular(shell)
-        factor = np.sqrt((2 * l + 1) / (4 * np.pi)) if l >= 2 else 1.0
-        scale += [factor] * ((l + 1) * (l + 2) // 2) * mol.bas_nctr(shell)
-    scale = np.array(scale)
+    scale = np.concatenate([axial_scale(mol, shell) for shell in range(mol.nbas)])
     return matrix * scale[:, None] * scale[None, :]
 
 
@@ -80,9 +84,8 @@ def print_matrix(field: str, matrix: np.ndarray) -> None:
     print("    ],")
 
 
-def print_system(name: str, description: str, mol: gto.Mole, extra_charges=()) -> None:
-    print(f"/// {description}")
-    print(f"pub(super) const {name}: System = System {{")
+def print_shells(mol: gto.Mole) -> None:
+    """Prints the `shells` field of a Rust test system: one `ShellData` per shell of `mol`."""
     print("    shells: &[")
     kind = "ShellKind::Cartesian" if mol.cart else "ShellKind::Spherical"
     shell = 0
@@ -100,6 +103,12 @@ def print_system(name: str, description: str, mol: gto.Mole, extra_charges=()) -
             shell += 1
     assert shell == mol.nbas
     print("    ],")
+
+
+def print_system(name: str, description: str, mol: gto.Mole, extra_charges=()) -> None:
+    print(f"/// {description}")
+    print(f"pub(super) const {name}: System = System {{")
+    print_shells(mol)
     print("    charges: &[")
     charges = [(mol.atom_charge(a), mol.atom_coord(a)) for a in range(mol.natm)] + list(extra_charges)
     for charge, position in charges:

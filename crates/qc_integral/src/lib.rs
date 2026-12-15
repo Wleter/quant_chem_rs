@@ -16,6 +16,9 @@ mod hermite;
 mod one_electron;
 mod shell;
 mod spherical;
+// Not used outside tests until the full ERI tensor (roadmap M3.2) is built from it.
+#[allow(dead_code)]
+mod two_electron;
 
 #[cfg(test)]
 pub(crate) mod test_utils;
