@@ -16,12 +16,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   value (Å geometries differ at ~1e-12, energies likewise). Possible fix: take `a0` (and `Eₕ`)
   directly from CODATA recommended values. `qc_molecule` tests use tolerance 1e-12 for this.
   (found: 7c45e56)
-- [ ] **qc_integral** `src/eri_tensor.rs:74` — `EriTensor::compute` allocates `~N⁴/8` doubles up
-  front without a size check, so a basis too large for memory (62 GB at N = 500) aborts the
-  process on allocation failure instead of returning an error. With an in-core run chosen by
-  the user this is a failure caused by input, which the error policy (D21) handles with
-  `Result`. Possible fix: estimate the size first and return an error (or let the caller pick
-  direct SCF, once it exists). (found: 400296b)
 
 ## Style / structure
 

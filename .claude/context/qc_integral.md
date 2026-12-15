@@ -7,7 +7,8 @@ spherical), Hermite `E` coefficients and `R_{tuv}`, overlap, kinetic and point-c
 matrices, Cartesian→spherical transformation, reference ERI kernel for one shell quartet,
 in-core 8-fold packed `EriTensor` with Schwarz screening. Pure atomic units at the interface.
 
-**Depends on (internal):** `qc_matrix`; external `thiserror` (dev: `qc_utils`, `criterion`) ·
+**Depends on (internal):** `qc_matrix`, `qc_utils` (feature `memory`; tests use its macros); external
+`thiserror` (dev: `criterion`) ·
 **Used by:** none yet
 
 ## Files
@@ -70,9 +71,11 @@ x_ab)` reuses the buffer (no allocation once grown); raises `i` along `j = 0`, t
   then `integral` per component pair times `c_a c_b · factor`.
 
 ### `src/eri_tensor.rs` (private, `EriTensor` re-exported)
-- `EriTensor { n_functions, values }` (`Clone, Debug, PartialEq`) — unique `(ij|kl)` with
+- `EriTensor { n_functions, values, _reservation: MemoryReservation }` (`Debug` only; not
+  `Clone` so copies can't bypass the budget) — unique `(ij|kl)` with
   `i ≥ j`, `k ≥ l`, `ij ≥ kl` at `ij(ij+1)/2 + kl`, `ij = i(i+1)/2 + j` (PySCF `s8` layout).
-  `DEFAULT_SCREENING_THRESHOLD = 1e-12`; `compute(&[Shell], screening_threshold)` (panics for
+  `DEFAULT_SCREENING_THRESHOLD = 1e-12`; `compute(&[Shell], screening_threshold, &MemoryBudget) ->
+  Result<_, MemoryError>` (reserves `filled_vec` "electron-repulsion tensor" first; panics for
   negative/non-finite τ; τ = 0 computes all), `n_functions`, `get(i, j, k, l)` (any index order,
   range-checked), `as_slice` (packed).
 - `compute`: shell pairs `a ≥ b` in pair-index order, Schwarz bounds `Q_ab = max √(μν|μν)` from
@@ -198,7 +201,8 @@ criterion: reference vs. table for `n ∈ {0, 4, 16}`, 1024 quasi-random `T` in 
   `get`; pair matrix (300 × 300, cc-pVDZ) positive semi-definite by pivoted Cholesky (rank 279,
   residual 2e-13 < 1e-11); screening on an STO-3G water dimer 15 bohr apart: every changed
   element is 0 and below τ, drops 1787 / 2251 / 2251 of 5565 elements at τ = 1e-12 / 1e-6 /
-  1e-3.
+  1e-3. Memory: the budget holds exactly 406·8 bytes while the STO-3G tensor lives and
+  frees them on drop; one byte short gives `ExceedsBudget` naming the tensor, nothing reserved.
 
 - `boys_reference` vs. mpmath (50 digits), `m ≤ 32`, `0 ≤ T ≤ 1e5`: worst relative error
   2.8e-15 (T = 1e5, m = 31, asymptotic upward product); series branch worst 2.4e-15

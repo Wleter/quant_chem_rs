@@ -28,7 +28,7 @@ Full text in `roadmap.md` "Principles":
 
 | Crate | Path | Purpose |
 |-------|------|---------|
-| `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation |
+| `qc_utils` | `crates/qc_utils` | Shared helpers: `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
 | `qc_matrix` | `crates/qc_matrix` | Own dense `f64` matrix types (`Matrix`, `MatrixRef`, `MatrixMut`), column-major; the only crate that uses faer (D26) |
 | `qc_integral` | `crates/qc_integral` | McMurchie–Davidson integrals; Boys function (reference + `BoysTable`), `Shell`, `PointCharge`, S, T, V (Cartesian and spherical), in-core `EriTensor` (8-fold packed, Schwarz screening) |
 | `qc_molecule` | `crates/qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input section, `.xyz` |
@@ -36,8 +36,8 @@ Full text in `roadmap.md` "Principles":
 
 ## Dependency layers
 
-`qc_utils`, `qc_matrix` and `qc_molecule` are independent leaf crates (`qc_utils` only as a
-dev-dependency so far). `qc_integral` depends on `qc_matrix`; `qc_basis` on `qc_integral` and
+`qc_utils`, `qc_matrix` and `qc_molecule` are independent leaf crates. `qc_integral` depends on
+`qc_matrix` and `qc_utils` (feature `memory`; elsewhere `qc_utils` is a dev-dependency); `qc_basis` on `qc_integral` and
 `qc_molecule`. Workspace dependencies: `faer` (only in `qc_matrix`), `thiserror` 2, `serde` (derive), `serde_json`, `schemars` 1.2,
 `jsonschema` 0.66 (no default features, `resolve-file`; no HTTP), `json5` 1.3, `criterion`,
 `qc_utils`, `qc_matrix`, `qc_integral`, `qc_molecule` (path), `unit_systems` (git, `coupled_chan_rs` rev
@@ -91,6 +91,12 @@ that may be a number or a string is a newtype over `serde_json::Value` with
   (column-major blocks); `f64` only for now (generic element type tracked in the todo list).
   faer is the backend, used only inside `qc_matrix` through zero-copy views; no other crate
   names faer types. New matrix operations are added to `qc_matrix` when first needed.
+- Memory (author, 2026-12-15): every allocation that grows faster than `N²` (ERI tensor, later
+  transformed integrals, amplitudes) reserves its bytes from one shared
+  `qc_utils::memory::MemoryBudget` per calculation before allocating, gets a `MemoryError`
+  (purpose and sizes in the message) when it doesn't fit, and holds a `MemoryReservation`
+  (released on drop) as long as the data lives; such types are not `Clone`. The limit will
+  come from a `memory` input entry (M6). `N²` matrices and scratch are not tracked.
 - In-core ERIs and J/K (M3.2, 2026-12-15): 8-fold packed ERI tensor in `qc_integral`; Schwarz
   screening with default threshold `1e-12`, configurable (tests compare with `τ = 0`); the J/K
   abstraction is a trait (`JkBuilder`-like, several symmetric densities in, J and/or K per

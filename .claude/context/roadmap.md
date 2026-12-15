@@ -238,7 +238,11 @@ crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: 400296b
    `τ`. Done as `qc_integral::EriTensor` (`compute(shells, τ)`, `get`, `as_slice`,
    `DEFAULT_SCREENING_THRESHOLD`). Also sums of all unique cc-pVDZ elements vs. PySCF.
    Deviation: screening tested on a distant STO-3G water dimer, because H2O cc-pVDZ has no
-   quartet below 1e-3. (done: uncommitted)
+   quartet below 1e-3.
+   Addition (author, 2026-12-15): `compute(shells, τ, &MemoryBudget) -> Result<_, MemoryError>`;
+   the packed elements are reserved from a shared budget (`qc_utils` feature `memory`) before
+   any integral is computed and held until the tensor is dropped (so `EriTensor` is not
+   `Clone`). (done: uncommitted)
 2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
    random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
    and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.
@@ -259,6 +263,9 @@ crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: 400296b
 
 ### M6 Input, output, CLI — needs D18, D19, D20
 1. Input schema (serde + schemars), validation with clear errors, resolved-input echo.
+   Includes a `memory` entry (author, 2026-12-15): the limit of the calculation's
+   `qc_utils::memory::MemoryBudget`, from which every large allocation reserves (unit and
+   default to be decided with the input design).
 2. Structured output and CLI binary for single-point calculations.
 
 ### M7 PES scans — needs D24
