@@ -34,3 +34,10 @@ unit_systems = { git = "https://github.com/Wleter/coupled_chan_rs.git", rev = "4
 
 [profile.dev.package.faer]
 opt-level = 3
+
+# Release with whole-program optimisation: slower builds, possibly faster code. Use with
+# `--profile release-lto`; whether it pays off against `release` is still to be measured.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

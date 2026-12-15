@@ -1,0 +1,4 @@
+# Optimise for the CPU of the build machine. Binaries built this way may not run
+# on other CPUs, e.g. cluster nodes of an older generation: build them on the target machine.
+[build]
+rustflags = ["-C", "target-cpu=native"]
