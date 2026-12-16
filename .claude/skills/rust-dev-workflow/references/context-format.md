@@ -4,21 +4,27 @@
 .claude/context/
 ├── workspace.md          # crates, dependency layers, decided conventions and policies
 ├── roadmap.md            # principles, decisions (D…), features (F…), milestones with status
+├── roadmap_archive.md    # full option texts of decided items; read only when revisiting one
 ├── todo_list.md          # known bugs/unsoundness/style issues (format defined in the file)
-├── qc_integrals.md       # one file per crate, named exactly like the crate directory
+├── qc_integral.md        # one file per crate, named exactly like the crate directory
 └── ...
 ```
 
-Every file except `roadmap.md` and `todo_list.md` starts with a sync marker, so staleness can be
-detected with `git log --oneline <hash>..HEAD -- <crate path>`:
+The context records what the code cannot tell a reader: why things are the way they are,
+invariants, conventions, measured accuracy and performance. Anything that can be read from the
+code in a minute (private helpers, function signatures, buffer layouts, test names) does not
+belong here, because it goes stale and costs reading time every session.
+
+Every file except `roadmap.md`, `roadmap_archive.md` and `todo_list.md` starts with a sync
+marker, so staleness can be detected with `git log --oneline <hash>..HEAD -- <crate path>`:
 
 ```
 <!-- synced: <short commit hash> -->
 ```
 
 The hash is a commit of the code repo (`quant_chem_rs`), not of the `claude_config` branch
-these files are tracked on. Use `none` while the code repo has no commits. Update it whenever
-you bring the file up to date with the code.
+these files are tracked on. Update it to the commit that contains the change, i.e. after the
+author agreed to commit; never write "uncommitted" markers.
 
 ## workspace.md
 
@@ -27,39 +33,49 @@ layers, decided conventions (units, basis normalisation/ordering, ERI notation, 
 …, see `quantum-chemistry.md`), error handling, build/test notes. A convention not yet decided
 is listed under "Open decisions" so it gets asked about, not guessed.
 
+## roadmap.md
+
+- Decisions table: one row per decision, with status and the decided choice.
+- Decision details: an `open` decision keeps its full explanation (options, pros and cons) so
+  the author can decide. Once decided, shrink it to the choice, the date and one or two lines
+  of reasoning or consequences, and move the full option text to `roadmap_archive.md` under
+  the same id.
+- Milestones: the current milestone in full (design, increments with status). Finished
+  milestones shrink to a few lines (what was delivered, final commit, notable deviations).
+
 ## <crate>.md template
 
 ```markdown
 <!-- synced: abc1234 -->
 # <crate name>
 
-<What the crate is for, in 2–3 sentences. Main entry points.>
+<What the crate is for, in 2–3 sentences. Main public entry points.>
 
 **Depends on (internal):** <crates> · **Used by:** <crates>
 
-## Files
+## Modules
 
-### `src/lib.rs`
-<One line on the role of the file.>
-- `BasisSet` (struct) — <one-line purpose>
-- `Shell` (struct) — <one-line purpose>
-
-### `src/boys.rs`
-...
+- `boys` — <one line: role of the module, main public items>
+- ...
 
 ## Conventions and invariants
 
 <Non-obvious things a contributor must know: units, normalisation, component ordering, index
-notation, which representation is used where, known limitations.>
+notation, which representation is used where, known limitations, why a non-obvious approach
+was chosen.>
 
 ## Verification
 
-<Which reference systems/values the crate's tests check against, and where the generating
-scripts are. One line each.>
+<What the tests check against what, to which precision, and which script generates the
+references. One line each.>
+
+## Performance
+
+<Benchmark baselines for hot spots: system, time, machine/notes. Omit the section if none.>
 ```
 
 Guidelines:
-- List public items and important private ones; skip trivial helpers and std-trait impls.
-- One line per item. If it needs more, the explanation belongs in rustdoc, not here.
+- One line per module. Name public types and functions only when they are main entry points;
+  rustdoc is the reference for the rest.
 - Describe what the code does now, verified by reading it — not what names suggest.
 - Crate files describe structure; bugs and issues go to `todo_list.md`, plans to `roadmap.md`.

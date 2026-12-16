@@ -1,0 +1,18 @@
+# Roadmap archive
+
+Full option texts (pros, cons, rejected alternatives) of decided items, and the detailed
+increment records of finished milestones. Read only when a decided item is revisited.
+
+## Before 2026-12-16
+
+Everything decided or finished up to then (D1–D7, D18, D21, D22/D23 partly, D25, D26; M0–M2
+increments in full, including the BSE JSON format facts behind D5) is in the full roadmap at
+`claude_config` commit `11cdf1a`:
+
+```
+git -C ../quant_chem_rs_claude show 11cdf1a:.claude/context/roadmap.md
+```
+
+## Since 2026-12-16
+
+(Option texts of decisions made from now on are moved here, under their id.)

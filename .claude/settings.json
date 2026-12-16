@@ -1,13 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(cargo build:*)",
-      "Bash(cargo run:*)",
-      "Bash(cargo check:*)",
-      "Bash(cargo test:*)",
-      "Bash(cargo clippy:*)",
-      "Bash(cargo doc:*)",
-      "Bash(cargo +nightly fmt:*)",
+      "Bash(.claude/scripts/check.sh:*)",
+      "Bash(.claude/scripts/cargo.sh:*)",
+      "Bash(uv run reference_scripts/:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",

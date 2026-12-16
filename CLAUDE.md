@@ -5,54 +5,56 @@ Hartree–Fock, coupled cluster, and potential energy curves/surfaces built from
 conventions and the agreed development plan live in `.claude/context/`. Read `workspace.md` and
 `roadmap.md` there before touching code.
 
+This file holds the project facts and the rules that always apply. The procedures for design,
+increments, verification, summaries, testing, documentation, review and context upkeep live only
+in the `rust-dev-workflow` skill (`.claude/skills/rust-dev-workflow/`). Use it for any
+development task.
+
 ## Repository layout
 
 - Code lives in `quant_chem_rs`. `CLAUDE.md` and `.claude/` are not part of that repo. They
   are symlinks to the worktree `../quant_chem_rs_claude`, which has the orphan branch
   `claude_config` checked out, and they are gitignored in the code repo.
 - Keep the two histories separate. Commit code changes in `quant_chem_rs`, and changes to
-  context, skills or this file in `quant_chem_rs_claude`. Never mix them in one commit.
+  context, skills, scripts or this file in `quant_chem_rs_claude`. Never mix them in one commit.
 - Commit hashes recorded in `.claude/context/` (sync markers, todo entries) always refer to the
   code repo (`git -C <path to quant_chem_rs> rev-parse --short HEAD`), never to
   `claude_config`.
+- The toolchain comes from a Nix dev shell. Run cargo through `.claude/scripts/`:
+  `check.sh` formats and runs tests, clippy, rustdoc and pyright with condensed output
+  (`--help` for options); `cargo.sh <args>` runs any other cargo command. Python reference
+  scripts run with `uv run reference_scripts/<name>.py`.
 - The sibling project `../coupled_chan_rs` (same author, same conventions) has reusable numerics
   (`cc_math_utils`, `cc_matrix_utils`, `unit_systems`). Check it before writing a generic helper.
 
-## Ground rules
+## Principles
 
-- This is a new project and Claude writes most of the code; the author reviews every change.
-  Good engineering comes before speed or volume. Produce code a careful human would be happy
-  to maintain, in increments small enough to review properly.
-- Follow standard Rust API guidelines and idioms, and match the style already in the workspace.
-  Keep things DRY: search for an existing helper before writing a new one.
-- The same care applies to the Python reference scripts (`reference_scripts/`): idiomatic,
-  documented, type-annotated code that is clean under a type checker
-  (`uvx pyright --pythonpath .venv/bin/python reference_scripts/` reports 0 errors). Narrow the
-  results of untyped libraries explicitly (e.g. `isinstance`) instead of ignoring the errors.
+- Claude writes most of the code; the author reviews every change. Good engineering comes before
+  speed or volume: code a careful human would be happy to maintain, in increments small enough
+  to review properly.
+- Idiomatic Rust following the API guidelines, in the style already in the workspace. DRY:
+  search for an existing helper before writing a new one.
+- The Python reference scripts (`reference_scripts/`) get the same care: idiomatic, documented,
+  type-annotated and clean under pyright. Narrow the results of untyped libraries explicitly
+  (e.g. `isinstance`) instead of ignoring the errors.
 - Numbers must be right before they are fast. Every method is checked against independent
   reference values (literature, PySCF/Psi4 output, closed forms) before it counts as done.
-- And then they must be fast. This is a numerical project. Hot spots (integrals, Fock build,
-  integral transformation, CC contractions) are designed for performance and benchmarked,
-  following `references/performance.md` of the skill.
+- And then they must be fast. Hot spots (integrals, Fock build, integral transformation, CC
+  contractions) are designed for performance and benchmarked.
 - Pure Rust: no bindings to quantum-chemistry libraries (libcint, libint, …). Small pure-Rust
   crates only after evaluation and the author's agreement.
 - Modern user interaction: library-first API, declarative input in a modern format with a
   schema, structured machine-readable output, clear error messages, reproducible runs. Don't
   imitate the card-based or fixed-column interfaces of older codes.
-- The author decides every feature and convention. `roadmap.md` lists them with explanations,
-  pros and cons, because the author is new to the field. When work reaches an open decision,
-  explain it and ask. Recommend if useful, but never choose.
-- If a request is underspecified (method, conventions, API shape, crate placement), ask focused
-  questions before writing code.
-- Design before code: non-trivial features get a short design and a split into increments,
-  agreed with the author and recorded in `.claude/context/roadmap.md`. Implement one
-  increment per prompt (roughly 400 lines including tests and docs).
-- After changing Rust code, run `cargo +nightly fmt --all` (rustfmt.toml uses nightly options),
-  then `cargo check`/`cargo test` for the affected crates, then update `.claude/context/`.
-- Known problems are tracked in `.claude/context/todo_list.md`. Check it before working on an
-  area. Record there any possible logic/numerical error, unsoundness or style issue you
-  encounter (not missing docs, for now), and remove entries your changes fix.
-- Do not commit, push, or switch branches unless asked.
+- The author decides methods, conventions and non-obvious structure; `roadmap.md` lists them
+  with explanations because the author is new to the field. Explain open decisions and ask;
+  recommend if useful, never choose. Which choices Claude may make itself is defined in the
+  skill ("Decisions belong to the author").
 
-Detailed procedures for design, implementation, validation, documentation, testing and context
-maintenance are in the `rust-dev-workflow` skill (`.claude/skills/rust-dev-workflow/`).
+## Working rules
+
+- Read, create and edit files with the Read/Edit/Write tools. Use Bash only for real commands
+  (the scripts above, git, uv) and keep those command lines short; the author sees every Bash
+  command in full.
+- Don't commit, push or switch branches unasked. At the end of an increment's summary, ask
+  whether to commit; commit only after the author agrees.

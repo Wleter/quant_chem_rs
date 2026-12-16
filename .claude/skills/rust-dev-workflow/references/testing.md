@@ -23,8 +23,8 @@ not done.
   need a feature with `#[cfg(feature = "...")]`.
 - Keep the default suite fast and deterministic: no randomness without a fixed seed, no network.
   Reading bundled basis-set files from the repo is fine. Tests that take more than about a second
-  in debug mode get `#[ignore = "slow: <what>"]` and are run with `cargo test --release --
-  --ignored` when their area changes. Say in the summary that you ran them.
+  in debug mode get `#[ignore = "slow: <what>"]` and are run with
+  `.claude/scripts/cargo.sh test --release -p <crate> -- --ignored` when their area changes. Say in the summary that you ran them.
 
 ## What to check
 

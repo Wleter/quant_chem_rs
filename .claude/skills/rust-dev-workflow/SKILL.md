@@ -46,8 +46,19 @@ decisions (`D…`) and features (`F…`) with explanations.
 - Group the decisions a milestone needs and ask them together, rather than one per turn.
 - Record answers in `roadmap.md` (`decided: <choice> (<date>)`) and conventions also in
   `workspace.md`, in the same turn.
-- Small implementation details inside an agreed design (private helper names, loop structure)
-  are not decisions. Don't ask about those.
+
+Where the line is:
+- **Decide yourself, and mention it in the summary:** choices that follow from the project
+  structure or the agreed design, such as evident module/crate placement, private helpers and
+  loop structure, supporting types inside an agreed feature.
+- **Ask:** the logical direction. Which method or algorithm to use; program structure where
+  the choice is not obvious (e.g. concrete type vs. trait when several methods could plug in);
+  public API shape; conventions; anything that becomes an input-file entry. If unsure which
+  side a choice is on, ask.
+
+If you see something more pressing than the requested step (an unresolved accuracy question,
+a design flaw that later increments would build on), say so in the chat and propose it as an
+increment before continuing.
 
 ## Todo list (applies to every task)
 
@@ -93,9 +104,10 @@ quantum-chemistry libraries, modern user interaction, and performance. It covers
 - **Dependencies.** New crates and why. Propose them here; don't add them unasked.
 - **Verification plan.** Concrete reference systems and values (molecule, basis, geometry,
   expected number, source) and the identities that will be tested.
-- **Increments.** A numbered split, each one compiling, tested and reviewable on its own. Aim for
-  roughly 400 changed lines per increment, including tests and docs, and one new concept each.
-  Order them so the earliest ones produce testable numbers (e.g. overlap integrals before ERIs,
+- **Increments.** A numbered split, each one compiling, tested and reviewable on its own, with
+  one new concept each. As a good practice, not a hard limit, aim for roughly 400 changed lines
+  of non-test code (docs included; tests and generated reference files don't count). Order them
+  so the earliest ones produce testable numbers (e.g. overlap integrals before ERIs,
   closed-shell RHF before UHF).
 
 Ask the questions the design raised. After the author agrees, record the decisions and the
@@ -111,9 +123,10 @@ increments in `.claude/context/roadmap.md` (format in that file) and mark the mi
    including `../coupled_chan_rs` for generic numerics. If something similar exists but
    doesn't quite fit, generalise it rather than adding a near-duplicate, and say that you did.
    Ask before depending on `coupled_chan_rs` crates or copying code from them.
-3. **Size check.** If the increment turns out much larger than planned (well over ~400 lines,
-   or a second new concept appears), stop at a coherent, compiling point. Report what is done
-   and propose re-splitting the rest; don't push through.
+3. **Size check.** If the increment turns out much larger than planned (a second new concept
+   appears, or the non-test code grows far beyond the ~400-line guide), stop at a coherent,
+   compiling point. Report what is done and propose re-splitting the rest; don't push through.
+   Moderately exceeding the guide with one coherent concept is fine and needs no comment.
 4. **Implement** with docs for every new public item, and with tests that follow
    `references/testing.md` written in the same increment. Never defer tests to a later
    increment. Every doc and code comment follows `references/doc-style.md`, in particular
@@ -121,11 +134,14 @@ increments in `.claude/context/roadmap.md` (format in that file) and mark the mi
    delivered increment unless the roadmap says the stub is intended. If you leave one, say so.
    Hot code follows `references/performance.md` from the first version (layout,
    no allocation in inner loops, GEMM, screening). Readability-first code is fine elsewhere.
-5. **Verify.** Run `cargo +nightly fmt --all`, then `cargo check -p <crate>`, `cargo test -p
-   <crate>` and `cargo clippy -p <crate> --all-targets` for affected crates. Run numerical
-   reference checks in release mode when they are slow (`cargo test --release`). For hot-spot
-   increments, run the benchmark and compare with the recorded baseline. Report failures
-   honestly with the relevant output, and never claim something passes that you didn't run.
+5. **Verify.** Run `.claude/scripts/check.sh` (nightly fmt, tests, clippy with `-D warnings`,
+   rustdoc with `-D warnings`, pyright on the reference scripts). `-p <crate>` narrows the cargo
+   steps while iterating, but run it once without `-p` before reporting. Add `--release` when
+   numerical reference checks are slow. For one-off commands (a single test with
+   `--nocapture`, benchmarks) use `.claude/scripts/cargo.sh`. For hot-spot increments, run the
+   benchmark and compare with the recorded baseline. Report failures honestly with the
+   relevant output, and never claim something passes that you didn't run. If `fmt` reports
+   reformatting files outside the increment, revert those and note it in the todo list.
 6. **Self-review.** Read your own `git diff` (and new untracked files) against the
    "Validation" checklist below, as if someone else wrote it. Fix what you find. A reviewer who
    finds a sign error you could have found wastes the review.
@@ -133,16 +149,19 @@ increments in `.claude/context/roadmap.md` (format in that file) and mark the mi
    (create the file for a new crate and add the crate to `workspace.md`). Mark the increment
    done in `roadmap.md`, adjusting later increments if the plan changed. Update `todo_list.md`.
 
-Output: a short summary for the reviewer.
-- **What and where.** Files changed, with a suggested reading order for the diff (core
-  algorithm first, plumbing last).
-- **Decisions.** Anything not obvious from the diff, with the alternative you rejected.
-- **Verification.** Which reference values were matched and to what accuracy (e.g. "RHF/STO-3G
-  H2O total energy at the test geometry matches PySCF to 3e-9 Eₕ"), plus test/clippy results,
+Output: a short summary for the reviewer, who mainly reads this rather than the diff.
+- **What.** A few lines on what was built and where. No reading order, no restating the diff.
+- **Choices made.** Choices you made yourself (see "Where the line is"), with the rejected
+  alternative in a few words.
+- **Verification.** What was tested against what, to which precision (e.g. "RHF/STO-3G H2O
+  total energy vs PySCF: 3e-9 Eₕ"), one line each; then one line for the check script result,
   and benchmark numbers for hot-spot increments.
-- **Open points.** Assumptions, anything left undone, new todo entries, and the next increment.
+- **Open points.** Issues and questions to consider, new todo entries (one line each), and
+  what can be done next.
 
-Skip restating what the diff already shows.
+End by asking, as its own final paragraph, whether to commit (name the code commit and the
+context commit). Commit only after the author agrees; they may instead ask for corrections or
+edit the code themselves.
 
 ## Validation (code review on request)
 
@@ -205,7 +224,8 @@ findings or pad the list. Record every finding (logic and style) in the todo lis
 Write rustdoc in the style of the Rust standard library. Read `references/doc-style.md` before
 starting. Document the public API first, then non-obvious private items. When asked only to
 document, don't change code; put any bug you notice in the todo list and mention it in one line.
-Then run `cargo +nightly fmt --all` and `cargo test --doc -p <crate>` so examples compile.
+Then run `.claude/scripts/check.sh -p <crate> --only fmt --only test --only doc` so examples
+compile and links resolve.
 Output: just the list of files touched and any doctest problems.
 
 ## Testing
@@ -222,7 +242,10 @@ before creating a crate file.
 
 - Context files are Claude's own map of the workspace, kept so that knowledge survives lost
   conversation memory. The author doesn't need to review them. Keep them accurate, current and
-  concise, and describe what the code actually does (read it, don't infer from names).
+  short: record what the code can't tell (reasons, invariants, conventions, measured accuracy
+  and performance), not what can be read from it quickly.
+- When a decision is made, condense its roadmap entry and move the option text to
+  `roadmap_archive.md`. When a milestone is finished, condense it (see `context-format.md`).
 - `workspace.md` also records decided conventions and policies. When the author decides one
   (units, normalisation, error policy, a dependency), write it there in the same turn, so it
   isn't asked again.
@@ -233,7 +256,9 @@ before creating a crate file.
 
 ## Things not to do
 
-- Don't commit, push, switch branches, or bump dependency versions in `Cargo.lock` unless asked.
+- Don't commit, push, switch branches, or bump dependency versions in `Cargo.lock` unless asked
+  (the commit question at the end of a summary is the normal way to ask).
+- Don't edit files through Bash (`sed -i`, heredocs, `perl -pi`); use the Edit/Write tools.
 - Don't reformat or "tidy" code unrelated to the task, because it pollutes the review diff.
 - Don't add dependencies that weren't agreed in a design or asked for.
 - Don't implement increments beyond the one asked for, even when the next one seems obvious.

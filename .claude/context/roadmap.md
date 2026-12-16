@@ -5,18 +5,17 @@ potential energy curves/surfaces built from them.
 
 **Every decision (`D…`) and every feature (`F…`) is the author's to make.** Claude explains the
 options, pros and cons, and may give a recommendation. It never picks one itself, and never
-implements a feature whose required decisions are still `open`. When a task reaches an open
-decision, explain it from the section below (updated with anything learned since) and ask.
-Record the answer here (`decided: <choice> (<date>)`) and, for conventions, also in
-`workspace.md`.
+implements a feature whose required decisions are still `open`. Record answers here
+(`decided: <choice> (<date>)`) and, for conventions, also in `workspace.md`. When a decision is
+made, shrink its detail section to the choice and its reasoning and move the option text to
+`roadmap_archive.md`.
 
-Reading order for Claude: "Principles", "Status summary" and the milestone being worked on always.
-Read the detailed sections of decisions/features only when they are relevant.
+Reading order for Claude: "Principles", "Status summary" and the current milestone always;
+detail sections only when relevant.
 
-Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan not yet agreed),
-`agreed`, `done`. When a milestone is agreed, its increments become checkboxes:
-`1. [x] <increment> — <one line>. (done: <commit or "uncommitted">)`. Note plan changes as
-`Deviations: <what and why>` under the milestone.
+Status words: `open`, `decided: …`, `proposed` (not yet agreed), `agreed`, `done`. Increments of
+an agreed milestone are checkboxes: `1. [x] <increment> — <one line>. (done: <commit>)`. Plan
+changes are noted as `Deviation: <what and why>`.
 
 ---
 
@@ -62,7 +61,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | D20 | User interface (CLI, library, Python) | M6 | open |
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
 | D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
-| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis` (2026-12-14) |
+| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
 | D24 | PES scan specification and coordinates | M7 | open |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
@@ -72,7 +71,7 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress; increments 1, 3 agreed, 2 needs the storage/J-K shape (D7) |
+| M3 Two-electron integrals | in progress: 1, 2a done; accuracy check proposed; 2b, 3 agreed |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -88,161 +87,77 @@ Status words: `open` (not decided), `decided: …`, `proposed` (milestone plan n
 
 ## Milestones
 
-M0–M3 are agreed or done (see each heading); M4 onwards are proposals to be agreed. Each milestone is split into increments of about one prompt each (~400 changed lines including
-tests and docs). Increments are a first sketch and are refined in the design step of each
-milestone. Verification lists the references each milestone is checked against.
+M0–M3 are agreed or done; M4 onwards are proposals, refined in each milestone's design step.
+Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M0 Workspace infrastructure — done in substance (2026-12-15)
-Never planned as its own increments; the work was done inside M1/M2 when first needed.
-1. [x] Crate skeletons per D23 (with M1/M2), `.cargo/config.toml` and `release-lto` profile
-   per D25 (done: 2c6308c), `assert_approx_eq!` in `qc_utils` (D22, done: 7c45e56).
-2. [x] Constants via `unit_systems` (D6) and element data (symbol ↔ Z) in `qc_molecule`
-   (done: e05aebe). Standard masses and isotopes deferred until needed (properties, scans
-   with mass-weighted coordinates).
-3. [x] Error types per D21: `thiserror` enums per library crate (done with M1/M2); `anyhow`
-   arrives with the first application crate (M6). `criterion` benchmark harness in use
-   (done: 7c45e56).
-Still open: D15 (parallelism model), the rest of D23 (crates from M4 on).
+Done inside M1/M2 when first needed: crate skeletons (D23), `.cargo/config.toml` and the
+`release-lto` profile (D25, 2c6308c), `assert_approx_eq!` in `qc_utils` and the `criterion`
+harness (D22, 7c45e56), constants via `unit_systems` and element data in `qc_molecule` (D6,
+e05aebe), `thiserror` error enums per library crate (D21; `anyhow` arrives with M6). Deferred:
+standard masses and isotopes (until properties or mass-weighted scans need them). Still open:
+D15, the rest of D23.
 
 ### M1 Molecule and basis sets — done (agreed 2026-12-14, done 1f8f9fd)
-Design:
-- Crates: `qc_molecule` (elements, `Atom`, `Molecule`, input types; no integral dependency) and
-  `qc_basis` (BSE JSON parser, inline shells, shells for a molecule; depends on `qc_molecule`,
-  `qc_integral`).
-- Input (D18 style), molecule part: `charge`, `multiplicity`, required geometry `unit`
-  (`unit_systems` length names: `bohr`, `Angstrom`, `nm`, `pm`) applying to all `atoms`
-  (`{ element, position: [x, y, z], ghost? }`), or alternatively an `.xyz` file (standard
-  format, Å). Basis part: `file` (BSE JSON), optional `function_type` override, optional inline
-  shells.
-- Molecule kept as given (no recentring/reorientation). Ghost atoms: basis functions, no nuclear
-  charge. Charge/multiplicity consistency is validated (`Result`).
-- AO order: atoms in input order; per atom shells sorted by `l` ascending, file order within
-  equal `l` (PySCF order, checked with PySCF 2.15.1 on 2026-12-14).
-- Cartesian/spherical: follow the file's `function_type` per shell; input `function_type`
-  overrides; error only for a plain `gto` shell with `l ≥ 2` and no override.
-- BSE files validated by strict serde types (`deny_unknown_fields`), no JSON Schema crate.
-- Not in M1: masses/isotopes, ECPs (F20), CLI and file-format reading (M6; M1 tests use `json5`
-  as a dev-dependency).
-- Dependencies (approved): `serde`, `serde_json`, `schemars` 1.x, `thiserror`, `unit_systems`
-  features `serde` + `schemars`; dev `json5`.
-- PySCF uses `BOHR = 0.52917721092` Å (CODATA 2010), we use CODATA 2022: reference geometries
-  for PySCF comparisons are given in bohr.
-
-Increments (5 needs `Shell` from M2.3):
-1. [x] `qc_molecule`: element table (symbol ↔ Z, 1–118), `Atom`, `Molecule` (bohr), charge/
-   multiplicity validation, nuclear repulsion. Verification: PySCF `energy_nuc` for H2O (bohr
-   geometry), ghost-atom case. (done: e05aebe)
-2. [x] Molecule input types (serde + schemars), unit conversion via `unit_systems`, `.xyz`
-   reading, errors pointing at the bad entry. Verification: JSON5 example, Å→bohr, xyz vs.
-   explicit atoms, error cases (unknown element/unit, bad multiplicity). (done: 633e18b)
-   Deviation: schema validation with `jsonschema` (author's request) as a shared helper
-   `qc_utils::input::deserialize_validated` (feature `input`), so error locations (dotted paths)
-   come from the schema; `anyOf`/`oneOf` errors skipped and left to serde, `enum` errors
-   rewritten, as in `coupled_chan_rs` (author's pointer, 2026-12-14). Geometry fields flat in `molecule` (`unit` + `atoms` or `xyz_file`), checked in
-   `to_molecule`, to avoid `anyOf` schemas that hide inner errors. ~700 lines (over plan).
-Re-split (author, 2026-12-15): the old increment 3 (parser + inline shells) is now 3 and 4.
-3. [x] `qc_basis`: BSE JSON parser into an internal per-element basis type (string numbers →
-   `f64`, sp and general contractions split). `sto`/ECP rejected **per element** (author,
-   2026-12-15): the file parses, an element with ECP or `sto` data is marked unsupported and
-   using it is an error (in 5). Fixtures STO-3G and cc-pVDZ for H, O, generated by
-   `reference_scripts/basis_fixtures.py` with the `basis-set-exchange` Python library (added to
-   `pyproject.toml`, author 2026-12-15). Also def2-SVP for H, I (ECP case). (done: 80cd1c4)
-4. [x] Inline shells and the `basis` input section (`file`, optional `function_type`
-   override, inline shells per element like a small BSE `elements` map; per-atom shells
-   possibly later). Inline form (author, 2026-12-15): accept both BSE style (Z-string keys,
-   string numbers) and symbol keys / JSON numbers if that works cleanly with the schema
-   validation (no `anyOf` that hides errors); otherwise BSE style only. An element given both
-   inline and in the file takes the inline shells only (inline replaces, author 2026-12-15).
-   Both styles work: numbers are `InlineNumber(Value)` with schema type `["number","string"]`
-   (violations keep their path). Deviation: `qc_utils::input::violation` now reports a `oneOf`
-   of constants (schemars' form of documented unit enums) like `enum`, so enum errors keep
-   their path. ~600 changed lines (over plan). (done: d50fd47)
-5. [x] Basis on a molecule → `Vec<Shell>` in the AO order above, `function_type` handling.
-   Verification: shell/AO counts and order vs. PySCF for H2O cc-pVDZ, `S_μμ = 1` (spherical;
-   Cartesian per the axial convention of D4). Done as `BasisSet::molecule_shells`; verified
-   with the full overlap matrix vs. PySCF (spherical and Cartesian override), PySCF fed the
-   fixture data (`reference_scripts/molecule_shells.py`). `BasisSet::set_kind` made public
-   (library form of the override). Plain `gto` s/p → `ShellKind::Cartesian` (identical
-   functions). (done: 1f8f9fd)
+Delivered: `qc_molecule` (elements, `Atom`, `Molecule` in bohr, charge/multiplicity
+validation, nuclear repulsion, input types with explicit geometry unit or `.xyz` file) and
+`qc_basis` (strict BSE JSON parser, inline shells in BSE or symbol/number style, shells for a
+molecule in PySCF AO order, `function_type` override). Conventions are in `workspace.md` and the
+crate files. Deviations worth remembering:
+- Input validation via `jsonschema` (author's request) in `qc_utils::input`, with dotted error
+  paths; geometry fields kept flat to avoid `anyOf` schemas that hide inner errors.
+- `sto`/ECP data rejected per element, not per file (author, 2026-12-15).
+- Inline shells replace an element's file shells entirely (author, 2026-12-15).
+- PySCF uses CODATA 2010 `BOHR`, we use CODATA 2022, so PySCF reference geometries are in bohr.
 
 ### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
-- Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to f/g).
-  Out of scope for now: derivatives, ECPs, 3-index DF integrals, multipoles (F5, later).
+- Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to g). Not yet:
+  derivatives, ECPs, 3-index DF integrals, multipoles (F5).
 - Method: McMurchie–Davidson (doi 10.1016/0021-9991(78)90092-X; Helgaker–Jørgensen–Olsen
-  ch. 9, verify equation numbers before citing). Hermite expansion coefficients `E_t^{ij}` by
-  recurrence → S, T. Hermite Coulomb integrals `R_{tuv}` from the Boys function → V = Σ E·R,
-  `(ab|cd) = Σ E^{ab}_{tuv} (−1)^{τ+ν+φ} R_{t+τ,u+ν,v+φ} E^{cd}_{τνφ}`.
-- Placement: `qc_integral` owns `Shell { center, l, exponents, coefficients }` and
-  `PointCharge` and depends on no molecule crate; a later basis crate produces `Shell`s. Pure
-  atomic units (bohr, Eₕ) at its interface, so it does not need D6. `Shell::new` returns a
-  `thiserror` error for inconsistent data. Test helpers (`assert_approx_eq!`) in `qc_utils`.
-- API sketch: `boys(m_max, t, out)`, `overlap(&[Shell]) -> Mat<f64>`, `kinetic`,
-  `nuclear_attraction(&[Shell], &[PointCharge])`, `EriEngine::shell_quartet(&mut self, bra:
-  &ShellPair, ket: &ShellPair, out: &mut [f64])` with reused scratch buffers.
-- Performance: per-geometry shell-pair data (p, P, K_ab, all E coefficients, SoA). Per quartet:
-  Boys → `R_{tuv}` in preallocated scratch → contraction over ket primitive pairs into a
-  `[tuv] × (cd)` intermediate → bra contraction as a small matrix product. No allocation in
-  kernels. Threading (D15) and Schwarz screening with M3.2. `criterion` benchmarks.
-- Verification: Boys closed form `F₀ = ½√(π/T) erf(√T)`, recurrence identities, mpmath values,
-  both regimes and the switch point. s-type closed forms, normalisation (D4), PySCF `int1e_*`/`int2e`
-  for H2O STO-3G (inline shells) and for an atom with d/f/g shells, 8-fold ERI symmetry,
-  translation invariance. cc-pVDZ comparisons once a basis loader exists (M1, D5).
+  ch. 9). Hermite coefficients `E_t^{ij}` → S, T; Hermite Coulomb integrals `R_{tuv}` from the
+  Boys function → V and `(ab|cd) = Σ E^{ab}_{tuv} (−1)^{τ+ν+φ} R_{t+τ,u+ν,v+φ} E^{cd}_{τνφ}`.
+- `qc_integral` depends on no molecule crate; pure atomic units at its interface.
+- Performance plan for the fast ERI path (M3.3): per-geometry shell-pair data (p, P, K_ab, all E
+  coefficients, SoA); per quartet Boys → `R_{tuv}` in preallocated scratch → ket contraction into
+  a `[tuv] × (cd)` intermediate → bra contraction as a small matrix product; no allocation in
+  kernels; `criterion` benchmarks. Threading per D15.
 
 ### M2 One-electron integrals — done (agreed 2026-12-14, done 98c1df3)
-1. [x] `qc_utils` (`assert_approx_eq!` copied from `cc_math_utils`), `qc_integral` skeleton,
-   Boys reference path (series small T, asymptotic large T, downward recursion). Verification:
-   `F₀` closed form, recurrence identities, mpmath values. (done: 7c45e56)
-2. [x] Boys fast path (pretabulated grid, Taylor interpolation, downward recursion) tested
-   against the reference path over all regimes; first `criterion` benchmark. (done: 7c45e56)
-3. [x] `Shell` type with axial normalisation (D4), Hermite `E` coefficients, S and T
-   (Cartesian). Verification: s-type closed forms, PySCF H2O STO-3G and a two-centre s–g
-   system. (done: d4884a2)
-   Deviation: PySCF's Cartesian normalisation turned out to differ from D4 for `l ≥ 2`; the
-   author kept the axial convention (D4, 2026-12-15), references are rescaled in the script.
-   ~750 lines incl. tests and a generated reference file (over plan).
-4. [x] `R_{tuv}` recurrence, `PointCharge`, V. Verification: s-type closed form, PySCF H2O
-   STO-3G and `HIGH_L` with an off-atom charge, Gauss law for a distant charge. (done:
-   d1c0dbf)
-5. [x] Cartesian→spherical transformation (PySCF ordering), applied to S, T, V. Verification:
-   PySCF spherical matrices for an atom/molecule with d/f/g shells. (done: 98c1df3)
-   API (author, 2026-12-15): the kind is a required argument per shell,
-   `Shell::new(center, l, kind, exponents, coefficients)` with
-   `enum ShellKind { Cartesian, Spherical }`; integral matrices use each shell's kind.
-
-Deviations: `qc_utils` is created here instead of M0.1. Multipoles moved out to F5. In 1 the
-`F₀` closed form is covered by the mpmath values (std has no `erf`).
+Delivered: Boys function (reference path and tabulated Taylor fast path), `Shell` with
+`ShellKind` (required per shell, author 2026-12-15), S, T, V, Cartesian→spherical transform.
+Deviations: PySCF's Cartesian normalisation differs from D4 for `l ≥ 2`, so references are
+rescaled in the scripts; multipoles moved to F5; `qc_utils` created here instead of M0.
 
 ### M3 Two-electron integrals — in progress; agreed (1, 3: 2026-12-14; 2a, 2b: 2026-12-15)
 Design of increment 2 (author, 2026-12-15):
 - Storage: 8-fold packed (`ij = i(i+1)/2 + j`, `i ≥ j`, then the same over pair indices),
-  memory `~N⁴/8` doubles. Type in `qc_integral` (e.g. `EriTensor::compute(&[Shell], τ)`,
-  `get(i, j, k, l)`); the quartet kernel stays crate-private.
+  memory `~N⁴/8` doubles, reserved from a `MemoryBudget`. Quartet kernel crate-private.
 - Schwarz screening: `Q_ab = max √(ab|ab)` per shell pair, skip quartets with `Q_ab Q_cd < τ`,
   default `τ = 1e-12`, configurable; element-by-element tests with `τ = 0`.
 - J/K: `J[D]_μν = Σ (μν|λσ) D_λσ`, `K[D]_μν = Σ (μλ|νσ) D_λσ`, linear in `D`, so independent
   of D8. Trait in a new crate `qc_scf` (part of D23), sketch
   `fn build(&mut self, densities: &[MatrixRef], request: JkRequest) -> Vec<Jk>` with `JkRequest
   { J, K, JK }`, J and K separate, used as `&mut dyn`; first implementation in-core over the
-  packed tensor. Matrices at the interface are `qc_matrix` types (D26), not faer.
+  packed tensor. Matrices at the interface are `qc_matrix` types (D26).
 - Not in M3.2: direct SCF, density fitting, parallelism (D15), fast kernel (increment 3).
-1. [x] ERI kernel for one shell quartet, simple reference path. Verification: s-type closed
-   form, PySCF `int2e` quartets up to g, 8-fold symmetry, translation invariance. Done as
-   crate-private `two_electron::electron_repulsion_quartet` (each shell's kind honoured); the
-   public ERI API is left to increment 2. Also a far-field (Gauss law) check. ~450 lines plus a
-   generated reference file. (done: 9917bee)
-Before 2a (author, 2026-12-15): [x] crate `qc_matrix` (D26) with own matrix types, and all
-crates migrated off faer types (`qc_integral`, `qc_utils` tests). (done: 400296b)
-2a. [x] Packed ERI tensor, Schwarz factors, loop over unique quartets with the M3.1 kernel.
-   Verification: full H2O/STO-3G tensor vs. PySCF (406 unique values); H2O/cc-pVDZ pair
-   matrix positive semi-definite and selected elements vs. PySCF; screened quartets bounded by
-   `τ`. Done as `qc_integral::EriTensor` (`compute(shells, τ)`, `get`, `as_slice`,
-   `DEFAULT_SCREENING_THRESHOLD`). Also sums of all unique cc-pVDZ elements vs. PySCF.
-   Deviation: screening tested on a distant STO-3G water dimer, because H2O cc-pVDZ has no
-   quartet below 1e-3.
-   Addition (author, 2026-12-15): `compute(shells, τ, &MemoryBudget) -> Result<_, MemoryError>`;
-   the packed elements are reserved from a shared budget (`qc_utils` feature `memory`) before
-   any integral is computed and held until the tensor is dropped (so `EriTensor` is not
-   `Clone`). (done: uncommitted)
+
+1. [x] ERI kernel for one shell quartet, reference path (crate-private
+   `two_electron::electron_repulsion_quartet`). (done: 9917bee)
+
+   Before 2a (author, 2026-12-15): [x] crate `qc_matrix` (D26), all crates migrated off faer
+   types. (done: 400296b)
+2a. [x] `qc_integral::EriTensor`: packed tensor, Schwarz screening, loop over unique quartets
+   with the M3.1 kernel; storage reserved from `qc_utils::memory::MemoryBudget` before any
+   integral is computed (author, 2026-12-15). Deviation: screening tested on a distant STO-3G
+   water dimer, because H2O cc-pVDZ has no quartet below 1e-3. (done: dadb258, cac283c)
+- [ ] **Accuracy check** (proposed by Claude 2026-12-16, not yet agreed; suggested before 2b).
+   Two deviations from PySCF are unexplained: V on an f–f diagonal (2.2e-13 of −16.9 Eₕ) and
+   the worst ERI element of H2O cc-pVDZ (9.2e-15 of 0.53). Evaluate those elements in
+   high precision (e.g. a small mpmath McMurchie–Davidson in `reference_scripts/`, 30 digits)
+   to see whether our code or PySCF carries the error, then settle the tolerance-helper todo
+   entry (absolute vs. relative checks in four test modules). Why now: M4 adds energy
+   tolerances on top of these, and an error in our kernels would be cheaper to find before the
+   fast path (3) is tested against the reference path.
 2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
    random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
    and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.
@@ -311,149 +226,46 @@ integral engine (F30).
 
 ## Decisions in detail
 
-### D1 Integral engine — decided: own McMurchie–Davidson implementation in crate `qc_integral` (2026-12-14)
-*What it is:* computing the integrals over Gaussian basis functions (overlap, kinetic, nuclear
-attraction, electron repulsion). It is the foundation of everything and the main hot spot of HF.
-- **Own implementation, Obara–Saika / Head-Gordon–Pople** (OS: <https://doi.org/10.1063/1.450106>,
-  HGP: <https://doi.org/10.1063/1.455553>): recurrence relations over angular momentum.
-  Pro: most widely used, efficient for low/medium angular momentum, well documented.
-  Con: the recurrences are intricate, and fast code needs specialised kernels per angular momentum.
-- **Own implementation, McMurchie–Davidson** (<https://doi.org/10.1016/0021-9991(78)90092-X>):
-  expansion in Hermite Gaussians. Pro: simplest to write and understand, clean structure,
-  good for learning and as a reference. Con: slower than OS/HGP for high angular momentum.
-- **Own implementation, Rys quadrature** (<https://doi.org/10.1063/1.432807>): numerical
-  quadrature exact for polynomials. Pro: low memory, good for high angular momentum and for
-  derivatives. Con: needs Rys roots/weights (another numerical sub-problem).
-- **Pure-Rust crate.** Candidates found on 2026-12-14, not yet evaluated:
-  [`integral`](https://github.com/nmrtist/integral) (Apache-2.0, OS/HGP with SIMD kernels and
-  Rys, Cartesian and spherical, first derivatives) and
-  [`rustint-qc`](https://docs.rs/rustint-qc/latest/rustint/) (one- and two-electron integrals,
-  Obara–Saika). Pro: fast start, effort goes into methods. Con: dependency on a young,
-  single-maintainer project, its own conventions (ordering, normalisation) to adapt to, and
-  less control over performance and API.
-- *Possible combination:* McMurchie–Davidson first (simple, a correctness reference), then
-  OS/HGP specialised kernels as the fast path, tested against the first.
-  Or a crate now, own engine later.
+Decided items: the choice and why. Their original option texts are in `roadmap_archive.md`.
 
-### D2 Boys function — decided: (c) simple reference path (series for small T, asymptotic for large T, downward recursion) plus pretabulated-grid Taylor fast path tested against it (2026-12-14)
-*What it is:* `F_m(T) = ∫₀¹ t^{2m} e^{−T t²} dt`, needed by all Coulomb integrals and evaluated
-millions of times. Options: pretabulated Taylor/Chebyshev interpolation with downward recursion
-(fast, standard). Series for small `T` with an asymptotic formula for large `T` (simple, slower).
-A crate (`boys` depends on GSL via bindings, so it conflicts with Principle 1). Mostly decided
-by D1. Accuracy target ~1e-14 relative.
+### D1 Integral engine — decided (2026-12-14)
+Own McMurchie–Davidson engine in `qc_integral`: simplest to write and verify, and it stays the
+reference path. A faster Obara–Saika / Head-Gordon–Pople engine may follow later (F30). The
+pure-Rust crates `integral` and `rustint-qc` were found but not evaluated.
 
-### D3 Cartesian vs. spherical functions — decided: support both, integrals computed in Cartesian and transformed to spherical (2026-12-14)
-*What it is:* a d shell has 6 Cartesian functions (`xx, xy, …`) or 5 pure spherical ones (the
-6th is an s-like contaminant). Basis sets are defined for one choice: Dunning `cc-pVXZ` uses
-spherical, older Pople sets like `6-31G*` traditionally use Cartesian d. Using the wrong one
-changes energies at the mEₕ level.
-- **Support both, compute in Cartesian, transform to spherical.** Standard approach (libcint,
-  PySCF). Pro: matches all references. Con: transformation step to write and test.
-- **Spherical only.** Pro: smaller basis, simpler downstream. Con: cannot reproduce Cartesian
-  Pople results.
-- **Cartesian only.** Simplest, but cannot match modern basis sets correctly.
+### D2 Boys function — decided (2026-12-14)
+Simple reference path (series for small `T`, asymptotic for large `T`, downward recursion) plus
+a pretabulated-grid Taylor fast path tested against it. Target ~1e-14 relative. The `boys`
+crate binds GSL (conflicts with Principle 1).
 
-### D4 Component ordering and normalisation — decided: PySCF/libcint convention (Cartesian lexicographic, spherical m = −l..l with p as x, y, z, axial x^l normalisation of Cartesian components) (2026-12-14)
-*What it is:* the order of functions within a shell and the norm of each. Purely conventional,
-but it must match when exchanging orbitals with other programs (Molden files for visualisation)
-or comparing matrices element by element.
-- Ordering options: PySCF/libcint (Cartesian lexicographic `xx, xy, xz, yy, yz, zz`; spherical
-  `m = −l..l`, but p as `x, y, z`), Molden (spherical `0, +1, −1, +2, −2, …`), or our own.
-  Recommendation: follow PySCF (easiest comparison with the main reference code) and convert
-  when writing other formats.
-- Normalisation of Cartesian components: all unit-normalised vs. axial `x^l` factor for all
-  (libcint). Affects only Cartesian bases.
-- Finding (2026-12-15, PySCF 2.15.1, `cart=True`, `int1e_ovlp`): libcint does **not** use the
-  axial convention for `l ≥ 2`. s and p are unit-normalised, but from d upward only the radial
-  part is normalised, so `⟨x^l|x^l⟩ = 4π/(2l+1)` (dxx 2.513, dxy 0.838). Spherical functions are
-  unit-normalised. Author's choice (2026-12-15): keep axial `x^l` = 1 for every `l` (so dxy has
-  norm 1/3). Cartesian matrices are compared with PySCF after scaling each `l ≥ 2` index by
-  `√((2l+1)/(4π))`. Energies are unaffected.
+### D3 Cartesian vs. spherical — decided (2026-12-14)
+Support both; compute in Cartesian and transform to spherical, as libcint/PySCF. Needed to
+match both Dunning (spherical) and Pople (Cartesian d) references.
 
-### D5 Basis-set source and format — decided: user-provided Basis Set Exchange JSON files; other formats converted to that JSON by Python tools (2026-12-14)
+### D4 Component ordering and normalisation — decided (2026-12-14, normalisation 2026-12-15)
+PySCF/libcint ordering (Cartesian lexicographic; spherical `m = −l..l`, p as `x, y, z`). Cartesian
+components use the axial convention `⟨x^l|x^l⟩ = 1` for every `l` (so dxy has norm 1/3).
+libcint differs for `l ≥ 2` (radial part normalised only, `⟨x^l|x^l⟩ = 4π/(2l+1)`), so
+Cartesian PySCF references are scaled by `√((2l+1)/(4π))` per `l ≥ 2` index. Energies are
+unaffected. Other formats (Molden) are converted on writing.
 
-**Decision details.**
-- The user supplies basis-set files; the repo does not ship a basis library. Only small test
-  fixtures (e.g. STO-3G, cc-pVDZ for H, O) are committed under the crate's test data, so tests
-  need no network.
-- Format: the BSE "complete" JSON (website download "JSON", python `bse.get_basis(..., fmt='json')`).
-  Its JSON Schema (draft-07, BSD-3-Clause, repo MolSSI-BSE/basis_set_exchange,
-  `basis_set_exchange/schema/complete-schema.json` + `common-definitions.json` via `$ref`) is
-  the format definition our serde types follow. Facts checked 2026-12-14:
-  - top level: `molssi_bse_schema {schema_type: "complete", schema_version: "0.1"}`, `name`,
-    `names`, `version`, `description`, `revision_date`, `revision_description`, `family`,
-    `tags`, `role`, `auxiliaries`, `function_types`, `elements` (all required,
-    no additional properties);
-  - `elements` keyed by Z as a string (`"8"`); each has `references` and optionally
-    `electron_shells`, `ecp_electrons`, `ecp_potentials`;
-  - shell: `function_type` (`gto`, `gto_spherical`, `gto_cartesian`, `sto`), `region`,
-    `angular_momentum` (array; sp shell = one shell with `[0, 1]`), `exponents` (array of
-    **strings**), `coefficients` (array of rows of strings, one entry per exponent).
-  - Verified 2026-12-15 (BSE API, cc-pVDZ H/O, `version=1`): a single-`l` shell with several
-    coefficient rows is a general contraction, each row one contracted function over all the
-    shell's exponents (O s: 9 exponents, 3 rows, the third `0, …, 0, 1` = uncontracted
-    primitive; O p: 4 × 2; d: `gto_spherical`, 1 × 1). s and p shells there are plain `gto`.
-    `function_types: ["gto", "gto_spherical"]`, `role: "orbital"`, `auxiliaries` is an object,
-    `references` entries are `{reference_description, reference_keys}`.
-- Handling: parse number strings to `f64` with errors naming element and shell; split fused
-  shells (`[0, 1]`) and general contractions into separate contracted shells; reject `sto` and
-  ECP data with a clear error until F20.
-- Conversion of other formats (NWChem, Gaussian94, Molpro, Turbomole, GAMESS, Dalton, CP2K, …)
-  to this JSON: a Python tool using the `basis_set_exchange` library
-  (`bse.convert_formatted_basis_file(in, out, in_fmt=..., out_fmt='json')` or CLI
-  `bse convert-basis`); added to `pyproject.toml` when the tool is written. Whether `json` is
-  accepted as an output format name for conversion is unverified.
-- Decided with the M1 design (2026-12-14): Cartesian vs. spherical follows the file per shell,
-  with an optional input override, and is an error only for plain `gto` with `l ≥ 2` and no
-  override; BSE files are validated by strict serde types only (no JSON Schema crate); shells
-  can also be given inline in the input.
-
-*What it is:* where the exponents and coefficients come from.
-- **Basis Set Exchange JSON files bundled in the repo** (downloaded once, versioned). Pro:
-  canonical modern source, structured format, easy serde parsing, works offline. Con: repo
-  size grows with the number of bundled sets.
-- **Embedded at compile time** (`include_str!` of the same files). Pro: single binary, no path
-  configuration. Con: rebuild to add a set; binary size.
-- **User-provided files in NWChem/Gaussian text format.** Pro: compatible with what other codes
-  publish. Con: legacy text formats need parsers. Possibly as an additional option.
-- Also choose: whether a user can define custom shells inline in the input (useful for
-  tests and special basis sets).
+### D5 Basis-set source and format — decided (2026-12-14)
+The user supplies Basis Set Exchange "complete" JSON files (schema in MolSSI-BSE/basis_set_exchange);
+the repo ships only small test fixtures. Other formats are converted with a Python tool using
+the `basis_set_exchange` library (not written yet; whether `json` is accepted as conversion
+output is unverified). Format facts the parser relies on (string numbers, fused `[0, 1]`
+shells, general contractions as coefficient rows) are in `qc_basis.md`.
 
 ### D6 Units, constants, geometry input — decided (2026-12-14)
-Geometry input unit: explicit and required (one `unit` field for the whole geometry, names from
-`unit_systems`); `.xyz` files are in Å by the format's convention.
-Decided: Hartree atomic units internally (bohr, Eₕ, …). Units and constants come from
-`unit_systems` of `coupled_chan_rs` as a git dependency pinned to a commit of its `experimental`
-branch (currently `448834e`, feature `au`), which uses CODATA 2022 and provides the Hartree
-atomic-units table.
-
-*What it is:* internal units are Hartree atomic units in every serious code. The open questions
-are the CODATA version (2018 or 2022, which change the bohr–Å factor in the 10th digit) and the
-input geometry unit. Options: always Å, always bohr, or an explicit unit field with a default.
-Recommendation: explicit `units = "angstrom" | "bohr"` in the input. Possibly reuse
-`unit_systems` from `coupled_chan_rs` (D22).
+Hartree atomic units internally. Units and constants from `unit_systems` (`coupled_chan_rs`,
+git dependency pinned to `448834e` of its `experimental` branch, feature `au`, CODATA 2022).
+Geometry input has one explicit, required `unit` for all atoms; `.xyz` files are in Å.
 
 ### D7 ERI notation and storage — decided (2026-12-15)
-Decided: chemists' notation `(ij|kl) = ∫∫ φ_i(1) φ_j(1) r₁₂⁻¹ φ_k(2) φ_l(2)`. First version
-in-core (8-fold packed), but SCF must not depend on the storage: the Fock build goes through an
-abstraction (e.g. a J/K builder taking densities and returning Coulomb/exchange matrices) whose
-first implementation is in-core, so that direct SCF and density fitting (F19) can be added as
-further implementations without touching the SCF code. The exact shape is part of the M3.2/M4
-design. Whether CC code uses physicists' `⟨ij|kl⟩` internally is left to the CC design (D16).
-
-*What it is:* the `N⁴` electron-repulsion integrals dominate memory and time. Notation:
-chemists' `(ij|kl)` (standard in SCF codes) vs. physicists' `⟨ij|kl⟩` (common in CC
-derivations). Storage options:
-- **In-core, 8-fold packed.** Memory `~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500.
-  Pro: simple, fast for small systems, needed by conventional CC anyway.
-  Con: hard memory limit.
-- **Direct SCF.** Recompute integrals every iteration, with screening. Pro: no memory limit.
-  Con: more compute and more complex code.
-- **Density fitting (RI).** Approximate `(ij|kl)` by 3-index quantities with an auxiliary
-  basis. Pro: memory `N²·N_aux`, large speedups, standard for large systems. Con: small
-  controlled error (~µEₕ), needs auxiliary basis sets. Cholesky decomposition is a similar
-  alternative that needs no auxiliary basis.
-- Recommendation for the first version: chemists' notation, in-core packed. DF later as a feature.
+Chemists' notation `(ij|kl) = ∫∫ φ_i(1) φ_j(1) r₁₂⁻¹ φ_k(2) φ_l(2)`. In-core 8-fold packed
+first (`~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500), but SCF goes through a J/K
+abstraction so direct SCF and density fitting (F19) can be added without touching SCF code.
+Whether CC uses physicists' `⟨ij|kl⟩` internally is left to D16.
 
 ### D8 Density-matrix convention
 Closed-shell `P = 2 C_occ C_occᵀ` (Szabo–Ostlund; `P` counts electrons, `tr(PS) = N`) vs.
@@ -501,24 +313,22 @@ convergence, complex). Suggestion: DIIS + damping + level shifting first.
 
 ### D14 Tensor storage for post-HF
 MP2/CC work with 4-index tensors (`t_ij^ab`, `(ia|jb)`, …). Options: own small dense tensor
-type over `Vec<f64>` with explicit index layouts and contractions mapped to faer matrix
-multiplies (full control, the usual approach in hand-written CC codes); `ndarray` (general
-n-dimensional arrays, contractions still have to be mapped to GEMM by hand, and it adds a
-second array library); a tensor-contraction crate (convenient, but performance and maintenance
-unknown). Recommendation: own thin tensor type + faer GEMM.
+type over `Vec<f64>` with explicit index layouts and contractions mapped to matrix multiplies
+through `qc_matrix` (full control, the usual approach in hand-written CC codes); `ndarray`
+(general n-dimensional arrays, contractions still have to be mapped to GEMM by hand, and it
+adds a second array library); a tensor-contraction crate (convenient, but performance and
+maintenance unknown). Recommendation: own thin tensor type + `qc_matrix` GEMM.
 
 ### D15 Parallelism
 Shared-memory threading with `rayon` (standard in Rust). Coarse-grained parallelism (over
 shell quartets with thread-local Fock accumulators, over PES points) vs. relying on faer's
 internal parallel GEMM. Question: should PES scans parallelise over points (simplest, nearly
-perfect scaling) or within a point, or both with a configurable split? Distributed memory (MPI)
-is probably out of scope.
+perfect scaling) or within a point, or both with a configurable split?
 
 Author direction (2026-12-15): parallel shared-memory and distributed CPU calculations as well
-as GPU acceleration are wanted eventually, so distributed memory is in scope after all. Code
-should therefore not be tied to faer: dense linear algebra goes through a thin backend
-abstraction (see the todo list). The concrete model (rayon split, MPI library, GPU API) is
-still open.
+as GPU acceleration are wanted eventually, so distributed memory is in scope. Dense linear
+algebra already goes through `qc_matrix` (D26); how distributed/GPU matrices fit in is in the
+todo list. The concrete model (rayon split, MPI library, GPU API) is still open.
 
 ### D16 Coupled-cluster formulation
 - **Spin-orbital CCSD** (Stanton–Gauss–Watts–Bartlett, <https://doi.org/10.1063/1.460620>; the
@@ -538,22 +348,12 @@ Excluding core orbitals from correlation (standard for valence basis sets like c
 correlation needs cc-pCVXZ). Decide default (frozen core by element row, as most codes do,
 or all-electron) and how it's specified.
 
-### D18 Input file format — decided: as `coupled_chan_cli` (2026-12-14)
-JSON5 as the main format, TOML, JSON and JSONC also accepted (chosen by file extension).
-JSON Schemas generated with `schemars` and referenced by `$schema` in input files for editor
-validation and completion. Physical values with explicit units from `unit_systems`
-(`[value, "unit"]` for single quantities, one `unit` field for a geometry). Example inputs in
-`coupled_chan_rs/inputs/`, parsing in `coupled_chan_rs/crates/coupled_chan_cli/src/problem.rs`.
-- **TOML.** Pro: readable, comments, typed values, the Rust ecosystem standard (Cargo).
-  Con: deeply nested structures are clumsy. A geometry is best given as an inline
-  multi-line `xyz` string or an external file reference.
-- **YAML.** Pro: compact, common in scientific workflows. Con: indentation-sensitive,
-  implicit typing pitfalls, large spec.
-- **JSON / JSON5.** Pro: universal, trivial to generate from scripts. Con: plain JSON has no
-  comments, which is unfriendly for hand-written input. JSON5 fixes that but has less tooling.
-- In all cases: published JSON Schema (via `schemars`) for editor autocompletion and
-  validation, `deny_unknown_fields`, units in field names or values. `coupled_chan_rs`
-  accepts JSON/JSON5/TOML, so supporting the same set would keep the two projects consistent.
+### D18 Input file format — decided (2026-12-14)
+As `coupled_chan_cli`: JSON5 main format, TOML, JSON and JSONC also accepted (by file
+extension). JSON Schemas generated with `schemars`, referenced by `$schema` for editor
+validation and completion. Physical values with explicit `unit_systems` units (`[value,
+"unit"]`, one `unit` field for a geometry). Examples in `coupled_chan_rs/inputs/`, parsing in
+`coupled_chan_rs/crates/coupled_chan_cli/src/problem.rs`.
 
 ### D19 Output formats
 - **JSON** for single-point results (energies, orbital energies, properties, resolved input,
@@ -573,21 +373,24 @@ Library-first (every feature usable from Rust), a CLI binary (`clap`, subcommand
 `run`, `schema`, `basis list`), optional Python bindings via PyO3 later (scripting, Jupyter).
 Decide whether the CLI is the main interface and whether Python is a goal.
 
-### D21 Error-handling policy — decided: proposal in workspace.md confirmed; library crates use `thiserror` for typed errors, application crates `anyhow` (2026-12-14)
-See the proposal in `workspace.md` (panic on broken invariants, `Result` for external input and
-recoverable numerical failures such as SCF non-convergence in a scan). Confirmed 2026-12-14.
+### D21 Error-handling policy — decided (2026-12-14)
+The policy in `workspace.md`: panic on broken invariants, `Result` for external input and
+recoverable numerical failures (e.g. SCF non-convergence at one scan point); `thiserror` in
+library crates, `anyhow` in application crates.
 
-### D22 Reuse from `coupled_chan_rs` — partly decided: `assert_approx_eq!` copied into a new crate `qc_utils` (2026-12-14); `unit_systems` used as a git dependency pinned to a commit of the `experimental` branch (2026-12-14, see D6); `cc_matrix_utils` still open
-Candidates: `cc_math_utils::assert_approx_eq!` (testing), `cc_matrix_utils` (allocation-free
-faer routines), `unit_systems` (dimensioned units). Options: path/git dependency (single source,
-but couples the projects' versions), copy (independent, but duplicated maintenance), or
-extract into a shared crate both use (cleanest long term, more work now).
+### D22 Reuse from `coupled_chan_rs` — partly decided (2026-12-14)
+Decided: `assert_approx_eq!` copied into `qc_utils`; `unit_systems` as a pinned git dependency
+(D6). Open: `cc_matrix_utils` (allocation-free faer routines). Options: path/git dependency
+(single source, but couples the projects' versions), copy (independent, but duplicated
+maintenance), or extract into a shared crate both use (cleanest long term, more work now). With
+D26, faer-based helpers would now go into `qc_matrix`.
 
-### D23 Crate layout — partly decided: crate prefix `qc_`, integral engine crate named `qc_integral` (singular), which owns `Shell`/`PointCharge`; shared helpers in `qc_utils` (2026-12-14); `qc_molecule` (molecule, elements, input types) and `qc_basis` (BSE parser, shells for a molecule) (2026-12-14). Remaining layout open.
-A first proposal (to be discussed): `qc_core` (constants, elements, errors, shared math),
-`qc_basis` (molecule, shells, basis loading), `qc_integrals`, `qc_scf`, `qc_post_hf`
-(transformation, MP2, CC), `qc_pes` (scans, interaction energies), `qc_cli`. Alternative: fewer,
-larger crates (simpler at the start, longer compile times later). Crate prefix also to decide.
+### D23 Crate layout — partly decided (2026-12-14/15)
+Decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`, no molecule dependency),
+`qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf` for J/K (M3.2b). Open: crates
+from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
+(scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
+start, longer compile times later).
 
 ### D24 PES scan specification
 *What it is:* how the user describes which geometries to compute.
@@ -599,27 +402,17 @@ larger crates (simpler at the start, longer compile times later). Crate prefix a
   output, which energies to store (HF, MP2, CCSD, (T) separately, all components).
 
 ### D25 Build profile and CPU targeting — decided (2026-12-15)
-Decided: `-C target-cpu=native` for all builds (`.cargo/config.toml`), plain `release` profile
-kept, and an extra profile `release-lto` (`inherits = "release"`, `lto = "fat"`,
-`codegen-units = 1`) whose speed-up over `release` is to be measured once real calculations
-exist (todo list).
-
-`-C target-cpu=native` (as in `coupled_chan_rs`): fastest, but binaries don't run on other
-CPUs (cluster nodes!). Alternative: a fixed baseline (`x86-64-v3`) with optional native builds.
-Release profile: `lto = "fat"`, `codegen-units = 1` (faster code, slower builds).
+`-C target-cpu=native` for all builds (`.cargo/config.toml`), so binaries may not run on other
+CPUs (relevant for cluster nodes; a fixed baseline like `x86-64-v3` is the alternative). Plain
+`release` kept plus `release-lto` (`lto = "fat"`, `codegen-units = 1`); its gain is to be
+measured (todo list).
 
 ### D26 Dense matrix type and backend — decided (2026-12-15)
-Decided: own types in crate `qc_matrix`, so that only this crate knows the backend (faer
-today; later possibly distributed or GPU backends, D15).
-- Internals: `Matrix` owns a plain `Vec<f64>` (not a newtype over `faer::Mat`, whose columns
-  may be padded); faer is used for heavy operations through zero-copy views.
-- Layout: column-major, as BLAS/LAPACK, cuBLAS, ScaLAPACK and faer.
-- Elements: `f64` only; a generic element type (f32/complex, e.g. mixed precision on GPU) is
-  in the todo list.
-- Owned `Matrix` plus borrowed `MatrixRef` / `MatrixMut` from the start (densities passed by
-  reference to J/K, shell-pair blocks written into larger matrices, row-major slices wrapped
-  without copying).
-Rejected: faer types in the public API of numerical crates (would tie every crate to faer).
+Own types in `qc_matrix`, so only this crate knows the backend (faer today; later possibly
+distributed or GPU backends, D15). `Matrix` owns a plain column-major `Vec<f64>` (faer `Mat`
+columns may be padded); faer does heavy operations through zero-copy views. `f64` only for now
+(generic element type in the todo list). Owned `Matrix` plus borrowed `MatrixRef`/`MatrixMut`.
+Rejected: faer types in the public API of numerical crates.
 
 ---
 
@@ -674,9 +467,8 @@ Notes on the less obvious ones:
 - **F23** Correlation energy converges slowly with basis size (`~X^-3` for cc-pVXZ). Two
   calculations (e.g. X = 3, 4) extrapolate to the limit (Helgaker et al. 1997,
   <https://doi.org/10.1063/1.473863>).
-- **F30** A second, faster integral engine added later beside McMurchie–Davidson (D1): Obara–Saika
+- **F30** A second, faster integral engine beside McMurchie–Davidson (D1): Obara–Saika
   recurrences (<https://doi.org/10.1063/1.450106>) with the Head-Gordon–Pople horizontal
   recurrence (<https://doi.org/10.1063/1.455553>), specialised kernels for low angular momentum.
-  The McMurchie–Davidson engine stays as the reference path it is tested against. Needs its own
-  design and increments when scheduled (after the HF performance pass, M9, shows where the time
-  goes).
+  The McMurchie–Davidson engine stays as the reference path. Needs its own design when
+  scheduled (after M9 shows where the time goes).
