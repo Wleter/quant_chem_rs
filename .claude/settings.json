@@ -1,4 +1,6 @@
 {
+  "blockReadsOutsideWorkingDirectories": true,
+  "blockWritesOutsideWorkingDirectories": true,
   "permissions": {
     "allow": [
       "Bash(.claude/scripts/check.sh:*)",
@@ -22,7 +24,8 @@
       "Bash(rm -rf:*)",
       "Bash(curl:*)",
       "Bash(wget:*)",
-      "Read(~/.ssh/**)"
+      "Read(~/.ssh/**)",
+      "Bash(git stash:*)"
     ]
   },
   "hooks": {
