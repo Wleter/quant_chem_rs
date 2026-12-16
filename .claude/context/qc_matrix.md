@@ -1,11 +1,12 @@
-<!-- synced: 400296b -->
+<!-- synced: b4a8e15 -->
 # qc_matrix
 
 Dense real (`f64`) matrices for the workspace, hiding the linear-algebra backend (roadmap D26).
 The backend is faer 0.24, used only inside this crate through zero-copy views of our buffers.
-Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`.
+Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`, `MatrixRef::symmetric_eigen`.
 
-**Depends on (internal):** none · external `faer` · **Used by:** `qc_integral`
+**Depends on (internal):** none (dev: `qc_utils`) · external `faer`, `thiserror` · **Used by:**
+`qc_integral`, `qc_scf`
 
 ## Modules
 
@@ -14,6 +15,7 @@ Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`.
   crate-private conversions to faer views.
 - `ops` — `Mul` for every pair of `Matrix`/`&Matrix`/`MatrixRef` (private `Operand` trait and a
   macro), `Add`/`Sub` for `Matrix ± Matrix`/`&Matrix`.
+- `eigen` — `symmetric_eigen` (ascending eigenvalues), `SymmetricEigen`, `EigenError`.
 
 ## Conventions and invariants
 
@@ -24,8 +26,11 @@ Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`.
   `from_row_major_slice` and `transpose`). Generated row-major reference data is wrapped with
   `from_row_major_slice` or built with `Matrix::from_fn` (called in storage order).
 - Products use `faer::get_global_parallelism()` (faer's default; D15 open).
-- Only operations actually used are provided; add more (eigendecomposition, GEMM into an
-  existing matrix) when the SCF needs them, always through faer views inside this crate.
+- `symmetric_eigen` reads the lower triangle only and doesn't check symmetry. Two cases are
+  handled before calling faer 0.24.4: an empty matrix (its eigensolver overflows on `n = 0`) and
+  infinite/NaN elements (`EigenError::NotFinite`).
+- Only operations actually used are provided; add more (e.g. GEMM into an existing matrix) when
+  needed, always through faer views inside this crate.
 
 ## Verification
 
@@ -33,3 +38,6 @@ Column-major layout, `from_fn` order, nested blocks writing through, row-major v
 transposes; products of every layout combination (column-, row-major, transposed, block, owned)
 against a naive triple loop with small integers (exact); empty products; panics for
 out-of-range indices and shape mismatches.
+
+Eigendecomposition: closed-form eigenvalues of the second-difference matrix up to `n = 60`,
+`U λ Uᵀ = A` and `UᵀU = 1` (tested 1e-13), degenerate eigenvalues, row-major input.

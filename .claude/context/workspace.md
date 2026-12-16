@@ -1,4 +1,4 @@
-<!-- synced: c180ce5 -->
+<!-- synced: b4a8e15 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -20,7 +20,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, `Shell`, S, T, V, `EriTensor` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, shells for a molecule in AO order |
-| `qc_scf` | `JkBuilder` trait for Coulomb/exchange matrices, in-core implementation `InCoreJk` |
+| `qc_scf` | `JkBuilder` trait for Coulomb/exchange matrices, in-core `InCoreJk`, `Orthogonalization` |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 

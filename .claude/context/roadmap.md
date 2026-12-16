@@ -177,19 +177,21 @@ Design of increment 2 (author, 2026-12-15):
 ### M4 Minimal RHF — agreed (2026-12-16)
 Everything goes into `qc_scf`, which will depend on `qc_molecule`. Not in M4: DIIS and better
 guesses (M5), open shells (M8).
-- API: `ScfSystem::new(&molecule, &shells)` (S, T, V, nuclear repulsion, electron counts), then
-  `rhf(&system, &mut dyn JkBuilder, <convergence>) -> Result<RhfResult, ScfError>`. `RhfResult`:
+- API: `ScfSystem::new(&molecule, &shells, overlap_threshold)` (one-electron matrices, `X`,
+  nuclear repulsion, electron counts; shared by RHF, UHF and ROHF), then
+  `rhf(&system, &mut dyn JkBuilder, &Convergence) -> Result<RhfResult, ScfError>`. `RhfResult`:
   total and electronic energy, orbital energies, coefficients, density, iteration count, number
   of dropped basis functions.
-- Convergence parameters are an explicit argument of the method (author), read as: no hidden
-  defaults. Suggested values `|ΔE| < 1e-10` Eₕ, largest element of `Xᵀ(FPS − SPF)X < 1e-7` Eₕ,
+- Convergence parameters are an explicit argument of the method, `Convergence { energy,
+  commutator, max_iterations }` without `Default` (author). Suggested values `|ΔE| < 1e-10` Eₕ, largest element of `Xᵀ(FPS − SPF)X < 1e-7` Eₕ,
   at most 100 iterations go into the docs and tests.
 - The non-convergence error carries diagnostics only (iterations, last energy change, last
   commutator); the last density may be added in M5 or M7 for restarts.
 - Guess: core Hamiltonian only (the default guess stays open, D11).
 
-1. [ ] Symmetric eigendecomposition in `qc_matrix`; orthogonalisation in `qc_scf` (D10).
-   Verification: `XᵀSX = 1`, dropped functions for a nearly dependent basis.
+1. [x] Symmetric eigendecomposition in `qc_matrix`; `Orthogonalization` in `qc_scf` (D10).
+   Verification: closed forms, `XᵀSX = 1`, dropped functions for a nearly dependent basis.
+   (done: b4a8e15)
 2. [ ] Density, RHF iterations, result and error types (these two were separate increments
    before; the loop cannot be written without them). Verification, total energies in Eₕ from
    PySCF, geometries in bohr, tested to 1e-9:
