@@ -5,6 +5,7 @@
     "allow": [
       "Bash(.claude/scripts/check.sh:*)",
       "Bash(.claude/scripts/cargo.sh:*)",
+      "Bash(.claude/scripts/profile.sh:*)",
       "Bash(uv run reference_scripts/:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",

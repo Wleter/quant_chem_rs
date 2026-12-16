@@ -1,4 +1,4 @@
-<!-- synced: fdbf8c1 -->
+<!-- synced: 9f9cf3d -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -66,6 +66,9 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
   Schwarz bounds `Q_ab = max √(μν|μν)` always computed; screened quartets stay 0. The full
   `~N⁴/8` storage is reserved from the `MemoryBudget` before any integral is computed and held
   until drop, so `EriTensor` is not `Clone`. Serial for now.
+- Primitive cutoff: per shell pair, the smallest primitive pairs are dropped while the sum of
+  their Schwarz bounds stays below `τ/100` (`PRIMITIVE_THRESHOLD_FACTOR`), so an element changes by
+  at most `0.01 τ (Q_ab + Q_cd)`. τ = 0 keeps all. `Q_ab` comes from the full pairs.
 - Boys: `F_m(T) = ∫₀¹ t^{2m} exp(−T t²) dt`, the output slice length defines the highest order;
   asymptotic branch from `T ≥ 50 + 2 m_max` (dropped tail < 1e-18 there). Grid points always
   computed as `i as f64 * GRID_SPACING`. Table memory `(m_max + 8)(501 + 20 m_max)` doubles.
@@ -97,11 +100,12 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   lengths, bra/ket exchanged: worst 8.9e-16 abs. (tested 5e-15); `CompactHermiteCoulomb` vs.
   `HermiteCoulomb` up to order 16. (gg|gg) is covered by the `qc_scf` J/K test vs. PySCF.
 - `EriTensor` (τ = 0, fast kernel): H2O STO-3G all 406 elements and H2O cc-pVDZ 300 sampled
-  elements vs. mpmath worst 2.7e-15 and 5.0e-16 abs.; shells sharing primitives (p, d, s) vs. the
-  reference kernel (5e-15). (the 4.8 Eₕ O 1s element; tested 5e-15); sums of all unique
+  elements vs. mpmath worst 2.7e-15 (the 4.8 Eₕ O 1s element) and 5.0e-16 abs. (tested
+  5e-15); shells sharing primitives (p, d, s) vs. the reference kernel (5e-15); sums of all unique
   elements vs. PySCF within 5.1e-15 rel.; pair matrix PSD by pivoted Cholesky (rank 279/300,
   residual 2e-13); screening on a water dimer 15 bohr apart drops 1787/2251/2251 of 5565
-  elements at τ = 1e-12/1e-6/1e-3, each dropped element below τ; budget holds exactly the tensor
+  elements at τ = 1e-12/1e-6/1e-3, each dropped element below τ, the others within
+  0.05 τ of the unscreened ones (primitive cutoff); budget holds exactly the tensor
   bytes and releases them on drop, one byte short gives `ExceedsBudget`.
 
 ## Accuracy (2026-12-16, code at 3557ed3)
@@ -142,8 +146,22 @@ quartets of six spherical shells on different centres with 1 or 3 primitives eac
   exponent > 60: 178 ms, error 1e-17; > 40: 159 ms, 1e-16; bound < 1e-16: 151 ms, 2e-16;
   < 1e-14: 135 ms, 2e-14; < 1e-12: 123 ms, 1.3e-12; < 1e-10: 106 ms, 8e-11. For a single H2O
   the gain is at most 4 %.
+- With the primitive cutoff (increment 5) and default τ: H2O 4.40 ms, (H2O)3 134 ms; τ = 0 is
+  unchanged within noise (4.41, 259 ms).
 - Each `compute` builds a `BoysTable` (most of the 71 µs of ssss, 1), noticeable only for tiny
   systems.
+- Profile (2026-12-16, user-space cycles, shares of all samples including setup), functions with
+  what is inlined into them:
+
+  | Function | pppp, 1 | pppp, 3 |
+  |---|---|---|
+  | `boys_reference` (filling the `BoysTable`) | 36 % | 2 % |
+  | `CompactHermiteCoulomb::compute` | 14 % | 43 % |
+  | `EriKernel::compute` (contractions, sign/index copy) | 26 % | 42 % |
+  | `BoysTable::evaluate` | 3 % | 9 % |
+  | `EriTensor::compute` (mostly `store_block`) | 8 % | < 1 % |
+
+  (H2O)3 with default τ: kernel 41 %, recurrence 40 %, Boys 12 %, `EriTensor::compute` 3 %.
 
 Boys (2026-12-14, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
 

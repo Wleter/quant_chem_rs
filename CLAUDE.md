@@ -22,7 +22,8 @@ development task.
   `claude_config`.
 - The toolchain comes from a Nix dev shell. Run cargo through `.claude/scripts/`:
   `check.sh` formats and runs tests, clippy, rustdoc and pyright with condensed output
-  (`--help` for options); `cargo.sh <args>` runs any other cargo command. Python reference
+  (`--help` for options); `cargo.sh <args>` runs any other cargo command;
+  `profile.sh <crate> <bench> <filter>` profiles a benchmark with a flamegraph. Python reference
   scripts run with `uv run reference_scripts/<name>.py`.
 - `../quant_chem_rs_testing` is a detached-HEAD worktree of the code repo for Claude's
   experiments (prototypes, trying alternatives) without touching `main`. Edit freely there and

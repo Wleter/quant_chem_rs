@@ -93,7 +93,8 @@ See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each con
 
 - The toolchain comes from the author's nix flake. Use `.claude/scripts/check.sh` (fmt, tests,
   clippy, rustdoc, pyright; `--help`) and `.claude/scripts/cargo.sh <args>` for anything else
-  (single tests, `bench -p <crate> --bench <name>`).
+  (single tests, `bench -p <crate> --bench <name>`). Profiling: `.claude/scripts/profile.sh`, see
+  "Profiling" in the skill's `references/performance.md`.
 - Python reference scripts in `reference_scripts/`, run with `uv run reference_scripts/<name>.py`;
   env in the gitignored `.venv`. Scripts import shared helpers from `one_electron_integrals.py`.
   Generated Rust files are included as `#[rustfmt::skip] mod reference_values;`.

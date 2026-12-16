@@ -49,11 +49,28 @@ Code outside these (input parsing, setup, output) is written for clarity, not sp
 - Every hot-spot feature gets a benchmark (harness per roadmap M0) on realistic sizes, not
   just toy molecules. Record baseline numbers (machine, threads, time) in the crate's context
   file under "Verification"/"Performance", and compare after changes.
-- Profile before optimising (`perf`, `cargo flamegraph`, or `samply`). Report where time goes
-  and optimise what dominates.
+- Profile before optimising, see "Profiling". Report where time goes and optimise what dominates.
 - Compare with an established code (PySCF single-thread/multi-thread timings) to see whether
   we're in the right order of magnitude. Being 10× slower on the same algorithm is a finding.
 - Benchmarks and numerical tests in `--release`; debug timings are meaningless.
+
+## Profiling
+
+`.claude/scripts/profile.sh <crate> <bench> <filter> [seconds]` runs one criterion benchmark under
+`cargo flamegraph`, e.g. `profile.sh qc_integral eri_tensor eri_class/pppp/3`. It prints the self
+time per function and writes `target/profiles/<bench>_<filter>.svg`. The author likes to look at
+the flamegraph: give its path, don't delete it (`cargo clean` does).
+
+- The filter must match a single benchmark, otherwise the profile mixes them. Profile a realistic
+  system as well as single classes: setup costs dominate tiny ones.
+- In the table, code inlined into a function counts for that function. The flamegraph shows
+  inlined functions separately (a wide box is much time; the order along x means nothing).
+- The kernel setting `perf_event_paranoid = 2` on the author's machine allows user-space events
+  only. That is why the script records `cycles:u` with `--user-callchains`; call graphs fail
+  without the latter. No system change is needed.
+- "No perf in this shell" means the session started in an older Nix shell: prefix the command
+  with `env -u IN_NIX_SHELL`.
+- Timings come from `cargo.sh bench`, not from profiled runs.
 
 ## In reviews and self-reviews
 

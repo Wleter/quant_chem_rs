@@ -71,7 +71,7 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1–4 and accuracy check done; 5 needs the cutoff decision |
+| M3 Two-electron integrals | in progress: 1–5 and accuracy check done; 6 (kernel optimisation) needs a design |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -167,9 +167,11 @@ Design of increment 2 (author, 2026-12-15):
 4. [x] General contractions (agreed 2026-12-16): shells with the same centre, `l` and kind that
    share primitives are computed together (`ShellGroup`). H2O cc-pVDZ 16.1 → 4.2 ms (PySCF 3.7),
    (H2O)3 917 → 250 ms (PySCF 126). (done: fdbf8c1)
-5. [ ] (wanted by the author 2026-12-16, cutoff criterion open) Continue the ERI optimisation:
-   skip negligible primitive pairs (measurements in `qc_integral.md`), then profile with
-   `cargo flamegraph` (needs `perf`) and optimise what dominates.
+5. [x] Skip negligible primitive pairs by their Schwarz bounds, with a threshold of `τ/100`
+   (decided 2026-12-16, over a cutoff on the overlap exponent): (H2O)3 259 → 134 ms with default
+   τ (PySCF 126). `cargo flamegraph` works, profiles in `qc_integral.md`. (done: 9f9cf3d)
+6. [ ] (direction wanted by the author 2026-12-16, design open) Optimise what dominates the
+   profile: the Hermite Coulomb recurrence and the contractions in `EriKernel::compute`.
 
 ### M4 Minimal RHF — needs D8, D9, D10
 1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
