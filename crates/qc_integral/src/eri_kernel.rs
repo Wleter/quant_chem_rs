@@ -170,6 +170,7 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::shell_group::ShellGroup;
     use crate::two_electron::{
         electron_repulsion_quartet,
         mixed_shells,
@@ -181,6 +182,10 @@ mod tests {
 
     /// Absolute tolerance against the reference kernel. The largest deviation is 8.9e-16.
     const TOLERANCE: f64 = 5e-15;
+
+    fn shell_pair(a: &Shell, b: &Shell) -> ShellPair {
+        ShellPair::new(&ShellGroup::new(a), &ShellGroup::new(b))
+    }
 
     #[test]
     fn test_vs_reference_kernel() {
@@ -208,8 +213,8 @@ mod tests {
                 if [a, b, c, d].iter().map(|&i| shells[i].l()).sum::<usize>() > 10 {
                     continue;
                 }
-                let bra = ShellPair::new(&shells[a], &shells[b]);
-                let ket = ShellPair::new(&shells[c], &shells[d]);
+                let bra = shell_pair(&shells[a], &shells[b]);
+                let ket = shell_pair(&shells[c], &shells[d]);
                 let expected = electron_repulsion_quartet([a, b, c, d].map(|i| &shells[i]));
                 assert_approx_eq!(abs iter => kernel.compute(&bra, &ket), expected, TOLERANCE, "({a} {b}|{c} {d})");
             }
@@ -228,8 +233,8 @@ mod tests {
             shell([-0.5, 0.7, 1.1], 2, &[0.9, 0.4]),
             shell([0.2, 1.0, -0.8], 1, &[5.0, 1.5, 0.6, 0.15]),
         ];
-        let bra = ShellPair::new(&shells[0], &shells[1]);
-        let ket = ShellPair::new(&shells[2], &shells[3]);
+        let bra = shell_pair(&shells[0], &shells[1]);
+        let ket = shell_pair(&shells[2], &shells[3]);
         let mut kernel = EriKernel::new(3);
         let expected = electron_repulsion_quartet(shells.each_ref());
         assert_approx_eq!(abs iter => kernel.compute(&bra, &ket), expected, TOLERANCE);

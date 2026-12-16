@@ -18,6 +18,7 @@ mod eri_tensor;
 mod hermite;
 mod one_electron;
 mod shell;
+mod shell_group;
 mod shell_pair;
 mod spherical;
 

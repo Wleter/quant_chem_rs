@@ -221,13 +221,14 @@ impl Shell {
     }
 }
 
-/// Returns the index of the first function of each shell in a basis made of `shells` in order.
-pub(crate) fn function_offsets(shells: &[Shell]) -> Vec<usize> {
-    shells
-        .iter()
-        .scan(0, |offset, shell| {
+/// Returns the index of the first function of each shell (or group of shells) in a basis, given
+/// their numbers of functions in order.
+pub(crate) fn function_offsets(n_functions: impl IntoIterator<Item = usize>) -> Vec<usize> {
+    n_functions
+        .into_iter()
+        .scan(0, |offset, n| {
             let start = *offset;
-            *offset += shell.n_functions();
+            *offset += n;
             Some(start)
         })
         .collect()

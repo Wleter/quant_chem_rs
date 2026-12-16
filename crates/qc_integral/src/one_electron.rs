@@ -230,7 +230,7 @@ fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 
 /// Each block is computed over Cartesian components and transformed to real solid harmonics on
 /// the side of each spherical shell with `l ≥ 2`.
 fn symmetric_matrix<O: PrimitiveIntegral>(shells: &[Shell], operator: &mut O) -> Matrix {
-    let offsets = function_offsets(shells);
+    let offsets = function_offsets(shells.iter().map(Shell::n_functions));
     let n = shells.iter().map(Shell::n_functions).sum();
     let mut matrix = Matrix::zeros(n, n);
 

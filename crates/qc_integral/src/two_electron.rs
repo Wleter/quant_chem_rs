@@ -59,8 +59,8 @@ pub(crate) fn electron_repulsion_quartet(shells: [&Shell; 4]) -> Vec<f64> {
     // The ket sums below are indexed by the bra's Hermite indices, t + u + v ≤ l_bra.
     let bra_dim = l_bra + 1;
 
-    let bra_components: Vec<[[usize; 3]; 2]> = component_pairs(a, b);
-    let ket_components: Vec<[[usize; 3]; 2]> = component_pairs(c, d);
+    let bra_components: Vec<[[usize; 3]; 2]> = component_pairs(a.l(), b.l());
+    let ket_components: Vec<[[usize; 3]; 2]> = component_pairs(c.l(), d.l());
     let n_ket = ket_components.len();
     let mut block = vec![0.0; bra_components.len() * n_ket];
 
@@ -76,13 +76,13 @@ pub(crate) fn electron_repulsion_quartet(shells: [&Shell; 4]) -> Vec<f64> {
         for (&beta, &c_b) in b.exponents().iter().zip(b.coefficients()) {
             let p = alpha + beta;
             let center_p = pair_center(alpha, a.center(), beta, b.center());
-            fill_hermite_e(&mut e_bra, a, alpha, b, beta);
+            fill_hermite_e(&mut e_bra, [a.l(), b.l()], [alpha, beta], [a.center(), b.center()]);
 
             for (&gamma, &c_c) in c.exponents().iter().zip(c.coefficients()) {
                 for (&delta, &c_d) in d.exponents().iter().zip(d.coefficients()) {
                     let q = gamma + delta;
                     let center_q = pair_center(gamma, c.center(), delta, d.center());
-                    fill_hermite_e(&mut e_ket, c, gamma, d, delta);
+                    fill_hermite_e(&mut e_ket, [c.l(), d.l()], [gamma, delta], [c.center(), d.center()]);
 
                     let reduced = p * q / (p + q);
                     let pq: [f64; 3] = std::array::from_fn(|k| center_p[k] - center_q[k]);

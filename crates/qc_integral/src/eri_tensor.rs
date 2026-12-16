@@ -14,6 +14,7 @@ use crate::shell::{
     Shell,
     function_offsets,
 };
+use crate::shell_group::ShellGroup;
 use crate::shell_pair::ShellPair;
 
 /// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of a list
@@ -33,7 +34,8 @@ use crate::shell_pair::ShellPair;
 /// By the Cauchy–Schwarz inequality `|(ab|cd)| ≤ Q_ab Q_cd`, where `Q_ab = max √(μν|μν)` over
 /// the functions `μ` of shell `a` and `ν` of shell `b`. [`EriTensor::compute`] skips every shell
 /// quartet with `Q_ab Q_cd` below the screening threshold `τ` and stores zeros for it, so each
-/// stored element differs from the exact one by less than `τ`.
+/// stored element differs from the exact one by less than `τ`. Consecutive shells of one atom that
+/// share primitives (general contractions) are computed together and count as one shell here.
 ///
 /// # Memory
 ///
@@ -100,11 +102,12 @@ impl EriTensor {
         let n_functions = shells.iter().map(Shell::n_functions).sum();
         let (mut values, reservation) =
             budget.filled_vec(triangle_len(triangle_len(n_functions)), 0.0, "electron-repulsion tensor")?;
-        let offsets = function_offsets(shells);
+        let groups = ShellGroup::split(shells);
+        let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
 
-        // Shell pairs a ≥ b in the order of their pair index a(a + 1)/2 + b.
-        let pairs: Vec<[usize; 2]> = (0..shells.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
-        let shell_pairs: Vec<ShellPair> = pairs.iter().map(|&[a, b]| ShellPair::new(&shells[a], &shells[b])).collect();
+        // Pairs of groups a ≥ b in the order of their pair index a(a + 1)/2 + b.
+        let pairs: Vec<[usize; 2]> = (0..groups.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
+        let shell_pairs: Vec<ShellPair> = pairs.iter().map(|&[a, b]| ShellPair::new(&groups[a], &groups[b])).collect();
         let mut kernel = EriKernel::new(shell_pairs.iter().map(ShellPair::l).max().unwrap_or(0));
         let bounds: Vec<f64> = shell_pairs.iter().map(|pair| schwarz_bound(&mut kernel, pair)).collect();
 
@@ -122,8 +125,8 @@ impl EriTensor {
                 let block = kernel.compute(&shell_pairs[bra], &shell_pairs[ket]);
                 let ([a, b], [c, d]) = (pairs[bra], pairs[ket]);
                 let quartet = [a, b, c, d];
-                let starts = quartet.map(|s| offsets[s]);
-                let dims = quartet.map(|s| shells[s].n_functions());
+                let starts = quartet.map(|g| offsets[g]);
+                let dims = quartet.map(|g| groups[g].n_functions());
                 store_block(&mut values, block, starts, dims, bra == ket);
             }
         }
@@ -181,9 +184,9 @@ fn schwarz_bound(kernel: &mut EriKernel, pair: &ShellPair) -> f64 {
 /// Copies the unique elements of a shell-quartet block (row-major, see
 /// [`EriKernel::compute`]) into `values`.
 ///
-/// `starts` and `dims` are the first function and the number of functions of the four shells.
-/// The shells must satisfy `a ≥ b` and `c ≥ d`, the pairs `ab` and `cd` may be in either order;
-/// `same_pair` says whether `ab = cd`. Within a quartet, an element is taken only in the
+/// `starts` and `dims` are the first function and the number of functions of the four shell
+/// groups. The groups must satisfy `a ≥ b` and `c ≥ d`, the pairs `ab` and `cd` may be in either
+/// order; `same_pair` says whether `ab = cd`. Within a quartet, an element is taken only in the
 /// orientation `i ≥ j`, `k ≥ l`, and for `ab = cd` only with `ij ≥ kl`, so each unique element is
 /// written by exactly one shell quartet and one block entry. For `ab ≠ cd` the function pairs can
 /// have `ij < kl`, hence the symmetric index.
@@ -226,10 +229,12 @@ mod tests {
         H2O_STO3G,
     };
     use super::*;
+    use crate::ShellKind;
     use crate::test_utils::EriTensorSystem;
+    use crate::two_electron::electron_repulsion_quartet;
 
     /// Absolute tolerance for single elements. The largest error against the mpmath reference
-    /// values is 1.8e-15, on the largest element, 4.8 Eₕ (four O 1s functions in STO-3G).
+    /// values is 2.7e-15, on the largest element, 4.8 Eₕ (four O 1s functions in STO-3G).
     const ELEMENT_TOLERANCE: f64 = 5e-15;
 
     /// Relative tolerance for the sums over all unique elements (largest deviation from PySCF
@@ -294,6 +299,52 @@ mod tests {
         assert_eq!(H2O_STO3G.elements.len(), H2O_STO3G.n_unique);
         check_against_reference("H2O STO-3G", &sto3g, &H2O_STO3G);
         check_against_reference("H2O cc-pVDZ", ccpvdz_full(), &H2O_CCPVDZ);
+    }
+
+    #[test]
+    fn test_shells_sharing_primitives() {
+        // Three groups of shells with common primitives, next to a single shell. Every shell
+        // quartet must agree with the reference kernel, which knows no groups.
+        let (a, b, c) = ([0.1, -0.2, 0.3], [0.9, 0.6, -0.5], [-0.7, 0.4, 1.0]);
+        let shells: Vec<Shell> = [
+            (a, 1, ShellKind::Cartesian, vec![4.0, 1.1, 0.3], vec![0.2, 0.5, 0.4]),
+            (a, 1, ShellKind::Cartesian, vec![4.0, 1.1, 0.3], vec![-0.1, 0.3, 0.9]),
+            (a, 1, ShellKind::Cartesian, vec![0.3], vec![1.0]),
+            (b, 2, ShellKind::Spherical, vec![1.6, 0.5], vec![0.4, 0.7]),
+            (b, 2, ShellKind::Spherical, vec![0.5], vec![1.0]),
+            (c, 0, ShellKind::Spherical, vec![6.0, 0.8], vec![0.3, 0.8]),
+            (c, 0, ShellKind::Spherical, vec![0.8, 0.2], vec![0.6, 0.5]),
+            (c, 1, ShellKind::Spherical, vec![0.7], vec![1.0]),
+        ]
+        .into_iter()
+        .map(|(center, l, kind, exponents, coefficients)| Shell::new(center, l, kind, exponents, coefficients).unwrap())
+        .collect();
+        assert_eq!(ShellGroup::split(&shells).len(), 4);
+
+        let tensor = compute(&shells, 0.0);
+        let offsets = function_offsets(shells.iter().map(Shell::n_functions));
+        let functions = |s: usize| offsets[s]..offsets[s] + shells[s].n_functions();
+        let pairs: Vec<[usize; 2]> = (0..shells.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
+        for (bra, &[a, b]) in pairs.iter().enumerate() {
+            for &[c, d] in &pairs[..=bra] {
+                let expected = electron_repulsion_quartet([a, b, c, d].map(|s| &shells[s]));
+                let mut expected = expected.iter();
+                for i in functions(a) {
+                    for j in functions(b) {
+                        for k in functions(c) {
+                            for l in functions(d) {
+                                assert_approx_eq!(
+                                    abs => tensor.get(i, j, k, l),
+                                    *expected.next().unwrap(),
+                                    ELEMENT_TOLERANCE,
+                                    "({i} {j}|{k} {l})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
