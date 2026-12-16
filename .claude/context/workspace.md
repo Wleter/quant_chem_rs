@@ -61,6 +61,12 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   (`S^{-1/2}`) when none is dropped.
 - Density matrices (D8) count electrons: `P^σ = C^σ_occ C^σ_occᵀ`, `P = P^α + P^β`. They are held
   in a `Density` struct in `qc_scf` and taken by name (`alpha()`, `total()`), never as a bare `D`.
+- SCF start and convergence (D11, D12): SAP guess by default (fit `sap_helfem_large` bundled with
+  its BSD-3 licence text), the previous point's density in scans; DIIS, then damping and level shifting.
+- SCF settings: parameters that are generally the same may have overridable defaults (e.g. DIIS
+  history); convergence thresholds are always given explicitly.
+- Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
+  diatom by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit coupling).
 - Dense matrices (D26): `qc_matrix` types only; no other crate names faer. New matrix
   operations are added to `qc_matrix` when first needed.
 - Memory (author, 2026-12-15): every allocation growing faster than `N²` (ERI tensor, later

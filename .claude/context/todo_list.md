@@ -26,11 +26,21 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 
 ## Planned work (author's requests)
 
+- [ ] **HIGH PRIORITY, workspace** — use symmetry for speed (author, 2026-12-16; roadmap D13, F18):
+  only symmetry-unique shell quartets, symmetry-blocked J/K, integral transformation and CC
+  amplitudes. M5 uses symmetry for orbital labels and occupations only. Consider it when designing
+  M9–M11, above all the tensor storage (D14). (added: a309e41)
+- [ ] **workspace** — general point groups (D2h subgroups) for molecules beyond diatomics and
+  atom + diatom (author, 2026-12-16; roadmap D13). (added: a309e41)
+
 - [ ] **workspace** — parallel shared-memory and distributed CPU calculations, and GPU
   acceleration (author, 2026-12-15; roadmap D15). The prerequisite is done: faer is hidden
   behind the `qc_matrix` types (D26, all crates migrated). Still open: how distributed or GPU
   matrices fit in (separate types beside `Matrix`, or a backend trait that `qc_matrix`
   operations dispatch on), and the parallelism model itself. (added: 0a70140)
+- [ ] **workspace** — relativistic extensions (author, 2026-12-16; roadmap D27, F20, F31–F33). Keep
+  in mind now: symmetry labels as an own type, because spin-orbit coupling replaces `Λ`, `S` by
+  `Ω` (double groups, Kramers pairs), and complex matrices (next entry). (added: a309e41)
 - [ ] **qc_matrix** — generic element type (`Matrix<T>` over f32/f64/complex, e.g. for mixed
   precision on GPU or complex orbitals), extending today's `f64`-only types (author's
   request with D26, 2026-12-15). (added: 9917bee)

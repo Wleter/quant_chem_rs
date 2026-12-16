@@ -49,9 +49,9 @@ changes are noted as `Deviation: <what and why>`.
 | D8 | Density-matrix convention | M4 | decided: densities count electrons; struct `Density` with named accessors `alpha()`, `total()`, … (2026-12-16) |
 | D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | decided: all three, in the order RHF → UHF → ROHF (2026-12-16) |
 | D10 | Orthogonalisation of the AO basis | M4 | decided: canonical with threshold ~1e-8, symmetric when nothing is dropped (2026-12-16) |
-| D11 | Initial guess | M5 | open |
-| D12 | SCF convergence acceleration | M5 | open |
-| D13 | Point-group symmetry | M5 | open |
+| D11 | Initial guess | M5 | decided: SAP by default, the previous point's density in PES scans; SAP data bundled (2026-12-16) |
+| D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
+| D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16) |
 | D14 | Tensor storage for post-HF | M10 | open |
 | D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | open |
@@ -65,6 +65,7 @@ changes are noted as `Deviation: <what and why>`.
 | D24 | PES scan specification and coordinates | M7 | open |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
+| D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
 
 | Milestone | Status |
 |-----------|--------|
@@ -73,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | proposed |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 1 (DIIS) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -198,11 +199,32 @@ guesses (M5), open shells (M8).
    Crawford's published water energy, which shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees
    with us. (done: a309e41)
 
-### M5 Robust SCF — needs D11, D12, D13
-1. DIIS. Verification: same energies, fewer iterations. Test that the iteration count stays
-   bounded.
-2. Better initial guess (SAD or similar), damping/level shifting for hard cases.
-3. Stability check / linear-dependence handling, Mulliken/Löwdin charges and dipole moment.
+### M5 Robust SCF — agreed (2026-12-16)
+NumPy/PySCF prototype, cc-pVDZ, thresholds 1e-10/1e-7 (iterations core → SAP, "–" no convergence):
+plain H2O 45 → 37, LiF – → 41, CO – → 95; DIIS H2O 12 → 10, LiF 12 → 9, CO 12 → 10. N2 at
+R = 4.0 bohr: the core guess ends in another state (−108.194030 Eₕ, a σ_g and a π_u pair moved to π_g)
+than SAP (−108.270952 Eₕ, the ground configuration). Fixing the occupations per irrep gives the
+latter.
+
+- API: `rhf(&system, &mut jk, &ScfSettings)` with `ScfSettings { guess, convergence,
+  acceleration }`, `Guess::{Core, Sap, Density}`. Parameters that are generally the same may have
+  defaults the caller can override (author), e.g. the DIIS history; read as: `Convergence` stays
+  explicit, as decided in M4.
+- The SAP data is bundled with its licence text (D11). Until increment 2 the guess is `Core`.
+- Moved out (author): stability analysis to M8, charges and dipole to after M7.
+
+1. [ ] **Next.** DIIS (Pulay, commutator in the orthonormal basis, history 8), `ScfSettings`. Verification: same energies,
+   bounded iteration counts.
+2. [ ] SAP guess: attraction to Gaussian-smeared charges in `qc_integral` (nuclear attraction with
+   `F_m(T) → (α/(p+α))^{m+1/2} F_m(T α/(p+α))`, arXiv:2603.16989 eq. 11; the same integrals
+   describe finite nuclei), data, guess from a density. Verification vs. PySCF `make_sap`.
+3. [ ] Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
+   diagonalised per block, orbital labels. First diatomics (`|Λ|`, g/u), then atom + diatom
+   (`A′`/`A″`); may become two increments. Verification: labels and energies vs. PySCF, same
+   energy as without symmetry.
+4. [ ] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
+   curve stays in one configuration.
+5. [ ] Damping and level shifting.
 
 ### M6 Input, output, CLI — needs D18, D19, D20
 1. Input schema (serde + schemars), validation with clear errors, resolved-input echo.
@@ -217,9 +239,12 @@ guesses (M5), open shells (M8).
    parallel over points, streamed output, restart from partial output.
    Verification: smooth H2 RHF curve, symmetric coordinates give symmetric energies.
 
+After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
+
 ### M8 UHF / ROHF
 1. UHF. Verification: H atom (exact −0.5 Eₕ basis limit), O2 triplet, CH2 vs. PySCF, `⟨S²⟩`.
 2. ROHF (D9).
+3. Stability analysis (F11; moved from M5, 2026-12-16).
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -313,27 +338,67 @@ RCCSD(T) for open shells needs.
 Consequence: if the number of dropped functions changes along a PES, the energy makes a small
 jump, so results report that number.
 
-### D11 Initial guess
-Core Hamiltonian (trivial, poor for larger molecules), generalised Wolfsberg–Helmholz,
-superposition of atomic densities (SAD: standard, robust, needs atomic calculations or
-tabulated densities), superposition of atomic potentials (SAP: modern, simple, robust), and for
-PES scans the previous point's density (continuity). Decide which to implement, and the default.
+### D11 Initial guess — decided (2026-12-16)
+Superposition of atomic potentials (SAP) by default, in PES scans the previous point's density.
 
-### D12 SCF convergence acceleration
-DIIS (Pulay; standard, essential), damping, level shifting (helps oscillating or open-shell
-cases), EDIIS/ADIIS (more robust far from convergence), second-order SCF (quadratic
-convergence, complex). Suggestion: DIIS + damping + level shifting first.
+How it works: the core guess lets every electron see the bare charge `Z`, so the orbitals of heavy
+atoms come out too low and too tight and electrons pile up there. SAP replaces `−Z/r` by
+`−Z_eff(r)/r` of the free atom: `Z_eff = Z` at the nucleus and 0 far away, where the atom's own
+electrons screen it (O: 8, 4.6 at 0.3 bohr, 1.8 at 1, 0.3 at 4). The first orbitals are those of
+`T + Σ_atoms −Z_eff(r)/r`, one diagonalisation without two-electron integrals. The potential only
+starts the iterations and doesn't change the converged energy of a given state, but it can decide
+which state is found.
 
-### D13 Point-group symmetry
-*What it is:* using molecular symmetry to block-diagonalise matrices and label states.
-- **None.** Pro: simple, every geometry along a PES is treated identically. Con: no state
-  labels, no speedup, possible symmetry breaking.
-- **Abelian groups (D2h and subgroups).** Standard in Molpro/CFOUR. Pro: speedups, state
-  labels, symmetry-constrained states (essential for following specific electronic states
-  along a curve). Con: substantial complexity everywhere (orbital/integral blocking).
-- Recommendation: none initially, designed so that it can be added later. Decide whether
-  state-selected PES (e.g. Σ vs. Π states of a diatomic) are a goal, because that requires
-  symmetry.
+Data: `Z_eff(r) = Z + Σ_k c_k erf(√α_k r)`, i.e. Gaussian-smeared charges `c_k` with `Σ c_k = −Z`,
+a few pairs `(α_k, c_k)` per element (O: 11 in the large fits). They come from fully numerical
+atomic calculations (Lehtola, Visscher, Engel, <https://doi.org/10.1063/5.0004046>) and don't
+depend on the orbital basis set or the molecule. The Basis Set Exchange has four fits for
+Z = 1–118: `sap_helfem_small/large` (non-relativistic) and `sap_grasp_small/large` (four-component
+relativistic, finite nuclei; for D27), 200–300 kB of JSON each. In the M5 prototype the fits
+differ by at most 5 plain and one DIIS iteration.
+
+Data source (author, 2026-12-16): bundle `sap_helfem_large` in the repository, an exception to D5.
+The default guess then works without a file, and the data is a fixed table, not a choice that
+affects results like a basis set. The BSE library is BSD-3-Clause (the data has no separate
+statement): put its copyright notice and licence text next to the data file, and cite the paper.
+A GRASP fit can be added with D27.
+
+### D12 SCF convergence acceleration — decided (2026-12-16)
+DIIS first, then damping and level shifting. EDIIS/ADIIS and second-order SCF only if needed.
+
+### D13 Point-group symmetry — decided (2026-12-16)
+Needed because the author wants to follow specific electronic states along a PEC.
+- **Extent:** orbitals only for now: symmetry-adapted functions, Fock matrix per block, labels,
+  chosen occupations. Integrals and J/K stay as they are. Using symmetry for speed (integrals,
+  transformation, CC amplitudes) is a high-priority todo entry.
+- **Groups:** diatomics first: along z, spherical functions have a definite `m`, so blocks by
+  `|Λ|` are exact, plus g/u for equal nuclei. Then atom + diatom: every such geometry is planar
+  (C_s), so functions are even (`A′`) or odd (`A″`) under reflection in the plane. General groups
+  (D2h subgroups) are a todo entry; alone they don't suffice for diatomics, because σ_g and one
+  δ_g component are both A_g in D2h.
+- **For the design:** one abstraction, labelled blocks of symmetry-adapted functions, for all
+  groups. Labels are an own type, because spin-orbit coupling (D27) replaces `Λ`, `S` by `Ω`.
+  Labels along an atom + diatom scan stay `A′`/`A″`, also at collinear points (σ → `A′`, each π
+  and δ pair → `A′` + `A″`) and T-shaped ones with equal nuclei (C2v), so that they are
+  comparable between points. Cartesian d and higher functions have no definite `m` and need
+  combining.
+
+### D27 Relativistic Hamiltonian
+*What it is:* for heavy atoms the Schrödinger equation misses important effects: scalar ones
+(mass–velocity, Darwin: contracted s and p shells) and spin-orbit coupling.
+- **Effective core potentials (F20).** Pro: scalar effects and few electrons at once, standard
+  for Rb, Cs, Sr. Con: new integral type, depends on fitted potentials.
+- **Scalar X2C (F31).** All-electron, spin-free. Pro: changes only the one-electron Hamiltonian,
+  so SCF, CC and point groups stay as they are. Con: needs `⟨∇μ|V|∇ν⟩` integrals and special
+  basis sets.
+- **Spin-orbit coupling as a perturbation (F32).** Couples the scalar `Λ`, `S` states afterwards
+  and gives curves labelled by `Ω`. Con: needs several states, i.e. a multi-state method.
+- **Two-/four-component (F33).** Spin-orbit coupling from the SCF on. Con: complex matrices,
+  spinors instead of spin orbitals, everything after SCF changes.
+
+Symmetry with spin-orbit coupling: spin and space no longer rotate separately. Double groups
+replace point groups, for a diatomic `Ω = Λ + Σ` (plus g/u) replaces `Λ` and `S`, and time
+reversal pairs the spinors (Kramers pairs) when the electron number is odd.
 
 ### D14 Tensor storage for post-HF
 MP2/CC work with 4-index tensors (`t_ij^ab`, `(ia|jb)`, …). Options: own small dense tensor
@@ -464,7 +529,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
-| F18 | Point-group symmetry (D2h subgroups) | Speed, state labels, state-selected PES | later | open |
+| F18 | Point-group symmetry | State labels, state-selected PES, speed | core | agreed: labels and occupations in M5, speed-up and general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | later | open |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
 | F21 | PES scan driver | Potential curves/surfaces | core | open |
@@ -477,6 +542,9 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F28 | EOM-CCSD | Excited-state PES | later | open |
 | F29 | Python bindings (PyO3) | Scripting, notebooks | optional | open |
 | F30 | Obara–Saika / Head-Gordon–Pople integral engine | Faster ERIs, especially at higher angular momentum | later | wanted by the author (2026-12-14), not scheduled |
+| F31 | Scalar relativity, all-electron (spin-free X2C) | Heavy atoms without ECPs | later | open (D27) |
+| F32 | Perturbative spin-orbit coupling between states | `Ω`-resolved curves of heavy molecules | later | open (D27) |
+| F33 | Two-/four-component SCF and CC | Strong spin-orbit coupling | later | open (D27) |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution

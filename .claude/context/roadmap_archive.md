@@ -20,3 +20,7 @@ git -C ../quant_chem_rs_claude show 11cdf1a:.claude/context/roadmap.md
 ### D8, D9, D10 (decided 2026-12-16)
 
 Option texts as they were in the roadmap at `claude_config` commit `324aa80` (show it as above).
+
+### D11, D12, D13 (decided 2026-12-16)
+
+Option texts as they were in the roadmap at `claude_config` commit `cfda7b5`.
