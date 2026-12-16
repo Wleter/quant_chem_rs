@@ -19,7 +19,10 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 
 ## Style / structure
 
-(none)
+- [ ] **reference_scripts** `exact_integrals.py`, `one_electron_integrals.py`,
+  `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
+  without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
+  `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 
 ## Planned work (author's requests)
 

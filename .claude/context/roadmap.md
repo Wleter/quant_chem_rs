@@ -71,7 +71,7 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1, 2a, accuracy check done; 2b, 3 agreed |
+| M3 Two-electron integrals | in progress: 1, 2a, accuracy check, 2b done; 3 agreed |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -158,9 +158,8 @@ Design of increment 2 (author, 2026-12-15):
    2026-12-16): V and single ERI tensor elements are tested against mpmath values (5e-14,
    5e-15), PySCF stays the reference elsewhere; `assert_approx_eq!` got an absolute form
    (`abs =>`), replacing the local comparison helpers.
-2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
-   random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
-   and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.
+2b. [x] Crate `qc_scf`: J/K trait `JkBuilder` and the in-core implementation `InCoreJk`, vs.
+   PySCF `get_jk` within 7.7e-14 Eₕ; benchmark in `qc_scf.md`. (done: c180ce5)
 3. [ ] Shell-pair precomputation and optimised ERI path tested against increment 1;
    `criterion` baseline (time per quartet class, total vs. PySCF on one thread).
 
