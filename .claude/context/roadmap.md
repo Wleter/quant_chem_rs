@@ -71,7 +71,7 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1, 2a done; accuracy check proposed; 2b, 3 agreed |
+| M3 Two-electron integrals | in progress: 1, 2a, accuracy check done; 2b, 3 agreed |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -150,14 +150,14 @@ Design of increment 2 (author, 2026-12-15):
    with the M3.1 kernel; storage reserved from `qc_utils::memory::MemoryBudget` before any
    integral is computed (author, 2026-12-15). Deviation: screening tested on a distant STO-3G
    water dimer, because H2O cc-pVDZ has no quartet below 1e-3. (done: dadb258, cac283c)
-- [ ] **Accuracy check** (proposed by Claude 2026-12-16, not yet agreed; suggested before 2b).
-   Two deviations from PySCF are unexplained: V on an f–f diagonal (2.2e-13 of −16.9 Eₕ) and
-   the worst ERI element of H2O cc-pVDZ (9.2e-15 of 0.53). Evaluate those elements in
-   high precision (e.g. a small mpmath McMurchie–Davidson in `reference_scripts/`, 30 digits)
-   to see whether our code or PySCF carries the error, then settle the tolerance-helper todo
-   entry (absolute vs. relative checks in four test modules). Why now: M4 adds energy
-   tolerances on top of these, and an error in our kernels would be cheaper to find before the
-   fast path (3) is tested against the reference path.
+- [x] **Accuracy check** (agreed 2026-12-16; before 2b; done: ea645e5). Finding: the unexplained deviations (V
+   on an f–f diagonal, 2.2e-13 of −16.9 Eₕ; worst ERI element of H2O STO-3G, 9.2e-15 of 0.53)
+   are PySCF's error; ours are 2.7e-15 and 3.3e-16 (table in `qc_integral.md`). Deviation: the
+   mpmath evaluator (`reference_scripts/exact_integrals.py`) uses Rys polynomials with Boys
+   moments instead of McMurchie–Davidson, to be independent of our recurrences. Outcome (author,
+   2026-12-16): V and single ERI tensor elements are tested against mpmath values (5e-14,
+   5e-15), PySCF stays the reference elsewhere; `assert_approx_eq!` got an absolute form
+   (`abs =>`), replacing the local comparison helpers.
 2b. [ ] Crate `qc_scf`: J/K trait and the in-core implementation. Verification: J and K for a
    random symmetric density vs. PySCF `get_jk` (H2O/cc-pVDZ and the high-l system, Cartesian
    and spherical); linearity in `D`; `tr(D J[D]) ≥ 0`.

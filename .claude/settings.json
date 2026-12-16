@@ -1,7 +1,7 @@
 {
-  "blockReadsOutsideWorkingDirectories": true,
-  "blockWritesOutsideWorkingDirectories": true,
   "permissions": {
+    "blockReadsOutsideWorkingDirectories": true,
+    "blockWritesOutsideWorkingDirectories": true,
     "allow": [
       "Bash(.claude/scripts/check.sh:*)",
       "Bash(.claude/scripts/cargo.sh:*)",

@@ -1,4 +1,4 @@
-<!-- synced: 3557ed3 -->
+<!-- synced: ea645e5 -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -12,14 +12,16 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
 
 ## Modules
 
-- `lib` — `approx_eq!`, `assert_approx_eq!` (scalar, `iter =>`, `mat =>` forms).
+- `lib` — `approx_eq!`, `assert_approx_eq!` (scalar, `iter =>`, `mat =>` forms, each also
+  absolute: `abs =>`, `abs iter =>`, `abs mat =>`). The public arms forward to internal
+  `@form [mode]` arms, so relative and absolute share one implementation.
 - `input` — `deserialize_validated<T>(Value) -> Result<T, InputError>`, `SchemaViolation`.
 - `memory` — `MemoryBudget`, `MemoryReservation`, `MemoryError`.
 
 ## Conventions and invariants
 
-- `approx_eq!` is relative (`|x−y| ≤ |x|·err`), absolute if either value is zero; NaN never
-  equal, infinities only to themselves.
+- `approx_eq!` is relative (`|x−y| ≤ |x|·err`), absolute if either value is zero or with
+  `abs =>`; NaN never equal, infinities only to themselves.
 - `deserialize_validated`: schema violations are collected with dotted paths (`atoms.1.element`,
   `(root)`), then serde deserialises. `anyOf`/`oneOf` errors are dropped and left to serde
   (they are cryptic), except a `oneOf` of constants (schemars' form of documented unit enums),

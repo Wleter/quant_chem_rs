@@ -78,8 +78,9 @@ not done.
   pattern is `cc_math_utils::assert_approx_eq!` from `coupled_chan_rs`: relative error against
   the *first* argument, absolute when either side is exactly zero). Put the computed value first
   and the trusted reference second, consistently within a test, with a message in loops
-  (`"shell {i}, {j}"`). Don't write ad hoc comparison helpers. If no such macro exists yet, ask
-  whether to set one up first.
+  (`"shell {i}, {j}"`). Don't write ad hoc comparison helpers. For an absolute tolerance (total
+  energies, whole integral matrices with small cancelling elements) put `abs` in front:
+  `assert_approx_eq!(abs mat => x, y, err)`.
 - Total energies: compare absolutely in Eₕ, since a relative tolerance on −76 Eₕ hides mEₕ
   errors. Typical targets: integrals 1e-12, converged SCF energies ~1e-9 Eₕ (limited by the
   convergence threshold, which the test must set tighter), correlation energies ~1e-8 Eₕ.

@@ -19,18 +19,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 
 ## Style / structure
 
-- [ ] **qc_integral** `src/one_electron.rs:151` — whole-matrix comparisons with PySCF use an
-  absolute tolerance (`MATRIX_TOLERANCE = 1e-13`, via the macro's zero-reference branch on the
-  difference matrix) instead of the workspace's relative check, because small off-diagonal
-  elements carry cancellation (1.6e-12 relative on an element of 2e-5, 3e-17 absolute). V uses
-  a separate `POTENTIAL_TOLERANCE = 1e-12` (worst deviation from PySCF 2.2e-13 on an f–f
-  diagonal of −16.9 Eₕ, not caused by the Boys table; which code carries the error is
-  unchecked, an mpmath evaluation of that element would settle it). To be revisited: possibly
-  a matrix-scale-relative tolerance or an absolute form of `assert_approx_eq!` in `qc_utils`
-  instead of the local helper. The same absolute 1e-13 check is repeated in
-  `qc_basis/src/molecule_shells.rs` (`assert_overlap`, elementwise) and in
-  `qc_integral/src/two_electron.rs` (`assert_close`, slices, 1e-14) and
-  `qc_integral/src/eri_tensor.rs` (`check_against_reference`, 2e-14). (found: d4884a2)
+(none)
 
 ## Planned work (author's requests)
 
