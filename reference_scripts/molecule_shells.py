@@ -54,6 +54,25 @@ def pyscf_basis(bse_element: dict[str, Any]) -> list[PyscfShell]:
     return basis
 
 
+def h2o_ccpvdz(cart: bool) -> gto.Mole:
+    """Returns water in the cc-pVDZ basis of the `qc_basis` test fixture."""
+    elements = json.loads(FIXTURE.read_text())["elements"]
+    basis = {"O": pyscf_basis(elements["8"]), "H": pyscf_basis(elements["1"])}
+    mol = gto.M(atom=H2O_ATOMS, unit="Bohr", basis=basis, cart=cart, verbose=0)
+    assert np.allclose(mol.atom_coords(), [position for _, position in H2O_ATOMS])
+    return mol
+
+
+def print_h2o_atoms() -> None:
+    """Prints the atoms of `h2o_ccpvdz` as a Rust constant."""
+    print("/// Atoms of the reference molecule: symbol and position in bohr.")
+    print("pub(super) const H2O_ATOMS: &[(&str, [f64; 3])] = &[")
+    for symbol, position in H2O_ATOMS:
+        print(f'    ("{symbol}", [{rust_floats(position)}]),')
+    print("];")
+    print()
+
+
 def function_list(mol: gto.Mole) -> list[tuple[int, int]]:
     """Returns `(atom index, l)` of every contracted function in AO order."""
     functions: list[tuple[int, int]] = []
@@ -82,10 +101,6 @@ def print_reference(name: str, mol: gto.Mole) -> None:
 
 
 def main() -> None:
-    elements = json.loads(FIXTURE.read_text())["elements"]
-    basis = {"O": pyscf_basis(elements["8"]), "H": pyscf_basis(elements["1"])}
-    atoms = [(symbol, position) for symbol, position in H2O_ATOMS]
-
     print("//! Shell order and overlap matrices of H2O in cc-pVDZ from PySCF, for the")
     print("//! `molecule_shells` tests.")
     print("//!")
@@ -93,16 +108,9 @@ def main() -> None:
     print("//! `test_data/cc-pvdz_h_o.json`. Do not edit by hand. Cartesian overlap converted to the")
     print("//! axial `x^l` normalisation of `qc_integral`.")
     print()
-    print("/// Atoms of the reference molecule: symbol and position in bohr.")
-    print("pub(super) const H2O_ATOMS: &[(&str, [f64; 3])] = &[")
-    for symbol, position in H2O_ATOMS:
-        print(f'    ("{symbol}", [{rust_floats(position)}]),')
-    print("];")
-    print()
+    print_h2o_atoms()
     for name, cart in (("SPHERICAL", False), ("CARTESIAN", True)):
-        mol = gto.M(atom=atoms, unit="Bohr", basis=basis, cart=cart, verbose=0)
-        assert np.allclose(mol.atom_coords(), [position for _, position in H2O_ATOMS])
-        print_reference(name, mol)
+        print_reference(name, h2o_ccpvdz(cart))
 
 
 if __name__ == "__main__":
