@@ -17,6 +17,13 @@ use crate::shell::{
 use crate::shell_group::ShellGroup;
 use crate::shell_pair::ShellPair;
 
+/// Ratio of the threshold for dropping primitive pairs to the screening threshold `τ`.
+///
+/// An integral changes by at most this factor times `τ (Q_ab + Q_cd)`, up to a negligible
+/// second-order term. The Schwarz bounds `Q` are largest for the 1s functions of heavy atoms, about
+/// `√(5Z/8)` (8 for `Z = 100`), so the change stays well below `τ`.
+const PRIMITIVE_THRESHOLD_FACTOR: f64 = 1e-2;
+
 /// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of a list
 /// of shells, held in memory.
 ///
@@ -36,6 +43,10 @@ use crate::shell_pair::ShellPair;
 /// quartet with `Q_ab Q_cd` below the screening threshold `τ` and stores zeros for it, so each
 /// stored element differs from the exact one by less than `τ`. Consecutive shells of one atom that
 /// share primitives (general contractions) are computed together and count as one shell here.
+///
+/// In the computed quartets, products of two primitives with a negligible contribution, such as
+/// tight functions on distant atoms, are left out. The limit is tied to `τ` such that this changes
+/// the elements by much less than `τ`.
 ///
 /// # Memory
 ///
@@ -61,8 +72,8 @@ impl EriTensor {
     /// Computes the tensor over the functions of `shells`, skipping shell quartets whose
     /// Schwarz bound is below `screening_threshold` (see [Screening](#screening)).
     ///
-    /// A threshold of 0 computes every quartet. The memory for the elements is reserved from
-    /// `budget` before any integral is computed.
+    /// A threshold of 0 computes every quartet with all primitives. The memory for the elements is
+    /// reserved from `budget` before any integral is computed.
     ///
     /// # Errors
     ///
@@ -110,6 +121,10 @@ impl EriTensor {
         let shell_pairs: Vec<ShellPair> = pairs.iter().map(|&[a, b]| ShellPair::new(&groups[a], &groups[b])).collect();
         let mut kernel = EriKernel::new(shell_pairs.iter().map(ShellPair::l).max().unwrap_or(0));
         let bounds: Vec<f64> = shell_pairs.iter().map(|pair| schwarz_bound(&mut kernel, pair)).collect();
+        let shell_pairs: Vec<ShellPair> = shell_pairs
+            .into_iter()
+            .map(|pair| drop_negligible_primitives(&mut kernel, pair, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold))
+            .collect();
 
         for first in 0..pairs.len() {
             for second in 0..=first {
@@ -179,6 +194,37 @@ fn schwarz_bound(kernel: &mut EriKernel, pair: &ShellPair) -> f64 {
     // The elements (μν|μν) are the diagonal of the block.
     let diagonal = block.iter().step_by(pair.n_functions() + 1);
     diagonal.copied().fold(0.0, f64::max).sqrt()
+}
+
+/// Returns `pair` without its smallest primitive pairs, as many as possible with the sum of their
+/// Schwarz bounds staying below `threshold`.
+///
+/// `√(μν|μν)` is a norm of the density `φ_μ φ_ν`, so by the triangle inequality the removed part of
+/// each density has a norm below `threshold`, and an integral with a second density of norm `Q`
+/// changes by less than `threshold · Q`. A threshold of 0 keeps every primitive pair.
+fn drop_negligible_primitives(kernel: &mut EriKernel, pair: ShellPair, threshold: f64) -> ShellPair {
+    if threshold == 0.0 {
+        return pair;
+    }
+    let mut bounds: Vec<(usize, f64)> = (0..pair.primitives().len())
+        .map(|index| (index, schwarz_bound(kernel, &pair.restricted_to(|i| i == index))))
+        .collect();
+    bounds.sort_by(|x, y| x.1.total_cmp(&y.1));
+
+    let mut keep = vec![true; bounds.len()];
+    let mut dropped = 0.0;
+    for (index, bound) in bounds {
+        dropped += bound;
+        if dropped >= threshold {
+            break;
+        }
+        keep[index] = false;
+    }
+    if keep.iter().all(|&keep| keep) {
+        pair
+    } else {
+        pair.restricted_to(|index| keep[index])
+    }
 }
 
 /// Copies the unique elements of a shell-quartet block (row-major, see
@@ -418,7 +464,8 @@ mod tests {
         // Two STO-3G waters 15 bohr apart: densities φ_i φ_j with i and j on different molecules
         // are tiny, so their shell pairs get small Schwarz bounds. (Single H2O in cc-pVDZ is too
         // compact for any bound product to fall below 1e-3.) Screened elements must be zero
-        // and below τ in magnitude, all others identical to the unscreened tensor.
+        // and below τ in magnitude. All others may differ from the unscreened tensor only by the
+        // dropped primitive pairs, at most 0.01 τ (Q_ab + Q_cd) with Q ≤ √4.8 (O 1s).
         let shells = H2O_STO3G.shells();
         let shifted = H2O_STO3G.shells.iter().map(|s| {
             let center = [s.center[0], s.center[1], s.center[2] + 15.0];
@@ -430,18 +477,40 @@ mod tests {
             let screened = compute(&dimer, threshold);
             let mut n_dropped = 0;
             for (n, (&kept, &exact)) in screened.as_slice().iter().zip(full.as_slice()).enumerate() {
-                if kept != exact {
-                    assert!(
-                        kept == 0.0 && exact.abs() < threshold,
-                        "τ = {threshold}: element {n} is {kept}, exact {exact}"
-                    );
+                if kept == 0.0 && exact != 0.0 {
+                    assert!(exact.abs() < threshold, "τ = {threshold}: element {n} dropped, exact {exact}");
                     n_dropped += 1;
+                } else {
+                    let tolerance = 0.05 * threshold + ELEMENT_TOLERANCE;
+                    assert_approx_eq!(abs => kept, exact, tolerance, "τ = {threshold}: element {n}");
                 }
             }
             assert!(
                 n_dropped > 0,
                 "τ = {threshold} should drop some elements of the distant dimer"
             );
+        }
+    }
+
+    #[test]
+    fn test_drop_negligible_primitives() {
+        // Contracted s functions 6 bohr apart. The bounds are dominated by exp(−αβ/p R²): e⁻³⁶⁰ for
+        // the exponents (20, 20), e⁻⁶⁵ = 3e-29 for (20, 2) and (2, 20), e⁻³⁶ = 2e-16 for (2, 2),
+        // and at least e⁻⁷ = 8e-4 for the five pairs with an exponent of 0.2.
+        let shell = |x: f64| {
+            let (exponents, coefficients) = (vec![20.0, 2.0, 0.2], vec![0.2, 0.5, 0.5]);
+            Shell::new([x, 0.0, 0.0], 0, ShellKind::Spherical, exponents, coefficients).unwrap()
+        };
+        let [a, b] = [0.0, 6.0].map(|x| ShellGroup::new(&shell(x)));
+        let mut kernel = EriKernel::new(0);
+        let full = || ShellPair::new(&a, &b);
+        for (threshold, n_kept) in [(0.0, 9), (1e-22, 6), (1e-12, 5), (1e-6, 5), (1e3, 0)] {
+            let reduced = drop_negligible_primitives(&mut kernel, full(), threshold);
+            assert_eq!(reduced.primitives().len(), n_kept, "threshold {threshold:e}");
+            // ‖ρ − ρ'‖ < threshold for the full density ρ and the reduced one ρ', so the norms
+            // √(ρ|ρ) and √(ρ'|ρ') differ by less.
+            let change = schwarz_bound(&mut kernel, &full()) - schwarz_bound(&mut kernel, &reduced);
+            assert!(change.abs() < threshold + 1e-15, "threshold {threshold:e}: {change:e}");
         }
     }
 

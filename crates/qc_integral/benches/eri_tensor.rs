@@ -2,7 +2,8 @@
 //!
 //! Run with `cargo bench -p qc_integral --bench eri_tensor`. `reference_scripts/eri_timing.py`
 //! times PySCF for the same systems. All times include the setup (Boys table, shell pairs,
-//! Schwarz bounds), and no quartet is screened out.
+//! Schwarz bounds). The classes are computed without screening, water without screening and with
+//! the default threshold.
 
 use std::hint::black_box;
 
@@ -93,8 +94,8 @@ fn water_shells(n_molecules: usize) -> Vec<Shell> {
         .collect()
 }
 
-fn compute(shells: &[Shell]) -> EriTensor {
-    EriTensor::compute(black_box(shells), 0.0, &MemoryBudget::unlimited()).unwrap()
+fn compute(shells: &[Shell], screening_threshold: f64) -> EriTensor {
+    EriTensor::compute(black_box(shells), screening_threshold, &MemoryBudget::unlimited()).unwrap()
 }
 
 fn bench_classes(c: &mut Criterion) {
@@ -105,7 +106,7 @@ fn bench_classes(c: &mut Criterion) {
     for (l, name) in ["ssss", "pppp", "dddd", "ffff"].into_iter().enumerate() {
         for n_primitives in [1, 3] {
             let shells = class_shells(l, n_primitives);
-            group.bench_function(BenchmarkId::new(name, n_primitives), |b| b.iter(|| compute(&shells)));
+            group.bench_function(BenchmarkId::new(name, n_primitives), |b| b.iter(|| compute(&shells, 0.0)));
         }
     }
     group.finish();
@@ -116,7 +117,11 @@ fn bench_water(c: &mut Criterion) {
     group.sample_size(10);
     for n_molecules in [1, 3] {
         let shells = water_shells(n_molecules);
-        group.bench_function(BenchmarkId::from_parameter(n_molecules), |b| b.iter(|| compute(&shells)));
+        for (name, threshold) in [("unscreened", 0.0), ("screened", EriTensor::DEFAULT_SCREENING_THRESHOLD)] {
+            group.bench_function(BenchmarkId::new(name, n_molecules), |b| {
+                b.iter(|| compute(&shells, threshold))
+            });
+        }
     }
     group.finish();
 }

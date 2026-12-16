@@ -100,6 +100,26 @@ impl ShellPair {
         pair
     }
 
+    /// Returns the same function pairs with only those primitive pairs for which `keep` returns
+    /// true, given their index.
+    pub(crate) fn restricted_to(&self, keep: impl Fn(usize) -> bool) -> Self {
+        let mut restricted = Self {
+            l: self.l,
+            n_functions: self.n_functions,
+            primitives: Vec::new(),
+            terms: Vec::new(),
+            term_starts: vec![0],
+        };
+        for index in (0..self.primitives.len()).filter(|&index| keep(index)) {
+            restricted.primitives.push(self.primitives[index]);
+            for expansion in self.expansions(index) {
+                restricted.terms.extend_from_slice(expansion);
+                restricted.term_starts.push(restricted.terms.len());
+            }
+        }
+        restricted
+    }
+
     /// Returns the sum of the angular momenta, the highest order `t + u + v` of the expansions.
     pub(crate) fn l(&self) -> usize {
         self.l
