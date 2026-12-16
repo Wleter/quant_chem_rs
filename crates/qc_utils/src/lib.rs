@@ -26,35 +26,66 @@ pub mod memory;
 ///   `nrows`/`ncols` and `[(i, j)]` indexing)
 ///
 /// The `iter`/`mat` forms accept a custom message too; the failing index is appended to it.
+///
+/// # Absolute comparison
+///
+/// Every form compares absolutely, `|x - y| <= err`, with `abs` in front:
+///
+/// - `assert_approx_eq!(abs => x, y, err)`
+/// - `assert_approx_eq!(abs iter => x, y, err)`
+/// - `assert_approx_eq!(abs mat => x, y, err)`
+///
+/// Use it when the error does not scale with the single element, e.g. for matrices whose small
+/// elements are sums of large cancelling terms.
+///
+/// # Examples
+///
+/// ```
+/// use qc_utils::assert_approx_eq;
+///
+/// assert_approx_eq!(2.0, 2.0 + 1e-12, 1e-11);
+/// // The relative error of the second element is 1e-4, its absolute error 1e-14.
+/// assert_approx_eq!(abs iter => [1.0, 1e-10], [1.0, 1.0001e-10], 1e-13, "row {}", 0);
+/// ```
 #[macro_export]
 macro_rules! assert_approx_eq {
-    (iter => $x:expr, $y:expr, $err:expr $(,)?) => {{
+    (abs iter => $($rest:tt)+) => { $crate::assert_approx_eq!(@iter [abs =>] $($rest)+) };
+    (abs mat => $($rest:tt)+) => { $crate::assert_approx_eq!(@mat [abs =>] $($rest)+) };
+    (abs => $($rest:tt)+) => { $crate::assert_approx_eq!(@scalar [abs =>] $($rest)+) };
+    (iter => $($rest:tt)+) => { $crate::assert_approx_eq!(@iter [] $($rest)+) };
+    (mat => $($rest:tt)+) => { $crate::assert_approx_eq!(@mat [] $($rest)+) };
+
+    // Internal arms, `@form [mode] arguments`. The mode is the prefix passed on to `approx_eq!`:
+    // `abs =>` for absolute comparison, empty for relative.
+    (@tolerance []) => { "tolerance" };
+    (@tolerance [abs =>]) => { "absolute tolerance" };
+    (@iter [$($mode:tt)*] $x:expr, $y:expr, $err:expr $(,)?) => {{
         let (x, y) = (&$x, &$y);
         assert_eq!(x.len(), y.len(), "lengths differ");
 
         for (i, (x, y)) in x.iter().zip(y.iter()).enumerate() {
-            $crate::assert_approx_eq!(*x, *y, $err, "at index {i}");
+            $crate::assert_approx_eq!(@scalar [$($mode)*] *x, *y, $err, "at index {i}");
         }
     }};
-    (iter => $x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
+    (@iter [$($mode:tt)*] $x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
         let (x, y) = (&$x, &$y);
         assert_eq!(x.len(), y.len(), "lengths differ: {}", format_args!($($arg)+));
 
         for (i, (x, y)) in x.iter().zip(y.iter()).enumerate() {
-            $crate::assert_approx_eq!(*x, *y, $err, "{} (at index {i})", format_args!($($arg)+));
+            $crate::assert_approx_eq!(@scalar [$($mode)*] *x, *y, $err, "{} (at index {i})", format_args!($($arg)+));
         }
     }};
-    (mat => $x:expr, $y:expr, $err:expr $(,)?) => {{
+    (@mat [$($mode:tt)*] $x:expr, $y:expr, $err:expr $(,)?) => {{
         let (x, y) = (&$x, &$y);
         assert_eq!((x.nrows(), x.ncols()), (y.nrows(), y.ncols()), "shapes differ");
 
         for i in 0..x.nrows() {
             for j in 0..x.ncols() {
-                $crate::assert_approx_eq!(x[(i, j)], y[(i, j)], $err, "at ({i}, {j})");
+                $crate::assert_approx_eq!(@scalar [$($mode)*] x[(i, j)], y[(i, j)], $err, "at ({i}, {j})");
             }
         }
     }};
-    (mat => $x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
+    (@mat [$($mode:tt)*] $x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
         let (x, y) = (&$x, &$y);
         assert_eq!(
             (x.nrows(), x.ncols()),
@@ -65,50 +96,60 @@ macro_rules! assert_approx_eq {
 
         for i in 0..x.nrows() {
             for j in 0..x.ncols() {
-                $crate::assert_approx_eq!(x[(i, j)], y[(i, j)], $err, "{} (at ({i}, {j}))", format_args!($($arg)+));
+                $crate::assert_approx_eq!(
+                    @scalar [$($mode)*] x[(i, j)], y[(i, j)], $err, "{} (at ({i}, {j}))", format_args!($($arg)+)
+                );
             }
         }
     }};
-    ($x:expr, $y:expr, $err:expr $(,)?) => {{
+    (@scalar [$($mode:tt)*] $x:expr, $y:expr, $err:expr $(,)?) => {{
         let (x, y, err) = ($x, $y, $err);
-        if !$crate::approx_eq!(x, y, err) {
-            panic!("assertion `left ≈ right` failed (tolerance {err:e})\n  left: {x:e}\n right: {y:e}")
+        if !$crate::approx_eq!($($mode)* x, y, err) {
+            panic!(
+                "assertion `left ≈ right` failed ({} {err:e})\n  left: {x:e}\n right: {y:e}",
+                $crate::assert_approx_eq!(@tolerance [$($mode)*])
+            )
         }
     }};
-    ($x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
+    (@scalar [$($mode:tt)*] $x:expr, $y:expr, $err:expr, $($arg:tt)+) => {{
         let (x, y, err) = ($x, $y, $err);
-        if !$crate::approx_eq!(x, y, err) {
+        if !$crate::approx_eq!($($mode)* x, y, err) {
             panic!(
-                "assertion `left ≈ right` failed (tolerance {err:e}): {}\n  left: {x:e}\n right: {y:e}",
+                "assertion `left ≈ right` failed ({} {err:e}): {}\n  left: {x:e}\n right: {y:e}",
+                $crate::assert_approx_eq!(@tolerance [$($mode)*]),
                 format_args!($($arg)+)
             )
         }
     }};
+
+    ($x:expr, $y:expr, $err:expr $(,)?) => { $crate::assert_approx_eq!(@scalar [] $x, $y, $err) };
+    ($x:expr, $y:expr, $err:expr, $($arg:tt)+) => { $crate::assert_approx_eq!(@scalar [] $x, $y, $err, $($arg)+) };
 }
 
 #[macro_export]
 /// Checks whether two `f64` values are approximately equal.
 ///
 /// The check is relative to the first argument, `|x - y| <= |x| err`, unless either value is
-/// zero, where it is absolute, `|x - y| <= err`. Non-finite values are only equal to themselves
-/// (infinities of the same sign); NaN is never equal.
+/// zero, where it is absolute, `|x - y| <= err`. With `abs` it is always absolute. Non-finite
+/// values are only equal to themselves (infinities of the same sign); NaN is never equal.
 ///
 /// # Syntax
 ///
 /// - `approx_eq!(x, y, err)`
+/// - `approx_eq!(abs => x, y, err)`
 macro_rules! approx_eq {
-    ($x:expr, $y:expr, $err:expr) => {{
+    (abs => $x:expr, $y:expr, $err:expr) => {{
         let (x, y): (f64, f64) = ($x, $y);
 
-        if x == y {
-            true
-        } else if !x.is_finite() || !y.is_finite() {
-            false
-        } else {
-            let scale = if x == 0. || y == 0. { 1. } else { x.abs() };
+        // Equal infinities have a NaN difference. An infinite difference must fail even for an
+        // infinite tolerance.
+        x == y || (x.is_finite() && y.is_finite() && (x - y).abs() <= $err)
+    }};
+    ($x:expr, $y:expr, $err:expr) => {{
+        let (x, y): (f64, f64) = ($x, $y);
+        let scale = if x == 0. || y == 0. { 1. } else { x.abs() };
 
-            (x - y).abs() <= scale * $err
-        }
+        $crate::approx_eq!(abs => x, y, scale * $err)
     }};
 }
 
@@ -167,6 +208,48 @@ mod tests {
         assert_approx_eq!(0.0, 1e-10, 1e-9, "absolute at zero");
         assert_approx_eq!(iter => vec![1.0, 2.0], [1.0, 2.0 + 1e-10], 1e-9);
         assert_approx_eq!(iter => [0.0, 2.0], &[1e-10, 2.0][..], 1e-9, "case {}", 1);
+    }
+
+    #[test]
+    fn test_approx_eq_absolute() {
+        // Not scaled by the values, neither for small nor for large ones.
+        assert!(approx_eq!(abs => 1e-10, 2e-10, 1e-9));
+        assert!(!approx_eq!(1e-10, 2e-10, 1e-9));
+        assert!(!approx_eq!(abs => 1e10, 1e10 + 1.0, 1e-9));
+        assert!(approx_eq!(1e10, 1e10 + 1.0, 1e-9));
+        assert!(approx_eq!(abs => 0.0, -1e-10, 1e-9));
+        assert!(!approx_eq!(abs => 0.0, 1e-8, 1e-9));
+
+        assert!(approx_eq!(abs => f64::INFINITY, f64::INFINITY, 1e-9));
+        assert!(!approx_eq!(abs => f64::INFINITY, 1.0, f64::INFINITY));
+        assert!(!approx_eq!(abs => f64::NAN, f64::NAN, 1e-9));
+
+        assert_approx_eq!(abs => 1e-10, 2e-10, 1e-9);
+        assert_approx_eq!(abs => 1e-10, 2e-10, 1e-9, "case {}", 1);
+        assert_approx_eq!(abs iter => [1e-10, 1.0], vec![2e-10, 1.0], 1e-9);
+        let x = Grid::new([[1e-10, 1.0]]);
+        assert_approx_eq!(abs mat => x, Grid::new([[2e-10, 1.0]]), 1e-9);
+    }
+
+    #[test]
+    #[should_panic(expected = "failed (absolute tolerance 1e-9)\n  left: 1e1")]
+    fn test_assert_approx_eq_absolute_fails() {
+        // Relative error 5e-10, absolute error 5e-9.
+        assert_approx_eq!(abs => 10.0, 10.0 + 5e-9, 1e-9);
+    }
+
+    #[test]
+    #[should_panic(expected = "failed (absolute tolerance 1e-9): grid 2 (at index 1)")]
+    fn test_assert_approx_eq_absolute_iter_message() {
+        assert_approx_eq!(abs iter => [1.0, 10.0], [1.0, 10.0 + 5e-9], 1e-9, "grid {}", 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "failed (absolute tolerance 1e-9): step 7 (at (1, 0))")]
+    fn test_assert_approx_eq_absolute_mat_message() {
+        let x = Grid::new([[1.0], [10.0]]);
+
+        assert_approx_eq!(abs mat => x, Grid::new([[1.0], [10.0 + 5e-9]]), 1e-9, "step {}", 7);
     }
 
     #[test]

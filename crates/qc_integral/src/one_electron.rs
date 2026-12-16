@@ -323,18 +323,10 @@ mod tests {
     /// diagonal element of about 29 Eₕ.
     const MATRIX_TOLERANCE: f64 = 1e-13;
 
-    /// Absolute tolerance for whole potential matrices. Their diagonal elements reach tens of
-    /// Eₕ (charges up to 18), and the sums over `E_t E_u E_v R_{tuv}` alternate in sign for
-    /// high angular momentum. The largest deviation from PySCF is 2.2e-13 (1.3e-14 relative),
-    /// on an f–f diagonal element of −16.9 Eₕ; it is the same with the reference Boys function.
-    const POTENTIAL_TOLERANCE: f64 = 1e-12;
-
-    /// Asserts `|computed − reference| ≤ tolerance` elementwise.
-    fn assert_matrix_close(computed: Matrix, reference: Matrix, tolerance: f64, what: &str) {
-        let zeros = Matrix::zeros(reference.nrows(), reference.ncols());
-        // A zero reference makes the macro compare absolutely.
-        assert_approx_eq!(mat => computed - reference, zeros, tolerance, "{what}");
-    }
+    /// Absolute tolerance for whole potential matrices, whose elements reach 62 Eₕ. The largest
+    /// error against the mpmath reference values is 1.1e-14, on a spherical f–f diagonal element
+    /// of −13.2 Eₕ.
+    const POTENTIAL_TOLERANCE: f64 = 5e-14;
 
     #[test]
     fn test_s_type_closed_forms() {
@@ -402,9 +394,9 @@ mod tests {
         };
         let sum = nuclear_attraction(&shells, &[*first]) + nuclear_attraction(&shells, rest);
         let all = nuclear_attraction(&shells, HIGH_L.charges);
-        assert_matrix_close(all, sum, POTENTIAL_TOLERANCE, "sum of charges");
-        assert_matrix_close(
-            nuclear_attraction(&shells, &[doubled]),
+        assert_approx_eq!(abs mat => all, sum, POTENTIAL_TOLERANCE, "sum of charges");
+        assert_approx_eq!(
+            abs mat => nuclear_attraction(&shells, &[doubled]),
             nuclear_attraction(&shells, &[*first, *first]),
             POTENTIAL_TOLERANCE,
             "doubled charge",
@@ -458,7 +450,7 @@ mod tests {
             )
             .unwrap();
             let n = 2 * l + 1;
-            assert_matrix_close(overlap(&[shell]), Matrix::identity(n), MATRIX_TOLERANCE, &format!("l = {l}"));
+            assert_approx_eq!(abs mat => overlap(&[shell]), Matrix::identity(n), MATRIX_TOLERANCE, "l = {l}");
         }
     }
 
@@ -500,10 +492,10 @@ mod tests {
         }
 
         let transform = |m: Matrix| &t * m * t.transpose();
-        assert_matrix_close(overlap(&mixed), transform(overlap(&cartesian)), MATRIX_TOLERANCE, "overlap");
-        assert_matrix_close(kinetic(&mixed), transform(kinetic(&cartesian)), MATRIX_TOLERANCE, "kinetic");
-        assert_matrix_close(
-            nuclear_attraction(&mixed, HIGH_L.charges),
+        assert_approx_eq!(abs mat => overlap(&mixed), transform(overlap(&cartesian)), MATRIX_TOLERANCE, "overlap");
+        assert_approx_eq!(abs mat => kinetic(&mixed), transform(kinetic(&cartesian)), MATRIX_TOLERANCE, "kinetic");
+        assert_approx_eq!(
+            abs mat => nuclear_attraction(&mixed, HIGH_L.charges),
             transform(nuclear_attraction(&cartesian, HIGH_L.charges)),
             POTENTIAL_TOLERANCE,
             "nuclear attraction",
@@ -511,7 +503,8 @@ mod tests {
     }
 
     #[test]
-    fn test_one_electron_vs_pyscf() {
+    fn test_one_electron_vs_reference() {
+        // Overlap and kinetic energy from PySCF, nuclear attraction from mpmath.
         let systems = [
             ("H2O STO-3G", &H2O_STO3G),
             ("high l", &HIGH_L),
@@ -519,24 +512,23 @@ mod tests {
         ];
         for (name, system) in systems {
             let shells = system.shells();
-            let what = |operator: &str| format!("{name} {operator}");
-            assert_matrix_close(
-                overlap(&shells),
+            assert_approx_eq!(
+                abs mat => overlap(&shells),
                 system.matrix(system.overlap),
                 MATRIX_TOLERANCE,
-                &what("overlap"),
+                "{name} overlap"
             );
-            assert_matrix_close(
-                kinetic(&shells),
+            assert_approx_eq!(
+                abs mat => kinetic(&shells),
                 system.matrix(system.kinetic),
                 MATRIX_TOLERANCE,
-                &what("kinetic"),
+                "{name} kinetic"
             );
-            assert_matrix_close(
-                nuclear_attraction(&shells, system.charges),
+            assert_approx_eq!(
+                abs mat => nuclear_attraction(&shells, system.charges),
                 system.matrix(system.nuclear_attraction),
                 POTENTIAL_TOLERANCE,
-                &what("nuclear attraction"),
+                "{name} nuclear attraction"
             );
         }
     }
@@ -559,7 +551,7 @@ mod tests {
             }
             let check = |name: &str, original: Matrix, swapped: Matrix, tolerance: f64| {
                 let permuted = Matrix::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
-                assert_matrix_close(permuted, original, tolerance, &format!("{:?} {name}", shells[0].kind()));
+                assert_approx_eq!(abs mat => permuted, original, tolerance, "{:?} {name}", shells[0].kind());
             };
             check("overlap", overlap(&shells), overlap(&reversed), MATRIX_TOLERANCE);
             check("kinetic", kinetic(&shells), kinetic(&reversed), MATRIX_TOLERANCE);

@@ -1,5 +1,5 @@
 """Reference one-electron matrices (overlap, kinetic energy, attraction to point charges) for
-`qc_integral` tests, from PySCF.
+`qc_integral` tests: overlap and kinetic energy from PySCF, the attraction from mpmath.
 
 Systems, geometries in bohr:
 
@@ -11,15 +11,18 @@ Systems, geometries in bohr:
   charge away from both centres.
 - `HIGH_L_SPHERICAL`: the same with spherical functions (`cart=False`).
 
-The potential matrix is `V = -sum_C Z_C <1/|r - C|>`: `int1e_nuc` for the nuclei plus
-`-Z int1e_rinv` (with the `rinv` origin at the charge) for each extra charge.
+The potential matrix is `V = -sum_C Z_C <1/|r - C|>`. PySCF's has errors up to 2.3e-13 here, more
+than those of `qc_integral`, so the printed values are computed with mpmath (`exact_integrals.py`)
+and rounded to f64. They are checked against PySCF's (`int1e_nuc` for the nuclei plus
+`-Z int1e_rinv`, with the `rinv` origin at the charge, for each extra charge), which confirms
+order, signs and normalisation.
 
 Shells are printed with the contraction coefficients as given in the basis data (for
 normalised primitives, before any contraction renormalisation), in PySCF's AO order.
 
 Normalisation: `qc_integral` normalises every Cartesian component so that `x^l, y^l, z^l` have
 unit norm (roadmap D4). libcint does this for s and p, but for `l >= 2` it only normalises the
-radial part, so its `x^l` has norm `4 pi / (2l + 1)`. The Cartesian matrices below are
+radial part, so its `x^l` has norm `4 pi / (2l + 1)`. PySCF's Cartesian matrices are
 converted to the `qc_integral` convention by multiplying each `l >= 2` row and column by
 `sqrt((2l + 1) / (4 pi))`. Spherical functions are unit-normalised in both codes and are not
 converted.
@@ -29,6 +32,10 @@ Usage (from the repository root):
         > crates/qc_integral/src/one_electron/reference_values.rs
 """
 
+from collections.abc import Iterator
+
+import exact_integrals
+import mpmath
 import numpy as np
 import pyscf
 from pyscf import gto
@@ -84,16 +91,14 @@ def print_matrix(field: str, matrix: np.ndarray) -> None:
     print("    ],")
 
 
-def print_shells(mol: gto.Mole) -> None:
-    """Prints the `shells` field of a Rust test system: one `ShellData` per contracted function
-    of `mol`.
+def contracted_shells(mol: gto.Mole) -> Iterator[tuple[list[float], int, list[float], list[float]]]:
+    """Yields `(center, l, exponents, coefficients)` for each contracted function of `mol`, in
+    PySCF's AO order, with the coefficients for normalised primitives.
 
-    A general contraction (one PySCF shell with several coefficient columns) becomes one
-    `ShellData` per column, in column order. PySCF orders the functions of such a shell column by
-    column, so the AO order is unchanged.
+    A general contraction (one PySCF shell with several coefficient columns) gives one entry per
+    column, in column order. PySCF orders the functions of such a shell column by column, so the
+    AO order is unchanged.
     """
-    print("    shells: &[")
-    kind = "ShellKind::Cartesian" if mol.cart else "ShellKind::Spherical"
     shell = 0
     for atom in range(mol.natm):
         # `_basis` holds the coefficients as given, before PySCF's renormalisation. PySCF orders
@@ -102,15 +107,45 @@ def print_shells(mol: gto.Mole) -> None:
             n_columns = len(primitives[0]) - 1
             assert mol.bas_atom(shell) == atom and mol.bas_angular(shell) == l
             assert mol.bas_nctr(shell) == n_columns and all(len(p) == n_columns + 1 for p in primitives)
-            center = mol.atom_coord(atom)
-            exponents = [p[0] for p in primitives]
+            center = [float(x) for x in mol.atom_coord(atom)]
+            exponents = [float(p[0]) for p in primitives]
             for column in range(1, n_columns + 1):
-                coefficients = [p[column] for p in primitives]
-                print(f"        ShellData {{ center: [{rust_floats(center)}], l: {l}, kind: {kind}, "
-                      f"exponents: &[{rust_floats(exponents)}], coefficients: &[{rust_floats(coefficients)}] }},")
+                yield center, l, exponents, [float(p[column]) for p in primitives]
             shell += 1
     assert shell == mol.nbas
+
+
+def print_shells(mol: gto.Mole) -> None:
+    """Prints the `shells` field of a Rust test system: one `ShellData` per contracted function
+    of `mol`."""
+    print("    shells: &[")
+    kind = "ShellKind::Cartesian" if mol.cart else "ShellKind::Spherical"
+    for center, l, exponents, coefficients in contracted_shells(mol):
+        print(f"        ShellData {{ center: [{rust_floats(center)}], l: {l}, kind: {kind}, "
+              f"exponents: &[{rust_floats(exponents)}], coefficients: &[{rust_floats(coefficients)}] }},")
     print("    ],")
+
+
+def exact_functions(mol: gto.Mole) -> list[exact_integrals.Function]:
+    """The basis functions of `mol` for `exact_integrals`, in PySCF's AO order."""
+    functions = [
+        function
+        for shell in contracted_shells(mol)
+        for function in exact_integrals.functions(exact_integrals.make_shell(*shell), mol.cart)
+    ]
+    assert len(functions) == mol.nao
+    return functions
+
+
+def exact_potential(mol: gto.Mole, charges) -> np.ndarray:
+    """The potential matrix of all `charges` (pairs of charge and position), computed with mpmath
+    and rounded to f64."""
+    functions = exact_functions(mol)
+    matrix = np.zeros((mol.nao, mol.nao))
+    for i, a in enumerate(functions):
+        for j, b in enumerate(functions[: i + 1]):
+            matrix[i, j] = matrix[j, i] = float(exact_integrals.potential(a, b, charges))
+    return matrix
 
 
 def print_system(name: str, description: str, mol: gto.Mole, extra_charges=()) -> None:
@@ -118,23 +153,28 @@ def print_system(name: str, description: str, mol: gto.Mole, extra_charges=()) -
     print(f"pub(super) const {name}: System = System {{")
     print_shells(mol)
     print("    charges: &[")
-    charges = [(mol.atom_charge(a), mol.atom_coord(a)) for a in range(mol.natm)] + list(extra_charges)
+    nuclei = [(float(mol.atom_charge(a)), [float(x) for x in mol.atom_coord(a)]) for a in range(mol.natm)]
+    charges = nuclei + list(extra_charges)
     for charge, position in charges:
         print(f"        PointCharge {{ charge: {float(charge)!r}, position: [{rust_floats(position)}] }},")
     print("    ],")
     print_matrix("overlap", to_axial_normalisation(mol, mol.intor("int1e_ovlp")))
     print_matrix("kinetic", to_axial_normalisation(mol, mol.intor("int1e_kin")))
-    print_matrix("nuclear_attraction", to_axial_normalisation(mol, potential(mol, extra_charges)))
+    attraction = exact_potential(mol, charges)
+    pyscf_attraction = to_axial_normalisation(mol, potential(mol, extra_charges))
+    assert np.allclose(attraction, pyscf_attraction, rtol=0, atol=1e-12), "mpmath and PySCF disagree"
+    print_matrix("nuclear_attraction", attraction)
     print("};")
     print()
 
 
 def main() -> None:
-    print("//! One-electron matrices from PySCF for the one-electron integral tests.")
+    print("//! One-electron matrices for the one-electron integral tests: overlap and kinetic energy from")
+    print("//! PySCF, nuclear attraction from mpmath at 40 digits, rounded to `f64`.")
     print("//!")
-    print(f"//! Generated by `reference_scripts/one_electron_integrals.py` (PySCF {pyscf.__version__}).")
-    print("//! Do not edit by hand. Geometries in bohr, matrices row-major in PySCF's AO order,")
-    print("//! Cartesian ones converted to the axial `x^l` normalisation of `qc_integral`.")
+    print(f"//! Generated by `reference_scripts/one_electron_integrals.py` (PySCF {pyscf.__version__}, mpmath")
+    print(f"//! {mpmath.__version__}). Do not edit by hand. Geometries in bohr, matrices row-major in PySCF's AO")
+    print("//! order, Cartesian ones in the axial `x^l` normalisation of `qc_integral`.")
     print()
     print("use crate::{PointCharge, ShellKind};")
     print("use crate::test_utils::{ShellData, System};")

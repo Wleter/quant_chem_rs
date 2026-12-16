@@ -215,9 +215,9 @@ mod tests {
     use super::*;
     use crate::test_utils::EriTensorSystem;
 
-    /// Absolute tolerance for single elements. They reach 4.8 Eₕ (O 1s); the largest deviation
-    /// from PySCF is 9.2e-15, on an STO-3G element of 0.53 (1.7e-14 relative).
-    const ELEMENT_TOLERANCE: f64 = 2e-14;
+    /// Absolute tolerance for single elements. The largest error against the mpmath reference
+    /// values is 2.1e-15, on the largest element, 4.8 Eₕ (four O 1s functions in STO-3G).
+    const ELEMENT_TOLERANCE: f64 = 5e-15;
 
     /// Relative tolerance for the sums over all unique elements (largest deviation from PySCF
     /// 5.1e-15).
@@ -265,11 +265,7 @@ mod tests {
         assert_eq!(tensor.as_slice().len(), system.n_unique, "{name}: number of unique elements");
         for &([i, j, k, l], expected) in system.elements {
             let computed = tensor.get(i, j, k, l);
-            assert!(
-                (computed - expected).abs() <= ELEMENT_TOLERANCE,
-                "{name} ({i}{j}|{k}{l}): {computed} vs. {expected}, difference {:e}",
-                computed - expected
-            );
+            assert_approx_eq!(abs => computed, expected, ELEMENT_TOLERANCE, "{name} ({i} {j}|{k} {l})");
         }
         let sum: f64 = tensor.as_slice().iter().sum();
         let sum_of_squares: f64 = tensor.as_slice().iter().map(|x| x * x).sum();
@@ -278,7 +274,8 @@ mod tests {
     }
 
     #[test]
-    fn test_vs_pyscf() {
+    fn test_vs_reference() {
+        // Single elements from mpmath, sums over the whole tensor from PySCF.
         let sto3g = compute(&H2O_STO3G.shells(), 0.0);
         // Every unique element is listed for STO-3G, in packed order.
         assert_eq!(H2O_STO3G.elements.len(), H2O_STO3G.n_unique);

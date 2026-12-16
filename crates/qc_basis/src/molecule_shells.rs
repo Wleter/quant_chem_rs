@@ -192,8 +192,7 @@ mod tests {
         assert_eq!(n * n, reference.len());
         for i in 0..n {
             for j in 0..n {
-                // A zero reference makes the macro compare absolutely.
-                assert_approx_eq!(s[(i, j)] - reference[i * n + j], 0.0, MATRIX_TOLERANCE, "({i}, {j})");
+                assert_approx_eq!(abs => s[(i, j)], reference[i * n + j], MATRIX_TOLERANCE, "({i}, {j})");
             }
         }
     }

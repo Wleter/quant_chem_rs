@@ -215,18 +215,6 @@ mod tests {
         Shell::new(center, 0, ShellKind::Cartesian, vec![exponent], vec![1.0]).unwrap()
     }
 
-    /// Asserts `|computed − reference| ≤ tolerance` elementwise.
-    fn assert_close(computed: &[f64], reference: &[f64], tolerance: f64, what: &str) {
-        assert_eq!(computed.len(), reference.len(), "{what}: length");
-        for (i, (&x, &y)) in computed.iter().zip(reference).enumerate() {
-            assert!(
-                (x - y).abs() <= tolerance,
-                "{what}: element {i}: {x} vs. {y}, difference {:e}",
-                x - y
-            );
-        }
-    }
-
     #[test]
     fn test_s_type_closed_form() {
         // |φ|² of a normalised s primitive with exponent α is a unit charge with exponent 2α.
@@ -274,8 +262,13 @@ mod tests {
             let shells: Vec<Shell> = system.shells.iter().map(|s| s.shell()).collect();
             for quartet in system.quartets {
                 let computed = electron_repulsion_quartet(quartet.shells.map(|i| &shells[i]));
-                let what = format!("{name} {:?}", quartet.shells);
-                assert_close(&computed, quartet.values, QUARTET_TOLERANCE, &what);
+                assert_approx_eq!(
+                    abs iter => computed,
+                    quartet.values,
+                    QUARTET_TOLERANCE,
+                    "{name} {:?}",
+                    quartet.shells
+                );
             }
         }
     }
@@ -318,8 +311,13 @@ mod tests {
                 let reordered: Vec<f64> = multi_indices(dims)
                     .map(|index| permuted[flat_index(permutation.map(|k| index[k]), permuted_dims)])
                     .collect();
-                let what = format!("{:?} permuted by {permutation:?}", quartet.map(Shell::l));
-                assert_close(&reordered, &original, QUARTET_TOLERANCE, &what);
+                assert_approx_eq!(
+                    abs iter => reordered,
+                    original,
+                    QUARTET_TOLERANCE,
+                    "{:?} permuted by {permutation:?}",
+                    quartet.map(Shell::l)
+                );
             }
         }
     }
@@ -347,7 +345,7 @@ mod tests {
         for quartet in [[2, 5, 7, 9], [4, 6, 4, 7]] {
             let original = electron_repulsion_quartet(quartet.map(|i| &unshifted[i]));
             let moved = electron_repulsion_quartet(quartet.map(|i| &shifted[i]));
-            assert_close(&moved, &original, QUARTET_TOLERANCE, &format!("{quartet:?}"));
+            assert_approx_eq!(abs iter => moved, original, QUARTET_TOLERANCE, "{quartet:?}");
         }
     }
 }

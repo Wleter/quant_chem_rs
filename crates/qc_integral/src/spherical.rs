@@ -150,9 +150,7 @@ mod tests {
             let overlaps = Matrix::from_fn(n, n, |a, b| component_overlap(l, components[a], components[b]));
             let c = cartesian_to_spherical(l);
             let product = &c * &overlaps * c.transpose();
-            let identity = Matrix::identity(2 * l + 1);
-            // Absolute comparison through the zero branch of the macro.
-            assert_approx_eq!(mat => product - identity, Matrix::zeros(2 * l + 1, 2 * l + 1), 1e-14, "l = {l}");
+            assert_approx_eq!(abs mat => product, Matrix::identity(2 * l + 1), 1e-14, "l = {l}");
         }
     }
 
