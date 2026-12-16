@@ -54,11 +54,15 @@ def pyscf_basis(bse_element: dict[str, Any]) -> list[PyscfShell]:
     return basis
 
 
+def read_basis(path: Path) -> dict[str, list[PyscfShell]]:
+    """Returns the shells of oxygen and hydrogen in the BSE JSON file at `path`."""
+    elements = json.loads(path.read_text())["elements"]
+    return {"O": pyscf_basis(elements["8"]), "H": pyscf_basis(elements["1"])}
+
+
 def h2o_ccpvdz(cart: bool) -> gto.Mole:
     """Returns water in the cc-pVDZ basis of the `qc_basis` test fixture."""
-    elements = json.loads(FIXTURE.read_text())["elements"]
-    basis = {"O": pyscf_basis(elements["8"]), "H": pyscf_basis(elements["1"])}
-    mol = gto.M(atom=H2O_ATOMS, unit="Bohr", basis=basis, cart=cart, verbose=0)
+    mol = gto.M(atom=H2O_ATOMS, unit="Bohr", basis=read_basis(FIXTURE), cart=cart, verbose=0)
     assert np.allclose(mol.atom_coords(), [position for _, position in H2O_ATOMS])
     return mol
 

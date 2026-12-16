@@ -14,3 +14,7 @@ criterion.workspace = true
 [[bench]]
 name = "boys"
 harness = false
+
+[[bench]]
+name = "eri_tensor"
+harness = false

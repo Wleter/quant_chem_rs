@@ -19,6 +19,7 @@ use qc_matrix::Matrix;
 
 use crate::shell::{
     cartesian_components,
+    cartesian_index,
     n_cartesian,
     odd_double_factorial,
 };
@@ -75,11 +76,29 @@ pub(crate) fn cartesian_to_spherical(l: usize) -> Matrix {
     transformation
 }
 
-/// Returns the position of `x^i y^j z^k` in [`cartesian_components`]`(l)`.
-fn cartesian_index(l: usize, [i, _, k]: [usize; 3]) -> usize {
-    // The components with a larger power of x come first, (l − i)(l − i + 1)/2 of them; within
-    // equal i the power of y falls from l − i, so the position is k.
-    (l - i) * (l - i + 1) / 2 + k
+/// Applies `transformation` (`n_new × dims[axis]`) to index `axis` of the row-major array
+/// `block` of shape `dims`, returning the array with that index replaced by one of length
+/// `n_new`.
+pub(crate) fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Matrix) -> Vec<f64> {
+    let outer: usize = dims[..axis].iter().product();
+    let inner: usize = dims[axis + 1..].iter().product();
+    let (n_new, n_old) = (transformation.nrows(), transformation.ncols());
+    assert_eq!(n_old, dims[axis], "transformation does not match the transformed index");
+
+    let mut result = vec![0.0; outer * n_new * inner];
+    for o in 0..outer {
+        for m in 0..n_new {
+            let target = &mut result[(o * n_new + m) * inner..][..inner];
+            for x in 0..n_old {
+                let coefficient = transformation[(m, x)];
+                let source = &block[(o * n_old + x) * inner..][..inner];
+                for (t, s) in target.iter_mut().zip(source) {
+                    *t += coefficient * s;
+                }
+            }
+        }
+    }
+    result
 }
 
 /// Returns the overlap of the Cartesian components `a` and `b` of a shell of angular momentum
@@ -108,15 +127,6 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
-
-    #[test]
-    fn test_cartesian_index() {
-        for l in 0..=6 {
-            for (index, power) in cartesian_components(l).enumerate() {
-                assert_eq!(cartesian_index(l, power), index, "l = {l}, {power:?}");
-            }
-        }
-    }
 
     #[test]
     fn test_d_harmonics() {

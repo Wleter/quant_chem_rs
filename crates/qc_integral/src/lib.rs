@@ -13,15 +13,18 @@
 //! holds all electron-repulsion integrals in memory.
 
 pub mod boys;
+mod eri_kernel;
 mod eri_tensor;
 mod hermite;
 mod one_electron;
 mod shell;
+mod shell_pair;
 mod spherical;
-mod two_electron;
 
 #[cfg(test)]
 pub(crate) mod test_utils;
+#[cfg(test)]
+mod two_electron;
 
 pub use eri_tensor::EriTensor;
 pub use one_electron::{

@@ -42,6 +42,11 @@
 //!
 //! See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 
+use crate::shell::{
+    cartesian_components,
+    cartesian_index,
+};
+
 /// Table of the coefficients `E_t^{ij}` for `i ≤ i_max`, `j ≤ j_max`, all `t`, for one
 /// primitive pair and one Cartesian direction.
 ///
@@ -192,11 +197,160 @@ impl HermiteCoulomb {
     }
 }
 
+/// Returns the number of index triples `(t, u, v)` with `t + u + v ≤ order`.
+pub(crate) fn n_hermite(order: usize) -> usize {
+    (order + 1) * (order + 2) * (order + 3) / 6
+}
+
+/// Returns the index triples `[t, u, v]` with `t + u + v ≤ order` by increasing `t + u + v`, and
+/// in the order of [`cartesian_components`] within equal sums.
+///
+/// The triples up to a lower order are the first ones of the list, whatever `order` is.
+pub(crate) fn hermite_components(order: usize) -> impl Iterator<Item = [usize; 3]> {
+    (0..=order).flat_map(cartesian_components)
+}
+
+/// Returns the position of `[t, u, v]` in [`hermite_components`].
+pub(crate) fn hermite_index(tuv: [usize; 3]) -> usize {
+    let order: usize = tuv.iter().sum();
+    level_start(order) + cartesian_index(order, tuv)
+}
+
+/// Returns the number of index triples with `t + u + v < order`, the position of the first one
+/// with `t + u + v = order`.
+fn level_start(order: usize) -> usize {
+    order * (order + 1) * (order + 2) / 6
+}
+
+/// The Hermite Coulomb integrals `R_{tuv}` for `t + u + v ≤ n_max` in the order of
+/// [`hermite_components`].
+///
+/// It computes the same numbers as [`HermiteCoulomb`], but stores only the index triples needed and
+/// evaluates the recurrence for whole runs of consecutive triples, which vectorises.
+#[derive(Debug)]
+pub(crate) struct CompactHermiteCoulomb {
+    /// `t + 1` for each index triple.
+    t_plus_one: Vec<f64>,
+    /// `R^n_{tuv}` of the level `n` computed last.
+    current: Vec<f64>,
+    /// `R^{n+1}_{tuv}`, from which it was computed.
+    previous: Vec<f64>,
+}
+
+impl CompactHermiteCoulomb {
+    /// Creates a table for orders up to `n_max`.
+    pub(crate) fn new(n_max: usize) -> Self {
+        Self {
+            t_plus_one: hermite_components(n_max).map(|[t, ..]| (t + 1) as f64).collect(),
+            current: vec![0.0; n_hermite(n_max)],
+            previous: vec![0.0; n_hermite(n_max)],
+        }
+    }
+
+    /// Returns `factor · R_{tuv}` for `t + u + v ≤ boys.len() − 1`, the exponent `p` and
+    /// `pc = P − C` (bohr).
+    ///
+    /// `boys` must hold `F_0(T), F_1(T), …` at `T = p |P − C|²`, up to at most the order given to
+    /// [`CompactHermiteCoulomb::new`].
+    pub(crate) fn compute(&mut self, p: f64, pc: [f64; 3], factor: f64, boys: &[f64]) -> &[f64] {
+        let n_max = boys.len() - 1;
+        let mut power = factor * (-2.0 * p).powi(n_max as i32);
+        let inverse_step = -0.5 / p;
+        self.current[0] = power * boys[n_max];
+        for n in (0..n_max).rev() {
+            std::mem::swap(&mut self.current, &mut self.previous);
+            power *= inverse_step;
+            self.current[0] = power * boys[n];
+            for order in 1..=n_max - n {
+                self.raise(order, pc);
+            }
+        }
+        &self.current[..n_hermite(n_max)]
+    }
+
+    /// Computes the integrals with `t + u + v = order` from those of the previous level with one
+    /// and two orders less.
+    ///
+    /// Each triple is raised in the first direction with a non-zero index. Within one order, the
+    /// triples with `t > 0` come first and correspond one to one, in the same order, to all triples
+    /// one order lower. Those with `t = 0` follow by decreasing `u`, so they correspond to the last
+    /// ones of the lower orders.
+    fn raise(&mut self, order: usize, [x, y, z]: [f64; 3]) {
+        let (low, high) = (level_start(order - 1), level_start(order));
+        let lower = &self.previous[low..high];
+        let target = &mut self.current[high..level_start(order + 1)];
+        let (with_t, without_t) = target.split_at_mut(lower.len());
+        let (with_u, with_v) = without_t.split_at_mut(order);
+
+        for (value, lower) in with_t.iter_mut().zip(lower) {
+            *value = x * lower;
+        }
+        let lower_without_t = &lower[lower.len() - order..];
+        for (value, lower) in with_u.iter_mut().zip(lower_without_t) {
+            *value = y * lower;
+        }
+        with_v[0] = z * lower_without_t[order - 1];
+
+        if order >= 2 {
+            let lowest_start = level_start(order - 2);
+            let lowest = &self.previous[lowest_start..low];
+            for ((value, lowest), t_plus_one) in with_t.iter_mut().zip(lowest).zip(&self.t_plus_one[lowest_start..]) {
+                *value += t_plus_one * lowest;
+            }
+            let lowest_without_t = &lowest[lowest.len() - (order - 1)..];
+            for (k, (value, lowest)) in with_u.iter_mut().zip(lowest_without_t).enumerate() {
+                *value += (order - 1 - k) as f64 * lowest;
+            }
+            with_v[0] += (order - 1) as f64 * lowest_without_t[order - 2];
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+
+    #[test]
+    fn test_hermite_index() {
+        for order in 0..=8 {
+            assert_eq!(hermite_components(order).count(), n_hermite(order), "order {order}");
+        }
+        for (position, tuv) in hermite_components(8).enumerate() {
+            assert_eq!(hermite_index(tuv), position, "{tuv:?}");
+        }
+    }
+
+    #[test]
+    fn test_compact_hermite_coulomb_vs_full_table() {
+        // One table for all orders, so shorter results follow longer ones in the same buffers.
+        let (p, pc, factor) = (0.7, [0.6, -0.9, 0.35], 1.7);
+        let mut compact = CompactHermiteCoulomb::new(16);
+        let mut full = HermiteCoulomb::default();
+        for n_max in [16, 5, 0, 1, 2, 3, 9] {
+            let mut boys = vec![0.0; n_max + 1];
+            crate::boys::boys_reference(p * pc.iter().map(|x| x * x).sum::<f64>(), &mut boys);
+            full.compute(p, pc, &boys);
+            let computed = compact.compute(p, pc, factor, &boys);
+            let expected: Vec<f64> = hermite_components(n_max)
+                .map(|[t, u, v]| factor * full.values()[(t * (n_max + 1) + u) * (n_max + 1) + v])
+                .collect();
+            assert_eq!(computed.len(), expected.len());
+            // High-order integrals are sums of large terms of both signs, so the rounding error
+            // is proportional to the largest integral of the same order, not to each single one.
+            for order in 0..=n_max {
+                let range = level_start(order)..level_start(order + 1);
+                let largest = expected[range.clone()].iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                assert_approx_eq!(
+                    abs iter => computed[range.clone()],
+                    expected[range],
+                    1e-14 * largest,
+                    "n_max = {n_max}, order {order}"
+                );
+            }
+        }
+    }
 
     /// Returns `∫ (x − x_a)^i (x − x_b)^j exp(−a (x − x_a)² − b (x − x_b)²) dx` by quadrature,
     /// independent of the recurrences.

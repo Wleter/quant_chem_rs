@@ -268,6 +268,13 @@ pub fn cartesian_components(l: usize) -> impl Iterator<Item = [usize; 3]> {
         .flat_map(move |i| (0..=l - i).rev().map(move |j| [i, j, l - i - j]))
 }
 
+/// Returns the position of `x^i y^j z^k` in [`cartesian_components`]`(l)`.
+pub(crate) fn cartesian_index(l: usize, [i, _, k]: [usize; 3]) -> usize {
+    // The components with a larger power of x come first, (l − i)(l − i + 1)/2 of them; within
+    // equal i the power of y falls from l − i, so the position is k.
+    (l - i) * (l - i + 1) / 2 + k
+}
+
 /// Returns `∫ x^{2l} exp(−s |r|²) d³r = (2l − 1)!! / (2s)^l · (π / s)^{3/2}`, the squared norm of
 /// `x^l exp(−α r²)` for `s = 2α`.
 fn axial_norm(l: usize, s: f64) -> f64 {
@@ -317,6 +324,15 @@ mod tests {
         }
         assert_eq!(cartesian_components(0).collect::<Vec<_>>(), [[0, 0, 0]]);
         assert_eq!(cartesian_components(1).collect::<Vec<_>>(), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+    }
+
+    #[test]
+    fn test_cartesian_index() {
+        for l in 0..=6 {
+            for (index, power) in cartesian_components(l).enumerate() {
+                assert_eq!(cartesian_index(l, power), index, "l = {l}, {power:?}");
+            }
+        }
     }
 
     #[test]

@@ -6,11 +6,15 @@ use qc_utils::memory::{
     MemoryReservation,
 };
 
+use crate::eri_kernel::{
+    EriKernel,
+    quartet_cost,
+};
 use crate::shell::{
     Shell,
     function_offsets,
 };
-use crate::two_electron::electron_repulsion_quartet;
+use crate::shell_pair::ShellPair;
 
 /// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of a list
 /// of shells, held in memory.
@@ -100,18 +104,27 @@ impl EriTensor {
 
         // Shell pairs a ≥ b in the order of their pair index a(a + 1)/2 + b.
         let pairs: Vec<[usize; 2]> = (0..shells.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
-        let bounds: Vec<f64> = pairs.iter().map(|&[a, b]| schwarz_bound(&shells[a], &shells[b])).collect();
+        let shell_pairs: Vec<ShellPair> = pairs.iter().map(|&[a, b]| ShellPair::new(&shells[a], &shells[b])).collect();
+        let mut kernel = EriKernel::new(shell_pairs.iter().map(ShellPair::l).max().unwrap_or(0));
+        let bounds: Vec<f64> = shell_pairs.iter().map(|pair| schwarz_bound(&mut kernel, pair)).collect();
 
-        for (bra, &[a, b]) in pairs.iter().enumerate() {
-            for (ket, &[c, d]) in pairs[..=bra].iter().enumerate() {
-                if bounds[bra] * bounds[ket] < screening_threshold {
+        for first in 0..pairs.len() {
+            for second in 0..=first {
+                if bounds[first] * bounds[second] < screening_threshold {
                     continue;
                 }
+                let exchanged_cost = quartet_cost(&shell_pairs[second], &shell_pairs[first]);
+                let (bra, ket) = if exchanged_cost < quartet_cost(&shell_pairs[first], &shell_pairs[second]) {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                let block = kernel.compute(&shell_pairs[bra], &shell_pairs[ket]);
+                let ([a, b], [c, d]) = (pairs[bra], pairs[ket]);
                 let quartet = [a, b, c, d];
-                let block = electron_repulsion_quartet(quartet.map(|s| &shells[s]));
                 let starts = quartet.map(|s| offsets[s]);
                 let dims = quartet.map(|s| shells[s].n_functions());
-                store_block(&mut values, &block, starts, dims, bra == ket);
+                store_block(&mut values, block, starts, dims, bra == ket);
             }
         }
         Ok(Self {
@@ -157,23 +170,23 @@ fn symmetric_index(i: usize, j: usize) -> usize {
     high * (high + 1) / 2 + low
 }
 
-/// Returns `Q_ab = max √(μν|μν)` over the functions `μ` of `a` and `ν` of `b`.
-fn schwarz_bound(a: &Shell, b: &Shell) -> f64 {
-    let block = electron_repulsion_quartet([a, b, a, b]);
-    let n_pair = a.n_functions() * b.n_functions();
-    // (μν|μν) with x = μ n_b + ν sits at row-major position x n_pair + x.
-    (0..n_pair).map(|x| block[x * n_pair + x]).fold(0.0, f64::max).sqrt()
+/// Returns `Q_ab = max √(μν|μν)` over the function pairs `μν` of `pair`.
+fn schwarz_bound(kernel: &mut EriKernel, pair: &ShellPair) -> f64 {
+    let block = kernel.compute(pair, pair);
+    // The elements (μν|μν) are the diagonal of the block.
+    let diagonal = block.iter().step_by(pair.n_functions() + 1);
+    diagonal.copied().fold(0.0, f64::max).sqrt()
 }
 
 /// Copies the unique elements of a shell-quartet block (row-major, see
-/// [`electron_repulsion_quartet`]) into `values`.
+/// [`EriKernel::compute`]) into `values`.
 ///
 /// `starts` and `dims` are the first function and the number of functions of the four shells.
-/// The shell pairs must satisfy `a ≥ b`, `c ≥ d` and `ab ≥ cd` as shell-pair indices; `same_pair`
-/// says whether `ab = cd`. Within a quartet, an element is taken only in the orientation
-/// `i ≥ j`, `k ≥ l`, and for `ab = cd` only with `ij ≥ kl`, so each unique element is written by
-/// exactly one shell quartet and one block entry. For `ab ≠ cd` the function pairs may still
-/// have `ij < kl` (two pairs within one shell `a = c`), hence the symmetric index.
+/// The shells must satisfy `a ≥ b` and `c ≥ d`, the pairs `ab` and `cd` may be in either order;
+/// `same_pair` says whether `ab = cd`. Within a quartet, an element is taken only in the
+/// orientation `i ≥ j`, `k ≥ l`, and for `ab = cd` only with `ij ≥ kl`, so each unique element is
+/// written by exactly one shell quartet and one block entry. For `ab ≠ cd` the function pairs can
+/// have `ij < kl`, hence the symmetric index.
 fn store_block(values: &mut [f64], block: &[f64], starts: [usize; 4], dims: [usize; 4], same_pair: bool) {
     let mut entries = block.iter();
     for i in starts[0]..starts[0] + dims[0] {
@@ -216,7 +229,7 @@ mod tests {
     use crate::test_utils::EriTensorSystem;
 
     /// Absolute tolerance for single elements. The largest error against the mpmath reference
-    /// values is 2.1e-15, on the largest element, 4.8 Eₕ (four O 1s functions in STO-3G).
+    /// values is 1.8e-15, on the largest element, 4.8 Eₕ (four O 1s functions in STO-3G).
     const ELEMENT_TOLERANCE: f64 = 5e-15;
 
     /// Relative tolerance for the sums over all unique elements (largest deviation from PySCF

@@ -18,12 +18,10 @@
 //! `P − Q`. See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000),
 //! chapter 9.
 //!
-//! This module holds the simple reference path for one shell quartet, which a faster path
-//! will be tested against.
+//! This module holds a simple evaluation of one shell quartet. It is compiled for tests only, as
+//! the reference for the `eri_kernel` module.
 
 use std::f64::consts::PI;
-
-use qc_matrix::Matrix;
 
 use crate::boys::boys_reference;
 use crate::hermite::{
@@ -33,9 +31,17 @@ use crate::hermite::{
 use crate::shell::{
     Shell,
     ShellKind,
-    cartesian_components,
 };
-use crate::spherical::cartesian_to_spherical;
+use crate::shell_pair::{
+    component_pairs,
+    fill_hermite_e,
+    hermite_terms,
+    pair_center,
+};
+use crate::spherical::{
+    cartesian_to_spherical,
+    transform_axis,
+};
 
 /// Returns the electron-repulsion integrals `(ab|cd)` of the shells `[a, b, c, d]`, row-major
 /// over the functions of `a`, `b`, `c`, `d` (the index of `d` runs fastest), each shell in its
@@ -128,69 +134,22 @@ pub(crate) fn electron_repulsion_quartet(shells: [&Shell; 4]) -> Vec<f64> {
     block
 }
 
-/// Returns the pairs of Cartesian components of `a` and `b`, `b` running fastest.
-fn component_pairs(a: &Shell, b: &Shell) -> Vec<[[usize; 3]; 2]> {
-    cartesian_components(a.l())
-        .flat_map(|comp_a| cartesian_components(b.l()).map(move |comp_b| [comp_a, comp_b]))
-        .collect()
-}
-
-/// Returns the centre `(α A + β B) / (α + β)` of the product of two primitives.
-fn pair_center(alpha: f64, center_a: [f64; 3], beta: f64, center_b: [f64; 3]) -> [f64; 3] {
-    std::array::from_fn(|k| (alpha * center_a[k] + beta * center_b[k]) / (alpha + beta))
-}
-
-/// Fills the Hermite coefficients of the primitive pair `(α on a, β on b)` in all directions.
-fn fill_hermite_e(e: &mut [HermiteE; 3], a: &Shell, alpha: f64, b: &Shell, beta: f64) {
-    let (center_a, center_b) = (a.center(), b.center());
-    for (k, e) in e.iter_mut().enumerate() {
-        e.compute(a.l(), b.l(), alpha, beta, center_a[k] - center_b[k]);
-    }
-}
-
-/// Returns the terms `([t, u, v], E_t^x E_u^y E_v^z)` of the Hermite expansion of the product
-/// of the Cartesian components `i` and `j`.
-fn hermite_terms(e: &[HermiteE; 3], i: [usize; 3], j: [usize; 3]) -> impl Iterator<Item = ([usize; 3], f64)> {
-    (0..=i[0] + j[0]).flat_map(move |t| {
-        (0..=i[1] + j[1]).flat_map(move |u| {
-            (0..=i[2] + j[2]).map(move |v| {
-                let value = e[0].get(i[0], j[0], t) * e[1].get(i[1], j[1], u) * e[2].get(i[2], j[2], v);
-                ([t, u, v], value)
-            })
-        })
-    })
-}
-
-/// Applies `transformation` (`n_new × dims[axis]`) to index `axis` of the row-major array
-/// `block` of shape `dims`, returning the array with that index replaced by one of length
-/// `n_new`.
-fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Matrix) -> Vec<f64> {
-    let outer: usize = dims[..axis].iter().product();
-    let inner: usize = dims[axis + 1..].iter().product();
-    let (n_new, n_old) = (transformation.nrows(), transformation.ncols());
-    assert_eq!(n_old, dims[axis], "transformation does not match the transformed index");
-
-    let mut result = vec![0.0; outer * n_new * inner];
-    for o in 0..outer {
-        for m in 0..n_new {
-            let target = &mut result[(o * n_new + m) * inner..][..inner];
-            for x in 0..n_old {
-                let coefficient = transformation[(m, x)];
-                let source = &block[(o * n_old + x) * inner..][..inner];
-                for (t, s) in target.iter_mut().zip(source) {
-                    *t += coefficient * s;
-                }
-            }
-        }
-    }
-    result
-}
-
-#[cfg(test)]
 // Generated file: one shell per line and full `repr` floats are kept as written, so that
 // regeneration gives no diff.
 #[rustfmt::skip]
 mod reference_values;
+
+/// Returns the shells of the PySCF quartet references, s to g on four centres, moved by `shift`
+/// and with alternating kinds starting with spherical.
+pub(crate) fn mixed_shells(shift: [f64; 3]) -> Vec<Shell> {
+    let kinds = [ShellKind::Spherical, ShellKind::Cartesian];
+    let data = reference_values::ERI.shells.iter().enumerate();
+    data.map(|(i, s)| {
+        let center = std::array::from_fn(|k| s.center[k] + shift[k]);
+        Shell::new(center, s.l, kinds[i % 2], s.exponents.to_vec(), s.coefficients.to_vec()).unwrap()
+    })
+    .collect()
+}
 
 #[cfg(test)]
 mod tests {
@@ -201,7 +160,6 @@ mod tests {
         ERI_SPHERICAL,
     };
     use super::*;
-    use crate::test_utils::EriSystem;
 
     /// Relative tolerance for closed forms without cancellation.
     const TOLERANCE: f64 = 1e-12;
@@ -273,24 +231,12 @@ mod tests {
         }
     }
 
-    /// Returns the shells of `system` moved by `shift`, with alternating kinds starting with
-    /// spherical.
-    fn mixed_shells(system: &EriSystem, shift: [f64; 3]) -> Vec<Shell> {
-        let kinds = [ShellKind::Spherical, ShellKind::Cartesian];
-        let data = system.shells.iter().enumerate();
-        data.map(|(i, s)| {
-            let center = std::array::from_fn(|k| s.center[k] + shift[k]);
-            Shell::new(center, s.l, kinds[i % 2], s.exponents.to_vec(), s.coefficients.to_vec()).unwrap()
-        })
-        .collect()
-    }
-
     #[test]
     fn test_permutational_symmetry() {
         // For real functions (ab|cd) = (ba|cd) = (ab|dc) = (ba|dc) = (cd|ab) = (dc|ab) =
         // (cd|ba) = (dc|ba). Each permutation runs the recurrences with other angular momenta
         // on bra and ket and transforms other indices to spherical functions.
-        let shells = mixed_shells(&ERI, [0.0; 3]);
+        let shells = mixed_shells([0.0; 3]);
         let permutations = [
             [1, 0, 2, 3],
             [0, 1, 3, 2],
@@ -340,8 +286,8 @@ mod tests {
 
     #[test]
     fn test_translation_invariance() {
-        let unshifted = mixed_shells(&ERI, [0.0; 3]);
-        let shifted = mixed_shells(&ERI, [1.3, -0.7, 2.1]);
+        let unshifted = mixed_shells([0.0; 3]);
+        let shifted = mixed_shells([1.3, -0.7, 2.1]);
         for quartet in [[2, 5, 7, 9], [4, 6, 4, 7]] {
             let original = electron_repulsion_quartet(quartet.map(|i| &unshifted[i]));
             let moved = electron_repulsion_quartet(quartet.map(|i| &shifted[i]));
