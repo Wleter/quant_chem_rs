@@ -24,6 +24,11 @@ development task.
   `check.sh` formats and runs tests, clippy, rustdoc and pyright with condensed output
   (`--help` for options); `cargo.sh <args>` runs any other cargo command. Python reference
   scripts run with `uv run reference_scripts/<name>.py`.
+- `../quant_chem_rs_testing` is a detached-HEAD worktree of the code repo for Claude's
+  experiments (prototypes, trying alternatives) without touching `main`. Edit freely there and
+  move it with `git -C <absolute path> checkout`; run the scripts on it with a leading
+  `--repo ../quant_chem_rs_testing`. Never commit from it; changes meant to stay go to `main`
+  in `quant_chem_rs`.
 - The sibling project `../coupled_chan_rs` (same author, same conventions) has reusable numerics
   (`cc_math_utils`, `cc_matrix_utils`, `unit_systems`). Check it before writing a generic helper.
 

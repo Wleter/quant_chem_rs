@@ -9,7 +9,8 @@
 #   doc     cargo doc --no-deps --all-features with RUSTDOCFLAGS="-D warnings"
 #   py      uvx pyright on reference_scripts/
 #
-# Usage: .claude/scripts/check.sh [-p CRATE]... [--release] [--skip STEP]... [--only STEP]...
+# Usage: .claude/scripts/check.sh [--repo PATH] [-p CRATE]... [--release] [--skip STEP]... [--only STEP]...
+#   --repo PATH  checkout to check (must come first; default: see common.sh)
 #   -p CRATE     restrict the cargo steps to CRATE (repeatable; default: whole workspace)
 #   --release    run the tests in release mode
 #   --skip STEP  leave out STEP (repeatable)
@@ -127,7 +128,9 @@ if wanted doc; then
 fi
 
 if wanted py; then
-    if uvx pyright --pythonpath .venv/bin/python reference_scripts/ >"$log" 2>&1; then
+    python=".venv/bin/python"
+    [[ -x "$python" ]] || python="$main_root/.venv/bin/python"
+    if uvx pyright --pythonpath "$python" reference_scripts/ >"$log" 2>&1; then
         echo "py      ok, $(tail -n 1 "$log")"
     else
         echo "py      FAILED"
