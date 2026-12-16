@@ -272,15 +272,9 @@ mod reference_values;
 
 #[cfg(test)]
 mod tests {
-    use qc_basis::BasisSet;
     use qc_integral::{
         Shell,
         ShellKind,
-    };
-    use qc_molecule::{
-        Atom,
-        Element,
-        Molecule,
     };
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
@@ -293,8 +287,10 @@ mod tests {
         HIGH_L_SPHERICAL,
     };
     use super::*;
-
-    const CC_PVDZ: &str = include_str!("../../qc_basis/test_data/cc-pvdz_h_o.json");
+    use crate::test_utils::{
+        CC_PVDZ,
+        molecule_shells,
+    };
 
     /// Absolute tolerance against PySCF, in Eₕ. The largest deviation is 7.7e-14; every element
     /// is a sum of up to `N²` terms with cancellation.
@@ -326,14 +322,7 @@ mod tests {
 
     /// Water in cc-pVDZ with all functions of the given kind.
     fn h2o(kind: ShellKind) -> InCoreJk {
-        let atoms = H2O_ATOMS
-            .iter()
-            .map(|&(symbol, position)| Atom::new(Element::from_symbol(symbol).unwrap(), position))
-            .collect();
-        let molecule = Molecule::new(atoms, 0, 1).unwrap();
-        let mut basis = BasisSet::from_bse_json(CC_PVDZ).unwrap();
-        basis.set_kind(kind);
-        builder(&basis.molecule_shells(&molecule).unwrap())
+        builder(&molecule_shells(H2O_ATOMS, CC_PVDZ, kind))
     }
 
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one

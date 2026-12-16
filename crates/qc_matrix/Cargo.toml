@@ -5,3 +5,7 @@ edition.workspace = true
 
 [dependencies]
 faer.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+qc_utils.workspace = true

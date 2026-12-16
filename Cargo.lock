@@ -1329,6 +1329,8 @@ name = "qc_matrix"
 version = "0.1.0"
 dependencies = [
  "faer",
+ "qc_utils",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

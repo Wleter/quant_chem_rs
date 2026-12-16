@@ -3,8 +3,8 @@
 //! Numerical crates use [`Matrix`] (owned) and the borrowed views [`MatrixRef`] and
 //! [`MatrixMut`] instead of a backend's types, so that the backend can be replaced or
 //! complemented (distributed memory, GPU) by changing this crate only. The backend today is
-//! [faer](https://docs.rs/faer), used internally for heavy operations such as matrix products,
-//! through views of the same memory (no copies).
+//! [faer](https://docs.rs/faer), used internally for heavy operations (matrix products and
+//! eigendecompositions), which read the matrices through views of the same memory.
 //!
 //! # Conventions
 //!
@@ -40,10 +40,15 @@
 //! assert_eq!(gram[(0, 1)], 8.0);
 //! ```
 
+mod eigen;
 mod matrix;
 mod ops;
 mod view;
 
+pub use eigen::{
+    EigenError,
+    SymmetricEigen,
+};
 pub use matrix::Matrix;
 pub use view::{
     MatrixMut,
