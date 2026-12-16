@@ -71,7 +71,7 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1, 2a, accuracy check, 2b, 3 done; 4 proposed |
+| M3 Two-electron integrals | in progress: 1–4 and accuracy check done; 5 needs the cutoff decision |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -164,9 +164,12 @@ Design of increment 2 (author, 2026-12-15):
    increment 1, which is now compiled for tests only; `criterion` baseline vs. PySCF in
    `qc_integral.md`. Finding: on par with PySCF per quartet class, 4–7 times slower for water in
    cc-pVDZ. (done: 67f3dde)
-4. [ ] (proposed) General contractions: compute shells with the same centre, `l` and primitives
-   together, and skip negligible primitive pairs (the threshold is the author's decision).
-   Verification: as increment 3; benchmark water vs. PySCF.
+4. [x] General contractions (agreed 2026-12-16): shells with the same centre, `l` and kind that
+   share primitives are computed together (`ShellGroup`). H2O cc-pVDZ 16.1 → 4.2 ms (PySCF 3.7),
+   (H2O)3 917 → 250 ms (PySCF 126). (done: fdbf8c1)
+5. [ ] (wanted by the author 2026-12-16, cutoff criterion open) Continue the ERI optimisation:
+   skip negligible primitive pairs (measurements in `qc_integral.md`), then profile with
+   `cargo flamegraph` (needs `perf`) and optimise what dominates.
 
 ### M4 Minimal RHF — needs D8, D9, D10
 1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
