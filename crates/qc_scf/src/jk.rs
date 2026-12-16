@@ -13,8 +13,8 @@ use qc_matrix::{
 /// - `K[D]_μν = Σ_λσ (μλ|νσ) D_λσ`
 ///
 /// Both are linear in `D` and contain no further factors. The factors in a Fock matrix depend on
-/// what `D` counts and are left to the caller: for closed shells the two-electron part is
-/// `J[P] − ½ K[P]` with `P = 2 C_occ C_occᵀ`, or `2 J[D] − K[D]` with `D = C_occ C_occᵀ`.
+/// what `D` counts and are left to the caller: with the densities of [`Density`](crate::Density),
+/// the two-electron part for electrons of spin `σ` is `J[P] − K[P^σ]`.
 ///
 /// The trait is object-safe, so code can work with any implementation as `&mut dyn JkBuilder`.
 pub trait JkBuilder {

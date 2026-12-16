@@ -289,6 +289,7 @@ mod tests {
     use super::*;
     use crate::test_utils::{
         CC_PVDZ,
+        molecule,
         molecule_shells,
     };
 
@@ -322,7 +323,7 @@ mod tests {
 
     /// Water in cc-pVDZ with all functions of the given kind.
     fn h2o(kind: ShellKind) -> InCoreJk {
-        builder(&molecule_shells(H2O_ATOMS, CC_PVDZ, kind))
+        builder(&molecule_shells(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind))
     }
 
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one
@@ -358,11 +359,6 @@ mod tests {
         Matrix::from_fn(n, n, |i, j| {
             ((seed + 1) as f64 * 1.7 + (i * j) as f64 * 2.3 + (i + j) as f64).sin()
         })
-    }
-
-    /// Returns `tr(A B)` for symmetric matrices.
-    fn trace_product(a: &Matrix, b: &Matrix) -> f64 {
-        a.as_slice().iter().zip(b.as_slice()).map(|(x, y)| x * y).sum()
     }
 
     fn build_jk(builder: &mut InCoreJk, density: &Matrix) -> (Matrix, Matrix) {
@@ -449,13 +445,13 @@ mod tests {
             // tr(D J[D]) is twice the electrostatic self-energy of the charge density of D.
             let density = symmetric_matrix(n, seed);
             let (j, _) = build_jk(&mut builder, &density);
-            assert!(trace_product(&density, &j) > 0.0, "seed {seed}");
+            assert!(density.elementwise_dot(&j) > 0.0, "seed {seed}");
 
             // For one occupied orbital, D = c cᵀ, exchange cancels the self-repulsion exactly.
             let orbital: Vec<f64> = (0..n).map(|i| ((seed + 2) as f64 * (i + 1) as f64).cos()).collect();
             let density = Matrix::from_fn(n, n, |i, j| orbital[i] * orbital[j]);
             let (j, k) = build_jk(&mut builder, &density);
-            assert_approx_eq!(trace_product(&density, &j), trace_product(&density, &k), 1e-12, "seed {seed}");
+            assert_approx_eq!(density.elementwise_dot(&j), density.elementwise_dot(&k), 1e-12, "seed {seed}");
         }
     }
 

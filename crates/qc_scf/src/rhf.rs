@@ -1,0 +1,478 @@
+//! Restricted Hartree–Fock for closed shells.
+
+use qc_matrix::{
+    EigenError,
+    Matrix,
+    SymmetricEigen,
+};
+
+use crate::{
+    Convergence,
+    Density,
+    Jk,
+    JkBuilder,
+    JkRequest,
+    ScfError,
+    ScfSystem,
+};
+
+/// A converged restricted Hartree–Fock solution. Energies are in Eₕ.
+#[derive(Clone, Debug)]
+pub struct RhfResult {
+    /// The total energy, including the nuclear repulsion.
+    pub energy: f64,
+    /// The energy of the electrons, without the nuclear repulsion.
+    pub electronic_energy: f64,
+    /// The orbital energies in ascending order.
+    pub orbital_energies: Vec<f64>,
+    /// The orbital coefficients: element `(μ, i)` belongs to basis function `μ` in orbital `i`.
+    ///
+    /// The lowest `N/2` orbitals are doubly occupied and give [`density`](Self::density) exactly.
+    /// They are eigenfunctions of the Fock matrix of the iteration before the last, which agrees
+    /// with the Fock matrix of `density` to the precision of the convergence.
+    pub coefficients: Matrix,
+    /// The density matrix.
+    pub density: Density,
+    /// The number of iterations.
+    pub n_iterations: usize,
+    /// How many combinations of basis functions were left out as linearly dependent. A change of
+    /// this number between neighbouring geometries makes a small jump in the energy.
+    pub n_dropped: usize,
+}
+
+/// Returns the restricted Hartree–Fock solution of `system`, a closed-shell molecule.
+///
+/// Solves the Roothaan–Hall equations `F C = S C ε` by plain iteration (Szabo and Ostlund,
+/// *Modern Quantum Chemistry*, section 3.4.6). The first orbitals are those of the core
+/// Hamiltonian, and every iteration fills the lowest orbitals of the last Fock matrix
+/// `F = h + J[P] − K[P^α]`. Without convergence acceleration, difficult molecules may oscillate
+/// and end in [`ScfError::NotConverged`].
+///
+/// `jk` supplies the electron repulsion and must use the same shells as `system`.
+///
+/// # Errors
+///
+/// - [`ScfError::NotSinglet`] if the molecule has unpaired electrons.
+/// - [`ScfError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
+/// - [`ScfError::NotConverged`] if the thresholds of `convergence` are not met in time.
+/// - [`ScfError::Eigen`] if a Fock matrix cannot be diagonalised.
+///
+/// # Panics
+///
+/// Panics if `jk` and `system` have different numbers of basis functions.
+///
+/// # Examples
+///
+/// ```
+/// use qc_integral::{
+///     EriTensor,
+///     Shell,
+///     ShellKind,
+/// };
+/// use qc_molecule::{
+///     Atom,
+///     Element,
+///     Molecule,
+/// };
+/// use qc_scf::{
+///     Convergence,
+///     InCoreJk,
+///     ScfSystem,
+///     rhf,
+/// };
+/// use qc_utils::memory::MemoryBudget;
+///
+/// // H2 in STO-3G with a bond length of 1.4 bohr.
+/// let positions = [[0.0, 0.0, 0.0], [0.0, 0.0, 1.4]];
+/// let hydrogen = Element::from_symbol("H").unwrap();
+/// let molecule = Molecule::new(positions.map(|r| Atom::new(hydrogen, r)).to_vec(), 0, 1)?;
+/// let mut shells = Vec::new();
+/// for position in positions {
+///     let exponents = vec![3.42525091, 0.62391373, 0.1688554];
+///     let coefficients = vec![0.15432897, 0.53532814, 0.44463454];
+///     shells.push(Shell::new(
+///         position,
+///         0,
+///         ShellKind::Spherical,
+///         exponents,
+///         coefficients,
+///     )?);
+/// }
+///
+/// let system = ScfSystem::new(&molecule, &shells, 1e-8)?;
+/// let mut jk = InCoreJk::new(EriTensor::compute(
+///     &shells,
+///     1e-12,
+///     &MemoryBudget::unlimited(),
+/// )?);
+/// let convergence = Convergence {
+///     energy: 1e-10,
+///     commutator: 1e-7,
+///     max_iterations: 100,
+/// };
+/// let result = rhf(&system, &mut jk, &convergence)?;
+/// assert!((result.energy - (-1.1167143)).abs() < 1e-7);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, convergence: &Convergence) -> Result<RhfResult, ScfError> {
+    assert_eq!(
+        jk.n_functions(),
+        system.n_functions(),
+        "the J/K builder and the system have different numbers of basis functions"
+    );
+    if system.multiplicity() != 1 {
+        return Err(ScfError::NotSinglet {
+            multiplicity: system.multiplicity(),
+        });
+    }
+    let n_occupied = system.n_alpha();
+    let n_orbitals = system.orthogonalization().n_orbitals();
+    if n_occupied > n_orbitals {
+        return Err(ScfError::BasisTooSmall { n_occupied, n_orbitals });
+    }
+
+    let mut fock = system.core_hamiltonian().clone();
+    let mut previous_energy = f64::INFINITY;
+    let mut energy_change = f64::INFINITY;
+    let mut commutator = f64::INFINITY;
+    for iteration in 1..=convergence.max_iterations {
+        let (orbital_energies, coefficients) = orbitals(system, &fock)?;
+        let density = Density::closed_shell(coefficients.columns(0..n_occupied));
+        fock = fock_matrix(system, jk, &density);
+
+        let electronic_energy = electronic_energy(system, &fock, &density);
+        energy_change = electronic_energy - previous_energy;
+        previous_energy = electronic_energy;
+        commutator = largest_commutator(system, &fock, &density);
+        if energy_change.abs() < convergence.energy && commutator < convergence.commutator {
+            return Ok(RhfResult {
+                energy: electronic_energy + system.nuclear_repulsion(),
+                electronic_energy,
+                orbital_energies,
+                coefficients,
+                density,
+                n_iterations: iteration,
+                n_dropped: system.orthogonalization().n_dropped(),
+            });
+        }
+    }
+    Err(ScfError::NotConverged {
+        iterations: convergence.max_iterations,
+        energy_change: energy_change.abs(),
+        commutator,
+    })
+}
+
+/// Solves `F C = S C ε` and returns the orbital energies `ε`, ascending, and the coefficients `C`.
+fn orbitals(system: &ScfSystem, fock: &Matrix) -> Result<(Vec<f64>, Matrix), EigenError> {
+    let x = system.orthogonalization().matrix();
+    let SymmetricEigen { values, vectors } = (x.transpose() * fock * x).as_ref().symmetric_eigen()?;
+    Ok((values, x * vectors))
+}
+
+/// Returns `F = h + J[P] − K[P^α]`. One build for `P^α` suffices, because `J[P] = 2 J[P^α]`.
+fn fock_matrix(system: &ScfSystem, jk: &mut dyn JkBuilder, density: &Density) -> Matrix {
+    let built = jk.build(&[density.alpha().as_ref()], JkRequest::JK).pop();
+    let Some(Jk { j: Some(j), k: Some(k) }) = built else {
+        panic!("a J/K builder returns both requested matrices for each density");
+    };
+    system.core_hamiltonian().clone() + &j + &j - &k
+}
+
+/// Returns `½ Σ_σ tr(P^σ (h + F))`, which is `tr(P^α (h + F))` for a closed shell.
+fn electronic_energy(system: &ScfSystem, fock: &Matrix, density: &Density) -> f64 {
+    density.alpha().elementwise_dot(system.core_hamiltonian()) + density.alpha().elementwise_dot(fock)
+}
+
+/// Returns the largest absolute element of `Xᵀ (F P^α S − S P^α F) X`.
+fn largest_commutator(system: &ScfSystem, fock: &Matrix, density: &Density) -> f64 {
+    let x = system.orthogonalization().matrix();
+    // S P F is the transpose of F P S.
+    let product = x.transpose() * (fock * density.alpha() * system.overlap()) * x;
+    let transposed = product.transpose().to_owned();
+    (product - transposed).max_abs()
+}
+
+#[cfg(test)]
+// Generated file, kept as written so that regeneration gives no diff.
+#[rustfmt::skip]
+mod reference_values;
+
+#[cfg(test)]
+mod tests {
+    use qc_integral::{
+        EriTensor,
+        Shell,
+        ShellKind,
+    };
+    use qc_molecule::{
+        Atom,
+        Element,
+        Molecule,
+    };
+    use qc_utils::assert_approx_eq;
+    use qc_utils::memory::MemoryBudget;
+
+    use super::reference_values::{
+        H2_STO_3G,
+        H2O_CC_PVDZ,
+        H2O_CC_PVDZ_CARTESIAN,
+        H2O_STO_3G,
+        HEH_STO_3G,
+    };
+    use super::*;
+    use crate::InCoreJk;
+    use crate::test_utils::{
+        CC_PVDZ,
+        STO_3G,
+        molecule,
+        molecule_shells,
+    };
+
+    /// The errors of the orbital energies are several times the commutator.
+    const TIGHT: Convergence = Convergence {
+        energy: 1e-11,
+        commutator: 1e-11,
+        max_iterations: 100,
+    };
+
+    /// Absolute tolerance for total and orbital energies against PySCF, in Eₕ.
+    const PYSCF_TOLERANCE: f64 = 1e-9;
+
+    /// A molecule with its total and orbital energies.
+    pub(super) struct RhfReference {
+        /// Symbols and positions in bohr.
+        pub(super) atoms: &'static [(&'static str, [f64; 3])],
+        pub(super) charge: i32,
+        pub(super) energy: f64,
+        pub(super) orbital_energies: &'static [f64],
+    }
+
+    impl RhfReference {
+        fn molecule(&self) -> Molecule {
+            molecule(self.atoms, self.charge, 1)
+        }
+
+        fn check(&self, name: &str, shells: &[Shell]) {
+            let result = solve(&self.molecule(), shells, &TIGHT).unwrap();
+            assert_approx_eq!(abs => result.energy, self.energy, PYSCF_TOLERANCE, "{name} total energy");
+            assert_approx_eq!(
+                abs iter => result.orbital_energies, self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
+            );
+        }
+    }
+
+    fn setup(molecule: &Molecule, shells: &[Shell]) -> (ScfSystem, InCoreJk) {
+        let system = ScfSystem::new(molecule, shells, 1e-8).unwrap();
+        let eri = EriTensor::compute(shells, 0.0, &MemoryBudget::unlimited()).unwrap();
+        (system, InCoreJk::new(eri))
+    }
+
+    fn solve(molecule: &Molecule, shells: &[Shell], convergence: &Convergence) -> Result<RhfResult, ScfError> {
+        let (system, mut jk) = setup(molecule, shells);
+        rhf(&system, &mut jk, convergence)
+    }
+
+    /// Water in STO-3G.
+    fn h2o_sto_3g() -> (Molecule, Vec<Shell>) {
+        let molecule = H2O_STO_3G.molecule();
+        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
+        (molecule, shells)
+    }
+
+    /// The STO-3G shell of a 1s Slater function with exponent `zeta`, as in
+    /// `reference_scripts/rhf.py`.
+    fn slater_1s(center: [f64; 3], zeta: f64) -> Shell {
+        let exponents = [2.227660584, 0.405771156, 0.109818].map(|exponent| exponent * zeta * zeta);
+        let coefficients = vec![0.154328967, 0.535328142, 0.444634542];
+        Shell::new(center, 0, ShellKind::Spherical, exponents.to_vec(), coefficients).unwrap()
+    }
+
+    #[test]
+    fn test_minimal_basis_vs_pyscf() {
+        for (name, reference) in [("H2", &H2_STO_3G), ("H2O", &H2O_STO_3G)] {
+            let shells = molecule_shells(&reference.molecule(), STO_3G, ShellKind::Spherical);
+            reference.check(name, &shells);
+        }
+        let zetas = [2.0925, 1.24];
+        let shells: Vec<Shell> = HEH_STO_3G
+            .atoms
+            .iter()
+            .zip(zetas)
+            .map(|(&(_, center), zeta)| slater_1s(center, zeta))
+            .collect();
+        HEH_STO_3G.check("HeH+", &shells);
+    }
+
+    #[test]
+    fn test_h2o_cc_pvdz_vs_pyscf() {
+        let shells = molecule_shells(&H2O_CC_PVDZ.molecule(), CC_PVDZ, ShellKind::Spherical);
+        H2O_CC_PVDZ.check("spherical", &shells);
+    }
+
+    #[test]
+    fn test_h2o_cc_pvdz_cartesian_vs_pyscf() {
+        let shells = molecule_shells(&H2O_CC_PVDZ_CARTESIAN.molecule(), CC_PVDZ, ShellKind::Cartesian);
+        H2O_CC_PVDZ_CARTESIAN.check("Cartesian", &shells);
+    }
+
+    #[test]
+    fn test_solution_identities() {
+        let (molecule, shells) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &shells);
+        let result = rhf(&system, &mut jk, &TIGHT).unwrap();
+        let s = system.overlap();
+        let alpha = result.density.alpha();
+
+        let c = &result.coefficients;
+        assert_approx_eq!(abs mat => c.transpose() * s * c, Matrix::identity(7), 1e-13, "Cᵀ S C = 1");
+        assert_approx_eq!(abs => result.density.total().elementwise_dot(s), 10.0, 1e-13, "tr(P S) = N");
+        assert_approx_eq!(abs mat => alpha * s * alpha, alpha, 1e-13, "P^α S P^α = P^α");
+        assert_approx_eq!(
+            abs => result.energy - result.electronic_energy, molecule.nuclear_repulsion(), 1e-13, "nuclear repulsion"
+        );
+
+        // With F and J, K built anew: F C = S C ε, and E_el = Σ_i 2 ε_i − ½ tr(P (J[P] − ½ K[P])).
+        let fock = fock_matrix(&system, &mut jk, &result.density);
+        let energies = Matrix::from_fn(7, 7, |i, j| if i == j { result.orbital_energies[i] } else { 0.0 });
+        assert_approx_eq!(abs mat => &fock * c, s * c * energies, 1e-8, "F C = S C ε");
+        let repulsion = alpha.elementwise_dot(&(fock - system.core_hamiltonian()));
+        let twice_occupied: f64 = result.orbital_energies[..5].iter().map(|energy| 2.0 * energy).sum();
+        assert_approx_eq!(abs => result.electronic_energy, twice_occupied - repulsion, 1e-8, "orbital energy sum");
+    }
+
+    #[test]
+    fn test_energy_invariant_under_rigid_motion() {
+        // A rotation by 0.7 about z, then by 0.4 about x, and a shift. The atoms are also
+        // listed in another order.
+        let moved: Vec<(&str, [f64; 3])> = [1, 0, 2]
+            .map(|index| {
+                let (symbol, [x, y, z]) = H2O_STO_3G.atoms[index];
+                let (sin, cos) = 0.7_f64.sin_cos();
+                let [x, y] = [cos * x - sin * y, sin * x + cos * y];
+                let (sin, cos) = 0.4_f64.sin_cos();
+                let [y, z] = [cos * y - sin * z, sin * y + cos * z];
+                (symbol, [x + 0.3, y - 1.1, z + 2.0])
+            })
+            .to_vec();
+        let molecule = molecule(&moved, 0, 1);
+        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
+        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
+    fn test_linearly_dependent_basis() {
+        // A copy of a shell adds nothing to the space of the orbitals.
+        let (molecule, mut shells) = h2o_sto_3g();
+        let p_shell = shells.iter().find(|shell| shell.l() == 1).unwrap().clone();
+        shells.push(p_shell);
+        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        assert_eq!((result.n_dropped, result.orbital_energies.len()), (3, 7));
+        assert_eq!((result.coefficients.nrows(), result.coefficients.ncols()), (10, 7));
+        assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
+    fn test_ghost_atom_has_no_charge() {
+        // A distant ghost atom leaves the energy of H2 unchanged, a nucleus would not.
+        let hydrogen = Element::from_symbol("H").unwrap();
+        let mut atoms: Vec<Atom> = H2_STO_3G.atoms.iter().map(|&(_, r)| Atom::new(hydrogen, r)).collect();
+        atoms.push(Atom::ghost(hydrogen, [0.0, 30.0, 0.0]));
+        let molecule = Molecule::new(atoms, 0, 1).unwrap();
+        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
+        assert_eq!(shells.len(), 3);
+        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        assert_approx_eq!(abs => result.energy, H2_STO_3G.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
+    fn test_no_electrons() {
+        let molecule = molecule(H2_STO_3G.atoms, 2, 1);
+        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
+        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        assert_eq!(result.electronic_energy, 0.0);
+        assert_approx_eq!(abs => result.energy, 1.0 / 1.4, 1e-15);
+    }
+
+    #[test]
+    fn test_not_converged() {
+        let (molecule, shells) = h2o_sto_3g();
+        let limited = |max_iterations| solve(&molecule, &shells, &Convergence { max_iterations, ..TIGHT });
+        let Err(ScfError::NotConverged {
+            iterations: 3,
+            energy_change,
+            commutator,
+        }) = limited(3)
+        else {
+            panic!("3 iterations are too few");
+        };
+        assert!(energy_change.is_finite() && energy_change > TIGHT.energy);
+        assert!(commutator.is_finite() && commutator > TIGHT.commutator);
+
+        let Err(ScfError::NotConverged { energy_change, .. }) = limited(1) else {
+            panic!("a single iteration has no energy change");
+        };
+        assert_eq!(energy_change, f64::INFINITY);
+
+        // Exactly as many iterations as needed are enough, one less is not.
+        let needed = solve(&molecule, &shells, &TIGHT).unwrap().n_iterations;
+        assert_eq!(limited(needed).unwrap().n_iterations, needed);
+        assert!(matches!(limited(needed - 1), Err(ScfError::NotConverged { .. })));
+    }
+
+    #[test]
+    fn test_each_threshold_is_required() {
+        let (molecule, shells) = h2o_sto_3g();
+        let loose = f64::INFINITY;
+        for convergence in [
+            Convergence {
+                energy: 0.0,
+                commutator: loose,
+                ..TIGHT
+            },
+            Convergence {
+                energy: loose,
+                commutator: 0.0,
+                ..TIGHT
+            },
+        ] {
+            let result = solve(
+                &molecule,
+                &shells,
+                &Convergence {
+                    max_iterations: 10,
+                    ..convergence
+                },
+            );
+            assert!(matches!(result, Err(ScfError::NotConverged { .. })), "{convergence:?}");
+        }
+    }
+
+    #[test]
+    fn test_unsuitable_systems() {
+        let triplet = molecule(H2_STO_3G.atoms, 0, 3);
+        let shells = molecule_shells(&triplet, STO_3G, ShellKind::Spherical);
+        let error = solve(&triplet, &shells, &TIGHT).unwrap_err();
+        assert_eq!(error, ScfError::NotSinglet { multiplicity: 3 });
+
+        let (water, shells) = h2o_sto_3g();
+        let error = solve(&water, &shells[..1], &TIGHT).unwrap_err();
+        assert_eq!(
+            error,
+            ScfError::BasisTooSmall {
+                n_occupied: 5,
+                n_orbitals: 1
+            }
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "different numbers of basis functions")]
+    fn test_mismatched_builder_panics() {
+        let (molecule, shells) = h2o_sto_3g();
+        let (system, _) = setup(&molecule, &shells);
+        let (_, mut jk) = setup(&molecule, &shells[1..]);
+        let _ = rhf(&system, &mut jk, &TIGHT);
+    }
+}

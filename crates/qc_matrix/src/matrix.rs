@@ -3,6 +3,7 @@
 use std::ops::{
     Index,
     IndexMut,
+    Range,
 };
 
 use crate::view::{
@@ -96,6 +97,45 @@ impl Matrix {
         self.as_ref().transpose()
     }
 
+    /// Returns a view of the columns in `range`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the range is decreasing or ends beyond the last column.
+    pub fn columns(&self, range: Range<usize>) -> MatrixRef<'_> {
+        assert!(
+            range.start <= range.end && range.end <= self.ncols,
+            "columns {range:?} out of range for a {} × {} matrix",
+            self.nrows,
+            self.ncols
+        );
+        let data = &self.data[range.start * self.nrows..range.end * self.nrows];
+        MatrixRef::from_column_major_slice(data, self.nrows, range.len())
+    }
+
+    /// Returns the sum of the products of corresponding elements, `Σ_ij A_ij B_ij = tr(Aᵀ B)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shapes differ.
+    pub fn elementwise_dot(&self, other: &Matrix) -> f64 {
+        assert_eq!(
+            (self.nrows, self.ncols),
+            (other.nrows, other.ncols),
+            "elementwise product of matrices of different shapes"
+        );
+        self.data.iter().zip(&other.data).map(|(x, y)| x * y).sum()
+    }
+
+    /// Returns the largest absolute value of an element, 0 for an empty matrix and NaN if any
+    /// element is NaN.
+    pub fn max_abs(&self) -> f64 {
+        // `f64::max` would skip NaN.
+        self.data
+            .iter()
+            .fold(0.0, |max, x| if x.abs() > max || x.is_nan() { x.abs() } else { max })
+    }
+
     /// Returns a mutable view of the `nrows × ncols` block whose top-left element is
     /// `(row, col)`.
     ///
@@ -174,6 +214,47 @@ mod tests {
             }
         });
         assert_eq!(m, expected);
+    }
+
+    #[test]
+    fn test_columns() {
+        let m = Matrix::from_fn(2, 4, |i, j| (10 * i + j) as f64);
+        assert_eq!(
+            m.columns(1..3).to_owned(),
+            Matrix::from_fn(2, 2, |i, j| (10 * i + j + 1) as f64)
+        );
+        assert_eq!(m.columns(0..4).to_owned(), m);
+        assert_eq!(m.columns(4..4).to_owned(), Matrix::zeros(2, 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "columns 1..4 out of range for a 2 × 3 matrix")]
+    fn test_columns_out_of_range_panics() {
+        Matrix::zeros(2, 3).columns(1..4);
+    }
+
+    #[test]
+    fn test_elementwise_dot() {
+        let a = Matrix::from_column_major(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
+        let b = Matrix::from_column_major(2, 2, vec![5.0, 6.0, 7.0, 8.0]);
+        assert_eq!(a.elementwise_dot(&b), 70.0);
+        let product = a.transpose() * &b;
+        assert_eq!(product[(0, 0)] + product[(1, 1)], 70.0, "tr(Aᵀ B)");
+    }
+
+    #[test]
+    #[should_panic(expected = "different shapes")]
+    fn test_elementwise_dot_shape_mismatch_panics() {
+        Matrix::zeros(2, 3).elementwise_dot(&Matrix::zeros(3, 2));
+    }
+
+    #[test]
+    fn test_max_abs() {
+        assert_eq!(Matrix::from_column_major(1, 3, vec![1.0, -3.0, 2.0]).max_abs(), 3.0);
+        assert_eq!(Matrix::zeros(0, 2).max_abs(), 0.0);
+        for data in [vec![f64::NAN, 1.0], vec![1.0, f64::NAN]] {
+            assert!(Matrix::from_column_major(1, 2, data).max_abs().is_nan());
+        }
     }
 
     #[test]

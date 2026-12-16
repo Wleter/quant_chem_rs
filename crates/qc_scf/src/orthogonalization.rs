@@ -111,6 +111,7 @@ mod tests {
     use super::*;
     use crate::test_utils::{
         CC_PVDZ,
+        molecule,
         molecule_shells,
     };
 
@@ -176,7 +177,7 @@ mod tests {
 
     #[test]
     fn test_h2o() {
-        let overlap = overlap(&molecule_shells(H2O, CC_PVDZ, ShellKind::Spherical));
+        let overlap = overlap(&molecule_shells(&molecule(H2O, 0, 1), CC_PVDZ, ShellKind::Spherical));
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), THRESHOLD).unwrap();
         let x = orthogonalization.matrix();
 
@@ -189,7 +190,7 @@ mod tests {
     fn test_linearly_dependent_basis() {
         // A second copy of the first p shell adds no new functions, and an s shell whose exponent
         // differs by 1e-6 from an existing one almost none.
-        let mut shells = molecule_shells(H2O, CC_PVDZ, ShellKind::Spherical);
+        let mut shells = molecule_shells(&molecule(H2O, 0, 1), CC_PVDZ, ShellKind::Spherical);
         let p_shell = shells.iter().find(|shell| shell.l() == 1).unwrap().clone();
         let s_shell = |exponent| Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
         shells.extend([p_shell, s_shell(0.5), s_shell(0.5 * (1.0 + 1e-6))]);
