@@ -91,7 +91,7 @@ pub fn boys_reference(t: f64, values: &mut [f64]) {
         values[m_max] = exp_t * series_sum(m_max, t);
         downward_recursion(t, exp_t, values);
     } else {
-        asymptotic(t, values);
+        asymptotic(t, values.iter_mut());
     }
 }
 
@@ -118,20 +118,16 @@ fn downward_recursion(t: f64, exp_t: f64, values: &mut [f64]) {
     }
 }
 
-/// Fills `values` with the asymptotic `F_0(T) = ½ √(π / T)`, `F_m = F_{m−1} (2m − 1) / (2T)`.
+/// Writes the asymptotic `F_0(T) = ½ √(π / T)`, `F_m = F_{m−1} (2m − 1) / (2T)` to the elements of
+/// `values` in order.
 ///
-/// Accurate to `f64` precision only for `T ≥ asymptotic_switch(values.len() − 1)`.
-fn asymptotic(t: f64, values: &mut [f64]) {
-    let Some((first, rest)) = values.split_first_mut() else {
-        return;
-    };
-    *first = 0.5 * (std::f64::consts::PI / t).sqrt();
-
+/// Accurate to `f64` precision only for `T ≥ asymptotic_switch(m)` with the highest order `m`.
+fn asymptotic<'a>(t: f64, values: impl Iterator<Item = &'a mut f64>) {
     let inv_two_t = 0.5 / t;
-    let mut previous = *first;
-    for (m, value) in (1..).zip(rest) {
-        previous *= (2 * m - 1) as f64 * inv_two_t;
-        *value = previous;
+    let mut current = 0.5 * (std::f64::consts::PI / t).sqrt();
+    for (m, value) in values.enumerate() {
+        *value = current;
+        current *= (2 * m + 1) as f64 * inv_two_t;
     }
 }
 

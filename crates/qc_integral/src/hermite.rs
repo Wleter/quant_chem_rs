@@ -216,6 +216,19 @@ pub(crate) fn hermite_index(tuv: [usize; 3]) -> usize {
     level_start(order) + cartesian_index(order, tuv)
 }
 
+/// Returns `(−1)^{t+u+v}` for each of the [`hermite_components`].
+pub(crate) fn hermite_signs(order: usize) -> Vec<f64> {
+    hermite_components(order)
+        .map(|tuv| {
+            if tuv.iter().sum::<usize>().is_multiple_of(2) {
+                1.0
+            } else {
+                -1.0
+            }
+        })
+        .collect()
+}
+
 /// Returns the number of index triples with `t + u + v < order`, the position of the first one
 /// with `t + u + v = order`.
 fn level_start(order: usize) -> usize {
@@ -226,83 +239,122 @@ fn level_start(order: usize) -> usize {
 /// [`hermite_components`].
 ///
 /// It computes the same numbers as [`HermiteCoulomb`], but stores only the index triples needed and
-/// evaluates the recurrence for whole runs of consecutive triples, which vectorises.
+/// evaluates `W` independent sets of integrals ("lanes") at once, which vectorises.
 #[derive(Debug)]
 pub(crate) struct CompactHermiteCoulomb {
     /// `t + 1` for each index triple.
     t_plus_one: Vec<f64>,
-    /// `R^n_{tuv}` of the level `n` computed last.
+    /// `R^n_{tuv}` of the level `n` computed last, the lanes of one triple next to each other.
     current: Vec<f64>,
     /// `R^{n+1}_{tuv}`, from which it was computed.
     previous: Vec<f64>,
 }
 
 impl CompactHermiteCoulomb {
-    /// Creates a table for orders up to `n_max`.
-    pub(crate) fn new(n_max: usize) -> Self {
+    /// Creates a table for orders up to `n_max` and up to `max_width` lanes.
+    pub(crate) fn new(n_max: usize, max_width: usize) -> Self {
         Self {
             t_plus_one: hermite_components(n_max).map(|[t, ..]| (t + 1) as f64).collect(),
-            current: vec![0.0; n_hermite(n_max)],
-            previous: vec![0.0; n_hermite(n_max)],
+            current: vec![0.0; n_hermite(n_max) * max_width],
+            previous: vec![0.0; n_hermite(n_max) * max_width],
         }
     }
 
     /// Returns `factor · R_{tuv}` for `t + u + v ≤ boys.len() − 1`, the exponent `p` and
-    /// `pc = P − C` (bohr).
+    /// `pc = P − C` (bohr), in every lane.
     ///
     /// `boys` must hold `F_0(T), F_1(T), …` at `T = p |P − C|²`, up to at most the order given to
     /// [`CompactHermiteCoulomb::new`].
-    pub(crate) fn compute(&mut self, p: f64, pc: [f64; 3], factor: f64, boys: &[f64]) -> &[f64] {
+    pub(crate) fn compute<const W: usize>(
+        &mut self,
+        p: &[f64; W],
+        pc: &[[f64; W]; 3],
+        factor: &[f64; W],
+        boys: &[[f64; W]],
+    ) -> &[[f64; W]] {
         let n_max = boys.len() - 1;
-        let mut power = factor * (-2.0 * p).powi(n_max as i32);
-        let inverse_step = -0.5 / p;
-        self.current[0] = power * boys[n_max];
+        let (mut current, _) = self.current.as_chunks_mut::<W>();
+        let (mut previous, _) = self.previous.as_chunks_mut::<W>();
+
+        let mut power: [f64; W] = std::array::from_fn(|lane| factor[lane] * (-2.0 * p[lane]).powi(n_max as i32));
+        let inverse_step: [f64; W] = std::array::from_fn(|lane| -0.5 / p[lane]);
+        current[0] = std::array::from_fn(|lane| power[lane] * boys[n_max][lane]);
         for n in (0..n_max).rev() {
-            std::mem::swap(&mut self.current, &mut self.previous);
-            power *= inverse_step;
-            self.current[0] = power * boys[n];
+            std::mem::swap(&mut current, &mut previous);
+            for lane in 0..W {
+                power[lane] *= inverse_step[lane];
+            }
+            current[0] = std::array::from_fn(|lane| power[lane] * boys[n][lane]);
             for order in 1..=n_max - n {
-                self.raise(order, pc);
+                raise(current, previous, &self.t_plus_one, order, pc);
             }
         }
-        &self.current[..n_hermite(n_max)]
+        &current[..n_hermite(n_max)]
+    }
+}
+
+/// Computes the integrals of the level `current` with `t + u + v = order` from those of the level
+/// `previous` with one and two orders less.
+///
+/// Each triple is raised in the first direction with a non-zero index. Within one order, the
+/// triples with `t > 0` come first and correspond one to one, in the same order, to all triples
+/// one order lower. Those with `t = 0` follow by decreasing `u`, so they correspond to the last
+/// ones of the lower orders.
+#[inline(always)]
+fn raise<const W: usize>(
+    current: &mut [[f64; W]],
+    previous: &[[f64; W]],
+    t_plus_one: &[f64],
+    order: usize,
+    [x, y, z]: &[[f64; W]; 3],
+) {
+    let (low, high) = (level_start(order - 1), level_start(order));
+    let lower = &previous[low..high];
+    let target = &mut current[high..level_start(order + 1)];
+    // The triples that are raised from index 0 to 1 have no second term.
+    let lowest_start = if order >= 2 { level_start(order - 2) } else { low };
+    let lowest = &previous[lowest_start..low];
+
+    let (with_t, without_t) = target.split_at_mut(lower.len());
+    let (with_both, with_one) = with_t.split_at_mut(lowest.len());
+    let factors = &t_plus_one[lowest_start..];
+    for (((value, lower), lowest), &factor) in with_both.iter_mut().zip(lower).zip(lowest).zip(factors) {
+        *value = std::array::from_fn(|lane| multiply_add(x[lane], lower[lane], factor * lowest[lane]));
+    }
+    for (value, lower) in with_one.iter_mut().zip(&lower[lowest.len()..]) {
+        *value = std::array::from_fn(|lane| x[lane] * lower[lane]);
     }
 
-    /// Computes the integrals with `t + u + v = order` from those of the previous level with one
-    /// and two orders less.
-    ///
-    /// Each triple is raised in the first direction with a non-zero index. Within one order, the
-    /// triples with `t > 0` come first and correspond one to one, in the same order, to all triples
-    /// one order lower. Those with `t = 0` follow by decreasing `u`, so they correspond to the last
-    /// ones of the lower orders.
-    fn raise(&mut self, order: usize, [x, y, z]: [f64; 3]) {
-        let (low, high) = (level_start(order - 1), level_start(order));
-        let lower = &self.previous[low..high];
-        let target = &mut self.current[high..level_start(order + 1)];
-        let (with_t, without_t) = target.split_at_mut(lower.len());
-        let (with_u, with_v) = without_t.split_at_mut(order);
-
-        for (value, lower) in with_t.iter_mut().zip(lower) {
-            *value = x * lower;
-        }
-        let lower_without_t = &lower[lower.len() - order..];
-        for (value, lower) in with_u.iter_mut().zip(lower_without_t) {
-            *value = y * lower;
-        }
-        with_v[0] = z * lower_without_t[order - 1];
-
-        if order >= 2 {
-            let lowest_start = level_start(order - 2);
-            let lowest = &self.previous[lowest_start..low];
-            for ((value, lowest), t_plus_one) in with_t.iter_mut().zip(lowest).zip(&self.t_plus_one[lowest_start..]) {
-                *value += t_plus_one * lowest;
+    let lower_without_t = &lower[lower.len() - order..];
+    let lowest_without_t = &lowest[lowest.len() - (order - 1)..];
+    for k in 0..order {
+        let lower = &lower_without_t[k];
+        without_t[k] = match lowest_without_t.get(k) {
+            Some(lowest) => {
+                let factor = (order - 1 - k) as f64;
+                std::array::from_fn(|lane| multiply_add(y[lane], lower[lane], factor * lowest[lane]))
             }
-            let lowest_without_t = &lowest[lowest.len() - (order - 1)..];
-            for (k, (value, lowest)) in with_u.iter_mut().zip(lowest_without_t).enumerate() {
-                *value += (order - 1 - k) as f64 * lowest;
-            }
-            with_v[0] += (order - 1) as f64 * lowest_without_t[order - 2];
+            None => std::array::from_fn(|lane| y[lane] * lower[lane]),
+        };
+    }
+    let lower = &lower_without_t[order - 1];
+    without_t[order] = match lowest_without_t.last() {
+        Some(lowest) => {
+            let factor = (order - 1) as f64;
+            std::array::from_fn(|lane| multiply_add(z[lane], lower[lane], factor * lowest[lane]))
         }
+        None => std::array::from_fn(|lane| z[lane] * lower[lane]),
+    };
+}
+
+/// Returns `a b + c`, with a fused multiply-add where the target has the instruction (without it,
+/// [`f64::mul_add`] is a slow function call).
+#[inline(always)]
+pub(crate) fn multiply_add(a: f64, b: f64, c: f64) -> f64 {
+    if cfg!(target_feature = "fma") {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
     }
 }
 
@@ -324,30 +376,41 @@ mod tests {
 
     #[test]
     fn test_compact_hermite_coulomb_vs_full_table() {
-        // One table for all orders, so shorter results follow longer ones in the same buffers.
-        let (p, pc, factor) = (0.7, [0.6, -0.9, 0.35], 1.7);
-        let mut compact = CompactHermiteCoulomb::new(16);
+        // Two different lanes. One table for all orders, so shorter results follow longer ones in
+        // the same buffers.
+        let (p, factor) = ([0.7, 1.9], [1.7, 0.4]);
+        let pc: [[f64; 2]; 3] = [[0.6, -0.2], [-0.9, 0.5], [0.35, 1.1]];
+        let mut compact = CompactHermiteCoulomb::new(16, 2);
         let mut full = HermiteCoulomb::default();
         for n_max in [16, 5, 0, 1, 2, 3, 9] {
-            let mut boys = vec![0.0; n_max + 1];
-            crate::boys::boys_reference(p * pc.iter().map(|x| x * x).sum::<f64>(), &mut boys);
-            full.compute(p, pc, &boys);
-            let computed = compact.compute(p, pc, factor, &boys);
-            let expected: Vec<f64> = hermite_components(n_max)
-                .map(|[t, u, v]| factor * full.values()[(t * (n_max + 1) + u) * (n_max + 1) + v])
-                .collect();
-            assert_eq!(computed.len(), expected.len());
-            // High-order integrals are sums of large terms of both signs, so the rounding error
-            // is proportional to the largest integral of the same order, not to each single one.
-            for order in 0..=n_max {
-                let range = level_start(order)..level_start(order + 1);
-                let largest = expected[range.clone()].iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-                assert_approx_eq!(
-                    abs iter => computed[range.clone()],
-                    expected[range],
-                    1e-14 * largest,
-                    "n_max = {n_max}, order {order}"
-                );
+            let lane_boys = [0, 1].map(|lane| {
+                let mut boys = vec![0.0; n_max + 1];
+                crate::boys::boys_reference(p[lane] * pc.iter().map(|x| x[lane].powi(2)).sum::<f64>(), &mut boys);
+                boys
+            });
+            let boys: Vec<[f64; 2]> = (0..=n_max).map(|n| [lane_boys[0][n], lane_boys[1][n]]).collect();
+            let computed = compact.compute(&p, &pc, &factor, &boys);
+            for lane in [0, 1] {
+                full.compute(p[lane], pc.map(|x| x[lane]), &lane_boys[lane]);
+                let computed: Vec<f64> = computed.iter().map(|r| r[lane]).collect();
+                let expected: Vec<f64> = hermite_components(n_max)
+                    .map(|[t, u, v]| factor[lane] * full.values()[(t * (n_max + 1) + u) * (n_max + 1) + v])
+                    .collect();
+                assert_eq!(computed.len(), expected.len());
+                // High-order integrals are sums of large terms of both signs, so the rounding error
+                // is proportional to the largest integral of the same order, not to each single
+                // one. Compared with exact values, it reached 1.0e-14 times that for the compact
+                // table and 5e-15 for the full one, with opposite signs.
+                for order in 0..=n_max {
+                    let range = level_start(order)..level_start(order + 1);
+                    let largest = expected[range.clone()].iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                    assert_approx_eq!(
+                        abs iter => computed[range.clone()],
+                        expected[range],
+                        3e-14 * largest,
+                        "n_max = {n_max}, order {order}, lane {lane}"
+                    );
+                }
             }
         }
     }

@@ -7,7 +7,6 @@ use super::{
     asymptotic,
     asymptotic_switch,
     boys_reference,
-    downward_recursion,
 };
 
 /// Spacing of the tabulation grid in `T`.
@@ -24,16 +23,30 @@ const INV_GRID_SPACING: f64 = 10.0;
 /// `0.05⁸ / 8! / 17 ≈ 6e-17` relative to `F_n`.
 const TAYLOR_TERMS: usize = 8;
 
-/// `1 / k` for `k = 1, …, TAYLOR_TERMS − 1` at index `k`, so that the Taylor sum needs no
-/// division. Index 0 is unused.
-const INV_K: [f64; TAYLOR_TERMS] = [0.0, 1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0, 1.0 / 6.0, 1.0 / 7.0];
+/// Highest order of the Taylor series of `exp(−T)` around the nearest grid point. The first
+/// dropped term is at most `0.05⁹ / 9! ≈ 5e-18` relative to `exp(−T)`.
+const EXP_ORDER: usize = 8;
+
+/// `1 / k` for `k = 1, …, EXP_ORDER` at index `k`, so that the Taylor sums need no division. Index
+/// 0 is unused.
+const INV_K: [f64; EXP_ORDER + 1] = [
+    0.0,
+    1.0,
+    1.0 / 2.0,
+    1.0 / 3.0,
+    1.0 / 4.0,
+    1.0 / 5.0,
+    1.0 / 6.0,
+    1.0 / 7.0,
+    1.0 / 8.0,
+];
 
 /// Pretabulated Boys function values for fast evaluation of `F_0(T), …, F_n(T)` with
 /// `n ≤ m_max`.
 ///
 /// Build the table once per program and reuse it: construction evaluates [`boys_reference`] on
 /// the whole grid (well under a millisecond in release builds for `m_max = 32`), while each
-/// [`evaluate`] call afterwards costs one short Taylor sum, one `exp` and the downward recursion.
+/// [`evaluate`] call afterwards costs two short Taylor sums and the downward recursion.
 ///
 /// # Method
 ///
@@ -44,13 +57,13 @@ const INV_K: [f64; TAYLOR_TERMS] = [0.0, 1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0, 1
 /// 1. `F_n(T)` is summed from the Taylor series around the nearest grid point, `F_n(T_i + δ) = Σ_k
 ///    F_{n+k}(T_i) (−δ)^k / k!`, using `dF_m/dT = −F_{m+1}`, with 8 terms.
 /// 2. The lower orders follow by the stable downward recursion `F_m = (2T F_{m+1} + exp(−T)) / (2m
-///    + 1)`.
+///    + 1)`, with `exp(−T)` from its own Taylor series around the grid point.
 ///
 /// At or above the switch point it uses the same asymptotic formula as [`boys_reference`].
 /// The results agree with [`boys_reference`] to below `5e-15` relative for all `n ≤ 32`, and with
 /// mpmath values to below `3e-15`, checked in the tests.
 ///
-/// The memory use is `(m_max + 8) · (501 + 20 m_max)` doubles, e.g. 365 kB for `m_max = 32`.
+/// The memory use is about `(m_max + 9) · (501 + 20 m_max)` doubles, e.g. 374 kB for `m_max = 32`.
 ///
 /// [`evaluate`]: BoysTable::evaluate
 ///
@@ -77,6 +90,10 @@ pub struct BoysTable {
     /// Row-major, one row of `m_max + TAYLOR_TERMS` orders per grid point, so a Taylor sum
     /// reads a contiguous slice.
     values: Vec<f64>,
+    /// `exp(−T_i)` for each grid point.
+    exponentials: Vec<f64>,
+    /// `1 / (2m + 1)` for `m < m_max`.
+    inverse_odd: Vec<f64>,
 }
 
 impl BoysTable {
@@ -94,7 +111,12 @@ impl BoysTable {
             boys_reference(i as f64 * GRID_SPACING, row);
         }
 
-        Self { m_max, values }
+        Self {
+            m_max,
+            values,
+            exponentials: (0..n_points).map(|i| (-(i as f64 * GRID_SPACING)).exp()).collect(),
+            inverse_odd: (0..m_max).map(|m| 1.0 / (2 * m + 1) as f64).collect(),
+        }
     }
 
     /// Returns the highest order this table can evaluate.
@@ -111,38 +133,88 @@ impl BoysTable {
     /// Panics if `t` is negative or not finite, or if `values.len() > self.m_max() + 1`.
     pub fn evaluate(&self, t: f64, values: &mut [f64]) {
         assert_valid_argument(t);
-        let Some(n) = values.len().checked_sub(1) else {
+        if values.is_empty() {
             return;
-        };
+        }
+        let (values, _) = values.as_chunks_mut::<1>();
+        self.evaluate_batch(&[t], values);
+    }
+
+    /// Evaluates `F_0, …, F_n` for `W` arguments at once, writing `F_m(t[lane])` to
+    /// `values[m][lane]` with `n = values.len() − 1`.
+    ///
+    /// The arguments must be finite and non-negative, which is checked in debug builds only.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `values` is empty or longer than `self.m_max() + 1`.
+    pub(crate) fn evaluate_batch<const W: usize>(&self, t: &[f64; W], values: &mut [[f64; W]]) {
+        debug_assert!(t.iter().all(|t| t.is_finite() && *t >= 0.0), "invalid arguments {t:?}");
+        let n = values.len() - 1;
         assert!(
             n <= self.m_max,
             "Boys order {n} requested from a table built for orders up to {}",
             self.m_max
         );
 
-        if t >= asymptotic_switch(n) {
-            asymptotic(t, values);
+        let switch = asymptotic_switch(n);
+        if t.iter().any(|&t| t < switch) {
+            self.interpolate(t, switch, values);
+        }
+        for (lane, &t) in t.iter().enumerate() {
+            if t >= switch {
+                asymptotic(t, values.iter_mut().map(|value| &mut value[lane]));
+            }
+        }
+    }
+
+    /// The table branch of [`BoysTable::evaluate_batch`]. Lanes with `t ≥ switch` get meaningless
+    /// finite values.
+    fn interpolate<const W: usize>(&self, t: &[f64; W], switch: f64, values: &mut [[f64; W]]) {
+        let n = values.len() - 1;
+        let row_len = self.m_max + TAYLOR_TERMS;
+
+        // `switch ≤ asymptotic_switch(m_max)`, so the rounded index is a grid point of the table
+        // (see `new`).
+        let t: [f64; W] = std::array::from_fn(|lane| t[lane].min(switch));
+        let points: [usize; W] = std::array::from_fn(|lane| (t[lane] * INV_GRID_SPACING + 0.5) as usize);
+        let minus_delta: [f64; W] = std::array::from_fn(|lane| points[lane] as f64 * GRID_SPACING - t[lane]);
+        let derivatives: [&[f64; TAYLOR_TERMS]; W] = std::array::from_fn(|lane| {
+            let start = points[lane] * row_len + n;
+            self.values[start..start + TAYLOR_TERMS]
+                .try_into()
+                .expect("slice has TAYLOR_TERMS elements")
+        });
+
+        // Horner form of `Σ_k F_{n+k}(T_i) (−δ)^k / k!`.
+        let mut sum: [f64; W] = std::array::from_fn(|lane| derivatives[lane][TAYLOR_TERMS - 1]);
+        for k in (1..TAYLOR_TERMS).rev() {
+            for lane in 0..W {
+                sum[lane] = derivatives[lane][k - 1] + sum[lane] * minus_delta[lane] * INV_K[k];
+            }
+        }
+        values[n] = sum;
+        if n == 0 {
             return;
         }
 
-        // `t < asymptotic_switch(n) ≤ asymptotic_switch(m_max)`, so the rounded index is a grid
-        // point of the table (see `new`).
-        let i = (t * INV_GRID_SPACING).round() as usize;
-        let minus_delta = i as f64 * GRID_SPACING - t;
-        let row_start = i * (self.m_max + TAYLOR_TERMS) + n;
-        let derivatives: &[f64; TAYLOR_TERMS] = self.values[row_start..row_start + TAYLOR_TERMS]
-            .try_into()
-            .expect("slice has TAYLOR_TERMS elements");
-
-        // Horner form of `Σ_k F_{n+k}(T_i) (−δ)^k / k!`.
-        let mut sum = derivatives[TAYLOR_TERMS - 1];
-        for k in (1..TAYLOR_TERMS).rev() {
-            sum = derivatives[k - 1] + sum * minus_delta * INV_K[k];
+        // `exp(−T) = exp(−T_i) Σ_k (−δ)^k / k!`.
+        let mut exp_t = [1.0; W];
+        for k in (1..=EXP_ORDER).rev() {
+            for lane in 0..W {
+                exp_t[lane] = 1.0 + exp_t[lane] * minus_delta[lane] * INV_K[k];
+            }
         }
-        values[n] = sum;
+        for lane in 0..W {
+            exp_t[lane] *= self.exponentials[points[lane]];
+        }
 
-        if n > 0 {
-            downward_recursion(t, (-t).exp(), values);
+        for m in (0..n).rev() {
+            let inverse = self.inverse_odd[m];
+            for lane in 0..W {
+                sum[lane] = (2.0 * t[lane] * sum[lane] + exp_t[lane]) * inverse;
+            }
+            values[m] = sum;
         }
     }
 }
@@ -216,6 +288,22 @@ mod tests {
             table.evaluate(t, &mut fast);
             boys_reference(t, &mut reference);
             assert_approx_eq!(iter => fast, reference, TOLERANCE, "T = {t}");
+        }
+    }
+
+    #[test]
+    fn batch_mixes_table_and_asymptotic_lanes() {
+        let table = BoysTable::new(6);
+        let t = [0.0, 1e6, 3.3, 61.9, 62.0, 17.04, 200.0, 45.0];
+        for n in [0, 1, 6] {
+            let mut batch = vec![[0.0; 8]; n + 1];
+            table.evaluate_batch(&t, &mut batch);
+            for (lane, &t) in t.iter().enumerate() {
+                let mut reference = vec![0.0; n + 1];
+                boys_reference(t, &mut reference);
+                let values: Vec<f64> = batch.iter().map(|value| value[lane]).collect();
+                assert_approx_eq!(iter => values, reference, TOLERANCE, "T = {t}, n = {n}");
+            }
         }
     }
 

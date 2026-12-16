@@ -17,6 +17,7 @@ mod eri_kernel;
 mod eri_tensor;
 mod hermite;
 mod one_electron;
+mod primitive_batches;
 mod shell;
 mod shell_group;
 mod shell_pair;

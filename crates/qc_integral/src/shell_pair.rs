@@ -5,6 +5,7 @@ use crate::hermite::{
     hermite_index,
     n_hermite,
 };
+use crate::primitive_batches::PrimitiveBatches;
 use crate::shell::{
     ShellKind,
     cartesian_components,
@@ -37,6 +38,8 @@ pub(crate) struct ShellPair {
     /// The terms of function pair `f` in primitive pair `k` are
     /// `terms[term_starts[k n_functions + f]..term_starts[k n_functions + f + 1]]`.
     term_starts: Vec<usize>,
+    /// The same data arranged for the use as a ket.
+    batches: PrimitiveBatches,
 }
 
 /// Exponent and centre of the product of two primitives.
@@ -67,13 +70,9 @@ impl ShellPair {
         let n_hermite = n_hermite(l);
         let same_group = a == b;
 
-        let mut pair = Self {
-            l,
-            n_functions,
-            primitives: Vec::new(),
-            terms: Vec::new(),
-            term_starts: vec![0],
-        };
+        let mut primitives = Vec::new();
+        let mut terms = Vec::new();
+        let mut term_starts = vec![0];
         // Row-major, function pair × Hermite index.
         let mut expansions = vec![0.0; n_functions * n_hermite];
         for (i, &alpha) in a.exponents().iter().enumerate() {
@@ -85,39 +84,56 @@ impl ShellPair {
                     add_expansions(&mut expansions, a, j, b, i);
                 }
 
-                pair.primitives.push(PrimitivePair {
+                primitives.push(PrimitivePair {
                     exponent: alpha + beta,
                     center: pair_center(alpha, a.center(), beta, b.center()),
                 });
                 for row in expansions.chunks_exact(n_hermite) {
                     let non_zero = row.iter().enumerate().filter(|(_, coefficient)| **coefficient != 0.0);
-                    pair.terms
-                        .extend(non_zero.map(|(index, &coefficient)| HermiteTerm { index, coefficient }));
-                    pair.term_starts.push(pair.terms.len());
+                    terms.extend(non_zero.map(|(index, &coefficient)| HermiteTerm { index, coefficient }));
+                    term_starts.push(terms.len());
                 }
             }
         }
-        pair
+        Self::from_expansions(l, n_functions, primitives, terms, term_starts)
     }
 
     /// Returns the same function pairs with only those primitive pairs for which `keep` returns
     /// true, given their index.
     pub(crate) fn restricted_to(&self, keep: impl Fn(usize) -> bool) -> Self {
-        let mut restricted = Self {
-            l: self.l,
-            n_functions: self.n_functions,
-            primitives: Vec::new(),
-            terms: Vec::new(),
-            term_starts: vec![0],
-        };
+        let mut primitives = Vec::new();
+        let mut terms = Vec::new();
+        let mut term_starts = vec![0];
         for index in (0..self.primitives.len()).filter(|&index| keep(index)) {
-            restricted.primitives.push(self.primitives[index]);
+            primitives.push(self.primitives[index]);
             for expansion in self.expansions(index) {
-                restricted.terms.extend_from_slice(expansion);
-                restricted.term_starts.push(restricted.terms.len());
+                terms.extend_from_slice(expansion);
+                term_starts.push(terms.len());
             }
         }
-        restricted
+        Self::from_expansions(self.l, self.n_functions, primitives, terms, term_starts)
+    }
+
+    /// Creates the pair from the fields of the same names.
+    fn from_expansions(
+        l: usize,
+        n_functions: usize,
+        primitives: Vec<PrimitivePair>,
+        terms: Vec<HermiteTerm>,
+        term_starts: Vec<usize>,
+    ) -> Self {
+        let batches = PrimitiveBatches::new(l, n_functions, &primitives, |primitive, function| {
+            let position = primitive * n_functions + function;
+            &terms[term_starts[position]..term_starts[position + 1]]
+        });
+        Self {
+            l,
+            n_functions,
+            primitives,
+            terms,
+            term_starts,
+            batches,
+        }
     }
 
     /// Returns the sum of the angular momenta, the highest order `t + u + v` of the expansions.
@@ -140,6 +156,11 @@ impl ShellPair {
     pub(crate) fn expansions(&self, primitive: usize) -> impl Iterator<Item = &[HermiteTerm]> {
         let starts = &self.term_starts[primitive * self.n_functions..][..self.n_functions + 1];
         starts.array_windows().map(|&[start, end]| &self.terms[start..end])
+    }
+
+    /// Returns the primitive pairs and expansions in batches, for the use as a ket.
+    pub(crate) fn batches(&self) -> &PrimitiveBatches {
+        &self.batches
     }
 
     /// Returns the number of non-zero expansion terms of all primitive and function pairs.
