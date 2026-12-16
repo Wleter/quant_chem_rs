@@ -46,9 +46,9 @@ changes are noted as `Deviation: <what and why>`.
 | D5 | Basis-set source and format | M1 | decided: user-provided BSE JSON (BSE schema), Python converters for other formats (2026-12-14) |
 | D6 | Units, physical constants, geometry input units | M0 | decided: Hartree a.u. internally, `unit_systems` (CODATA 2022), explicit input unit (2026-12-14) |
 | D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | decided: chemists' `(ij\|kl)`, in-core first, behind an abstraction that direct SCF and DF can implement later (2026-12-15) |
-| D8 | Density-matrix convention | M4 | open |
-| D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | open |
-| D10 | Orthogonalisation of the AO basis | M4 | open |
+| D8 | Density-matrix convention | M4 | decided: densities count electrons; struct `Density` with named accessors `alpha()`, `total()`, … (2026-12-16) |
+| D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | decided: all three, in the order RHF → UHF → ROHF (2026-12-16) |
+| D10 | Orthogonalisation of the AO basis | M4 | decided: canonical with threshold ~1e-8, symmetric when nothing is dropped (2026-12-16) |
 | D11 | Initial guess | M5 | open |
 | D12 | SCF convergence acceleration | M5 | open |
 | D13 | Point-group symmetry | M5 | open |
@@ -71,8 +71,8 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1–6 and accuracy check done; author decides on more optimisation or closing it |
-| M4 Minimal RHF | proposed |
+| M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
+| M4 Minimal RHF | agreed (2026-12-16), in progress |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
@@ -128,7 +128,7 @@ Delivered: Boys function (reference path and tabulated Taylor fast path), `Shell
 Deviations: PySCF's Cartesian normalisation differs from D4 for `l ≥ 2`, so references are
 rescaled in the scripts; multipoles moved to F5; `qc_utils` created here instead of M0.
 
-### M3 Two-electron integrals — in progress; agreed (1, 3: 2026-12-14; 2a, 2b: 2026-12-15)
+### M3 Two-electron integrals — done (agreed 2026-12-14/15, closed by the author 2026-12-16, 7102457)
 Design of increment 2 (author, 2026-12-15):
 - Storage: 8-fold packed (`ij = i(i+1)/2 + j`, `i ≥ j`, then the same over pair indices),
   memory `~N⁴/8` doubles, reserved from a `MemoryBudget`. Quartet kernel crate-private.
@@ -172,13 +172,35 @@ Design of increment 2 (author, 2026-12-15):
    τ (PySCF 126). `cargo flamegraph` works, profiles in `qc_integral.md`. (done: 9f9cf3d)
 6. [x] Evaluate 2, 4 or 8 ket primitives at once (`PrimitiveBatches`; agreed 2026-12-16): Boys,
    recurrence and ket contraction. (H2O)3 with default τ 136 → 76 ms (PySCF 126), H2O 4.4 → 2.4
-   (PySCF 3.7).
+   (PySCF 3.7). (done: 7102457)
 
-### M4 Minimal RHF — needs D8, D9, D10
-1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
-   Verification: H2 and HeH⁺ STO-3G (Szabo–Ostlund), H2O STO-3G (Crawford project 3),
-   H2O cc-pVDZ vs. PySCF to 1e-9 Eₕ.
-2. Results type (energies, orbitals, density) and convergence error type.
+### M4 Minimal RHF — agreed (2026-12-16)
+Everything goes into `qc_scf`, which will depend on `qc_molecule`. Not in M4: DIIS and better
+guesses (M5), open shells (M8).
+- API: `ScfSystem::new(&molecule, &shells)` (S, T, V, nuclear repulsion, electron counts), then
+  `rhf(&system, &mut dyn JkBuilder, <convergence>) -> Result<RhfResult, ScfError>`. `RhfResult`:
+  total and electronic energy, orbital energies, coefficients, density, iteration count, number
+  of dropped basis functions.
+- Convergence parameters are an explicit argument of the method (author), read as: no hidden
+  defaults. Suggested values `|ΔE| < 1e-10` Eₕ, largest element of `Xᵀ(FPS − SPF)X < 1e-7` Eₕ,
+  at most 100 iterations go into the docs and tests.
+- The non-convergence error carries diagnostics only (iterations, last energy change, last
+  commutator); the last density may be added in M5 or M7 for restarts.
+- Guess: core Hamiltonian only (the default guess stays open, D11).
+
+1. [ ] Symmetric eigendecomposition in `qc_matrix`; orthogonalisation in `qc_scf` (D10).
+   Verification: `XᵀSX = 1`, dropped functions for a nearly dependent basis.
+2. [ ] Density, RHF iterations, result and error types (these two were separate increments
+   before; the loop cannot be written without them). Verification, total energies in Eₕ from
+   PySCF, geometries in bohr, tested to 1e-9:
+   - H2 STO-3G, R = 1.4: −1.116714325063
+   - HeH⁺, R = 1.4632, STO-3G with Szabo–Ostlund's ζ (He 2.0925, H 1.24): −2.860658555527. The
+     library STO-3G has other ζ (−2.841836499287), so the test needs inline exponents.
+   - H2O STO-3G, geometry of Crawford project 3: −74.942079928192
+   - H2O cc-pVDZ, same geometry: −75.989795819918
+
+   Plain iterations from the core guess reach the suggested criteria after 2, 8, 20 and 46
+   iterations (checked with a NumPy prototype).
 
 ### M5 Robust SCF — needs D11, D12, D13
 1. DIIS. Verification: same energies, fewer iterations. Test that the iteration count stays
@@ -199,9 +221,9 @@ Design of increment 2 (author, 2026-12-15):
    parallel over points, streamed output, restart from partial output.
    Verification: smooth H2 RHF curve, symmetric coordinates give symmetric energies.
 
-### M8 UHF / ROHF — needs D9
+### M8 UHF / ROHF
 1. UHF. Verification: H atom (exact −0.5 Eₕ basis limit), O2 triplet, CH2 vs. PySCF, `⟨S²⟩`.
-2. ROHF (if chosen in D9).
+2. ROHF (D9).
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -277,27 +299,23 @@ first (`~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500), but SCF goes thr
 abstraction so direct SCF and density fitting (F19) can be added without touching SCF code.
 Whether CC uses physicists' `⟨ij|kl⟩` internally is left to D16.
 
-### D8 Density-matrix convention
-Closed-shell `P = 2 C_occ C_occᵀ` (Szabo–Ostlund; `P` counts electrons, `tr(PS) = N`) vs.
-`D = C_occ C_occᵀ` with the factor 2 in the formulas. Pro of `P`: matches Szabo–Ostlund
-formulas directly. Pro of `D`: same form for RHF and UHF spin densities. Mostly taste, but
-mixing them gives wrong energies, so pick one.
+### D8 Density-matrix convention — decided (2026-12-16)
+A density counts electrons: `P^σ = C^σ_occ C^σ_occᵀ` with `tr(P^σ S) = N_σ`, and
+`P = P^α + P^β` (`2 C_occ C_occᵀ` for a closed shell). `F^σ = h + J[P] − K[P^σ]` and
+`E_el = ½ Σ_σ tr(P^σ (h + F^σ))` hold for RHF and UHF alike. Struct `Density` (author's idea) with
+private storage and named accessors `alpha()`, `beta()`, `total()`, `spin() = P^α − P^β`, so the
+factor 2 can't be mixed up; a closed shell stores one matrix, and β storage, `beta()` and
+`spin()` come with UHF (M8). Rejected: a runtime flag for the form held, plain matrices.
 
-### D9 HF variants
-- **RHF**: closed shells, required for everything.
-- **UHF**: open shells, α and β orbitals different. Simple, robust. Con: spin contamination
-  (`⟨S²⟩` wrong), which affects open-shell CC references.
-- **ROHF**: open shells with spin-pure reference. Needed for RCCSD(T) on open-shell systems
-  (radicals, many atom–molecule PES). Con: Fock-operator conventions are ambiguous and the
-  implementation is trickier.
-Decide which are in scope and their order (suggestion: RHF → UHF → ROHF).
+### D9 HF variants — decided (2026-12-16)
+All three, in the order RHF (M4) → UHF → ROHF (M8). ROHF gives the spin-pure reference that
+RCCSD(T) for open shells needs.
 
-### D10 Orthogonalisation
-*What it is:* the AO basis is not orthonormal and must be transformed by `X` with
-`Xᵀ S X = 1`. **Symmetric** (`S^{-1/2}`): keeps orbitals closest to the AOs, but fails with
-near-linear dependence (diffuse basis sets, aug-cc-pVXZ at long range, which matters for PES
-tails). **Canonical**: drops eigenvectors of `S` below a threshold, robust. Recommendation:
-canonical with a threshold (~1e-8), symmetric when no eigenvalue is dropped.
+### D10 Orthogonalisation — decided (2026-12-16)
+`X` with `XᵀSX = 1`: canonical, dropping eigenvectors of `S` with eigenvalues below a threshold
+(~1e-8), and symmetric (`S^{-1/2}`) when none is dropped. Robust for diffuse basis sets.
+Consequence: if the number of dropped functions changes along a PES, the energy makes a small
+jump, so results report that number.
 
 ### D11 Initial guess
 Core Hamiltonian (trivial, poor for larger molecules), generalised Wolfsberg–Helmholz,
@@ -436,7 +454,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F1 | Molecule, element data, xyz input, ghost atoms | Geometry definition, counterpoise | core | done (M1) |
 | F2 | Gaussian basis sets, loader, normalisation | Everything | core | done (M1) |
 | F3 | One-electron integrals (S, T, V) | Hamiltonian | core | done (M2) |
-| F4 | ERIs with screening | Hamiltonian, Fock build | core | in progress (M3) |
+| F4 | ERIs with screening | Hamiltonian, Fock build | core | done (M3) |
 | F5 | Multipole integrals | Dipole moments, properties | recommended | open |
 | F6 | RHF | Closed-shell reference | core | open |
 | F7 | UHF | Open-shell reference, bond breaking | recommended | open |

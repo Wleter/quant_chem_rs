@@ -3,8 +3,8 @@
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1 (molecule, basis sets) and M2 (one-electron integrals) are
-done, M3 (ERIs) is in progress. Principles, decisions, features and milestones are in
+built from single-point energies. M1 (molecule, basis sets), M2 (one-electron integrals) and M3
+(ERIs) are done, M4 (RHF) is in progress. Principles, decisions, features and milestones are in
 `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile.
@@ -55,6 +55,11 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   screening (default `τ = 1e-12`, tests use `τ = 0`). SCF reaches the integrals only through a
   J/K trait in crate `qc_scf` (several symmetric densities in, J and/or K out, used as
   `&mut dyn`), so direct SCF and density fitting can be added later.
+- HF variants (D9): RHF → UHF → ROHF.
+- Orthogonalisation (D10): canonical, dropping overlap eigenvalues below ~1e-8; symmetric
+  (`S^{-1/2}`) when none is dropped.
+- Density matrices (D8) count electrons: `P^σ = C^σ_occ C^σ_occᵀ`, `P = P^α + P^β`. They are held
+  in a `Density` struct in `qc_scf` and taken by name (`alpha()`, `total()`), never as a bare `D`.
 - Dense matrices (D26): `qc_matrix` types only; no other crate names faer. New matrix
   operations are added to `qc_matrix` when first needed.
 - Memory (author, 2026-12-15): every allocation growing faster than `N²` (ERI tensor, later
