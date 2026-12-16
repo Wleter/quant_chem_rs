@@ -1,4 +1,4 @@
-<!-- synced: 9f9cf3d -->
+<!-- synced: 7102457 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -24,6 +24,8 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
 - `shell_pair` (private) — `ShellPair` of two groups: per primitive pair `p`, `P` and the sparse
   Hermite expansion of every function pair, with contraction coefficients and spherical
   transformation included.
+- `primitive_batches` (private) — `PrimitiveBatches`: the ket form of a `ShellPair` (held by it),
+  with the data of 2, 4 or 8 primitive pairs ("lanes") next to each other and signed coefficients.
 - `eri_kernel` (private) — fast kernel `EriKernel::compute(&bra, &ket)` over `ShellPair`s (M3.3).
 - `two_electron` (cfg(test)) — reference kernel `electron_repulsion_quartet([&Shell; 4])`,
   deliberately simple; tests compare `EriKernel` with it.
@@ -53,7 +55,10 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
 - ERI: chemists' notation, `2π^{5/2}/(pq√(p+q)) Σ E^{ab}_{tuv} Σ (−1)^{τ+ν+φ} E^{cd}_{τνφ}
   R_{t+τ,u+ν,v+φ}(α = pq/(p+q), P − Q)`.
 - `EriKernel`: Hermite indices are compact and ordered by `t + u + v` (`hermite_index`), so lower
-  orders are prefixes and `CompactHermiteCoulomb` raises whole contiguous runs. Per bra primitive
+  orders are prefixes. Boys, recurrence and ket sums run over batches of ket primitives in arrays
+  `[f64; W]` (no `unsafe` or `std::simd`; relies on `target-cpu=native` for the speed). A batch
+  with one member is not made: that primitive uses the path vectorised over the bra's `tuv`
+  (`add_primitive`), which is much faster for high `l`. Per bra primitive
   pair: sum over ket primitives and ket terms for all bra `tuv`, transpose, apply the bra terms.
   The ket is contracted once per bra primitive, so bra/ket order matters; `quartet_cost` picks
   it. The kernel knows no shells or groups, only function pairs and their expansions.
@@ -71,7 +76,9 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
   at most `0.01 τ (Q_ab + Q_cd)`. τ = 0 keeps all. `Q_ab` comes from the full pairs.
 - Boys: `F_m(T) = ∫₀¹ t^{2m} exp(−T t²) dt`, the output slice length defines the highest order;
   asymptotic branch from `T ≥ 50 + 2 m_max` (dropped tail < 1e-18 there). Grid points always
-  computed as `i as f64 * GRID_SPACING`. Table memory `(m_max + 8)(501 + 20 m_max)` doubles.
+  computed as `i as f64 * GRID_SPACING`. Table memory `(m_max + 9)(501 + 20 m_max)` doubles.
+  `BoysTable::evaluate` is the one-lane case of `evaluate_batch`, which takes `exp(−T)` from a Taylor
+  series too and checks its arguments in debug builds only.
 - `nuclear_attraction` builds a `BoysTable` per call (~0.1 ms); one-electron spherical blocks
   allocate small matrices per pair (only for spherical `l ≥ 2`).
 
@@ -97,8 +104,10 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   up to L = 11, both kinds: worst 3.2e-16 abs. (tested 1e-14); 8 permutational symmetries and
   translation invariance to 9e-17.
 - `EriKernel` (M3.3) vs. the reference kernel, total L ≤ 10, mixed kinds, different contraction
-  lengths, bra/ket exchanged: worst 8.9e-16 abs. (tested 5e-15); `CompactHermiteCoulomb` vs.
-  `HermiteCoulomb` up to order 16. (gg|gg) is covered by the `qc_scf` J/K test vs. PySCF.
+  lengths (all batch widths, padded batches, left-over primitive), bra/ket exchanged: worst below
+  9e-16 abs. (tested 5e-15); `CompactHermiteCoulomb` vs. `HermiteCoulomb` up to order 16 (3e-14 of
+  the largest integral of the order; at order 14 both are rounding-limited at 1e-14, checked with
+  mpmath). (gg|gg) is covered by the `qc_scf` J/K test vs. PySCF.
 - `EriTensor` (τ = 0, fast kernel): H2O STO-3G all 406 elements and H2O cc-pVDZ 300 sampled
   elements vs. mpmath worst 2.7e-15 (the 4.8 Eₕ O 1s element) and 5.0e-16 abs. (tested
   5e-15); shells sharing primitives (p, d, s) vs. the reference kernel (5e-15); sums of all unique
@@ -132,44 +141,38 @@ quartets of six spherical shells on different centres with 1 or 3 primitives eac
 
 | System | reference kernel | `EriKernel` | PySCF 2.15.1 |
 |---|---|---|---|
-| ssss, 1 / 3 | 66 µs / 2.29 ms | 72 µs / 0.39 ms | 60 µs / 0.47 ms |
-| pppp, 1 / 3 | 0.94 / 62.7 ms | 0.20 / 4.38 ms | 0.11 / 5.05 ms |
-| dddd, 1 / 3 | 23.6 / 1543 ms | 1.37 / 52.2 ms | 1.12 / 67.0 ms |
-| ffff, 1 / 3 | 259 / 18914 ms | 8.08 / 273 ms | 11.8 / 655 ms |
-| H2O cc-pVDZ (N = 24) | 92.8 ms | 4.23 ms | 3.74 ms |
-| (H2O)3 cc-pVDZ (N = 72) | 6181 ms | 250 ms | 126 ms |
+| ssss, 1 / 3 | 66 µs / 2.29 ms | 78 µs / 0.29 ms | 41 µs / 0.47 ms |
+| pppp, 1 / 3 | 0.94 / 62.7 ms | 0.21 / 2.19 ms | 0.10 / 4.99 ms |
+| dddd, 1 / 3 | 23.6 / 1543 ms | 1.38 / 27.0 ms | 1.11 / 66.1 ms |
+| ffff, 1 / 3 | 259 / 18914 ms | 8.33 / 216 ms | 11.4 / 662 ms |
+| H2O cc-pVDZ (N = 24) | 92.8 ms | 2.32 ms | 3.69 ms |
+| (H2O)3 cc-pVDZ (N = 72) | 6181 ms | 135 ms | 126 ms |
 
-- `ShellGroup` gave the last factor of 3.8 (H2O) and 3.7 ((H2O)3); without it 16.1 and 917 ms.
-- (H2O)3 is still 2 times slower than PySCF; negligible primitive pairs are part of it.
-  Experiment (testing worktree, 2026-12-16, best of 8, τ = 0, all pairs kept: 263 ms), dropping
+With default τ: H2O 2.40 ms, (H2O)3 76 ms. Runs of the same code differ by up to 5 %.
+
+- Batches of ket primitives (M3.6), before → after: pppp, 3 4.44 → 2.19 ms; dddd, 3 48.2 → 27.0;
+  ffff, 3 292 → 216; H2O 4.45 → 2.32; (H2O)3 263 → 135, default τ 136 → 76 ms. Single primitives
+  don't gain (ssss, 1 8 % and ffff, 1 4 % slower). Tried: at most 4 lanes (6 % slower for water,
+  slower for the 3-primitive classes), padding instead of a left-over primitive (ffff, 3 332 ms).
+- Pitfalls found in the hot loops: `chunks_exact` with a runtime length costs an integer division
+  per call, and a hand-written pairwise lane sum was vectorised with slow gathers (the plain
+  `iter().sum()` is faster).
+- `ShellGroup` gave a factor of 3.8 (H2O) and 3.7 ((H2O)3); without it 16.1 and 917 ms.
+- Choice of the primitive cutoff, before batches: experiment (testing worktree, 2026-12-16, best of 8, τ = 0, all pairs kept: 263 ms), dropping
   primitive pairs by overlap exponent `αβ/p R²` or by their own Schwarz bound `√(ab|ab)`:
   exponent > 60: 178 ms, error 1e-17; > 40: 159 ms, 1e-16; bound < 1e-16: 151 ms, 2e-16;
   < 1e-14: 135 ms, 2e-14; < 1e-12: 123 ms, 1.3e-12; < 1e-10: 106 ms, 8e-11. For a single H2O
   the gain is at most 4 %.
-- With the primitive cutoff (increment 5) and default τ: H2O 4.40 ms, (H2O)3 134 ms; τ = 0 is
-  unchanged within noise (4.41, 259 ms).
-- Each `compute` builds a `BoysTable` (most of the 71 µs of ssss, 1), noticeable only for tiny
-  systems.
-- Profile (2026-12-16, user-space cycles, shares of all samples including setup), functions with
-  what is inlined into them:
+- Each `compute` builds a `BoysTable` (most of the 78 µs of ssss, 1, a third of pppp, 1),
+  noticeable only for tiny systems.
+- Profile of (H2O)3 with default τ: `EriKernel::compute` (setup of the batches and contractions,
+  inlined) 49 %, recurrence 21 %, Boys 12 %, clearing buffers 5 %, `EriTensor::compute` 5 %.
+  Before the batches: 41, 40, 12, –, 3 %.
 
-  | Function | pppp, 1 | pppp, 3 |
-  |---|---|---|
-  | `boys_reference` (filling the `BoysTable`) | 36 % | 2 % |
-  | `CompactHermiteCoulomb::compute` | 14 % | 43 % |
-  | `EriKernel::compute` (contractions, sign/index copy) | 26 % | 42 % |
-  | `BoysTable::evaluate` | 3 % | 9 % |
-  | `EriTensor::compute` (mostly `store_block`) | 8 % | < 1 % |
-
-  (H2O)3 with default τ: kernel 41 %, recurrence 40 %, Boys 12 %, `EriTensor::compute` 3 %.
-
-Boys (2026-12-14, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
+Boys (2026-12-16, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
 
 | n | reference, T < 40 | table, T < 40 | reference, T ∈ [200, 1000) | table, same |
 |---|---|---|---|---|
-| 0 | 95 | 8.6 | 2.7 | 3.0 |
-| 4 | 96 | 20.4 | 4.4 | 4.6 |
-| 16 | 122 | 45.8 | 9.3 | 9.6 |
-
-Table cost for larger `n` is dominated by the dependent chain of divisions by `2m + 1` in
-`downward_recursion`. Possible next step: precomputed reciprocals.
+| 0 | 97 | 7.2 | 3.3 | 3.9 |
+| 4 | 98 | 13.8 | 4.6 | 5.5 |
+| 16 | 126 | 25.7 | 8.7 | 9.9 |

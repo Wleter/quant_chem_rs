@@ -71,7 +71,7 @@ changes are noted as `Deviation: <what and why>`.
 | M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
-| M3 Two-electron integrals | in progress: 1–5 and accuracy check done; 6 (kernel optimisation) needs a design |
+| M3 Two-electron integrals | in progress: 1–6 and accuracy check done; author decides on more optimisation or closing it |
 | M4 Minimal RHF | proposed |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
@@ -170,8 +170,9 @@ Design of increment 2 (author, 2026-12-15):
 5. [x] Skip negligible primitive pairs by their Schwarz bounds, with a threshold of `τ/100`
    (decided 2026-12-16, over a cutoff on the overlap exponent): (H2O)3 259 → 134 ms with default
    τ (PySCF 126). `cargo flamegraph` works, profiles in `qc_integral.md`. (done: 9f9cf3d)
-6. [ ] (direction wanted by the author 2026-12-16, design open) Optimise what dominates the
-   profile: the Hermite Coulomb recurrence and the contractions in `EriKernel::compute`.
+6. [x] Evaluate 2, 4 or 8 ket primitives at once (`PrimitiveBatches`; agreed 2026-12-16): Boys,
+   recurrence and ket contraction. (H2O)3 with default τ 136 → 76 ms (PySCF 126), H2O 4.4 → 2.4
+   (PySCF 3.7).
 
 ### M4 Minimal RHF — needs D8, D9, D10
 1. Core-Hamiltonian guess, orthogonalisation, Roothaan–Hall iterations, J/K build, energy.
