@@ -72,7 +72,7 @@ changes are noted as `Deviation: <what and why>`.
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
-| M4 Minimal RHF | agreed (2026-12-16), in progress |
+| M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | proposed |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
@@ -183,8 +183,8 @@ guesses (M5), open shells (M8).
   total and electronic energy, orbital energies, coefficients, density, iteration count, number
   of dropped basis functions.
 - Convergence parameters are an explicit argument of the method, `Convergence { energy,
-  commutator, max_iterations }` without `Default` (author). Suggested values `|ΔE| < 1e-10` Eₕ, largest element of `Xᵀ(FPS − SPF)X < 1e-7` Eₕ,
-  at most 100 iterations go into the docs and tests.
+  commutator, max_iterations }` without `Default` (author). Suggested in the docs: `|ΔE| < 1e-10`
+  Eₕ, largest element of `Xᵀ(F P^α S − S P^α F)X < 1e-7` Eₕ, at most 100 iterations.
 - The non-convergence error carries diagnostics only (iterations, last energy change, last
   commutator); the last density may be added in M5 or M7 for restarts.
 - Guess: core Hamiltonian only (the default guess stays open, D11).
@@ -192,17 +192,11 @@ guesses (M5), open shells (M8).
 1. [x] Symmetric eigendecomposition in `qc_matrix`; `Orthogonalization` in `qc_scf` (D10).
    Verification: closed forms, `XᵀSX = 1`, dropped functions for a nearly dependent basis.
    (done: b4a8e15)
-2. [ ] Density, RHF iterations, result and error types (these two were separate increments
-   before; the loop cannot be written without them). Verification, total energies in Eₕ from
-   PySCF, geometries in bohr, tested to 1e-9:
-   - H2 STO-3G, R = 1.4: −1.116714325063
-   - HeH⁺, R = 1.4632, STO-3G with Szabo–Ostlund's ζ (He 2.0925, H 1.24): −2.860658555527. The
-     library STO-3G has other ζ (−2.841836499287), so the test needs inline exponents.
-   - H2O STO-3G, geometry of Crawford project 3: −74.942079928192
-   - H2O cc-pVDZ, same geometry: −75.989795819918
-
-   Plain iterations from the core guess reach the suggested criteria after 2, 8, 20 and 46
-   iterations (checked with a NumPy prototype).
+2. [x] `Density`, `ScfSystem`, RHF iterations, result and error types. Verification: H2, HeH⁺
+   (Szabo–Ostlund's exponents), H2O in STO-3G and cc-pVDZ (spherical and Cartesian) vs. PySCF,
+   numbers in `qc_scf.md`. Finding: the BSE file's STO-3G has more digits than the copy behind
+   Crawford's published water energy, which shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees
+   with us. (done: a309e41)
 
 ### M5 Robust SCF — needs D11, D12, D13
 1. DIIS. Verification: same energies, fewer iterations. Test that the iteration count stays
@@ -458,7 +452,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F3 | One-electron integrals (S, T, V) | Hamiltonian | core | done (M2) |
 | F4 | ERIs with screening | Hamiltonian, Fock build | core | done (M3) |
 | F5 | Multipole integrals | Dipole moments, properties | recommended | open |
-| F6 | RHF | Closed-shell reference | core | open |
+| F6 | RHF | Closed-shell reference | core | done (M4), convergence aids in M5 |
 | F7 | UHF | Open-shell reference, bond breaking | recommended | open |
 | F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | open |
 | F9 | DIIS, damping, level shift | SCF convergence | core | open |

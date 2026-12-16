@@ -1,10 +1,10 @@
-<!-- synced: b4a8e15 -->
+<!-- synced: a309e41 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
 built from single-point energies. M1 (molecule, basis sets), M2 (one-electron integrals) and M3
-(ERIs) are done, M4 (RHF) is in progress. Principles, decisions, features and milestones are in
+(ERIs) and M4 (minimal RHF) are done. Principles, decisions, features and milestones are in
 `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile.
@@ -20,14 +20,15 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, `Shell`, S, T, V, `EriTensor` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, shells for a molecule in AO order |
-| `qc_scf` | `JkBuilder` trait for Coulomb/exchange matrices, in-core `InCoreJk`, `Orthogonalization` |
+| `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`), `JkBuilder` trait and in-core `InCoreJk` |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 
 ## Dependency layers
 
 `qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_integral` depends on `qc_matrix`
-and `qc_utils` (`memory`); `qc_basis` on `qc_integral` and `qc_molecule`; `qc_scf` on `qc_integral` and `qc_matrix`. Elsewhere `qc_utils`
+and `qc_utils` (`memory`); `qc_basis` on `qc_integral` and `qc_molecule`; `qc_scf` on `qc_integral`,
+`qc_matrix` and `qc_molecule`. Elsewhere `qc_utils`
 is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
