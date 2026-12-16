@@ -28,7 +28,7 @@ points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk`.
 
 - J and K of random symmetric densities vs. PySCF 2.15.1 `get_jk`, H2O cc-pVDZ and the `HIGH_L`
   system (up to g), Cartesian and spherical: worst 7.7e-14 Eₕ abs. (tested 2e-13). Only spherical
-  H2O runs by default, the others are `#[ignore]`d as slow (the reference ERI kernel).
+  H2O runs by default, the others are `#[ignore]`d as slow (2.7 s in debug, 0.1 s in release).
 - Direct `N⁴` sums on four s functions (1e-14); linearity in `D`; `tr(D J[D]) > 0`;
   `tr(D J[D]) = tr(D K[D])` for `D = c cᵀ`; several densities and every request bitwise equal to
   single builds.
