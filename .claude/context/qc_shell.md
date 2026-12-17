@@ -1,4 +1,4 @@
-<!-- synced: bd91617 -->
+<!-- synced: 2ce2a63 -->
 # qc_shell
 
 Gaussian basis functions: contracted shells and the basis they form. Split from `qc_integral`
@@ -6,12 +6,14 @@ Gaussian basis functions: contracted shells and the basis they form. Split from 
 doesn't depend on integrals. Entry points: `Shell::new`, `ShellKind`, `AoBasis`.
 
 **Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · external `thiserror` · **Used by:**
-`qc_integral`, `qc_basis`, `qc_scf`
+`qc_integral`, `qc_operator`, `qc_basis`, `qc_scf`
 
 ## Modules
 
 - `ao_basis` — `AoBasis` (shells, function ranges, distinct centres), `function_offsets` (also used
   for the shell groups of the ERIs).
+- `pair_matrix` — `AoBasis::matrix_from_shell_pairs`: the loop over shell pairs, spherical
+  transformation and (anti)symmetry shared by all one-electron matrices.
 - `shell` — `Shell`, `ShellKind`, `ShellError`, Cartesian component order.
 - `spherical` — `cartesian_to_spherical(l)`, rows of normalised real solid harmonics, and
   `transform_axis` for one index of a four-index block.

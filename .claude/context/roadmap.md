@@ -224,12 +224,15 @@ latter.
    - R1 [x] crate `qc_shell`: `Shell`, `ShellKind`, spherical transformation, and `AoBasis`, which
      replaces `&[Shell]` in all public functions. Benchmarks unchanged (`qc_integral.md`). Function
      labels left to increment 3, their first use. (done: bd91617)
-   - R2 [ ] **Next.** one-electron operators in a separate crate (author, 2026-12-17). The proposal
-     below is agreed as a direction, but the author wants to experiment with how operators are
-     written, so treat the API as provisional. Once they exist, the free functions (`overlap`,
-     `kinetic`, …) go. Sketch: `basis.matrix(&op)`; a trait for separable operators with
-     `element(&self, [x, y, z]: [Axis; 3]) -> f64` and the number of ket derivatives; a second kind
-     for `1/r` (`Attraction::nuclei(&molecule)`). ERIs stay separate.
+   - R2 [ ] **In progress.** one-electron operators in a separate crate (author, 2026-12-17). The
+     proposal below is agreed as a direction, but the author wants to experiment with how operators
+     are written, so treat the API as provisional. ERIs stay separate.
+     First version built (`qc_operator.md`): `basis.matrix(&op)` with formulas
+     (`DifferentialOperator`), local rules (`LocalRule`) and `Attraction`.
+     Open for the author: which style(s) to keep (Claude recommends formulas, with rules as the
+     extension point); crate name; `&x * &dy` with references; whether kinetic energy and
+     attraction can be summed into one operator. Then: measure performance, switch `qc_scf` to
+     operators, remove the free functions (`overlap`, `kinetic`, …).
    - R3 [ ] crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
      same basis, not only the same size.
    - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for

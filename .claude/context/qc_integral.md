@@ -1,4 +1,4 @@
-<!-- synced: bd91617 -->
+<!-- synced: 2ce2a63 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -15,8 +15,8 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
   `BoysTable` (8-term Taylor on a 0.1 grid, then downward recursion).
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
-- `one_electron` — S, T, V (`PointCharge`, `GaussianCharge`) via a private `PrimitiveIntegral` trait and one
-  shell-pair loop (`symmetric_matrix`).
+- `one_electron` — S, T, V (`PointCharge`, `GaussianCharge`) via a private `PrimitiveIntegral` trait and
+  the shell-pair loop of `qc_shell`.
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
   share exponents (general contractions), computed together in the ERIs.
 - `shell_pair` (private) — `ShellPair` of two groups: per primitive pair `p`, `P` and the sparse
