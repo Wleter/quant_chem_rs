@@ -1,12 +1,12 @@
-<!-- synced: ce65f4b -->
+<!-- synced: b091ef8 -->
 # qc_operator
 
 One-electron operators and their matrices over an `AoBasis` (roadmap R2). The caller writes the matrix
 element, how it is computed is hidden: `basis.matrix(&operator)` (extension trait `OperatorMatrix`).
-Still marked **experimental**; no other crate uses it yet.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (potentials only), `qc_molecule`
-(`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** none yet
+(`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** `qc_scf`,
+`qc_basis` (tests only, so the two depend on each other in dev builds, which Cargo allows)
 
 ## Modules
 
@@ -36,14 +36,16 @@ Still marked **experimental**; no other crate uses it yet.
 - `r`, `∇`, `r × ∇`, `xz`, `y²` (formulas as rules) vs. PySCF over spherical d, p, s, f on three centres
   (5e-14); the script checks PySCF against grid integration (1e-7), which fixes signs and the side of
   the derivatives.
-- Overlap and kinetic energy vs. `qc_integral` (other recurrences), both kinds mixed (5e-14).
+- Overlap and kinetic energy vs. PySCF over the same shells, spherical and Cartesian (5e-14); overlap
+  normalisation for `l ≤ 6`, both kinds. Until they were removed, the Hermite-based functions of
+  `qc_integral` agreed too. H2O cc-pVDZ overlap vs. PySCF in `qc_basis`.
 - Rules and nested sums vs. formulas without the symmetry shortcut; formula algebra (commutators,
   associativity, order, symmetry). Potentials equal the wrapped functions exactly.
 
 ## Performance
 
 `cargo.sh bench -p qc_operator --bench one_electron` (2026-12-17, second machine, one thread), cc-pVDZ
-water, function of `qc_integral` / rule:
+water, removed function of `qc_integral` / rule:
 
 | | (H2O)1 | (H2O)3 | (H2O)10 |
 |---|---|---|---|

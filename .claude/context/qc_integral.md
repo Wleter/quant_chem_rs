@@ -1,13 +1,14 @@
-<!-- synced: 2ce2a63 -->
+<!-- synced: b091ef8 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
 D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_shell::AoBasis`:
-`overlap`, `kinetic`, `nuclear_attraction`, `gaussian_charge_attraction`, `EriTensor::compute`; also
-`boys_reference`, `BoysTable`. The one-electron functions will be replaced by operators (roadmap R2).
+`EriTensor::compute`, `nuclear_attraction`, `gaussian_charge_attraction`; also `boys_reference`,
+`BoysTable`. The attraction functions are public for `qc_operator::Potential`, which other crates use
+instead; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_scf`, `qc_basis` (tests only)
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_scf`
 
 ## Modules
 
@@ -15,8 +16,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
   `BoysTable` (8-term Taylor on a 0.1 grid, then downward recursion).
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
-- `one_electron` — S, T, V (`PointCharge`, `GaussianCharge`) via a private `PrimitiveIntegral` trait and
-  the shell-pair loop of `qc_shell`.
+- `one_electron` — V (`PointCharge`, `GaussianCharge`) over the shell-pair loop of `qc_shell`.
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
   share exponents (general contractions), computed together in the ERIs.
 - `shell_pair` (private) — `ShellPair` of two groups: per primitive pair `p`, `P` and the sparse
@@ -83,15 +83,11 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
 - Boys: `boys_reference` vs. mpmath (50 digits, `m ≤ 32`, `T ≤ 1e5`) worst 2.8e-15 rel.
   (tested 1e-14); `BoysTable` vs. mpmath < 3e-15, vs. reference on a dense grid across all switch
   points 4.3e-15 (tested 1e-14); `F_m(0)`, recursion identity, monotonicity.
-- S, T: s–s closed forms (1e-12 rel.), normalisation for `l ≤ 5`, `HermiteE` vs. quadrature;
-  PySCF H2O STO-3G and the s–g/p–f `HIGH_L` system worst 1.4e-14 abs. (tested 1e-13); bra/ket
-  swap.
-- V: `R_{tuv}` vs. explicit derivatives (1e-14); s–s closed form; Gauss law at 60 bohr;
-  linearity in the charges; mpmath worst 1.1e-14 abs. (tested 5e-14).
+- V: `HermiteE` vs. quadrature; `R_{tuv}` vs. explicit derivatives (1e-14); s–s closed form; Gauss
+  law at 60 bohr; linearity in the charges; H2O STO-3G and the s–g/p–f `HIGH_L` system, both kinds,
+  vs. mpmath worst 1.1e-14 abs. (tested 5e-14); bra/ket swap; mixed kinds.
 - Gaussian-smeared charges: `−q (μν|ss)` with s of exponent `α/2` from the reference ERI kernel, up
   to g, both kinds, `α` = 0.04 to 900 (5e-14); `α` = 1e16 equals the point charge.
-- Spherical: contracted overlap = 1 for `l ≤ 6`, PySCF spherical S, T, V within the same
-  tolerances, mixed kinds.
 - ERI kernel (M3.1): Coulomb law of s Gaussians and one-centre form (1e-12 rel.); distant
   densities `3/R` (p, Cartesian) and `5/R` (d, spherical) at 60 bohr; PySCF `int2e`, 8 quartets
   up to L = 11, both kinds: worst 3.2e-16 abs. (tested 1e-14); 8 permutational symmetries and
@@ -125,7 +121,7 @@ came from a temporary dump test in the testing worktree.
 | ERI, H2O cc-pVDZ (300 sampled) | 2.4e-16 | 7.5e-15 |
 
 So deviations from PySCF of this size are PySCF's. Relative errors of ours for elements above
-1e-3 stay below 1.3e-13 (V, spherical) and 5e-15 (ERI). S and T were not checked this way.
+1e-3 stay below 1.3e-13 (V, spherical) and 5e-15 (ERI).
 
 ## Performance
 

@@ -224,17 +224,17 @@ latter.
    - R1 [x] crate `qc_shell`: `Shell`, `ShellKind`, spherical transformation, and `AoBasis`, which
      replaces `&[Shell]` in all public functions. Benchmarks unchanged (`qc_integral.md`). Function
      labels left to increment 3, their first use. (done: bd91617)
-   - R2 [ ] **In progress.** one-electron operators in a separate crate (author, 2026-12-17). The
-     proposal below is agreed as a direction, but the author wants to experiment with how operators
-     are written, so treat the API as provisional. ERIs stay separate.
+   - R2 [x] one-electron operators in a separate crate (author, 2026-12-17), from the proposal below.
+     ERIs stay separate.
      Decided (author, 2026-12-17): the goal is that the user sees the matrix element and the
      computation is hidden. Local rules (`LocalRule`) are the main style, with built-in overlap and
      kinetic energy; attraction is a sum of `inverse_distance` terms (`Potential`); formulas are for
      tests only; operators can be added and scaled. Built (`qc_operator.md`), about as fast as the
-     free functions. Remaining: switch `qc_scf` to operators, remove the public `overlap`, `kinetic`,
-     … of `qc_integral` (the old overlap and kinetic code stays as a check in tests).
+     free functions. `qc_scf` uses the operators, and `overlap` and `kinetic` are gone from
+     `qc_integral` (PySCF references moved to `qc_operator`); its attraction functions stay public
+     for `Potential`. (done: b091ef8)
      The same style for two-electron integrals: F34, F35.
-   - R3 [ ] crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
+   - R3 [ ] **Next.** crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
      same basis, not only the same size.
    - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
      increments 3–5). Generic over spin only with UHF (M8).

@@ -1,4 +1,4 @@
-<!-- synced: 2ce2a63 -->
+<!-- synced: b091ef8 -->
 # qc_shell
 
 Gaussian basis functions: contracted shells and the basis they form. Split from `qc_integral`
@@ -38,5 +38,5 @@ doesn't depend on integrals. Entry points: `Shell::new`, `ShellKind`, `AoBasis`.
 - Single-primitive norm for `l ≤ 4` (closed form, 1e-14), component order and index for `l ≤ 6`,
   every `ShellError`.
 - Spherical: explicit d rows, `C G Cᵀ = 1` for `l ≤ 6` (1e-14). Order and signs are checked against
-  PySCF by the integral tests of `qc_integral`.
+  PySCF by the tests of `qc_integral` and `qc_operator`.
 - `AoBasis`: numbering with mixed kinds, a centre that comes back later, empty basis.
