@@ -1,0 +1,96 @@
+"""Data files from the Basis Set Exchange (BSE), in its "complete" JSON format.
+
+The data comes from the files bundled with the `basis_set_exchange` library, so no network is
+needed.
+
+Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc_basis/test_data/`:
+
+- `sto-3g_h_o.json`: STO-3G for H and O (O has a fused sp shell, `angular_momentum: [0, 1]`).
+- `cc-pvdz_h_o.json`: cc-pVDZ for H and O (general contractions, `gto_spherical` d).
+- `def2-svp_h_i.json`: def2-SVP for H and I (I carries an effective core potential).
+
+Atomic potentials for the superposition-of-atomic-potentials (SAP) initial guess, for the elements
+1 to 118, in `crates/qc_scf/data/sap/` (Lehtola, Visscher, Engel,
+<https://doi.org/10.1063/5.0004046>):
+
+- `sap_helfem_large.json`: from non-relativistic atomic calculations with HelFEM.
+- `sap_grasp_large.json`: from four-component relativistic ones with GRASP, with finite nuclei.
+
+The potential of an atom with nuclear charge Z is `-Z_eff(r) / r` with
+`Z_eff(r) = Z + sum_k c_k erf(sqrt(a_k) r)`. The files store the exponents `a_k` and the coefficients
+`c_k` as one s shell per element. The coefficients sum to -Z, which is checked here.
+
+JSON has no comments, so every directory gets the licence of the library in a separate file,
+`LICENSE-basis-set-exchange`.
+
+Usage (from the repository root):
+    uv run reference_scripts/bse_data.py
+"""
+
+import json
+from importlib.metadata import distribution
+from pathlib import Path
+
+import basis_set_exchange as bse
+
+FIXTURE_DIR = Path("crates/qc_basis/test_data")
+FIXTURES = {
+    "sto-3g_h_o.json": ("sto-3g", [1, 8]),
+    "cc-pvdz_h_o.json": ("cc-pvdz", [1, 8]),
+    "def2-svp_h_i.json": ("def2-svp", [1, 53]),
+}
+
+SAP_DIR = Path("crates/qc_scf/data/sap")
+SAP_NAMES = ["sap_helfem_large", "sap_grasp_large"]
+SAP_ELEMENTS = list(range(1, 119))
+
+
+def bse_json(name: str, elements: list[int]) -> str:
+    """Returns the BSE JSON text of the basis set `name` for the given atomic numbers."""
+    # `get_basis` is untyped: it returns a dict without `fmt` and a str with it.
+    text = bse.get_basis(name, elements=elements, fmt="json")
+    if not isinstance(text, str):
+        raise TypeError(f"expected JSON text from basis_set_exchange, got {type(text).__name__}")
+    return text if text.endswith("\n") else text + "\n"
+
+
+def check_sap(text: str) -> None:
+    """Checks that every element has one s shell whose coefficients sum to minus its charge."""
+    elements = json.loads(text)["elements"]
+    assert [int(z) for z in elements] == SAP_ELEMENTS
+    for z, element in elements.items():
+        (shell,) = element["electron_shells"]
+        (coefficients,) = shell["coefficients"]
+        assert shell["angular_momentum"] == [0], z
+        assert len(coefficients) == len(shell["exponents"]), z
+        assert abs(sum(float(c) for c in coefficients) + int(z)) < 1e-10, z
+
+
+def write_license(directory: Path) -> None:
+    """Writes the licence of the library, with a line saying what it covers, into `directory`."""
+    library = distribution("basis_set_exchange")
+    (path,) = (file for file in library.files or [] if file.name == "LICENSE")
+    header = (
+        f"The JSON files with basis sets and atomic potentials in this directory were written by\n"
+        f"basis_set_exchange {library.version} (https://github.com/MolSSI-BSE/basis_set_exchange), which has the\n"
+        f"following licence.\n\n"
+    )
+    (directory / "LICENSE-basis-set-exchange").write_text(header + path.read_text().rstrip() + "\n")
+
+
+def main() -> None:
+    for directory in (FIXTURE_DIR, SAP_DIR):
+        directory.mkdir(parents=True, exist_ok=True)
+        write_license(directory)
+    for file_name, (name, elements) in FIXTURES.items():
+        (FIXTURE_DIR / file_name).write_text(bse_json(name, elements))
+        print(f"{file_name}: {name} for Z = {elements}")
+    for name in SAP_NAMES:
+        text = bse_json(name, SAP_ELEMENTS)
+        check_sap(text)
+        (SAP_DIR / f"{name}.json").write_text(text)
+        print(f"{name}.json: Z = {SAP_ELEMENTS[0]} to {SAP_ELEMENTS[-1]}")
+
+
+if __name__ == "__main__":
+    main()
