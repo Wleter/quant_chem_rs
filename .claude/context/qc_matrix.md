@@ -1,4 +1,4 @@
-<!-- synced: a309e41 -->
+<!-- synced: 693c962 -->
 # qc_matrix
 
 Dense real (`f64`) matrices for the workspace, hiding the linear-algebra backend (roadmap D26).
@@ -11,7 +11,7 @@ Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`, `MatrixRef::sym
 ## Modules
 
 - `matrix` — owned `Matrix` (constructors, indexing, views, `columns`, `submatrix_mut`,
-  `elementwise_dot`, `max_abs`, which returns NaN if any element is NaN).
+  `elementwise_dot`, `add_scaled`, `max_abs`, which returns NaN if any element is NaN).
 - `view` — `MatrixRef` (strided, read-only), `MatrixMut` (column-major, possibly a block);
   crate-private conversions to faer views.
 - `ops` — `Mul` for every pair of `Matrix`/`&Matrix`/`MatrixRef` (private `Operand` trait and a
