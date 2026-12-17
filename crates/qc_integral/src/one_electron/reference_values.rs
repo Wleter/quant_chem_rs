@@ -5,7 +5,9 @@
 //! 1.4.1). Do not edit by hand. Geometries in bohr, matrices row-major in PySCF's AO
 //! order, Cartesian ones in the axial `x^l` normalisation of `qc_integral`.
 
-use crate::{PointCharge, ShellKind};
+use qc_shell::ShellKind;
+
+use crate::PointCharge;
 use crate::test_utils::{ShellData, System};
 
 /// Water in STO-3G (s and p shells only), charges at the nuclei.

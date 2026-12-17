@@ -25,21 +25,23 @@ const SYMMETRY_TOLERANCE: f64 = 1e-10;
 /// # Examples
 ///
 /// ```
-/// use qc_integral::{
-///     EriTensor,
-///     Shell,
-///     ShellKind,
-/// };
+/// use qc_integral::EriTensor;
 /// use qc_matrix::Matrix;
 /// use qc_scf::{
 ///     InCoreJk,
 ///     JkBuilder,
 ///     JkRequest,
 /// };
+/// use qc_shell::{
+///     AoBasis,
+///     Shell,
+///     ShellKind,
+/// };
 /// use qc_utils::memory::MemoryBudget;
 ///
 /// let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![0.8], vec![1.0])?;
-/// let eri = EriTensor::compute(&[s], 0.0, &MemoryBudget::unlimited())?;
+/// let basis = AoBasis::new(vec![s]);
+/// let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited())?;
 /// let repulsion = eri.get(0, 0, 0, 0);
 ///
 /// // With a single basis function, J and K are both D (00|00).
@@ -272,7 +274,8 @@ mod reference_values;
 
 #[cfg(test)]
 mod tests {
-    use qc_integral::{
+    use qc_shell::{
+        AoBasis,
         Shell,
         ShellKind,
     };
@@ -289,8 +292,8 @@ mod tests {
     use super::*;
     use crate::test_utils::{
         CC_PVDZ,
+        ao_basis,
         molecule,
-        molecule_shells,
     };
 
     /// Absolute tolerance against PySCF, in Eₕ. The largest deviation is 7.7e-14; every element
@@ -317,13 +320,13 @@ mod tests {
         }
     }
 
-    fn builder(shells: &[Shell]) -> InCoreJk {
-        InCoreJk::new(EriTensor::compute(shells, 0.0, &MemoryBudget::unlimited()).unwrap())
+    fn builder(basis: &AoBasis) -> InCoreJk {
+        InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap())
     }
 
     /// Water in cc-pVDZ with all functions of the given kind.
     fn h2o(kind: ShellKind) -> InCoreJk {
-        builder(&molecule_shells(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind))
+        builder(&ao_basis(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind))
     }
 
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one
@@ -331,18 +334,18 @@ mod tests {
     fn high_l(kind: ShellKind) -> InCoreJk {
         let a = (0..=4).map(|l| ([0.1, -0.2, 0.3], l, [1.7, 0.45], [0.6, 0.5]));
         let b = [1, 3].map(|l| ([1.1, 0.7, -0.9], l, [0.9, 0.3], [0.4, 0.7]));
-        let shells: Vec<Shell> = a
+        let basis: AoBasis = a
             .chain(b)
             .map(|(center, l, exponents, coefficients)| {
                 Shell::new(center, l, kind, exponents.to_vec(), coefficients.to_vec()).unwrap()
             })
             .collect();
-        builder(&shells)
+        builder(&basis)
     }
 
     /// Four s functions at positions without symmetry, so that all unique integrals differ.
     fn four_s() -> InCoreJk {
-        let shells: Vec<Shell> = [
+        let basis: AoBasis = [
             ([0.0, 0.0, 0.0], 1.1),
             ([0.9, 0.2, -0.3], 0.6),
             ([-0.4, 1.3, 0.5], 0.8),
@@ -351,7 +354,7 @@ mod tests {
         .into_iter()
         .map(|(center, exponent)| Shell::new(center, 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap())
         .collect();
-        builder(&shells)
+        builder(&basis)
     }
 
     /// A symmetric matrix without structure, different for each `seed`.
@@ -471,7 +474,7 @@ mod tests {
 
     #[test]
     fn test_no_functions() {
-        let (j, k) = build_jk(&mut builder(&[]), &Matrix::zeros(0, 0));
+        let (j, k) = build_jk(&mut builder(&AoBasis::new(Vec::new())), &Matrix::zeros(0, 0));
         assert_eq!((j, k), (Matrix::zeros(0, 0), Matrix::zeros(0, 0)));
     }
 

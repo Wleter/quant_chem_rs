@@ -1,12 +1,13 @@
 //! Test fixtures: shell data and reference matrices of generated reference systems.
 
 use qc_matrix::Matrix;
-
-use crate::{
-    PointCharge,
+use qc_shell::{
+    AoBasis,
     Shell,
     ShellKind,
 };
+
+use crate::PointCharge;
 
 /// One shell as written by a reference script, with the coefficients for normalised primitives
 /// as passed to [`Shell::new`].
@@ -42,17 +43,13 @@ pub(crate) struct System {
 }
 
 impl System {
-    pub(crate) fn shells(&self) -> Vec<Shell> {
+    pub(crate) fn basis(&self) -> AoBasis {
         self.shells.iter().map(ShellData::shell).collect()
-    }
-
-    pub(crate) fn n_functions(&self) -> usize {
-        self.shells().iter().map(Shell::n_functions).sum()
     }
 
     /// Returns one of the reference matrices of this system as a square matrix.
     pub(crate) fn matrix(&self, values: &[f64]) -> Matrix {
-        let n = self.n_functions();
+        let n = self.basis().n_functions();
         assert_eq!(values.len(), n * n, "reference matrix size");
         Matrix::from_fn(n, n, |i, j| values[i * n + j])
     }
@@ -86,7 +83,7 @@ pub(crate) struct EriTensorSystem {
 }
 
 impl EriTensorSystem {
-    pub(crate) fn shells(&self) -> Vec<Shell> {
+    pub(crate) fn basis(&self) -> AoBasis {
         self.shells.iter().map(ShellData::shell).collect()
     }
 }

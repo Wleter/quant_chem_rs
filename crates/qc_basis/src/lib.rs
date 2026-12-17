@@ -8,14 +8,15 @@
 //! refer to normalised primitives, as in the file.
 //!
 //! The [`input`] module holds the `basis` section of input files: a BSE file, shells written
-//! inline per element, or both. [`BasisSet::molecule_shells`] places the shells on the atoms of
-//! a molecule, giving the [`qc_integral::Shell`]s of the calculation in AO order.
+//! inline per element, or both. [`BasisSet::ao_basis`] places the shells on the atoms of
+//! a molecule, giving the [`AoBasis`](qc_shell::AoBasis) of the calculation.
 
+mod ao_basis;
 mod basis_set;
 mod bse;
 pub mod input;
-mod molecule_shells;
 
+pub use ao_basis::AoBasisError;
 pub use basis_set::{
     BasisFileError,
     BasisSet,
@@ -25,4 +26,3 @@ pub use basis_set::{
     ShellDataError,
 };
 pub use bse::FunctionType;
-pub use molecule_shells::MoleculeShellsError;

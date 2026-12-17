@@ -102,7 +102,7 @@ impl Shell {
     /// # Examples
     ///
     /// ```
-    /// use qc_integral::{
+    /// use qc_shell::{
     ///     Shell,
     ///     ShellKind,
     /// };
@@ -119,7 +119,7 @@ impl Shell {
     ///
     /// let d = Shell::new([0.0; 3], 2, ShellKind::Spherical, vec![0.8], vec![1.0])?;
     /// assert_eq!((d.n_functions(), d.n_cartesian()), (5, 6));
-    /// # Ok::<(), qc_integral::ShellError>(())
+    /// # Ok::<(), qc_shell::ShellError>(())
     /// ```
     pub fn new(
         center: [f64; 3],
@@ -221,19 +221,6 @@ impl Shell {
     }
 }
 
-/// Returns the index of the first function of each shell (or group of shells) in a basis, given
-/// their numbers of functions in order.
-pub(crate) fn function_offsets(n_functions: impl IntoIterator<Item = usize>) -> Vec<usize> {
-    n_functions
-        .into_iter()
-        .scan(0, |offset, n| {
-            let start = *offset;
-            *offset += n;
-            Some(start)
-        })
-        .collect()
-}
-
 /// Returns the number of Cartesian components of angular momentum `l`, `(l + 1)(l + 2) / 2`.
 pub fn n_cartesian(l: usize) -> usize {
     (l + 1) * (l + 2) / 2
@@ -248,7 +235,7 @@ pub fn n_cartesian(l: usize) -> usize {
 /// # Examples
 ///
 /// ```
-/// use qc_integral::cartesian_components;
+/// use qc_shell::cartesian_components;
 ///
 /// let d: Vec<_> = cartesian_components(2).collect();
 /// assert_eq!(
@@ -270,7 +257,11 @@ pub fn cartesian_components(l: usize) -> impl Iterator<Item = [usize; 3]> {
 }
 
 /// Returns the position of `x^i y^j z^k` in [`cartesian_components`]`(l)`.
-pub(crate) fn cartesian_index(l: usize, [i, _, k]: [usize; 3]) -> usize {
+///
+/// The exponents must satisfy `i + j + k = l`. This is checked in debug builds only, where other
+/// exponents panic.
+pub fn cartesian_index(l: usize, [i, j, k]: [usize; 3]) -> usize {
+    debug_assert_eq!(i + j + k, l, "the exponents must add up to the angular momentum");
     // The components with a larger power of x come first, (l − i)(l − i + 1)/2 of them; within
     // equal i the power of y falls from l − i, so the position is k.
     (l - i) * (l - i + 1) / 2 + k

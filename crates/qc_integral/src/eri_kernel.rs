@@ -294,6 +294,10 @@ fn add_scaled(target: &mut [f64], factor: f64, source: &[f64]) {
 
 #[cfg(test)]
 mod tests {
+    use qc_shell::{
+        Shell,
+        ShellKind,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -301,10 +305,6 @@ mod tests {
     use crate::two_electron::{
         electron_repulsion_quartet,
         mixed_shells,
-    };
-    use crate::{
-        Shell,
-        ShellKind,
     };
 
     /// Absolute tolerance against the reference kernel. The largest deviation is 8.9e-16.

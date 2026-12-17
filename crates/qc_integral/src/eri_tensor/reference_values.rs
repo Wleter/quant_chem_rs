@@ -6,7 +6,8 @@
 //! notation with `i ≥ j`, `k ≥ l`, `ij ≥ kl`, Cartesian values in the axial `x^l`
 //! normalisation of `qc_integral`.
 
-use crate::ShellKind;
+use qc_shell::ShellKind;
+
 use crate::test_utils::{EriTensorSystem, ShellData};
 
 /// Water in STO-3G (Cartesian, s and p), all unique elements.

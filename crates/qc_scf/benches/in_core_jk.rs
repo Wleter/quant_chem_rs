@@ -12,22 +12,23 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
-use qc_integral::{
-    EriTensor,
-    Shell,
-    ShellKind,
-};
+use qc_integral::EriTensor;
 use qc_matrix::Matrix;
 use qc_scf::{
     InCoreJk,
     JkBuilder,
     JkRequest,
 };
+use qc_shell::{
+    AoBasis,
+    Shell,
+    ShellKind,
+};
 use qc_utils::memory::MemoryBudget;
 
 /// Returns `n` s primitives on a cubic grid. The contraction time depends only on the number of
 /// functions, and these are the cheapest integrals to compute.
-fn s_functions(n: usize) -> Vec<Shell> {
+fn s_functions(n: usize) -> AoBasis {
     (0..n)
         .map(|i| {
             let center = [i % 5, i / 5 % 5, i / 25].map(|x| 1.5 * x as f64);

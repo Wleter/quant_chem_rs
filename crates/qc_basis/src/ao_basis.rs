@@ -1,13 +1,14 @@
 //! The shells of a basis set placed on the atoms of a molecule.
 
-use qc_integral::{
-    Shell,
-    ShellError,
-    ShellKind,
-};
 use qc_molecule::{
     Element,
     Molecule,
+};
+use qc_shell::{
+    AoBasis,
+    Shell,
+    ShellError,
+    ShellKind,
 };
 use thiserror::Error;
 
@@ -17,10 +18,10 @@ use crate::{
     ElementLookupError,
 };
 
-/// Error returned by [`BasisSet::molecule_shells`]. Atom indices are 0-based positions in
+/// Error returned by [`BasisSet::ao_basis`]. Atom indices are 0-based positions in
 /// [`Molecule::atoms`].
 #[derive(Clone, Debug, PartialEq, Error)]
-pub enum MoleculeShellsError {
+pub enum AoBasisError {
     /// The basis set can't provide shells for the element of an atom.
     #[error("atom {atom}: {error}")]
     Element { atom: usize, error: ElementLookupError },
@@ -41,10 +42,10 @@ pub enum MoleculeShellsError {
 }
 
 impl BasisSet {
-    /// Returns the shells of the basis set on the atoms of `molecule`, ghost atoms included, in
-    /// AO order.
+    /// Returns the basis formed by the shells of the basis set on the atoms of `molecule`, ghost
+    /// atoms included.
     ///
-    /// The AO order is the one of PySCF: atoms in the order of the molecule, and the shells of
+    /// The shells are in the order of PySCF: atoms in the order of the molecule, and the shells of
     /// each atom sorted by angular momentum, in file order within equal `l`.
     ///
     /// Each shell has the kind its basis data declares (or set by [`BasisSet::set_kind`]). A plain
@@ -53,7 +54,7 @@ impl BasisSet {
     ///
     /// # Errors
     ///
-    /// Returns a [`MoleculeShellsError`] if the basis set has no usable data for an element of
+    /// Returns a [`AoBasisError`] if the basis set has no usable data for an element of
     /// the molecule (missing, effective core potential or Slater-type functions), a `gto` shell
     /// with `l ≥ 2` has no declared kind, or a shell can't be built (see [`ShellError`]).
     ///
@@ -76,23 +77,16 @@ impl BasisSet {
     ///     0,
     ///     1,
     /// )?;
-    /// let shells = basis.molecule_shells(&h2)?;
-    /// assert_eq!(
-    ///     shells
-    ///         .iter()
-    ///         .map(|shell| shell.n_functions())
-    ///         .sum::<usize>(),
-    ///     10
-    /// );
+    /// assert_eq!(basis.ao_basis(&h2)?.n_functions(), 10);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn molecule_shells(&self, molecule: &Molecule) -> Result<Vec<Shell>, MoleculeShellsError> {
+    pub fn ao_basis(&self, molecule: &Molecule) -> Result<AoBasis, AoBasisError> {
         let mut shells = Vec::new();
         for (index, atom) in molecule.atoms().iter().enumerate() {
             let element = atom.element;
             let element_shells = self
                 .shells(element)
-                .map_err(|error| MoleculeShellsError::Element { atom: index, error })?;
+                .map_err(|error| AoBasisError::Element { atom: index, error })?;
             let mut sorted: Vec<&ContractedShell> = element_shells.iter().collect();
             // Stable, so file order is kept within equal `l`.
             sorted.sort_by_key(|shell| shell.l());
@@ -103,7 +97,7 @@ impl BasisSet {
                     (Some(kind), _) => kind,
                     (None, 0 | 1) => ShellKind::Cartesian,
                     (None, _) => {
-                        return Err(MoleculeShellsError::UndeclaredKind {
+                        return Err(AoBasisError::UndeclaredKind {
                             basis: self.name().to_owned(),
                             element,
                             l,
@@ -117,7 +111,7 @@ impl BasisSet {
                     contracted.exponents().to_vec(),
                     contracted.coefficients().to_vec(),
                 )
-                .map_err(|error| MoleculeShellsError::Shell {
+                .map_err(|error| AoBasisError::Shell {
                     atom: index,
                     element,
                     l,
@@ -126,7 +120,7 @@ impl BasisSet {
                 shells.push(shell);
             }
         }
-        Ok(shells)
+        Ok(AoBasis::new(shells))
     }
 }
 
@@ -173,21 +167,24 @@ mod tests {
         Molecule::new(atoms, 0, 1).unwrap()
     }
 
-    /// Returns `(atom, l)` of each shell, identifying the atom by its position.
-    fn shell_atoms(shells: &[Shell], molecule: &Molecule) -> Vec<(usize, usize)> {
-        let atom_index = |shell: &Shell| {
-            molecule
-                .atoms()
-                .iter()
-                .position(|atom| atom.position == shell.center())
-                .unwrap()
-        };
-        shells.iter().map(|shell| (atom_index(shell), shell.l())).collect()
+    /// Returns `(atom, l)` of each shell. Every atom has shells, so the centres are the atoms.
+    fn shell_atoms(ao_basis: &AoBasis, molecule: &Molecule) -> Vec<(usize, usize)> {
+        let positions: Vec<[f64; 3]> = molecule.atoms().iter().map(|atom| atom.position).collect();
+        assert_eq!(ao_basis.centers(), positions);
+        let shells = ao_basis.shells().iter().enumerate();
+        shells
+            .map(|(index, shell)| (ao_basis.center_index(index), shell.l()))
+            .collect()
     }
 
-    /// Asserts that the overlap matrix of `shells` matches a row-major reference elementwise.
-    fn assert_overlap(shells: &[Shell], reference: &[f64]) {
-        let s = overlap(shells);
+    fn is_cartesian(ao_basis: &AoBasis) -> bool {
+        let mut shells = ao_basis.shells().iter();
+        shells.all(|shell| shell.kind() == ShellKind::Cartesian)
+    }
+
+    /// Asserts that the overlap matrix of `ao_basis` matches a row-major reference elementwise.
+    fn assert_overlap(ao_basis: &AoBasis, reference: &[f64]) {
+        let s = overlap(ao_basis);
         let n = s.nrows();
         assert_eq!(n * n, reference.len());
         for i in 0..n {
@@ -203,21 +200,21 @@ mod tests {
         let mut basis = BasisSet::from_bse_json(CC_PVDZ).unwrap();
 
         // The file declares d spherical and leaves s and p plain `gto`.
-        let shells = basis.molecule_shells(&molecule).unwrap();
-        assert_eq!(shell_atoms(&shells, &molecule), SPHERICAL_SHELLS);
-        assert_eq!(shells.iter().map(Shell::n_functions).sum::<usize>(), 24);
-        assert_overlap(&shells, SPHERICAL_OVERLAP);
-        let s = overlap(&shells);
+        let ao_basis = basis.ao_basis(&molecule).unwrap();
+        assert_eq!(shell_atoms(&ao_basis, &molecule), SPHERICAL_SHELLS);
+        assert_eq!(ao_basis.n_functions(), 24);
+        assert_overlap(&ao_basis, SPHERICAL_OVERLAP);
+        let s = overlap(&ao_basis);
         for i in 0..s.nrows() {
             assert_approx_eq!(s[(i, i)], 1.0, MATRIX_TOLERANCE);
         }
 
         basis.set_kind(ShellKind::Cartesian);
-        let shells = basis.molecule_shells(&molecule).unwrap();
-        assert_eq!(shell_atoms(&shells, &molecule), CARTESIAN_SHELLS);
-        assert!(shells.iter().all(|shell| shell.kind() == ShellKind::Cartesian));
-        assert_eq!(shells.iter().map(Shell::n_functions).sum::<usize>(), 25);
-        assert_overlap(&shells, CARTESIAN_OVERLAP);
+        let ao_basis = basis.ao_basis(&molecule).unwrap();
+        assert_eq!(shell_atoms(&ao_basis, &molecule), CARTESIAN_SHELLS);
+        assert!(is_cartesian(&ao_basis));
+        assert_eq!(ao_basis.n_functions(), 25);
+        assert_overlap(&ao_basis, CARTESIAN_OVERLAP);
     }
 
     #[test]
@@ -230,9 +227,9 @@ mod tests {
             Atom::new(element("H"), [0.0, 0.0, 4.0]),
         ];
         let molecule = Molecule::new(atoms, 0, 1).unwrap();
-        let shells = basis.molecule_shells(&molecule).unwrap();
-        assert_eq!(shell_atoms(&shells, &molecule), [(0, 0), (1, 0), (1, 0), (1, 1), (2, 0)]);
-        assert!(shells.iter().all(|shell| shell.kind() == ShellKind::Cartesian));
+        let ao_basis = basis.ao_basis(&molecule).unwrap();
+        assert_eq!(shell_atoms(&ao_basis, &molecule), [(0, 0), (1, 0), (1, 0), (1, 1), (2, 0)]);
+        assert!(is_cartesian(&ao_basis));
     }
 
     #[test]
@@ -246,7 +243,8 @@ mod tests {
         .unwrap();
         let basis = input.to_basis_set(Path::new("")).unwrap();
         let molecule = Molecule::new(vec![Atom::new(element("He"), [0.0; 3])], 0, 1).unwrap();
-        let shells = basis.molecule_shells(&molecule).unwrap();
+        let ao_basis = basis.ao_basis(&molecule).unwrap();
+        let shells = ao_basis.shells();
 
         let layout: Vec<_> = shells.iter().map(|s| (s.l(), s.exponents().to_vec())).collect();
         assert_eq!(
@@ -279,8 +277,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            def2_svp.molecule_shells(&molecule),
-            Err(MoleculeShellsError::Element {
+            def2_svp.ao_basis(&molecule),
+            Err(AoBasisError::Element {
                 atom: 1,
                 error: ElementLookupError::EffectiveCorePotential {
                     basis: "def2-SVP".into(),
@@ -289,8 +287,8 @@ mod tests {
             })
         );
         assert!(matches!(
-            def2_svp.molecule_shells(&one_atom("Li")),
-            Err(MoleculeShellsError::Element {
+            def2_svp.ao_basis(&one_atom("Li")),
+            Err(AoBasisError::Element {
                 atom: 0,
                 error: ElementLookupError::Missing { .. }
             })
@@ -298,10 +296,10 @@ mod tests {
 
         let mut gto_d =
             inline(json!({ "function_type": "gto", "angular_momentum": [2], "exponents": [0.8], "coefficients": [[1]] }));
-        let error = gto_d.molecule_shells(&one_atom("H")).unwrap_err();
+        let error = gto_d.ao_basis(&one_atom("H")).unwrap_err();
         assert_eq!(
             error,
-            MoleculeShellsError::UndeclaredKind {
+            AoBasisError::UndeclaredKind {
                 basis: "inline".into(),
                 element: element("H"),
                 l: 2
@@ -309,15 +307,15 @@ mod tests {
         );
         assert!(error.to_string().contains("set `function_type`"), "{error}");
         gto_d.set_kind(ShellKind::Spherical);
-        assert_eq!(gto_d.molecule_shells(&one_atom("H")).unwrap()[0].n_functions(), 5);
+        assert_eq!(gto_d.ao_basis(&one_atom("H")).unwrap().n_functions(), 5);
 
         // Equal exponents with opposite coefficients cancel.
         let cancelling = inline(
             json!({ "function_type": "gto", "angular_momentum": [0], "exponents": [1.0, 1.0], "coefficients": [[1, -1]] }),
         );
         assert_eq!(
-            cancelling.molecule_shells(&one_atom("H")),
-            Err(MoleculeShellsError::Shell {
+            cancelling.ao_basis(&one_atom("H")),
+            Err(AoBasisError::Shell {
                 atom: 0,
                 element: element("H"),
                 l: 0,

@@ -10,7 +10,7 @@ import timeit
 from functools import partial
 
 import pyscf
-from molecule_shells import FIXTURE, H2O_ATOMS, read_basis
+from ao_basis import FIXTURE, H2O_ATOMS, read_basis
 from pyscf import gto, lib
 
 REPEATS = 20

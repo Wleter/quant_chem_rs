@@ -1307,6 +1307,7 @@ dependencies = [
  "json5",
  "qc_integral",
  "qc_molecule",
+ "qc_shell",
  "qc_utils",
  "schemars",
  "serde",
@@ -1320,8 +1321,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "qc_matrix",
+ "qc_shell",
  "qc_utils",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1355,6 +1356,16 @@ dependencies = [
  "qc_integral",
  "qc_matrix",
  "qc_molecule",
+ "qc_shell",
+ "qc_utils",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "qc_shell"
+version = "0.1.0"
+dependencies = [
+ "qc_matrix",
  "qc_utils",
  "thiserror 2.0.21",
 ]

@@ -8,6 +8,7 @@ qc_basis.workspace = true
 qc_integral.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true
+qc_shell.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

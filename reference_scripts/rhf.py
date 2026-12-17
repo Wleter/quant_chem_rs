@@ -28,8 +28,8 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
-from molecule_shells import FIXTURE as CC_PVDZ
-from molecule_shells import PyscfShell, pyscf_basis, read_basis
+from ao_basis import FIXTURE as CC_PVDZ
+from ao_basis import PyscfShell, pyscf_basis, read_basis
 from one_electron_integrals import rust_floats
 from pyscf import df, gto, scf
 

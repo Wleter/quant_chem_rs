@@ -31,7 +31,7 @@ use crate::shell::{
 /// A block of integrals over Cartesian components transforms as `C_a · block · C_bᵀ`. For s and
 /// p the result is the identity, which keeps p in the order `x, y, z` (rather than `m = −1, 0, 1`,
 /// i.e. `y, z, x`), as in PySCF.
-pub(crate) fn cartesian_to_spherical(l: usize) -> Matrix {
+pub fn cartesian_to_spherical(l: usize) -> Matrix {
     let n_cart = n_cartesian(l);
     if l <= 1 {
         return Matrix::identity(n_cart);
@@ -79,7 +79,15 @@ pub(crate) fn cartesian_to_spherical(l: usize) -> Matrix {
 /// Applies `transformation` (`n_new × dims[axis]`) to index `axis` of the row-major array
 /// `block` of shape `dims`, returning the array with that index replaced by one of length
 /// `n_new`.
-pub(crate) fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Matrix) -> Vec<f64> {
+///
+/// With a matrix from [`cartesian_to_spherical`] this transforms one shell index of a block of
+/// integrals.
+///
+/// # Panics
+///
+/// Panics if `transformation` doesn't have `dims[axis]` columns, or `block` is shorter than the
+/// product of `dims`.
+pub fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformation: &Matrix) -> Vec<f64> {
     let outer: usize = dims[..axis].iter().product();
     let inner: usize = dims[axis + 1..].iter().product();
     let (n_new, n_old) = (transformation.nrows(), transformation.ncols());

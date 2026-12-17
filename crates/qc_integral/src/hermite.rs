@@ -42,7 +42,7 @@
 //!
 //! See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 
-use crate::shell::{
+use qc_shell::{
     cartesian_components,
     cartesian_index,
 };

@@ -51,7 +51,7 @@ pub struct RhfResult {
 /// next orbitals are those of `F`, or of its combination with earlier Fock matrices if
 /// [`ScfSettings::acceleration`] asks for it.
 ///
-/// `jk` supplies the electron repulsion and must use the same shells as `system`.
+/// `jk` supplies the electron repulsion and must use the same basis as `system`.
 ///
 /// # Errors
 ///
@@ -69,11 +69,7 @@ pub struct RhfResult {
 /// # Examples
 ///
 /// ```
-/// use qc_integral::{
-///     EriTensor,
-///     Shell,
-///     ShellKind,
-/// };
+/// use qc_integral::EriTensor;
 /// use qc_molecule::{
 ///     Atom,
 ///     Element,
@@ -85,6 +81,11 @@ pub struct RhfResult {
 ///     ScfSettings,
 ///     ScfSystem,
 ///     rhf,
+/// };
+/// use qc_shell::{
+///     AoBasis,
+///     Shell,
+///     ShellKind,
 /// };
 /// use qc_utils::memory::MemoryBudget;
 ///
@@ -104,10 +105,11 @@ pub struct RhfResult {
 ///         coefficients,
 ///     )?);
 /// }
+/// let basis = AoBasis::new(shells);
 ///
-/// let system = ScfSystem::new(&molecule, &shells, 1e-8)?;
+/// let system = ScfSystem::new(&molecule, &basis, 1e-8)?;
 /// let mut jk = InCoreJk::new(EriTensor::compute(
-///     &shells,
+///     &basis,
 ///     1e-12,
 ///     &MemoryBudget::unlimited(),
 /// )?);
@@ -228,15 +230,16 @@ mod reference_values;
 
 #[cfg(test)]
 mod tests {
-    use qc_integral::{
-        EriTensor,
-        Shell,
-        ShellKind,
-    };
+    use qc_integral::EriTensor;
     use qc_molecule::{
         Atom,
         Element,
         Molecule,
+    };
+    use qc_shell::{
+        AoBasis,
+        Shell,
+        ShellKind,
     };
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
@@ -253,8 +256,8 @@ mod tests {
     use crate::test_utils::{
         CC_PVDZ,
         STO_3G,
+        ao_basis,
         molecule,
-        molecule_shells,
     };
     use crate::{
         Convergence,
@@ -300,8 +303,8 @@ mod tests {
             molecule(self.atoms, self.charge, 1)
         }
 
-        fn check(&self, name: &str, shells: &[Shell]) {
-            let (system, mut jk) = setup(&self.molecule(), shells);
+        fn check(&self, name: &str, basis: &AoBasis) {
+            let (system, mut jk) = setup(&self.molecule(), basis);
             let (sap_energies, _) = orbitals(&system, &system.sap_hamiltonian()).unwrap();
             assert_approx_eq!(
                 abs iter => sap_energies, self.sap_orbital_energies, SAP_TOLERANCE, "{name} SAP orbital energies"
@@ -315,23 +318,23 @@ mod tests {
         }
     }
 
-    fn setup(molecule: &Molecule, shells: &[Shell]) -> (ScfSystem, InCoreJk) {
-        let system = ScfSystem::new(molecule, shells, 1e-8).unwrap();
-        let eri = EriTensor::compute(shells, 0.0, &MemoryBudget::unlimited()).unwrap();
+    fn setup(molecule: &Molecule, basis: &AoBasis) -> (ScfSystem, InCoreJk) {
+        let system = ScfSystem::new(molecule, basis, 1e-8).unwrap();
+        let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
         (system, InCoreJk::new(eri))
     }
 
     /// Solves with the default guess and acceleration.
-    fn solve(molecule: &Molecule, shells: &[Shell], convergence: &Convergence) -> Result<RhfResult, ScfError> {
-        let (system, mut jk) = setup(molecule, shells);
+    fn solve(molecule: &Molecule, basis: &AoBasis, convergence: &Convergence) -> Result<RhfResult, ScfError> {
+        let (system, mut jk) = setup(molecule, basis);
         rhf(&system, &mut jk, &ScfSettings::new(*convergence))
     }
 
     /// Water in STO-3G.
-    fn h2o_sto_3g() -> (Molecule, Vec<Shell>) {
+    fn h2o_sto_3g() -> (Molecule, AoBasis) {
         let molecule = H2O_STO_3G.molecule();
-        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
-        (molecule, shells)
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        (molecule, basis)
     }
 
     /// The STO-3G shell of a 1s Slater function with exponent `zeta`, as in
@@ -349,43 +352,43 @@ mod tests {
             ("H2O", &H2O_STO_3G),
             ("stretched H2O", &H2O_STRETCHED_STO_3G),
         ] {
-            let shells = molecule_shells(&reference.molecule(), STO_3G, ShellKind::Spherical);
-            reference.check(name, &shells);
+            let basis = ao_basis(&reference.molecule(), STO_3G, ShellKind::Spherical);
+            reference.check(name, &basis);
         }
         let zetas = [2.0925, 1.24];
-        let shells: Vec<Shell> = HEH_STO_3G
+        let basis: AoBasis = HEH_STO_3G
             .atoms
             .iter()
             .zip(zetas)
             .map(|(&(_, center), zeta)| slater_1s(center, zeta))
             .collect();
-        HEH_STO_3G.check("HeH+", &shells);
+        HEH_STO_3G.check("HeH+", &basis);
     }
 
     #[test]
     fn test_h2o_cc_pvdz_vs_pyscf() {
-        let shells = molecule_shells(&H2O_CC_PVDZ.molecule(), CC_PVDZ, ShellKind::Spherical);
-        H2O_CC_PVDZ.check("spherical", &shells);
+        let basis = ao_basis(&H2O_CC_PVDZ.molecule(), CC_PVDZ, ShellKind::Spherical);
+        H2O_CC_PVDZ.check("spherical", &basis);
     }
 
     #[test]
     fn test_h2o_cc_pvdz_cartesian_vs_pyscf() {
-        let shells = molecule_shells(&H2O_CC_PVDZ_CARTESIAN.molecule(), CC_PVDZ, ShellKind::Cartesian);
-        H2O_CC_PVDZ_CARTESIAN.check("Cartesian", &shells);
+        let basis = ao_basis(&H2O_CC_PVDZ_CARTESIAN.molecule(), CC_PVDZ, ShellKind::Cartesian);
+        H2O_CC_PVDZ_CARTESIAN.check("Cartesian", &basis);
     }
 
     #[test]
     fn test_iteration_counts() {
         // With DIIS, 8, 14 and 12 iterations are needed from the core Hamiltonian and 7, 10 and 10
         // from SAP. The bounds leave some room for rounding.
-        for (name, reference, basis, most_core, most_sap) in [
+        for (name, reference, basis_json, most_core, most_sap) in [
             ("STO-3G", &H2O_STO_3G, STO_3G, 9, 8),
             ("stretched, STO-3G", &H2O_STRETCHED_STO_3G, STO_3G, 16, 12),
             ("cc-pVDZ", &H2O_CC_PVDZ, CC_PVDZ, 13, 11),
         ] {
             let molecule = reference.molecule();
-            let shells = molecule_shells(&molecule, basis, ShellKind::Spherical);
-            let (system, mut jk) = setup(&molecule, &shells);
+            let basis = ao_basis(&molecule, basis_json, ShellKind::Spherical);
+            let (system, mut jk) = setup(&molecule, &basis);
             for (guess, most) in [(Guess::Core, most_core), (Guess::Sap, most_sap)] {
                 let label = format!("{name}, {guess:?}");
                 let settings = ScfSettings {
@@ -401,8 +404,8 @@ mod tests {
 
     #[test]
     fn test_density_guess() {
-        let (molecule, shells) = h2o_sto_3g();
-        let (system, mut jk) = setup(&molecule, &shells);
+        let (molecule, basis) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &basis);
         let mut solve_from = |guess| {
             let settings = ScfSettings {
                 guess,
@@ -420,8 +423,8 @@ mod tests {
         let mut atoms = H2O_STO_3G.atoms.to_vec();
         atoms[0].1[1] += 0.02;
         let neighbour = crate::test_utils::molecule(&atoms, 0, 1);
-        let neighbour_shells = molecule_shells(&neighbour, STO_3G, ShellKind::Spherical);
-        let density = solve(&neighbour, &neighbour_shells, &SUGGESTED).unwrap().density;
+        let neighbour_basis = ao_basis(&neighbour, STO_3G, ShellKind::Spherical);
+        let density = solve(&neighbour, &neighbour_basis, &SUGGESTED).unwrap().density;
         let continued = solve_from(Guess::Density(density));
         assert!(continued.n_iterations < converged.n_iterations);
         assert_approx_eq!(abs => continued.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
@@ -430,8 +433,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "the guessed density and the system")]
     fn test_mismatched_density_guess_panics() {
-        let (molecule, shells) = h2o_sto_3g();
-        let (system, mut jk) = setup(&molecule, &shells);
+        let (molecule, basis) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &basis);
         let settings = ScfSettings {
             guess: Guess::Density(Density::closed_shell(Matrix::zeros(6, 5).as_ref())),
             ..ScfSettings::new(TIGHT)
@@ -443,8 +446,8 @@ mod tests {
     fn test_plain_iterations() {
         let plain = |reference: &RhfReference, acceleration| {
             let molecule = reference.molecule();
-            let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
-            let (system, mut jk) = setup(&molecule, &shells);
+            let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+            let (system, mut jk) = setup(&molecule, &basis);
             let settings = ScfSettings {
                 guess: Guess::Core,
                 acceleration,
@@ -467,8 +470,8 @@ mod tests {
 
     #[test]
     fn test_solution_identities() {
-        let (molecule, shells) = h2o_sto_3g();
-        let (system, mut jk) = setup(&molecule, &shells);
+        let (molecule, basis) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &basis);
         let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
         let s = system.overlap();
         let alpha = result.density.alpha();
@@ -505,18 +508,19 @@ mod tests {
             })
             .to_vec();
         let molecule = molecule(&moved, 0, 1);
-        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
-        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let result = solve(&molecule, &basis, &TIGHT).unwrap();
         assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
     }
 
     #[test]
     fn test_linearly_dependent_basis() {
         // A copy of a shell adds nothing to the space of the orbitals.
-        let (molecule, mut shells) = h2o_sto_3g();
+        let (molecule, basis) = h2o_sto_3g();
+        let mut shells = basis.shells().to_vec();
         let p_shell = shells.iter().find(|shell| shell.l() == 1).unwrap().clone();
         shells.push(p_shell);
-        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        let result = solve(&molecule, &AoBasis::new(shells), &TIGHT).unwrap();
         assert_eq!((result.n_dropped, result.orbital_energies.len()), (3, 7));
         assert_eq!((result.coefficients.nrows(), result.coefficients.ncols()), (10, 7));
         assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
@@ -529,25 +533,25 @@ mod tests {
         let mut atoms: Vec<Atom> = H2_STO_3G.atoms.iter().map(|&(_, r)| Atom::new(hydrogen, r)).collect();
         atoms.push(Atom::ghost(hydrogen, [0.0, 30.0, 0.0]));
         let molecule = Molecule::new(atoms, 0, 1).unwrap();
-        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
-        assert_eq!(shells.len(), 3);
-        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        assert_eq!(basis.n_functions(), 3);
+        let result = solve(&molecule, &basis, &TIGHT).unwrap();
         assert_approx_eq!(abs => result.energy, H2_STO_3G.energy, PYSCF_TOLERANCE);
     }
 
     #[test]
     fn test_no_electrons() {
         let molecule = molecule(H2_STO_3G.atoms, 2, 1);
-        let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
-        let result = solve(&molecule, &shells, &TIGHT).unwrap();
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let result = solve(&molecule, &basis, &TIGHT).unwrap();
         assert_eq!(result.electronic_energy, 0.0);
         assert_approx_eq!(abs => result.energy, 1.0 / 1.4, 1e-15);
     }
 
     #[test]
     fn test_not_converged() {
-        let (molecule, shells) = h2o_sto_3g();
-        let limited = |max_iterations| solve(&molecule, &shells, &Convergence { max_iterations, ..TIGHT });
+        let (molecule, basis) = h2o_sto_3g();
+        let limited = |max_iterations| solve(&molecule, &basis, &Convergence { max_iterations, ..TIGHT });
         let Err(ScfError::NotConverged {
             iterations: 3,
             energy_change,
@@ -565,14 +569,14 @@ mod tests {
         assert_eq!(energy_change, f64::INFINITY);
 
         // Exactly as many iterations as needed are enough, one less is not.
-        let needed = solve(&molecule, &shells, &TIGHT).unwrap().n_iterations;
+        let needed = solve(&molecule, &basis, &TIGHT).unwrap().n_iterations;
         assert_eq!(limited(needed).unwrap().n_iterations, needed);
         assert!(matches!(limited(needed - 1), Err(ScfError::NotConverged { .. })));
     }
 
     #[test]
     fn test_each_threshold_is_required() {
-        let (molecule, shells) = h2o_sto_3g();
+        let (molecule, basis) = h2o_sto_3g();
         let loose = f64::INFINITY;
         for convergence in [
             Convergence {
@@ -588,7 +592,7 @@ mod tests {
         ] {
             let result = solve(
                 &molecule,
-                &shells,
+                &basis,
                 &Convergence {
                     max_iterations: 10,
                     ..convergence
@@ -601,12 +605,13 @@ mod tests {
     #[test]
     fn test_unsuitable_systems() {
         let triplet = molecule(H2_STO_3G.atoms, 0, 3);
-        let shells = molecule_shells(&triplet, STO_3G, ShellKind::Spherical);
-        let error = solve(&triplet, &shells, &TIGHT).unwrap_err();
+        let basis = ao_basis(&triplet, STO_3G, ShellKind::Spherical);
+        let error = solve(&triplet, &basis, &TIGHT).unwrap_err();
         assert_eq!(error, ScfError::NotSinglet { multiplicity: 3 });
 
-        let (water, shells) = h2o_sto_3g();
-        let error = solve(&water, &shells[..1], &TIGHT).unwrap_err();
+        let (water, basis) = h2o_sto_3g();
+        let one_shell = AoBasis::new(basis.shells()[..1].to_vec());
+        let error = solve(&water, &one_shell, &TIGHT).unwrap_err();
         assert_eq!(
             error,
             ScfError::BasisTooSmall {
@@ -619,9 +624,9 @@ mod tests {
     #[test]
     #[should_panic(expected = "different numbers of basis functions")]
     fn test_mismatched_builder_panics() {
-        let (molecule, shells) = h2o_sto_3g();
-        let (system, _) = setup(&molecule, &shells);
-        let (_, mut jk) = setup(&molecule, &shells[1..]);
+        let (molecule, basis) = h2o_sto_3g();
+        let (system, _) = setup(&molecule, &basis);
+        let (_, mut jk) = setup(&molecule, &AoBasis::new(basis.shells()[1..].to_vec()));
         let _ = rhf(&system, &mut jk, &ScfSettings::new(TIGHT));
     }
 }

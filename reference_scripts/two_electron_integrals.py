@@ -80,7 +80,8 @@ def main() -> None:
     print("//! Do not edit by hand. Geometry in bohr, each quartet row-major over the functions of its")
     print("//! four shells, Cartesian values converted to the axial `x^l` normalisation of `qc_integral`.")
     print()
-    print("use crate::ShellKind;")
+    print("use qc_shell::ShellKind;")
+    print()
     print("use crate::test_utils::{EriSystem, Quartet, ShellData};")
     print()
     for name, cart in (("ERI", True), ("ERI_SPHERICAL", False)):

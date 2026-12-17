@@ -1,14 +1,14 @@
 //! Molecules and basis sets shared by the tests.
 
 use qc_basis::BasisSet;
-use qc_integral::{
-    Shell,
-    ShellKind,
-};
 use qc_molecule::{
     Atom,
     Element,
     Molecule,
+};
+use qc_shell::{
+    AoBasis,
+    ShellKind,
 };
 
 /// The cc-pVDZ basis set of H and O in Basis Set Exchange JSON.
@@ -26,10 +26,10 @@ pub(crate) fn molecule(atoms: &[(&str, [f64; 3])], charge: i32, multiplicity: u3
     Molecule::new(atoms, charge, multiplicity).unwrap()
 }
 
-/// Returns the shells of `molecule` in the basis set `basis_json`, with all functions of the given
+/// Returns the basis of `molecule` from the basis set `basis_json`, with all functions of the given
 /// kind.
-pub(crate) fn molecule_shells(molecule: &Molecule, basis_json: &str, kind: ShellKind) -> Vec<Shell> {
+pub(crate) fn ao_basis(molecule: &Molecule, basis_json: &str, kind: ShellKind) -> AoBasis {
     let mut basis = BasisSet::from_bse_json(basis_json).unwrap();
     basis.set_kind(kind);
-    basis.molecule_shells(molecule).unwrap()
+    basis.ao_basis(molecule).unwrap()
 }

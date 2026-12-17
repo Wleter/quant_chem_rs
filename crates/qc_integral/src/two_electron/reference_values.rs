@@ -4,7 +4,8 @@
 //! Do not edit by hand. Geometry in bohr, each quartet row-major over the functions of its
 //! four shells, Cartesian values converted to the axial `x^l` normalisation of `qc_integral`.
 
-use crate::ShellKind;
+use qc_shell::ShellKind;
+
 use crate::test_utils::{EriSystem, Quartet, ShellData};
 
 /// Cartesian shells on four centres (s–g on A, p, f on B, s, d on C, p on D).

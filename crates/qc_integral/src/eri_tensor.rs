@@ -1,5 +1,9 @@
 //! The in-core electron-repulsion tensor, stored once per 8-fold permutational symmetry class.
 
+use qc_shell::{
+    AoBasis,
+    function_offsets,
+};
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -9,10 +13,6 @@ use qc_utils::memory::{
 use crate::eri_kernel::{
     EriKernel,
     quartet_cost,
-};
-use crate::shell::{
-    Shell,
-    function_offsets,
 };
 use crate::shell_group::ShellGroup;
 use crate::shell_pair::ShellPair;
@@ -24,17 +24,14 @@ use crate::shell_pair::ShellPair;
 /// `√(5Z/8)` (8 for `Z = 100`), so the change stays well below `τ`.
 const PRIMITIVE_THRESHOLD_FACTOR: f64 = 1e-2;
 
-/// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of a list
-/// of shells, held in memory.
+/// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of an
+/// [`AoBasis`], held in memory.
 ///
 /// For real functions `(ij|kl)` is unchanged under `i ↔ j`, `k ↔ l` and `ij ↔ kl`, so only the
 /// elements with `i ≥ j`, `k ≥ l` and `ij ≥ kl` are stored, `~N⁴/8` values for `N` functions
 /// (1.6 GB at `N = 200`). With the pair index `ij = i(i + 1)/2 + j` (`i ≥ j`), element
 /// `(ij|kl)` is at position `ij(ij + 1)/2 + kl` (`ij ≥ kl`) of [`EriTensor::as_slice`], the same
 /// packing as PySCF's `aosym="s8"`.
-///
-/// Functions are numbered as in the one-electron matrices: shells in order, the functions of a
-/// shell in its own order (see [`Shell`]).
 ///
 /// # Screening
 ///
@@ -69,7 +66,7 @@ impl EriTensor {
     /// µEₕ for the basis sizes that fit in memory.
     pub const DEFAULT_SCREENING_THRESHOLD: f64 = 1e-12;
 
-    /// Computes the tensor over the functions of `shells`, skipping shell quartets whose
+    /// Computes the tensor over the functions of `basis`, skipping shell quartets whose
     /// Schwarz bound is below `screening_threshold` (see [Screening](#screening)).
     ///
     /// A threshold of 0 computes every quartet with all primitives. The memory for the elements is
@@ -87,8 +84,9 @@ impl EriTensor {
     /// # Examples
     ///
     /// ```
-    /// use qc_integral::{
-    ///     EriTensor,
+    /// use qc_integral::EriTensor;
+    /// use qc_shell::{
+    ///     AoBasis,
     ///     Shell,
     ///     ShellKind,
     /// };
@@ -97,23 +95,24 @@ impl EriTensor {
     /// // A normalised s primitive repels itself by 2 √(α / π).
     /// let alpha = 0.8;
     /// let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![alpha], vec![1.0])?;
+    /// let basis = AoBasis::new(vec![s]);
     /// let budget = MemoryBudget::new(1 << 20);
-    /// let eri = EriTensor::compute(&[s], EriTensor::DEFAULT_SCREENING_THRESHOLD, &budget)?;
+    /// let eri = EriTensor::compute(&basis, EriTensor::DEFAULT_SCREENING_THRESHOLD, &budget)?;
     /// let expected = 2.0 * (alpha / std::f64::consts::PI).sqrt();
     /// assert!((eri.get(0, 0, 0, 0) - expected).abs() < 1e-14);
     /// assert_eq!(budget.used(), 8); // one f64
     ///
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn compute(shells: &[Shell], screening_threshold: f64, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub fn compute(basis: &AoBasis, screening_threshold: f64, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         assert!(
             screening_threshold.is_finite() && screening_threshold >= 0.0,
             "the screening threshold must be finite and non-negative, got {screening_threshold}"
         );
-        let n_functions = shells.iter().map(Shell::n_functions).sum();
+        let n_functions = basis.n_functions();
         let (mut values, reservation) =
             budget.filled_vec(triangle_len(triangle_len(n_functions)), 0.0, "electron-repulsion tensor")?;
-        let groups = ShellGroup::split(shells);
+        let groups = ShellGroup::split(basis.shells());
         let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
 
         // Pairs of groups a ≥ b in the order of their pair index a(a + 1)/2 + b.
@@ -268,6 +267,10 @@ mod tests {
     use std::sync::OnceLock;
 
     use qc_matrix::Matrix;
+    use qc_shell::{
+        Shell,
+        ShellKind,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::reference_values::{
@@ -275,7 +278,6 @@ mod tests {
         H2O_STO3G,
     };
     use super::*;
-    use crate::ShellKind;
     use crate::test_utils::EriTensorSystem;
     use crate::two_electron::electron_repulsion_quartet;
 
@@ -288,25 +290,25 @@ mod tests {
     const SUM_TOLERANCE: f64 = 1e-13;
 
     /// Computes the tensor with an unlimited budget.
-    fn compute(shells: &[Shell], screening_threshold: f64) -> EriTensor {
-        EriTensor::compute(shells, screening_threshold, &MemoryBudget::unlimited()).unwrap()
+    fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor {
+        EriTensor::compute(basis, screening_threshold, &MemoryBudget::unlimited()).unwrap()
     }
 
     #[test]
     fn test_memory_is_reserved_and_released() {
         // H2O STO-3G: 406 unique elements, 3248 bytes.
-        let shells = H2O_STO3G.shells();
+        let basis = H2O_STO3G.basis();
         let bytes = 406 * size_of::<f64>();
         let budget = MemoryBudget::new(bytes + 10);
         let _held = budget.reserve(10, "other data").unwrap();
-        let tensor = EriTensor::compute(&shells, 0.0, &budget).unwrap();
+        let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         assert_eq!(budget.used(), bytes + 10);
         drop(tensor);
         assert_eq!(budget.used(), 10);
 
         // One byte short: the error names the tensor and the sizes, and nothing stays reserved.
         let budget = MemoryBudget::new(bytes - 1);
-        let error = EriTensor::compute(&shells, 0.0, &budget).unwrap_err();
+        let error = EriTensor::compute(&basis, 0.0, &budget).unwrap_err();
         assert_eq!(
             error,
             MemoryError::ExceedsBudget {
@@ -322,7 +324,7 @@ mod tests {
     /// The unscreened H2O cc-pVDZ tensor, computed once for all tests that need it.
     fn ccpvdz_full() -> &'static EriTensor {
         static TENSOR: OnceLock<EriTensor> = OnceLock::new();
-        TENSOR.get_or_init(|| compute(&H2O_CCPVDZ.shells(), 0.0))
+        TENSOR.get_or_init(|| compute(&H2O_CCPVDZ.basis(), 0.0))
     }
 
     fn check_against_reference(name: &str, tensor: &EriTensor, system: &EriTensorSystem) {
@@ -340,7 +342,7 @@ mod tests {
     #[test]
     fn test_vs_reference() {
         // Single elements from mpmath, sums over the whole tensor from PySCF.
-        let sto3g = compute(&H2O_STO3G.shells(), 0.0);
+        let sto3g = compute(&H2O_STO3G.basis(), 0.0);
         // Every unique element is listed for STO-3G, in packed order.
         assert_eq!(H2O_STO3G.elements.len(), H2O_STO3G.n_unique);
         check_against_reference("H2O STO-3G", &sto3g, &H2O_STO3G);
@@ -352,7 +354,7 @@ mod tests {
         // Three groups of shells with common primitives, next to a single shell. Every shell
         // quartet must agree with the reference kernel, which knows no groups.
         let (a, b, c) = ([0.1, -0.2, 0.3], [0.9, 0.6, -0.5], [-0.7, 0.4, 1.0]);
-        let shells: Vec<Shell> = [
+        let basis: AoBasis = [
             (a, 1, ShellKind::Cartesian, vec![4.0, 1.1, 0.3], vec![0.2, 0.5, 0.4]),
             (a, 1, ShellKind::Cartesian, vec![4.0, 1.1, 0.3], vec![-0.1, 0.3, 0.9]),
             (a, 1, ShellKind::Cartesian, vec![0.3], vec![1.0]),
@@ -365,20 +367,19 @@ mod tests {
         .into_iter()
         .map(|(center, l, kind, exponents, coefficients)| Shell::new(center, l, kind, exponents, coefficients).unwrap())
         .collect();
-        assert_eq!(ShellGroup::split(&shells).len(), 4);
+        let shells = basis.shells();
+        assert_eq!(ShellGroup::split(shells).len(), 4);
 
-        let tensor = compute(&shells, 0.0);
-        let offsets = function_offsets(shells.iter().map(Shell::n_functions));
-        let functions = |s: usize| offsets[s]..offsets[s] + shells[s].n_functions();
+        let tensor = compute(&basis, 0.0);
         let pairs: Vec<[usize; 2]> = (0..shells.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
         for (bra, &[a, b]) in pairs.iter().enumerate() {
             for &[c, d] in &pairs[..=bra] {
                 let expected = electron_repulsion_quartet([a, b, c, d].map(|s| &shells[s]));
                 let mut expected = expected.iter();
-                for i in functions(a) {
-                    for j in functions(b) {
-                        for k in functions(c) {
-                            for l in functions(d) {
+                for i in basis.functions(a) {
+                    for j in basis.functions(b) {
+                        for k in basis.functions(c) {
+                            for l in basis.functions(d) {
                                 assert_approx_eq!(
                                     abs => tensor.get(i, j, k, l),
                                     *expected.next().unwrap(),
@@ -397,7 +398,7 @@ mod tests {
     fn test_packed_order_and_index_symmetry() {
         // The STO-3G reference lists all unique elements in packed order, so element n of the
         // slice must be the n-th listed one, and `get` must return it for all 8 index orders.
-        let tensor = compute(&H2O_STO3G.shells(), 0.0);
+        let tensor = compute(&H2O_STO3G.basis(), 0.0);
         for (n, &([i, j, k, l], _)) in H2O_STO3G.elements.iter().enumerate() {
             let value = tensor.as_slice()[n];
             for [p, q, r, s] in [
@@ -466,12 +467,12 @@ mod tests {
         // compact for any bound product to fall below 1e-3.) Screened elements must be zero
         // and below τ in magnitude. All others may differ from the unscreened tensor only by the
         // dropped primitive pairs, at most 0.01 τ (Q_ab + Q_cd) with Q ≤ √4.8 (O 1s).
-        let shells = H2O_STO3G.shells();
+        let monomer = H2O_STO3G.basis();
         let shifted = H2O_STO3G.shells.iter().map(|s| {
             let center = [s.center[0], s.center[1], s.center[2] + 15.0];
             Shell::new(center, s.l, s.kind, s.exponents.to_vec(), s.coefficients.to_vec()).unwrap()
         });
-        let dimer: Vec<Shell> = shells.into_iter().chain(shifted).collect();
+        let dimer: AoBasis = monomer.shells().iter().cloned().chain(shifted).collect();
         let full = compute(&dimer, 0.0);
         for threshold in [EriTensor::DEFAULT_SCREENING_THRESHOLD, 1e-6, 1e-3] {
             let screened = compute(&dimer, threshold);
@@ -516,20 +517,20 @@ mod tests {
 
     #[test]
     fn test_no_shells() {
-        let tensor = compute(&[], EriTensor::DEFAULT_SCREENING_THRESHOLD);
+        let tensor = compute(&AoBasis::new(Vec::new()), EriTensor::DEFAULT_SCREENING_THRESHOLD);
         assert_eq!((tensor.n_functions(), tensor.as_slice().len()), (0, 0));
     }
 
     #[test]
     #[should_panic(expected = "the screening threshold must be finite and non-negative")]
     fn test_negative_threshold_panics() {
-        compute(&H2O_STO3G.shells(), -1e-12);
+        compute(&H2O_STO3G.basis(), -1e-12);
     }
 
     #[test]
     #[should_panic(expected = "out of range for 7 functions")]
     fn test_get_out_of_range_panics() {
         // (7 0|0 0) would map to a valid packed position of an 8-function basis.
-        compute(&H2O_STO3G.shells(), 0.0).get(7, 0, 0, 0);
+        compute(&H2O_STO3G.basis(), 0.0).get(7, 0, 0, 0);
     }
 }

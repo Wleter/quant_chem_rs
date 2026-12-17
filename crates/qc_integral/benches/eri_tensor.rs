@@ -14,8 +14,9 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
-use qc_integral::{
-    EriTensor,
+use qc_integral::EriTensor;
+use qc_shell::{
+    AoBasis,
     Shell,
     ShellKind,
 };
@@ -38,7 +39,7 @@ const CLASS_EXPONENTS: [f64; 3] = [2.5, 0.9, 0.35];
 const CLASS_COEFFICIENTS: [f64; 3] = [0.2, 0.5, 0.4];
 
 /// Returns spherical shells of angular momentum `l` with the first `n_primitives` primitives.
-fn class_shells(l: usize, n_primitives: usize) -> Vec<Shell> {
+fn class_basis(l: usize, n_primitives: usize) -> AoBasis {
     CLASS_CENTERS
         .iter()
         .map(|&center| {
@@ -78,8 +79,8 @@ const HYDROGEN: &[(usize, &[f64], &[f64])] = &[
     (1, &[0.727], &[1.0]),
 ];
 
-/// Returns the cc-pVDZ shells of `n_molecules` water molecules, 5.5 bohr apart along x.
-fn water_shells(n_molecules: usize) -> Vec<Shell> {
+/// Returns the cc-pVDZ basis of `n_molecules` water molecules, 5.5 bohr apart along x.
+fn water_basis(n_molecules: usize) -> AoBasis {
     let molecule = [
         (OXYGEN, [0.0, 0.0, 0.2217]),
         (HYDROGEN, [0.0, 1.4309, -0.8867]),
@@ -94,8 +95,8 @@ fn water_shells(n_molecules: usize) -> Vec<Shell> {
         .collect()
 }
 
-fn compute(shells: &[Shell], screening_threshold: f64) -> EriTensor {
-    EriTensor::compute(black_box(shells), screening_threshold, &MemoryBudget::unlimited()).unwrap()
+fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor {
+    EriTensor::compute(black_box(basis), screening_threshold, &MemoryBudget::unlimited()).unwrap()
 }
 
 fn bench_classes(c: &mut Criterion) {
@@ -105,8 +106,8 @@ fn bench_classes(c: &mut Criterion) {
     group.throughput(Throughput::Elements((n_pairs * (n_pairs + 1) / 2) as u64));
     for (l, name) in ["ssss", "pppp", "dddd", "ffff"].into_iter().enumerate() {
         for n_primitives in [1, 3] {
-            let shells = class_shells(l, n_primitives);
-            group.bench_function(BenchmarkId::new(name, n_primitives), |b| b.iter(|| compute(&shells, 0.0)));
+            let basis = class_basis(l, n_primitives);
+            group.bench_function(BenchmarkId::new(name, n_primitives), |b| b.iter(|| compute(&basis, 0.0)));
         }
     }
     group.finish();
@@ -116,11 +117,9 @@ fn bench_water(c: &mut Criterion) {
     let mut group = c.benchmark_group("eri_water_cc-pvdz");
     group.sample_size(10);
     for n_molecules in [1, 3] {
-        let shells = water_shells(n_molecules);
+        let basis = water_basis(n_molecules);
         for (name, threshold) in [("unscreened", 0.0), ("screened", EriTensor::DEFAULT_SCREENING_THRESHOLD)] {
-            group.bench_function(BenchmarkId::new(name, n_molecules), |b| {
-                b.iter(|| compute(&shells, threshold))
-            });
+            group.bench_function(BenchmarkId::new(name, n_molecules), |b| b.iter(|| compute(&basis, threshold)));
         }
     }
     group.finish();

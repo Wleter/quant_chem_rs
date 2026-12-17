@@ -5,7 +5,7 @@
 Systems, each with Cartesian and with spherical functions:
 
 - `H2O`: water in cc-pVDZ, with the basis data of the `qc_basis` test fixture (see
-  `molecule_shells.py`).
+  `ao_basis.py`).
 - `HIGH_L`: s, p, d, f, g shells on one centre and p, f on another (see
   `one_electron_integrals.py`).
 
@@ -25,7 +25,7 @@ Usage (from the repository root):
 
 import numpy as np
 import pyscf
-from molecule_shells import h2o_ccpvdz, print_h2o_atoms
+from ao_basis import h2o_ccpvdz, print_h2o_atoms
 from one_electron_integrals import (
     HIGH_L_ATOMS,
     HIGH_L_BASIS,

@@ -1,6 +1,6 @@
 //! Shells built from the same primitives, to be integrated together.
 
-use crate::shell::{
+use qc_shell::{
     Shell,
     ShellKind,
 };

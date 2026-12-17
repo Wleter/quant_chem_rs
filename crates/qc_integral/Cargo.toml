@@ -5,8 +5,8 @@ edition.workspace = true
 
 [dependencies]
 qc_matrix.workspace = true
+qc_shell.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
-thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

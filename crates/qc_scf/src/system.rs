@@ -2,7 +2,6 @@
 
 use qc_integral::{
     PointCharge,
-    Shell,
     gaussian_charge_attraction,
     kinetic,
     nuclear_attraction,
@@ -16,6 +15,7 @@ use qc_molecule::{
     Atom,
     Molecule,
 };
+use qc_shell::AoBasis;
 
 use crate::Orthogonalization;
 use crate::sap::screening_charges;
@@ -26,7 +26,7 @@ use crate::sap::screening_charges;
 #[derive(Clone, Debug)]
 pub struct ScfSystem {
     atoms: Vec<Atom>,
-    shells: Vec<Shell>,
+    basis: AoBasis,
     overlap: Matrix,
     core_hamiltonian: Matrix,
     orthogonalization: Orthogonalization,
@@ -37,7 +37,7 @@ pub struct ScfSystem {
 }
 
 impl ScfSystem {
-    /// Computes the one-electron matrices of `molecule` in the basis functions of `shells`.
+    /// Computes the one-electron matrices of `molecule` in `basis`.
     ///
     /// Combinations of basis functions whose overlap eigenvalue is below `overlap_threshold` are
     /// left out as linearly dependent. About `1e-8` is a good value, see
@@ -50,7 +50,7 @@ impl ScfSystem {
     /// # Panics
     ///
     /// Panics if `overlap_threshold` is not positive and finite.
-    pub fn new(molecule: &Molecule, shells: &[Shell], overlap_threshold: f64) -> Result<Self, EigenError> {
+    pub fn new(molecule: &Molecule, basis: &AoBasis, overlap_threshold: f64) -> Result<Self, EigenError> {
         // Ghost atoms only contribute basis functions.
         let nuclei: Vec<PointCharge> = molecule
             .atoms()
@@ -61,13 +61,13 @@ impl ScfSystem {
                 position: atom.position,
             })
             .collect();
-        let overlap = overlap(shells);
+        let overlap = overlap(basis);
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), overlap_threshold)?;
         Ok(Self {
             atoms: molecule.atoms().to_vec(),
-            shells: shells.to_vec(),
+            basis: basis.clone(),
             overlap,
-            core_hamiltonian: kinetic(shells) + nuclear_attraction(shells, &nuclei),
+            core_hamiltonian: kinetic(basis) + nuclear_attraction(basis, &nuclei),
             orthogonalization,
             nuclear_repulsion: molecule.nuclear_repulsion(),
             n_alpha: molecule.n_alpha() as usize,
@@ -78,7 +78,7 @@ impl ScfSystem {
 
     /// Returns the number of basis functions.
     pub fn n_functions(&self) -> usize {
-        self.overlap.nrows()
+        self.basis.n_functions()
     }
 
     /// Returns the overlap matrix `S`.
@@ -99,7 +99,7 @@ impl ScfSystem {
     /// Its orbitals are a much better start of the SCF iterations than those of the core
     /// Hamiltonian, see [`Guess::Sap`](crate::Guess::Sap).
     pub fn sap_hamiltonian(&self) -> Matrix {
-        gaussian_charge_attraction(&self.shells, &screening_charges(&self.atoms)) + &self.core_hamiltonian
+        gaussian_charge_attraction(&self.basis, &screening_charges(&self.atoms)) + &self.core_hamiltonian
     }
 
     /// Returns the orthonormal combinations of the basis functions.

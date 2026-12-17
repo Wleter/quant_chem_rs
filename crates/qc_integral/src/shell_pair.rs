@@ -1,21 +1,20 @@
 //! Hermite expansions of products of two groups of contracted shells.
 
+use qc_shell::{
+    ShellKind,
+    cartesian_components,
+    cartesian_to_spherical,
+    n_cartesian,
+    transform_axis,
+};
+
 use crate::hermite::{
     HermiteE,
     hermite_index,
     n_hermite,
 };
 use crate::primitive_batches::PrimitiveBatches;
-use crate::shell::{
-    ShellKind,
-    cartesian_components,
-    n_cartesian,
-};
 use crate::shell_group::ShellGroup;
-use crate::spherical::{
-    cartesian_to_spherical,
-    transform_axis,
-};
 
 /// The products `φ_a φ_b` of the functions of two [`ShellGroup`]s, expanded in Hermite Gaussians.
 ///

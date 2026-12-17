@@ -7,8 +7,8 @@ use std::path::{
     PathBuf,
 };
 
-use qc_integral::ShellKind;
 use qc_molecule::Element;
+use qc_shell::ShellKind;
 use thiserror::Error;
 
 use crate::bse::{
@@ -61,7 +61,7 @@ pub(crate) enum ElementEntry {
 /// One contracted Gaussian shell of a basis set, not yet placed on an atom.
 ///
 /// The coefficients refer to normalised primitives, as in the basis-set file; they become the
-/// coefficients of a [`qc_integral::Shell`] once the shell is placed on an atom. Primitives
+/// coefficients of a [`qc_shell::Shell`] once the shell is placed on an atom. Primitives
 /// whose coefficient in this contraction is exactly zero are left out (general contractions
 /// list every primitive in every contracted function).
 #[derive(Clone, Debug, PartialEq)]

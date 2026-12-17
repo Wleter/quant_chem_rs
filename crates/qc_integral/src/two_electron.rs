@@ -23,24 +23,23 @@
 
 use std::f64::consts::PI;
 
+use qc_shell::{
+    Shell,
+    ShellKind,
+    cartesian_to_spherical,
+    transform_axis,
+};
+
 use crate::boys::boys_reference;
 use crate::hermite::{
     HermiteCoulomb,
     HermiteE,
-};
-use crate::shell::{
-    Shell,
-    ShellKind,
 };
 use crate::shell_pair::{
     component_pairs,
     fill_hermite_e,
     hermite_terms,
     pair_center,
-};
-use crate::spherical::{
-    cartesian_to_spherical,
-    transform_axis,
 };
 
 /// Returns the electron-repulsion integrals `(ab|cd)` of the shells `[a, b, c, d]`, row-major

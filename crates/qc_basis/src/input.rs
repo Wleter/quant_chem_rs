@@ -33,8 +33,8 @@ use std::path::{
     PathBuf,
 };
 
-use qc_integral::ShellKind;
 use qc_molecule::Element;
+use qc_shell::ShellKind;
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
