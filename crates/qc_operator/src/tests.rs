@@ -15,6 +15,7 @@ use qc_shell::{
     PairSymmetry,
     Shell,
     ShellKind,
+    cartesian_components,
 };
 use qc_utils::assert_approx_eq;
 
@@ -27,6 +28,8 @@ use super::differential::{
 };
 use super::reference_values::{
     GRADIENT,
+    OVERLAP_KINETIC,
+    OVERLAP_KINETIC_CARTESIAN,
     POSITION,
     ROTATION,
     SECOND_MOMENTS,
@@ -66,16 +69,33 @@ fn rotation() -> [DifferentialOperator; 3] {
     })
 }
 
-#[test]
-fn test_vs_pyscf() {
-    let basis = spherical();
+/// Checks the matrix of `operator` over `basis` against a row-major reference.
+fn check_reference(name: &str, basis: &AoBasis, operator: &impl Operator, reference: &[f64]) {
     let n = basis.n_functions();
+    assert_eq!(reference.len(), n * n);
+    let expected = Matrix::from_fn(n, n, |i, j| reference[i * n + j]);
+    assert_approx_eq!(abs mat => basis.matrix(operator), expected, TOLERANCE, "{name}");
+}
+
+#[test]
+fn test_overlap_and_kinetic_vs_pyscf() {
+    let cartesian = basis(|_| ShellKind::Cartesian);
+    for (kind, basis, [s, t]) in [
+        ("spherical", spherical(), OVERLAP_KINETIC),
+        ("Cartesian", cartesian, OVERLAP_KINETIC_CARTESIAN),
+    ] {
+        check_reference(&format!("{kind} overlap"), &basis, &overlap(), s);
+        check_reference(&format!("{kind} kinetic energy"), &basis, &kinetic(), t);
+    }
+}
+
+#[test]
+fn test_formulas_vs_pyscf() {
+    let basis = spherical();
     let check = |name: &str, operators: &[DifferentialOperator], references: &[&[f64]]| {
         assert_eq!(operators.len(), references.len());
         for (k, (operator, reference)) in operators.iter().zip(references).enumerate() {
-            assert_eq!(reference.len(), n * n);
-            let expected = Matrix::from_fn(n, n, |i, j| reference[i * n + j]);
-            assert_approx_eq!(abs mat => basis.matrix(&operator.rule()), expected, TOLERANCE, "{name}, component {k}");
+            check_reference(&format!("{name}, component {k}"), &basis, &operator.rule(), reference);
         }
     };
     check("position", &position(), &POSITION);
@@ -85,17 +105,34 @@ fn test_vs_pyscf() {
     check("second moments", &[&x * &z, &y * &y], &SECOND_MOMENTS);
 }
 
+/// Returns the overlap matrix of one contracted shell.
+fn shell_overlap(l: usize, kind: ShellKind) -> Matrix {
+    let (exponents, coefficients) = (vec![3.1, 0.9, 0.25], vec![0.2, 0.5, 0.4]);
+    let shell = Shell::new([0.2, -0.1, 0.4], l, kind, exponents, coefficients).unwrap();
+    AoBasis::new(vec![shell]).matrix(&overlap())
+}
+
 #[test]
-fn test_overlap_and_kinetic_vs_qc_integral() {
-    // These are checked against PySCF in `qc_integral`, which uses other recurrences.
-    for basis in [spherical(), mixed()] {
-        assert_approx_eq!(
-            abs mat => basis.matrix(&overlap()), qc_integral::overlap(&basis), TOLERANCE, "overlap"
-        );
-        assert_approx_eq!(
-            abs mat => basis.matrix(&kinetic()), qc_integral::kinetic(&basis), TOLERANCE, "kinetic energy"
-        );
+fn test_normalisation() {
+    // The functions of a spherical shell are orthonormal. For Cartesian ones,
+    // ⟨x^i y^j z^k|x^i y^j z^k⟩ = (2i − 1)!! (2j − 1)!! (2k − 1)!! / (2l − 1)!!.
+    let odd_factorial = |n: usize| (1..2 * n).step_by(2).product::<usize>() as f64;
+    for l in 0..=6 {
+        let s = shell_overlap(l, ShellKind::Spherical);
+        assert_approx_eq!(abs mat => s, Matrix::identity(2 * l + 1), 1e-13, "l = {l}");
+
+        let s = shell_overlap(l, ShellKind::Cartesian);
+        for (n, powers) in cartesian_components(l).enumerate() {
+            let expected = powers.map(odd_factorial).iter().product::<f64>() / odd_factorial(l);
+            assert_approx_eq!(s[(n, n)], expected, 1e-12, "l = {l}, component {n}");
+        }
     }
+}
+
+#[test]
+fn test_empty_basis() {
+    let matrix = AoBasis::new(Vec::new()).matrix(&(kinetic() + Potential::default()));
+    assert_eq!((matrix.nrows(), matrix.ncols()), (0, 0));
 }
 
 /// Checks that `rule` has the matrix of `formula`, computed without using its symmetry.

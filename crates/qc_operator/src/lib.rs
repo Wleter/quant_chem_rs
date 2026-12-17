@@ -1,5 +1,4 @@
-//! One-electron operators and their matrices over a basis. **Experimental:** the way operators are
-//! written is still being tried out.
+//! One-electron operators and their matrices over a basis.
 //!
 //! An [`Operator`] says what its matrix elements `⟨φ_μ|O|φ_ν⟩` are. How they are computed is hidden
 //! behind [`OperatorMatrix::matrix`]. There are two kinds, which can be multiplied by numbers and

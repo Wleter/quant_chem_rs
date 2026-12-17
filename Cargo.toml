@@ -32,6 +32,7 @@ qc_utils = { path = "crates/qc_utils" }
 qc_matrix = { path = "crates/qc_matrix" }
 qc_shell = { path = "crates/qc_shell" }
 qc_integral = { path = "crates/qc_integral" }
+qc_operator = { path = "crates/qc_operator" }
 qc_molecule = { path = "crates/qc_molecule" }
 qc_basis = { path = "crates/qc_basis" }
 

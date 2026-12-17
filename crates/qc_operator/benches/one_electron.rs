@@ -1,7 +1,6 @@
-//! Matrices of operators against the dedicated functions of `qc_integral`.
+//! Matrices of the overlap, the kinetic energy and the attraction to the nuclei.
 //!
-//! Run with `cargo bench -p qc_operator --bench one_electron`. The attraction to the
-//! nuclei, which uses the function of `qc_integral`, is included for scale.
+//! Run with `cargo bench -p qc_operator --bench one_electron`.
 
 use std::hint::black_box;
 use std::path::Path;
@@ -60,10 +59,8 @@ fn bench_basis(c: &mut Criterion, name: &str, parameter: &str, basis: &AoBasis) 
     let mut bench = |label: &str, compute: &dyn Fn(&AoBasis) -> qc_matrix::Matrix| {
         group.bench_function(BenchmarkId::new(label, parameter), |b| b.iter(|| compute(black_box(basis))));
     };
-    bench("overlap/function", &qc_integral::overlap);
-    bench("overlap/rule", &|basis| basis.matrix(&overlap()));
-    bench("kinetic/function", &qc_integral::kinetic);
-    bench("kinetic/rule", &|basis| basis.matrix(&kinetic()));
+    bench("overlap", &|basis| basis.matrix(&overlap()));
+    bench("kinetic", &|basis| basis.matrix(&kinetic()));
     group.finish();
 }
 

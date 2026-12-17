@@ -132,8 +132,11 @@ mod reference_values;
 mod tests {
     use std::path::Path;
 
-    use qc_integral::overlap;
     use qc_molecule::Atom;
+    use qc_operator::{
+        OperatorMatrix,
+        overlap,
+    };
     use qc_utils::assert_approx_eq;
     use serde_json::json;
 
@@ -152,7 +155,7 @@ mod tests {
     const DEF2_SVP: &str = include_str!("../test_data/def2-svp_h_i.json");
 
     /// Absolute tolerance for overlap matrices against PySCF. Elements are at most 1 in size, but
-    /// small off-diagonal ones come from sums with cancellation, as in the `qc_integral` tests.
+    /// small off-diagonal ones come from sums with cancellation.
     const MATRIX_TOLERANCE: f64 = 1e-13;
 
     fn element(symbol: &str) -> Element {
@@ -184,7 +187,7 @@ mod tests {
 
     /// Asserts that the overlap matrix of `ao_basis` matches a row-major reference elementwise.
     fn assert_overlap(ao_basis: &AoBasis, reference: &[f64]) {
-        let s = overlap(ao_basis);
+        let s = ao_basis.matrix(&overlap());
         let n = s.nrows();
         assert_eq!(n * n, reference.len());
         for i in 0..n {
@@ -204,7 +207,7 @@ mod tests {
         assert_eq!(shell_atoms(&ao_basis, &molecule), SPHERICAL_SHELLS);
         assert_eq!(ao_basis.n_functions(), 24);
         assert_overlap(&ao_basis, SPHERICAL_OVERLAP);
-        let s = overlap(&ao_basis);
+        let s = ao_basis.matrix(&overlap());
         for i in 0..s.nrows() {
             assert_approx_eq!(s[(i, i)], 1.0, MATRIX_TOLERANCE);
         }

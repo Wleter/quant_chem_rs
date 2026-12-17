@@ -7,10 +7,11 @@
 //! J. Comput. Phys. 26, 218 (1978), <https://doi.org/10.1016/0021-9991(78)90092-X>, and
 //! Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 //!
-//! All integrals are over the functions of an [`AoBasis`](qc_shell::AoBasis). [`overlap`],
-//! [`kinetic`], [`nuclear_attraction`] (for a list of [`PointCharge`]s) and
-//! [`gaussian_charge_attraction`] (for [`GaussianCharge`]s) return the one-electron matrices, and
-//! [`EriTensor`] holds all electron-repulsion integrals in memory.
+//! All integrals are over the functions of an [`AoBasis`](qc_shell::AoBasis). [`EriTensor`] holds
+//! all electron-repulsion integrals in memory. [`nuclear_attraction`] (for a list of
+//! [`PointCharge`]s) and [`gaussian_charge_attraction`] (for [`GaussianCharge`]s) return the
+//! matrices of electrostatic potentials. The crate `qc_operator` builds on them and has the other
+//! one-electron operators.
 
 pub mod boys;
 mod eri_kernel;
@@ -31,7 +32,5 @@ pub use one_electron::{
     GaussianCharge,
     PointCharge,
     gaussian_charge_attraction,
-    kinetic,
     nuclear_attraction,
-    overlap,
 };

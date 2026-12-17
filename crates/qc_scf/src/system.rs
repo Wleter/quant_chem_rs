@@ -1,12 +1,5 @@
 //! The part of an SCF calculation that doesn't depend on the orbitals.
 
-use qc_integral::{
-    PointCharge,
-    gaussian_charge_attraction,
-    kinetic,
-    nuclear_attraction,
-    overlap,
-};
 use qc_matrix::{
     EigenError,
     Matrix,
@@ -15,10 +8,16 @@ use qc_molecule::{
     Atom,
     Molecule,
 };
+use qc_operator::{
+    OperatorMatrix,
+    Potential,
+    kinetic,
+    overlap,
+};
 use qc_shell::AoBasis;
 
 use crate::Orthogonalization;
-use crate::sap::screening_charges;
+use crate::sap::screening_potential;
 
 /// A molecule in a basis: everything an SCF method needs besides the electron repulsion.
 ///
@@ -51,23 +50,13 @@ impl ScfSystem {
     ///
     /// Panics if `overlap_threshold` is not positive and finite.
     pub fn new(molecule: &Molecule, basis: &AoBasis, overlap_threshold: f64) -> Result<Self, EigenError> {
-        // Ghost atoms only contribute basis functions.
-        let nuclei: Vec<PointCharge> = molecule
-            .atoms()
-            .iter()
-            .filter(|atom| atom.nuclear_charge() > 0)
-            .map(|atom| PointCharge {
-                charge: f64::from(atom.nuclear_charge()),
-                position: atom.position,
-            })
-            .collect();
-        let overlap = overlap(basis);
+        let overlap = basis.matrix(&overlap());
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), overlap_threshold)?;
         Ok(Self {
             atoms: molecule.atoms().to_vec(),
             basis: basis.clone(),
             overlap,
-            core_hamiltonian: kinetic(basis) + nuclear_attraction(basis, &nuclei),
+            core_hamiltonian: basis.matrix(&(kinetic() + Potential::nuclei(molecule))),
             orthogonalization,
             nuclear_repulsion: molecule.nuclear_repulsion(),
             n_alpha: molecule.n_alpha() as usize,
@@ -99,7 +88,7 @@ impl ScfSystem {
     /// Its orbitals are a much better start of the SCF iterations than those of the core
     /// Hamiltonian, see [`Guess::Sap`](crate::Guess::Sap).
     pub fn sap_hamiltonian(&self) -> Matrix {
-        gaussian_charge_attraction(&self.basis, &screening_charges(&self.atoms)) + &self.core_hamiltonian
+        self.basis.matrix(&screening_potential(&self.atoms)) + &self.core_hamiltonian
     }
 
     /// Returns the orthonormal combinations of the basis functions.

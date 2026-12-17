@@ -1,12 +1,10 @@
-//! One-electron integrals over contracted shells: overlap, kinetic energy and attraction to
-//! point charges and Gaussian-smeared charges.
+//! One-electron integrals over contracted shells: attraction to point charges and Gaussian-smeared
+//! charges.
 //!
 //! Each matrix is indexed by the functions of an [`AoBasis`]. Integrals are computed over Cartesian
-//! components and then transformed ([`AoBasis::matrix_from_shell_pairs`]). Shell pairs
-//! are expanded in Hermite Gaussians (`hermite` module): with the one-dimensional overlaps
-//! `S_ij = E_0^{ij} √(π / p)` the overlap and kinetic integrals factorise into products over `x`,
-//! `y` and `z`, and the potential of a point charge becomes a sum over Hermite Coulomb integrals
-//! `R_{tuv}`.
+//! components and then transformed ([`AoBasis::matrix_from_shell_pairs`]). Shell pairs are expanded
+//! in Hermite Gaussians (`hermite` module), so that the potential of a charge becomes a sum over
+//! Hermite Coulomb integrals `R_{tuv}`.
 
 use std::f64::consts::PI;
 
@@ -46,41 +44,6 @@ pub struct GaussianCharge {
     pub exponent: f64,
     /// Centre `C` in bohr.
     pub position: [f64; 3],
-}
-
-/// Returns the overlap matrix `S_μν = ⟨φ_μ|φ_ν⟩` of the functions of `basis`.
-///
-/// The diagonal is 1 for spherical functions and for the axial Cartesian functions `x^l`, `y^l`,
-/// `z^l`, and smaller for the other Cartesian ones (see the normalisation on [`Shell`]).
-///
-/// # Examples
-///
-/// ```
-/// use qc_integral::overlap;
-/// use qc_shell::{
-///     AoBasis,
-///     Shell,
-///     ShellKind,
-/// };
-///
-/// // The five spherical d functions on one centre are orthonormal.
-/// let d = Shell::new([0.0; 3], 2, ShellKind::Spherical, vec![0.8], vec![1.0])?;
-/// let s = overlap(&AoBasis::new(vec![d]));
-/// assert_eq!(s.nrows(), 5);
-/// assert!((s[(2, 2)] - 1.0).abs() < 1e-14 && s[(0, 1)].abs() < 1e-14);
-/// # Ok::<(), qc_shell::ShellError>(())
-/// ```
-pub fn overlap(basis: &AoBasis) -> Matrix {
-    symmetric_matrix(basis, &mut Overlap)
-}
-
-/// Returns the kinetic-energy matrix `T_μν = ⟨φ_μ|−½∇²|φ_ν⟩` (Eₕ) of the functions of `basis`.
-///
-/// The Laplacian acts on the ket. With `G_j = x^j exp(−β x²)` (centre at the origin),
-/// `∂²G_j/∂x² = j(j − 1) G_{j−2} − 2β(2j + 1) G_j + 4β² G_{j+2}`, so each direction needs the
-/// one-dimensional overlaps up to `j + 2`.
-pub fn kinetic(basis: &AoBasis) -> Matrix {
-    symmetric_matrix(basis, &mut Kinetic { beta: 0.0 })
 }
 
 /// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C Z_C / |r − C||φ_ν⟩` (Eₕ) of the potential energy of an
@@ -176,74 +139,20 @@ fn charge_attraction(basis: &AoBasis, charges: Vec<ChargeSource>) -> Matrix {
         weighted: Vec::new(),
         dim: 0,
     };
-    symmetric_matrix(basis, &mut operator)
+    let mut e: [HermiteE; 3] = Default::default();
+    basis.matrix_from_shell_pairs(PairSymmetry::Symmetric, |a, b, block| {
+        operator.add_shell_pair(a, b, &mut e, block);
+    })
 }
 
 /// Data of one primitive pair, shared by all its Cartesian component pairs.
 struct PrimitivePair {
-    /// Ket exponent `β`.
-    beta: f64,
     /// Exponent of the Gaussian product, `p = α + β`.
     p: f64,
     /// Centre of the Gaussian product, `P = (α A + β B) / p`.
     center: [f64; 3],
     /// `l_bra + l_ket`.
     l_total: usize,
-}
-
-/// A one-electron operator evaluated over primitive pairs from Hermite expansion tables.
-trait PrimitiveIntegral {
-    /// Powers beyond the ket's `l` that [`Self::integral`] reads from the `E` tables.
-    const EXTRA_J: usize;
-
-    /// Prepares the data of a new primitive pair and returns the factor common to all its
-    /// component pairs.
-    fn prepare(&mut self, pair: &PrimitivePair) -> f64;
-
-    /// Returns the integral over the unnormalised primitives with Cartesian components `a`
-    /// (bra) and `b` (ket), divided by the factor returned by [`Self::prepare`].
-    fn integral(&self, e: &[HermiteE; 3], a: [usize; 3], b: [usize; 3]) -> f64;
-}
-
-struct Overlap;
-
-impl PrimitiveIntegral for Overlap {
-    const EXTRA_J: usize = 0;
-
-    fn prepare(&mut self, pair: &PrimitivePair) -> f64 {
-        (PI / pair.p).powf(1.5)
-    }
-
-    fn integral(&self, e: &[HermiteE; 3], a: [usize; 3], b: [usize; 3]) -> f64 {
-        overlap_1d(e, 0, a, b) * overlap_1d(e, 1, a, b) * overlap_1d(e, 2, a, b)
-    }
-}
-
-struct Kinetic {
-    beta: f64,
-}
-
-impl PrimitiveIntegral for Kinetic {
-    const EXTRA_J: usize = 2;
-
-    fn prepare(&mut self, pair: &PrimitivePair) -> f64 {
-        self.beta = pair.beta;
-        (PI / pair.p).powf(1.5)
-    }
-
-    fn integral(&self, e: &[HermiteE; 3], a: [usize; 3], b: [usize; 3]) -> f64 {
-        let beta = self.beta;
-        let s = [0, 1, 2].map(|k| overlap_1d(e, k, a, b));
-        let d = [0, 1, 2].map(|k| {
-            let (i, j) = (a[k], b[k]);
-            let mut value = 4.0 * beta * beta * e[k].get(i, j + 2, 0) - 2.0 * beta * (2 * j + 1) as f64 * e[k].get(i, j, 0);
-            if j >= 2 {
-                value += (j * (j - 1)) as f64 * e[k].get(i, j - 2, 0);
-            }
-            value
-        });
-        -0.5 * (d[0] * s[1] * s[2] + s[0] * d[1] * s[2] + s[0] * s[1] * d[2])
-    }
 }
 
 /// A point charge or a Gaussian-smeared one.
@@ -267,9 +176,35 @@ struct ChargeAttraction {
     dim: usize,
 }
 
-impl PrimitiveIntegral for ChargeAttraction {
-    const EXTRA_J: usize = 0;
+impl ChargeAttraction {
+    /// Adds the contracted integrals of the pair `(a, b)` to `block`, row-major with the
+    /// components of `a` as rows.
+    fn add_shell_pair(&mut self, a: &Shell, b: &Shell, e: &mut [HermiteE; 3], block: &mut [f64]) {
+        let n_b = b.n_cartesian();
+        let (center_a, center_b) = (a.center(), b.center());
+        for (&alpha, &c_a) in a.exponents().iter().zip(a.coefficients()) {
+            for (&beta, &c_b) in b.exponents().iter().zip(b.coefficients()) {
+                for (k, e) in e.iter_mut().enumerate() {
+                    e.compute(a.l(), b.l(), alpha, beta, center_a[k] - center_b[k]);
+                }
+                let p = alpha + beta;
+                let pair = PrimitivePair {
+                    p,
+                    center: std::array::from_fn(|k| (alpha * center_a[k] + beta * center_b[k]) / p),
+                    l_total: a.l() + b.l(),
+                };
+                let prefactor = c_a * c_b * self.prepare(&pair);
+                for (i, component_a) in cartesian_components(a.l()).enumerate() {
+                    for (j, component_b) in cartesian_components(b.l()).enumerate() {
+                        block[i * n_b + j] += prefactor * self.integral(e, component_a, component_b);
+                    }
+                }
+            }
+        }
+    }
 
+    /// Sums the Hermite Coulomb integrals of all charges for a new primitive pair and returns the
+    /// factor common to all its component pairs.
     fn prepare(&mut self, pair: &PrimitivePair) -> f64 {
         let dim = pair.l_total + 1;
         self.dim = dim;
@@ -292,6 +227,8 @@ impl PrimitiveIntegral for ChargeAttraction {
         -2.0 * PI / pair.p
     }
 
+    /// Returns the integral over the unnormalised primitives with Cartesian components `a`
+    /// (bra) and `b` (ket), divided by the factor returned by [`Self::prepare`].
     fn integral(&self, e: &[HermiteE; 3], a: [usize; 3], b: [usize; 3]) -> f64 {
         let dim = self.dim;
         let mut sum = 0.0;
@@ -306,47 +243,6 @@ impl PrimitiveIntegral for ChargeAttraction {
             }
         }
         sum
-    }
-}
-
-/// Returns `E_0^{ij}` in direction `k` for the components `a` (bra) and `b` (ket).
-#[inline]
-fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 {
-    e[k].get(a[k], b[k], 0)
-}
-
-/// Builds the symmetric matrix of a one-electron operator.
-fn symmetric_matrix<O: PrimitiveIntegral>(basis: &AoBasis, operator: &mut O) -> Matrix {
-    let mut e: [HermiteE; 3] = Default::default();
-    basis.matrix_from_shell_pairs(PairSymmetry::Symmetric, |a, b, block| {
-        shell_pair_block(a, b, operator, &mut e, block);
-    })
-}
-
-/// Adds the contracted integrals of the pair `(a, b)` to `block`, row-major with the
-/// components of `a` as rows.
-fn shell_pair_block<O: PrimitiveIntegral>(a: &Shell, b: &Shell, operator: &mut O, e: &mut [HermiteE; 3], block: &mut [f64]) {
-    let n_b = b.n_cartesian();
-    let (center_a, center_b) = (a.center(), b.center());
-    for (&alpha, &c_a) in a.exponents().iter().zip(a.coefficients()) {
-        for (&beta, &c_b) in b.exponents().iter().zip(b.coefficients()) {
-            for (k, e) in e.iter_mut().enumerate() {
-                e.compute(a.l(), b.l() + O::EXTRA_J, alpha, beta, center_a[k] - center_b[k]);
-            }
-            let p = alpha + beta;
-            let pair = PrimitivePair {
-                beta,
-                p,
-                center: std::array::from_fn(|k| (alpha * center_a[k] + beta * center_b[k]) / p),
-                l_total: a.l() + b.l(),
-            };
-            let prefactor = c_a * c_b * operator.prepare(&pair);
-            for (i, component_a) in cartesian_components(a.l()).enumerate() {
-                for (j, component_b) in cartesian_components(b.l()).enumerate() {
-                    block[i * n_b + j] += prefactor * operator.integral(e, component_a, component_b);
-                }
-            }
-        }
     }
 }
 
@@ -376,21 +272,15 @@ mod tests {
     /// Relative tolerance for closed forms and identities without cancellation.
     const TOLERANCE: f64 = 1e-12;
 
-    /// Absolute tolerance for whole matrices. Small off-diagonal elements come from sums with
-    /// cancellation, so their relative error is not meaningful (up to 1.6e-12 against PySCF for
-    /// an element of 2e-5). The largest absolute deviation from PySCF is 1.4e-14, on a kinetic
-    /// diagonal element of about 29 Eₕ.
-    const MATRIX_TOLERANCE: f64 = 1e-13;
-
     /// Absolute tolerance for whole potential matrices, whose elements reach 62 Eₕ. The largest
     /// error against the mpmath reference values is 1.1e-14, on a spherical f–f diagonal element
     /// of −13.2 Eₕ.
     const POTENTIAL_TOLERANCE: f64 = 5e-14;
 
     #[test]
-    fn test_s_type_closed_forms() {
-        // For normalised s primitives with exponents a, b at distance R:
-        // S = (4ab / p²)^{3/4} exp(−μR²), T = μ (3 − 2μR²) S, with p = a + b, μ = ab / p.
+    fn test_s_type_closed_form() {
+        // For normalised s primitives with exponents a, b at distance R, with p = a + b and
+        // μ = ab / p: V = −Z (2π / p) (2a/π)^{3/4} (2b/π)^{3/4} exp(−μR²) F_0(p |P − C|²).
         let (a, b) = (1.3_f64, 0.4_f64);
         let center_b = [0.3, -0.5, 0.9];
         let basis = AoBasis::new(vec![
@@ -399,14 +289,6 @@ mod tests {
         ]);
         let (p, mu) = (a + b, a * b / (a + b));
         let r2: f64 = center_b.iter().map(|x| x * x).sum();
-        let s = (4.0 * a * b / (p * p)).powf(0.75) * (-mu * r2).exp();
-
-        assert_approx_eq!(overlap(&basis)[(0, 1)], s, TOLERANCE);
-        assert_approx_eq!(kinetic(&basis)[(0, 1)], mu * (3.0 - 2.0 * mu * r2) * s, TOLERANCE);
-        // Diagonal: S = 1, T = 3a/2.
-        assert_approx_eq!(kinetic(&basis)[(0, 0)], 1.5 * a, TOLERANCE);
-
-        // V = −Z (2π / p) (2a/π)^{3/4} (2b/π)^{3/4} exp(−μR²) F_0(p |P − C|²).
         let charge = PointCharge {
             charge: 2.5,
             position: [-0.4, 0.2, 0.6],
@@ -545,45 +427,6 @@ mod tests {
         gaussian_charge_attraction(&HIGH_L.basis(), &[charge]);
     }
 
-    #[test]
-    fn test_overlap_diagonal_normalisation() {
-        // ⟨x^i y^j z^k|x^i y^j z^k⟩ = (2i − 1)!! (2j − 1)!! (2k − 1)!! / (2l − 1)!!.
-        // (2n − 1)!!
-        let df = |n: usize| (1..2 * n).step_by(2).product::<usize>() as f64;
-        for l in 0..=5 {
-            let shell = Shell::new(
-                [0.2, -0.1, 0.4],
-                l,
-                ShellKind::Cartesian,
-                vec![3.1, 0.9, 0.25],
-                vec![0.2, 0.5, 0.4],
-            )
-            .unwrap();
-            let s = overlap(&AoBasis::new(vec![shell]));
-            for (n, [i, j, k]) in cartesian_components(l).enumerate() {
-                let expected = df(i) * df(j) * df(k) / df(l);
-                assert_approx_eq!(s[(n, n)], expected, TOLERANCE, "l = {l}, component {n}");
-            }
-        }
-    }
-
-    #[test]
-    fn test_spherical_shell_is_orthonormal() {
-        // The 2l + 1 functions of a contracted spherical shell are orthonormal, for every l.
-        for l in 0..=6 {
-            let shell = Shell::new(
-                [0.2, -0.1, 0.4],
-                l,
-                ShellKind::Spherical,
-                vec![3.1, 0.9, 0.25],
-                vec![0.2, 0.5, 0.4],
-            )
-            .unwrap();
-            let s = overlap(&AoBasis::new(vec![shell]));
-            assert_approx_eq!(abs mat => s, Matrix::identity(2 * l + 1), MATRIX_TOLERANCE, "l = {l}");
-        }
-    }
-
     /// Returns the basis of `system` with the kind of shell `i` set to `kind(i)`.
     fn basis_with_kinds(system: &System, kind: impl Fn(usize) -> ShellKind) -> AoBasis {
         let data = system.shells.iter().enumerate();
@@ -618,20 +461,15 @@ mod tests {
                 .copy_from(block.as_ref());
         }
 
-        let transform = |m: Matrix| &t * m * t.transpose();
-        assert_approx_eq!(abs mat => overlap(&mixed), transform(overlap(&cartesian)), MATRIX_TOLERANCE, "overlap");
-        assert_approx_eq!(abs mat => kinetic(&mixed), transform(kinetic(&cartesian)), MATRIX_TOLERANCE, "kinetic");
         assert_approx_eq!(
             abs mat => nuclear_attraction(&mixed, HIGH_L.charges),
-            transform(nuclear_attraction(&cartesian, HIGH_L.charges)),
-            POTENTIAL_TOLERANCE,
-            "nuclear attraction",
+            &t * nuclear_attraction(&cartesian, HIGH_L.charges) * t.transpose(),
+            POTENTIAL_TOLERANCE
         );
     }
 
     #[test]
-    fn test_one_electron_vs_reference() {
-        // Overlap and kinetic energy from PySCF, nuclear attraction from mpmath.
+    fn test_nuclear_attraction_vs_mpmath() {
         let systems = [
             ("H2O STO-3G", &H2O_STO3G),
             ("high l", &HIGH_L),
@@ -640,22 +478,10 @@ mod tests {
         for (name, system) in systems {
             let basis = system.basis();
             assert_approx_eq!(
-                abs mat => overlap(&basis),
-                system.matrix(system.overlap),
-                MATRIX_TOLERANCE,
-                "{name} overlap"
-            );
-            assert_approx_eq!(
-                abs mat => kinetic(&basis),
-                system.matrix(system.kinetic),
-                MATRIX_TOLERANCE,
-                "{name} kinetic"
-            );
-            assert_approx_eq!(
                 abs mat => nuclear_attraction(&basis, system.charges),
                 system.matrix(system.nuclear_attraction),
                 POTENTIAL_TOLERANCE,
-                "{name} nuclear attraction"
+                "{name}"
             );
         }
     }
@@ -664,7 +490,7 @@ mod tests {
     fn test_shell_order_permutation() {
         // Reversing the shell order swaps bra and ket of every off-diagonal block, so the
         // recurrences run with the angular momenta exchanged and spherical shells are
-        // transformed on the other side. The matrices must only permute.
+        // transformed on the other side. The matrix must only permute.
         for system in [&HIGH_L, &HIGH_L_SPHERICAL] {
             let basis = system.basis();
             let shells = basis.shells();
@@ -672,26 +498,16 @@ mod tests {
             let n = basis.n_functions();
             // Basis-function index in the reversed order for each original index.
             let permutation: Vec<usize> = (0..shells.len()).rev().flat_map(|shell| reversed.functions(shell)).collect();
-            let check = |name: &str, original: Matrix, swapped: Matrix, tolerance: f64| {
-                let permuted = Matrix::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
-                assert_approx_eq!(abs mat => permuted, original, tolerance, "{:?} {name}", shells[0].kind());
-            };
-            check("overlap", overlap(&basis), overlap(&reversed), MATRIX_TOLERANCE);
-            check("kinetic", kinetic(&basis), kinetic(&reversed), MATRIX_TOLERANCE);
-            check(
-                "nuclear attraction",
-                nuclear_attraction(&basis, system.charges),
-                nuclear_attraction(&reversed, system.charges),
-                POTENTIAL_TOLERANCE,
-            );
+            let original = nuclear_attraction(&basis, system.charges);
+            let swapped = nuclear_attraction(&reversed, system.charges);
+            let permuted = Matrix::from_fn(n, n, |i, j| swapped[(permutation[i], permutation[j])]);
+            assert_approx_eq!(abs mat => permuted, original, POTENTIAL_TOLERANCE, "{:?}", shells[0].kind());
         }
     }
 
     #[test]
     fn test_no_shells() {
         let basis = AoBasis::new(Vec::new());
-        assert_eq!(overlap(&basis).nrows(), 0);
-        assert_eq!(kinetic(&basis).ncols(), 0);
         assert_eq!(nuclear_attraction(&basis, HIGH_L.charges).nrows(), 0);
     }
 }

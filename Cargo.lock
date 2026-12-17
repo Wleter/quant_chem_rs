@@ -1305,8 +1305,8 @@ name = "qc_basis"
 version = "0.1.0"
 dependencies = [
  "json5",
- "qc_integral",
  "qc_molecule",
+ "qc_operator",
  "qc_shell",
  "qc_utils",
  "schemars",
@@ -1369,6 +1369,7 @@ dependencies = [
  "qc_integral",
  "qc_matrix",
  "qc_molecule",
+ "qc_operator",
  "qc_shell",
  "qc_utils",
  "thiserror 2.0.21",

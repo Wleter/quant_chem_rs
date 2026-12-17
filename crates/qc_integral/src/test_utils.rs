@@ -32,13 +32,10 @@ impl ShellData {
     }
 }
 
-/// A basis and point charges with reference one-electron matrices, row-major in the order of
-/// the Cartesian functions.
+/// A basis and point charges with the reference matrix of their attraction, row-major.
 pub(crate) struct System {
     pub(crate) shells: &'static [ShellData],
     pub(crate) charges: &'static [PointCharge],
-    pub(crate) overlap: &'static [f64],
-    pub(crate) kinetic: &'static [f64],
     pub(crate) nuclear_attraction: &'static [f64],
 }
 

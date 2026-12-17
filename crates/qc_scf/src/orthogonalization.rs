@@ -101,7 +101,10 @@ impl Orthogonalization {
 
 #[cfg(test)]
 mod tests {
-    use qc_integral::overlap;
+    use qc_operator::{
+        OperatorMatrix,
+        overlap,
+    };
     use qc_shell::{
         AoBasis,
         Shell,
@@ -178,7 +181,7 @@ mod tests {
 
     #[test]
     fn test_h2o() {
-        let overlap = overlap(&ao_basis(&molecule(H2O, 0, 1), CC_PVDZ, ShellKind::Spherical));
+        let overlap = ao_basis(&molecule(H2O, 0, 1), CC_PVDZ, ShellKind::Spherical).matrix(&overlap());
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), THRESHOLD).unwrap();
         let x = orthogonalization.matrix();
 
@@ -197,7 +200,7 @@ mod tests {
         let s_shell = |exponent| Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
         shells.extend([p_shell, s_shell(0.5), s_shell(0.5 * (1.0 + 1e-6))]);
 
-        let overlap = overlap(&AoBasis::new(shells));
+        let overlap = AoBasis::new(shells).matrix(&overlap());
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), THRESHOLD).unwrap();
         let x = orthogonalization.matrix();
         assert_eq!((orthogonalization.n_orbitals(), orthogonalization.n_dropped()), (25, 4));
