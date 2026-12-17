@@ -1,9 +1,9 @@
-<!-- synced: 7102457 -->
+<!-- synced: 7607ed2 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
 D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `overlap`,
-`kinetic`, `nuclear_attraction`, `EriTensor::compute`, `boys_reference`, `BoysTable`.
+`kinetic`, `nuclear_attraction`, `gaussian_charge_attraction`, `EriTensor::compute`, `boys_reference`, `BoysTable`.
 
 **Depends on (internal):** `qc_matrix`, `qc_utils` (feature `memory`; test macros) · external
 `thiserror` (dev: `criterion`) · **Used by:** `qc_basis` (tests only)
@@ -17,7 +17,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
 - `spherical` (private) — `cartesian_to_spherical(l)` rows of normalised real solid harmonics.
-- `one_electron` — S, T, V (`PointCharge`) via a private `PrimitiveIntegral` trait and one
+- `one_electron` — S, T, V (`PointCharge`, `GaussianCharge`) via a private `PrimitiveIntegral` trait and one
   shell-pair loop (`symmetric_matrix`).
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
   share exponents (general contractions), computed together in the ERIs.
@@ -97,6 +97,8 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   swap.
 - V: `R_{tuv}` vs. explicit derivatives (1e-14); s–s closed form; Gauss law at 60 bohr;
   linearity in the charges; mpmath worst 1.1e-14 abs. (tested 5e-14).
+- Gaussian-smeared charges: `−q (μν|ss)` with s of exponent `α/2` from the reference ERI kernel, up
+  to g, both kinds, `α` = 0.04 to 900 (5e-14); `α` = 1e16 equals the point charge.
 - Spherical: explicit d rows, `C G Cᵀ = 1` and contracted overlap = 1 for `l ≤ 6`, PySCF
   spherical S, T, V within the same tolerances, mixed kinds.
 - ERI kernel (M3.1): Coulomb law of s Gaussians and one-centre form (1e-12 rel.); distant

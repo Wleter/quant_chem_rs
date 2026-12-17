@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 2 (SAP guess) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 3 (orbital symmetry) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -210,18 +210,17 @@ latter.
   acceleration }`, `Guess::{Core, Sap, Density}`. Parameters that are generally the same may have
   defaults the caller can override (author), e.g. the DIIS history; read as: `Convergence` stays
   explicit, as decided in M4.
-- The SAP data files are in the repository (D11), not read by any code yet. Until increment 2 the
-  guess is `Core`.
 - Moved out (author): stability analysis to M8, charges and dipole to after M7.
 
 1. [x] DIIS (Pulay, commutator in the orthonormal basis, history 8), `ScfSettings`. Verification:
    same energies, bounded iteration counts (`qc_scf.md`). Deviation: `ScfSettings` has no `guess`
    field until there is a choice (increment 2); `ScfSettings::new(convergence)` fills in the
    defaults, so adding it breaks no caller that uses `new`. (done: 693c962)
-2. [ ] **Next.** SAP guess, `ScfSettings::guess`: attraction to Gaussian-smeared charges in `qc_integral` (nuclear attraction with
+2. [x] SAP guess, `ScfSettings::guess`: attraction to Gaussian-smeared charges in `qc_integral` (nuclear attraction with
    `F_m(T) → (α/(p+α))^{m+1/2} F_m(T α/(p+α))`, arXiv:2603.16989 eq. 11; the same integrals
    describe finite nuclei), data, guess from a density. Verification vs. PySCF `make_sap`.
-3. [ ] Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
+   Finding: the largest deviation (1.3e-12 Eₕ) is PySCF's (`qc_scf.md`). (done: 7607ed2)
+3. [ ] **Next.** Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
    diagonalised per block, orbital labels. First diatomics (`|Λ|`, g/u), then atom + diatom
    (`A′`/`A″`); may become two increments. Verification: labels and energies vs. PySCF, same
    energy as without symmetry.

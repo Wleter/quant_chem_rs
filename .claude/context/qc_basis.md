@@ -8,7 +8,8 @@ as `qc_integral::Shell`s. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 `BasisSet::molecule_shells(&Molecule)`.
 
 **Depends on (internal):** `qc_integral`, `qc_molecule` · external `schemars`, `serde`,
-`serde_json`, `thiserror` (dev: `json5`, `qc_utils` with `input`) · **Used by:** none yet
+`serde_json`, `thiserror` (dev: `json5`, `qc_utils` with `input`) · **Used by:** `qc_scf`
+(reads the SAP data, whose "shells" are charges, so it relies on coefficients kept as in the file)
 
 ## Modules
 

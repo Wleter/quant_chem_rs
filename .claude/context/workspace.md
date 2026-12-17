@@ -1,4 +1,4 @@
-<!-- synced: 1a52bd0 -->
+<!-- synced: 7607ed2 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -27,8 +27,8 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 ## Dependency layers
 
 `qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_integral` depends on `qc_matrix`
-and `qc_utils` (`memory`); `qc_basis` on `qc_integral` and `qc_molecule`; `qc_scf` on `qc_integral`,
-`qc_matrix` and `qc_molecule`. Elsewhere `qc_utils`
+and `qc_utils` (`memory`); `qc_basis` on `qc_integral` and `qc_molecule`; `qc_scf` on `qc_basis`,
+`qc_integral`, `qc_matrix` and `qc_molecule`. Elsewhere `qc_utils`
 is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
