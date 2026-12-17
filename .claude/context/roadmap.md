@@ -231,8 +231,9 @@ latter.
      (`DifferentialOperator`), local rules (`LocalRule`) and `Attraction`.
      Open for the author: which style(s) to keep (Claude recommends formulas, with rules as the
      extension point); crate name; `&x * &dy` with references; whether kinetic energy and
-     attraction can be summed into one operator. Then: measure performance, switch `qc_scf` to
-     operators, remove the free functions (`overlap`, `kinetic`, …).
+     attraction can be summed into one operator. Performance measured: formulas cost 1.2–1.5× the
+     free functions for water, negligible next to the ERIs. Then, if the author agrees: switch
+     `qc_scf` to operators, remove the free functions (`overlap`, `kinetic`, …).
    - R3 [ ] crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
      same basis, not only the same size.
    - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for

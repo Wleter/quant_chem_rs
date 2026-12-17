@@ -6,7 +6,7 @@ author wants to compare ways of writing operators, so the API is provisional and
 it yet. Use: `basis.matrix(&operator)` (extension trait `OperatorMatrix`).
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (attraction only), `qc_molecule`
-(`Attraction::nuclei`) (dev: `qc_utils`) · **Used by:** none yet
+(`Attraction::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** none yet
 
 ## Modules
 
@@ -37,4 +37,15 @@ it yet. Use: `basis.matrix(&operator)` (extension trait `OperatorMatrix`).
 
 ## Performance
 
-Not measured yet. Derivatives and positions are evaluated by recursion for every component pair.
+`cargo.sh bench -p qc_operator --bench one_electron` (2026-12-17, second machine, one thread), cc-pVDZ
+water, function of `qc_integral` / formula / rule:
+
+| | (H2O)1 | (H2O)3 | (H2O)10 |
+|---|---|---|---|
+| overlap | 79 / 114 / – µs | 0.64 / 0.96 / – ms | 7.2 / 10.4 / – ms |
+| kinetic | 184 / 235 / 182 µs | 1.53 / 1.93 / 1.51 ms | 16.5 / 19.9 / 16.1 ms |
+| attraction | 386 µs | 5.3 ms | 148 ms |
+
+The formula's overhead grows with `l`: f–f overlap 2.2×, kinetic 2.0× (rule 1.3×). Irrelevant in an SCF:
+computed once, ERIs of (H2O)3 take 335 ms. If it ever matters, tabulate the one-dimensional integrals
+per primitive pair; they are now evaluated by recursion for every component pair (untested idea).
