@@ -10,4 +10,10 @@ qc_molecule.workspace = true
 qc_shell.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
+qc_basis.workspace = true
 qc_utils.workspace = true
+
+[[bench]]
+name = "one_electron"
+harness = false

@@ -1351,6 +1351,8 @@ dependencies = [
 name = "qc_operator"
 version = "0.1.0"
 dependencies = [
+ "criterion",
+ "qc_basis",
  "qc_integral",
  "qc_matrix",
  "qc_molecule",
