@@ -20,7 +20,7 @@ as `qc_integral::Shell`s. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 - `molecule_shells` — `BasisSet::molecule_shells` and `MoleculeShellsError`; generated
   `reference_values.rs` (`reference_scripts/molecule_shells.py`).
 - `test_data/` — STO-3G and cc-pVDZ for H, O, def2-SVP for H, I (ECP), from
-  `reference_scripts/basis_fixtures.py` (bse 0.12).
+  `reference_scripts/bse_data.py` (bse 0.12), with the library's licence.
 
 ## Conventions and invariants
 

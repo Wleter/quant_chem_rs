@@ -1,4 +1,4 @@
-<!-- synced: a309e41 -->
+<!-- synced: 1a52bd0 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -61,8 +61,7 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   (`S^{-1/2}`) when none is dropped.
 - Density matrices (D8) count electrons: `P^σ = C^σ_occ C^σ_occᵀ`, `P = P^α + P^β`. They are held
   in a `Density` struct in `qc_scf` and taken by name (`alpha()`, `total()`), never as a bare `D`.
-- SCF start and convergence (D11, D12): SAP guess by default (fit `sap_helfem_large` bundled with
-  its BSD-3 licence text), the previous point's density in scans; DIIS, then damping and level shifting.
+- SCF start and convergence (D11, D12): SAP guess by default (data bundled, HelFEM fit), the previous point's density in scans; DIIS, then damping and level shifting.
 - SCF settings: parameters that are generally the same may have overridable defaults (e.g. DIIS
   history); convergence thresholds are always given explicitly.
 - Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
@@ -80,6 +79,9 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   errors lose their path. Single quantities as `[value, "unit"]`.
 - serde and schemars: always derive `Serialize`/`Deserialize`/`JsonSchema` (author,
   2026-12-14); custom behaviour through attributes, not hand-written impls or `schema_with`.
+- Licences: the project has none for now (author, 2026-12-17). Third-party data gets its licence
+  text in the same directory; data from the Basis Set Exchange is written by
+  `reference_scripts/bse_data.py`, which adds it.
 - Dependencies: `jsonschema` always with `default-features = false, features =
   ["resolve-file"]` (no web stack, author 2026-12-14). New dependencies only after agreement.
 - Build (D25): `-C target-cpu=native`; profile `release-lto` beside `release`, benefit to be

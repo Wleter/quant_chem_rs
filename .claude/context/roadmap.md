@@ -210,7 +210,8 @@ latter.
   acceleration }`, `Guess::{Core, Sap, Density}`. Parameters that are generally the same may have
   defaults the caller can override (author), e.g. the DIIS history; read as: `Convergence` stays
   explicit, as decided in M4.
-- The SAP data is bundled with its licence text (D11). Until increment 2 the guess is `Core`.
+- The SAP data files are in the repository (D11), not read by any code yet. Until increment 2 the
+  guess is `Core`.
 - Moved out (author): stability analysis to M8, charges and dipole to after M7.
 
 1. [ ] **Next.** DIIS (Pulay, commutator in the orthonormal basis, history 8), `ScfSettings`. Verification: same energies,
@@ -357,11 +358,12 @@ Z = 1–118: `sap_helfem_small/large` (non-relativistic) and `sap_grasp_small/la
 relativistic, finite nuclei; for D27), 200–300 kB of JSON each. In the M5 prototype the fits
 differ by at most 5 plain and one DIIS iteration.
 
-Data source (author, 2026-12-16): bundle `sap_helfem_large` in the repository, an exception to D5.
-The default guess then works without a file, and the data is a fixed table, not a choice that
-affects results like a basis set. The BSE library is BSD-3-Clause (the data has no separate
-statement): put its copyright notice and licence text next to the data file, and cite the paper.
-A GRASP fit can be added with D27.
+Data source (author, 2026-12-16/17): `sap_helfem_large` and `sap_grasp_large` are bundled in
+`crates/qc_scf/data/sap/`, an exception to D5. The default guess then works without a file, and
+the data is a fixed table, not a choice that affects results like a basis set. The default is
+HelFEM; GRASP is for relativistic calculations (D27). The BSE library is BSD-3-Clause (the data
+has no separate statement), so its licence text lies next to the files and must accompany
+distributed binaries.
 
 ### D12 SCF convergence acceleration — decided (2026-12-16)
 DIIS first, then damping and level shifting. EDIIS/ADIIS and second-order SCF only if needed.
