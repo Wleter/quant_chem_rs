@@ -10,6 +10,7 @@ use crate::diis::Diis;
 use crate::{
     Acceleration,
     Density,
+    Guess,
     Jk,
     JkBuilder,
     JkRequest,
@@ -45,7 +46,7 @@ pub struct RhfResult {
 /// Returns the restricted Hartree–Fock solution of `system`, a closed-shell molecule.
 ///
 /// Solves the Roothaan–Hall equations `F C = S C ε` by iteration (Szabo and Ostlund, *Modern
-/// Quantum Chemistry*, section 3.4.6). The first orbitals are those of the core Hamiltonian. Every
+/// Quantum Chemistry*, section 3.4.6). [`ScfSettings::guess`] determines the first orbitals. Every
 /// iteration fills the lowest orbitals and builds their Fock matrix `F = h + J[P] − K[P^α]`. The
 /// next orbitals are those of `F`, or of its combination with earlier Fock matrices if
 /// [`ScfSettings::acceleration`] asks for it.
@@ -62,7 +63,8 @@ pub struct RhfResult {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different numbers of basis functions.
+/// Panics if `jk` and `system`, or the density of [`Guess::Density`] and `system`, have different
+/// numbers of basis functions.
 ///
 /// # Examples
 ///
@@ -141,7 +143,18 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -
         Acceleration::Diis { history } => Some(Diis::new(history)),
     };
     // The matrix whose orbitals are filled next.
-    let mut effective_fock = system.core_hamiltonian().clone();
+    let mut effective_fock = match &settings.guess {
+        Guess::Core => system.core_hamiltonian().clone(),
+        Guess::Sap => system.sap_hamiltonian(),
+        Guess::Density(density) => {
+            assert_eq!(
+                density.alpha().nrows(),
+                system.n_functions(),
+                "the guessed density and the system have different numbers of basis functions"
+            );
+            fock_matrix(system, jk, density)
+        }
+    };
     let mut previous_energy = f64::INFINITY;
     let mut energy_change = f64::INFINITY;
     let mut largest_commutator = f64::INFINITY;
@@ -258,6 +271,19 @@ mod tests {
     /// Absolute tolerance for total and orbital energies against PySCF, in Eₕ.
     const PYSCF_TOLERANCE: f64 = 1e-9;
 
+    /// Absolute tolerance for orbital energies of the SAP Hamiltonian against PySCF, in Eₕ. The
+    /// screening charges are large and of both signs, so the rounding errors of PySCF's integrals
+    /// reach 4.5e-13. For the energy that differs most in spherical cc-pVDZ, 1.3e-12, integrals
+    /// with 40 digits agree with this crate to 5e-15.
+    const SAP_TOLERANCE: f64 = 5e-12;
+
+    /// The thresholds suggested in [`Convergence`].
+    const SUGGESTED: Convergence = Convergence {
+        energy: 1e-10,
+        commutator: 1e-7,
+        max_iterations: 100,
+    };
+
     /// A molecule with its total and orbital energies.
     pub(super) struct RhfReference {
         /// Symbols and positions in bohr.
@@ -265,6 +291,8 @@ mod tests {
         pub(super) charge: i32,
         pub(super) energy: f64,
         pub(super) orbital_energies: &'static [f64],
+        /// The orbital energies of [`ScfSystem::sap_hamiltonian`].
+        pub(super) sap_orbital_energies: &'static [f64],
     }
 
     impl RhfReference {
@@ -273,7 +301,13 @@ mod tests {
         }
 
         fn check(&self, name: &str, shells: &[Shell]) {
-            let result = solve(&self.molecule(), shells, &TIGHT).unwrap();
+            let (system, mut jk) = setup(&self.molecule(), shells);
+            let (sap_energies, _) = orbitals(&system, &system.sap_hamiltonian()).unwrap();
+            assert_approx_eq!(
+                abs iter => sap_energies, self.sap_orbital_energies, SAP_TOLERANCE, "{name} SAP orbital energies"
+            );
+
+            let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
             assert_approx_eq!(abs => result.energy, self.energy, PYSCF_TOLERANCE, "{name} total energy");
             assert_approx_eq!(
                 abs iter => result.orbital_energies, self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
@@ -287,7 +321,7 @@ mod tests {
         (system, InCoreJk::new(eri))
     }
 
-    /// Solves with the default acceleration.
+    /// Solves with the default guess and acceleration.
     fn solve(molecule: &Molecule, shells: &[Shell], convergence: &Convergence) -> Result<RhfResult, ScfError> {
         let (system, mut jk) = setup(molecule, shells);
         rhf(&system, &mut jk, &ScfSettings::new(*convergence))
@@ -341,25 +375,68 @@ mod tests {
     }
 
     #[test]
-    fn test_diis_iteration_counts() {
-        // Fock builds needed for the thresholds suggested in `Convergence`: 8, 14 and 12, with
-        // some room for rounding.
-        let convergence = Convergence {
-            energy: 1e-10,
-            commutator: 1e-7,
-            max_iterations: 100,
-        };
-        for (name, reference, basis, most) in [
-            ("STO-3G", &H2O_STO_3G, STO_3G, 9),
-            ("stretched, STO-3G", &H2O_STRETCHED_STO_3G, STO_3G, 16),
-            ("cc-pVDZ", &H2O_CC_PVDZ, CC_PVDZ, 13),
+    fn test_iteration_counts() {
+        // With DIIS, 8, 14 and 12 iterations are needed from the core Hamiltonian and 7, 10 and 10
+        // from SAP. The bounds leave some room for rounding.
+        for (name, reference, basis, most_core, most_sap) in [
+            ("STO-3G", &H2O_STO_3G, STO_3G, 9, 8),
+            ("stretched, STO-3G", &H2O_STRETCHED_STO_3G, STO_3G, 16, 12),
+            ("cc-pVDZ", &H2O_CC_PVDZ, CC_PVDZ, 13, 11),
         ] {
             let molecule = reference.molecule();
             let shells = molecule_shells(&molecule, basis, ShellKind::Spherical);
-            let result = solve(&molecule, &shells, &convergence).unwrap();
-            assert!(result.n_iterations <= most, "{name}: {} iterations", result.n_iterations);
-            assert_approx_eq!(abs => result.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
+            let (system, mut jk) = setup(&molecule, &shells);
+            for (guess, most) in [(Guess::Core, most_core), (Guess::Sap, most_sap)] {
+                let label = format!("{name}, {guess:?}");
+                let settings = ScfSettings {
+                    guess,
+                    ..ScfSettings::new(SUGGESTED)
+                };
+                let result = rhf(&system, &mut jk, &settings).unwrap();
+                assert!(result.n_iterations <= most, "{label}: {} iterations", result.n_iterations);
+                assert_approx_eq!(abs => result.energy, reference.energy, PYSCF_TOLERANCE, "{label}");
+            }
         }
+    }
+
+    #[test]
+    fn test_density_guess() {
+        let (molecule, shells) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &shells);
+        let mut solve_from = |guess| {
+            let settings = ScfSettings {
+                guess,
+                ..ScfSettings::new(SUGGESTED)
+            };
+            rhf(&system, &mut jk, &settings).unwrap()
+        };
+        let converged = solve_from(Guess::Sap);
+        // The second iteration is needed for an energy change.
+        let restarted = solve_from(Guess::Density(converged.density));
+        assert_eq!(restarted.n_iterations, 2);
+        assert_approx_eq!(abs => restarted.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+
+        // The density of a neighbouring geometry, with O shifted by 0.02 bohr.
+        let mut atoms = H2O_STO_3G.atoms.to_vec();
+        atoms[0].1[1] += 0.02;
+        let neighbour = crate::test_utils::molecule(&atoms, 0, 1);
+        let neighbour_shells = molecule_shells(&neighbour, STO_3G, ShellKind::Spherical);
+        let density = solve(&neighbour, &neighbour_shells, &SUGGESTED).unwrap().density;
+        let continued = solve_from(Guess::Density(density));
+        assert!(continued.n_iterations < converged.n_iterations);
+        assert_approx_eq!(abs => continued.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
+    #[should_panic(expected = "the guessed density and the system")]
+    fn test_mismatched_density_guess_panics() {
+        let (molecule, shells) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &shells);
+        let settings = ScfSettings {
+            guess: Guess::Density(Density::closed_shell(Matrix::zeros(6, 5).as_ref())),
+            ..ScfSettings::new(TIGHT)
+        };
+        let _ = rhf(&system, &mut jk, &settings);
     }
 
     #[test]
@@ -369,8 +446,9 @@ mod tests {
             let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
             let (system, mut jk) = setup(&molecule, &shells);
             let settings = ScfSettings {
+                guess: Guess::Core,
                 acceleration,
-                ..ScfSettings::new(TIGHT)
+                convergence: TIGHT,
             };
             rhf(&system, &mut jk, &settings)
         };

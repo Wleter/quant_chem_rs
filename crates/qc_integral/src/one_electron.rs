@@ -1,5 +1,5 @@
 //! One-electron integrals over contracted shells: overlap, kinetic energy and attraction to
-//! point charges.
+//! point charges and Gaussian-smeared charges.
 //!
 //! Each matrix is indexed by basis functions in shell order, with the functions of a shell in
 //! its own order (see [`Shell`]): Cartesian components for Cartesian shells, real solid
@@ -35,6 +35,21 @@ pub struct PointCharge {
     /// Charge in units of the elementary charge, positive for nuclei.
     pub charge: f64,
     /// Position in bohr.
+    pub position: [f64; 3],
+}
+
+/// A charge with the Gaussian density `q (α/π)^{3/2} exp(−α |r − C|²)`, as a source of an
+/// electrostatic potential.
+///
+/// Its potential `q erf(√α |r − C|) / |r − C|` is finite everywhere and approaches that of a
+/// [`PointCharge`] at distances beyond `1/√α`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GaussianCharge {
+    /// Total charge `q` in units of the elementary charge, positive for nuclei.
+    pub charge: f64,
+    /// Exponent `α` of the density in bohr⁻².
+    pub exponent: f64,
+    /// Centre `C` in bohr.
     pub position: [f64; 3],
 }
 
@@ -85,12 +100,76 @@ pub fn kinetic(shells: &[Shell]) -> Matrix {
 ///
 /// Panics if a charge position is not finite.
 pub fn nuclear_attraction(shells: &[Shell], charges: &[PointCharge]) -> Matrix {
+    let sources = charges
+        .iter()
+        .map(|c| ChargeSource {
+            charge: c.charge,
+            exponent: None,
+            position: c.position,
+        })
+        .collect();
+    charge_attraction(shells, sources)
+}
+
+/// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C q_C erf(√α_C |r − C|) / |r − C||φ_ν⟩` (Eₕ) of the
+/// potential energy of an electron in the field of Gaussian-smeared `charges`, over the functions
+/// of `shells`.
+///
+/// The integral of each charge is that of a point charge, see [`nuclear_attraction`], with the
+/// exponent `p` in `R_{tuv}` replaced by `ρ = p α / (p + α)`, times `√(ρ / p)`. For the Boys
+/// function this means `F_m(T) → (α / (p + α))^{m + 1/2} F_m(T α / (p + α))`
+/// (<https://arxiv.org/abs/2603.16989>, eq. 11).
+///
+/// # Panics
+///
+/// Panics if a charge position is not finite or an exponent is not positive and finite.
+///
+/// # Examples
+///
+/// ```
+/// use qc_integral::{
+///     GaussianCharge,
+///     Shell,
+///     ShellKind,
+///     gaussian_charge_attraction,
+/// };
+///
+/// // A normalised s function with exponent a has the density of a Gaussian charge with exponent
+/// // 2a. Two such charges with the same exponent α and centre repel each other by √(2α/π).
+/// let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![0.5], vec![1.0])?;
+/// let charge = GaussianCharge {
+///     charge: -1.0,
+///     exponent: 1.0,
+///     position: [0.0; 3],
+/// };
+/// let v = gaussian_charge_attraction(&[s], &[charge]);
+/// assert!((v[(0, 0)] - (2.0 / std::f64::consts::PI).sqrt()).abs() < 1e-14);
+/// # Ok::<(), qc_integral::ShellError>(())
+/// ```
+pub fn gaussian_charge_attraction(shells: &[Shell], charges: &[GaussianCharge]) -> Matrix {
+    assert!(
+        charges.iter().all(|c| c.exponent > 0.0 && c.exponent.is_finite()),
+        "Gaussian charge exponents must be positive and finite"
+    );
+    let sources = charges
+        .iter()
+        .map(|c| ChargeSource {
+            charge: c.charge,
+            exponent: Some(c.exponent),
+            position: c.position,
+        })
+        .collect();
+    charge_attraction(shells, sources)
+}
+
+/// Returns the potential-energy matrix of an electron in the field of `charges`.
+fn charge_attraction(shells: &[Shell], charges: Vec<ChargeSource>) -> Matrix {
     assert!(
         charges.iter().all(|c| c.position.iter().all(|x| x.is_finite())),
-        "point charge positions must be finite"
+        "charge positions must be finite"
     );
     let l_max = shells.iter().map(Shell::l).max().unwrap_or(0);
-    let mut operator = NuclearAttraction {
+    let mut operator = ChargeAttraction {
         charges,
         boys_table: BoysTable::new(2 * l_max),
         boys: Vec::new(),
@@ -168,20 +247,28 @@ impl PrimitiveIntegral for Kinetic {
     }
 }
 
-struct NuclearAttraction<'a> {
-    charges: &'a [PointCharge],
+/// A point charge or a Gaussian-smeared one.
+struct ChargeSource {
+    charge: f64,
+    /// Exponent `α` of a Gaussian density, `None` for a point charge.
+    exponent: Option<f64>,
+    position: [f64; 3],
+}
+
+struct ChargeAttraction {
+    charges: Vec<ChargeSource>,
     boys_table: BoysTable,
     /// Scratch for `F_0..F_{l_total}`.
     boys: Vec<f64>,
     coulomb: HermiteCoulomb,
-    /// `Σ_C Z_C R_{tuv}(P − C)` of the current primitive pair, layout of
-    /// [`HermiteCoulomb::values`].
+    /// `Σ_C Z_C √(ρ/p) R_{tuv}(ρ, P − C)` of the current primitive pair, layout of
+    /// [`HermiteCoulomb::values`]. For point charges `ρ = p`.
     weighted: Vec<f64>,
     /// `l_total + 1` of the current primitive pair.
     dim: usize,
 }
 
-impl PrimitiveIntegral for NuclearAttraction<'_> {
+impl PrimitiveIntegral for ChargeAttraction {
     const EXTRA_J: usize = 0;
 
     fn prepare(&mut self, pair: &PrimitivePair) -> f64 {
@@ -190,13 +277,17 @@ impl PrimitiveIntegral for NuclearAttraction<'_> {
         self.boys.resize(dim, 0.0);
         self.weighted.clear();
         self.weighted.resize(dim.pow(3), 0.0);
-        for charge in self.charges {
-            let pc: [f64; 3] = std::array::from_fn(|k| pair.center[k] - charge.position[k]);
-            let t = pair.p * pc.iter().map(|x| x * x).sum::<f64>();
+        for source in &self.charges {
+            let pc: [f64; 3] = std::array::from_fn(|k| pair.center[k] - source.position[k]);
+            // ρ/p = α/(p + α), which is 1 for a point charge.
+            let ratio = source.exponent.map_or(1.0, |alpha| alpha / (pair.p + alpha));
+            let rho = pair.p * ratio;
+            let t = rho * pc.iter().map(|x| x * x).sum::<f64>();
             self.boys_table.evaluate(t, &mut self.boys);
-            self.coulomb.compute(pair.p, pc, &self.boys);
+            self.coulomb.compute(rho, pc, &self.boys);
+            let weight = source.charge * ratio.sqrt();
             for (w, r) in self.weighted.iter_mut().zip(self.coulomb.values()) {
-                *w += charge.charge * r;
+                *w += weight * r;
             }
         }
         -2.0 * PI / pair.p
@@ -313,6 +404,7 @@ mod tests {
     use super::*;
     use crate::shell::odd_double_factorial;
     use crate::test_utils::System;
+    use crate::two_electron::electron_repulsion_quartet;
 
     /// Relative tolerance for closed forms and identities without cancellation.
     const TOLERANCE: f64 = 1e-12;
@@ -406,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "point charge positions must be finite")]
+    #[should_panic(expected = "charge positions must be finite")]
     fn test_non_finite_charge_position_panics() {
         let shell = Shell::new([0.0; 3], 0, ShellKind::Cartesian, vec![1.0], vec![1.0]).unwrap();
         let charge = PointCharge {
@@ -414,6 +506,74 @@ mod tests {
             position: [0.0, f64::NAN, 0.0],
         };
         nuclear_attraction(&[shell], &[charge]);
+    }
+
+    #[test]
+    fn test_gaussian_charges_vs_electron_repulsion() {
+        // The square of a normalised s function with exponent α/2 is the density of a unit charge
+        // with exponent α, so the attraction is −Σ_C q_C (μν|s_C s_C). Exponents from very diffuse
+        // to tight, positive and negative charges, on and off the centres of the shells.
+        let charges = [
+            (-1.3, 0.04, HIGH_L.shells[0].center),
+            (2.0, 1.1, [0.5, -1.2, 0.8]),
+            (-0.6, 900.0, HIGH_L.shells[5].center),
+        ]
+        .map(|(charge, exponent, position)| GaussianCharge {
+            charge,
+            exponent,
+            position,
+        });
+        for system in [&HIGH_L, &HIGH_L_SPHERICAL] {
+            let shells = system.shells();
+            let offsets = function_offsets(shells.iter().map(Shell::n_functions));
+            let mut expected = Matrix::zeros(system.n_functions(), system.n_functions());
+            for charge in &charges {
+                let exponents = vec![charge.exponent / 2.0];
+                let s = Shell::new(charge.position, 0, ShellKind::Spherical, exponents, vec![1.0]).unwrap();
+                for (a, &offset_a) in shells.iter().zip(&offsets) {
+                    for (b, &offset_b) in shells.iter().zip(&offsets) {
+                        let block = electron_repulsion_quartet([a, b, &s, &s]);
+                        for (index, value) in block.iter().enumerate() {
+                            let (i, j) = (index / b.n_functions(), index % b.n_functions());
+                            expected[(offset_a + i, offset_b + j)] -= charge.charge * value;
+                        }
+                    }
+                }
+            }
+            let computed = gaussian_charge_attraction(&shells, &charges);
+            assert_approx_eq!(abs mat => computed, expected, POTENTIAL_TOLERANCE, "{:?}", shells[0].kind());
+        }
+    }
+
+    #[test]
+    fn test_tight_gaussian_charge_is_a_point_charge() {
+        // The relative difference is of order p/α.
+        let shells = HIGH_L.shells();
+        let smeared: Vec<GaussianCharge> = HIGH_L
+            .charges
+            .iter()
+            .map(|c| GaussianCharge {
+                charge: c.charge,
+                exponent: 1e16,
+                position: c.position,
+            })
+            .collect();
+        assert_approx_eq!(
+            abs mat => gaussian_charge_attraction(&shells, &smeared),
+            nuclear_attraction(&shells, HIGH_L.charges),
+            POTENTIAL_TOLERANCE
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "exponents must be positive and finite")]
+    fn test_gaussian_charge_without_width_panics() {
+        let charge = GaussianCharge {
+            charge: 1.0,
+            exponent: 0.0,
+            position: [0.0; 3],
+        };
+        gaussian_charge_attraction(&HIGH_L.shells(), &[charge]);
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //!   integrals are obtained. [`InCoreJk`] builds them from an [`EriTensor`](qc_integral::EriTensor)
 //!   held in memory.
 //! - [`rhf`] iterates to the Hartree–Fock solution of a closed-shell molecule. [`ScfSettings`] hold
-//!   the [`Convergence`] thresholds and the convergence [`Acceleration`].
+//!   the initial [`Guess`], the [`Convergence`] thresholds and the convergence [`Acceleration`].
 //!
 //! All quantities are in Hartree atomic units. Density matrices count electrons, see [`Density`].
 
@@ -19,6 +19,7 @@ mod in_core;
 mod jk;
 mod orthogonalization;
 mod rhf;
+mod sap;
 mod settings;
 mod system;
 #[cfg(test)]
@@ -42,6 +43,7 @@ pub use rhf::{
 };
 pub use settings::{
     Acceleration,
+    Guess,
     ScfSettings,
 };
 pub use system::ScfSystem;

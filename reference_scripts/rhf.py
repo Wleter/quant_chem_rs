@@ -11,24 +11,30 @@ Systems, geometries in bohr:
 - `H2O_STRETCHED_STO_3G`: water with both bonds stretched to 3.28 bohr, where iterations without
   convergence acceleration oscillate.
 
-Each system is printed with its total energy and orbital energies. The published energy of water in
-STO-3G is checked with PySCF's own copy of the basis set. The fixture has more digits in its
-contraction coefficients, which lowers the energy by 2.6e-8 hartree.
+Each system is printed with its total energy and orbital energies, and with the orbital energies of
+the superposition-of-atomic-potentials (SAP) Hamiltonian that starts the iterations, from PySCF's
+three-centre integrals with the data of `qc_scf` (`sap_helfem_large.json`; PySCF itself has only the
+GRASP fits).
+
+The published energy of water in STO-3G is checked with PySCF's own copy of the basis set. The
+fixture has more digits in its contraction coefficients, which lowers the energy by 2.6e-8 hartree.
 
 Usage (from the repository root):
     uv run reference_scripts/rhf.py > crates/qc_scf/src/rhf/reference_values.rs
 """
 
+import json
 from pathlib import Path
 
 import numpy as np
 import pyscf
 from molecule_shells import FIXTURE as CC_PVDZ
-from molecule_shells import PyscfShell, read_basis
+from molecule_shells import PyscfShell, pyscf_basis, read_basis
 from one_electron_integrals import rust_floats
-from pyscf import gto, scf
+from pyscf import df, gto, scf
 
 STO_3G = Path("crates/qc_basis/test_data/sto-3g_h_o.json")
+SAP = Path("crates/qc_scf/data/sap/sap_helfem_large.json")
 
 Atoms = list[tuple[str, tuple[float, float, float]]]
 
@@ -66,6 +72,36 @@ def solve(mol: gto.Mole) -> tuple[float, np.ndarray]:
     return float(energy), orbital_energies
 
 
+def sap_orbital_energies(mol: gto.Mole) -> np.ndarray:
+    """Returns the orbital energies of `mol` in the superposition of atomic potentials."""
+    elements = json.loads(SAP.read_text())["elements"]
+    potentials: dict[str, np.ndarray] = {}
+    screening = np.zeros((mol.nao, mol.nao))
+    for atom in range(mol.natm):
+        # One s shell `[0, [exponent, coefficient], ...]` per element.
+        (shell,) = pyscf_basis(elements[str(mol.atom_charge(atom))])
+        potentials[mol.atom_symbol(atom)] = np.array(shell[1:])
+        for exponent, coefficient in shell[1:]:
+            unit_charge = gto.fakemol_for_charges(mol.atom_coords()[[atom]], exponent)
+            # s functions are the same in both kinds, but `aux_e2` needs equal kinds.
+            unit_charge.cart = mol.cart
+            screening -= coefficient * df.incore.aux_e2(mol, unit_charge, "int3c2e")[:, :, 0]
+    if not mol.cart:
+        # PySCF's own function handles spherical functions only.
+        assert np.allclose(screening, scf.hf.make_sap(mol, potentials), rtol=0, atol=1e-12)
+    energies, _ = scf.hf.eig(scf.hf.get_hcore(mol) + screening, scf.hf.get_ovlp(mol))
+    assert isinstance(energies, np.ndarray)
+    return energies
+
+
+def print_energies(field: str, energies: np.ndarray) -> None:
+    """Prints a list of orbital energies as a field of a reference system."""
+    print(f"    {field}: &[")
+    for start in range(0, len(energies), 5):
+        print(f"        {rust_floats(energies[start:start + 5])},")
+    print("    ],")
+
+
 def check_published_energy() -> None:
     """Checks PySCF against the energy published for water in STO-3G."""
     energy, _ = solve(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
@@ -89,10 +125,8 @@ def print_system(
     print("    ],")
     print(f"    charge: {charge},")
     print(f"    energy: {energy!r},")
-    print("    orbital_energies: &[")
-    for start in range(0, len(orbital_energies), 5):
-        print(f"        {rust_floats(orbital_energies[start:start + 5])},")
-    print("    ],")
+    print_energies("orbital_energies", orbital_energies)
+    print_energies("sap_orbital_energies", sap_orbital_energies(mol))
     print("};")
 
 

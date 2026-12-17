@@ -3,6 +3,7 @@
 use qc_integral::{
     PointCharge,
     Shell,
+    gaussian_charge_attraction,
     kinetic,
     nuclear_attraction,
     overlap,
@@ -11,15 +12,21 @@ use qc_matrix::{
     EigenError,
     Matrix,
 };
-use qc_molecule::Molecule;
+use qc_molecule::{
+    Atom,
+    Molecule,
+};
 
 use crate::Orthogonalization;
+use crate::sap::screening_charges;
 
 /// A molecule in a basis: everything an SCF method needs besides the electron repulsion.
 ///
 /// It is independent of the method, so several calculations can share it.
 #[derive(Clone, Debug)]
 pub struct ScfSystem {
+    atoms: Vec<Atom>,
+    shells: Vec<Shell>,
     overlap: Matrix,
     core_hamiltonian: Matrix,
     orthogonalization: Orthogonalization,
@@ -57,6 +64,8 @@ impl ScfSystem {
         let overlap = overlap(shells);
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), overlap_threshold)?;
         Ok(Self {
+            atoms: molecule.atoms().to_vec(),
+            shells: shells.to_vec(),
             overlap,
             core_hamiltonian: kinetic(shells) + nuclear_attraction(shells, &nuclei),
             orthogonalization,
@@ -81,6 +90,16 @@ impl ScfSystem {
     /// the nuclei.
     pub fn core_hamiltonian(&self) -> &Matrix {
         &self.core_hamiltonian
+    }
+
+    /// Computes the Hamiltonian of an electron in the superposition of the potentials of the
+    /// neutral atoms (SAP), in Eₕ: the core Hamiltonian with every nucleus screened by the
+    /// electrons of its free atom.
+    ///
+    /// Its orbitals are a much better start of the SCF iterations than those of the core
+    /// Hamiltonian, see [`Guess::Sap`](crate::Guess::Sap).
+    pub fn sap_hamiltonian(&self) -> Matrix {
+        gaussian_charge_attraction(&self.shells, &screening_charges(&self.atoms)) + &self.core_hamiltonian
     }
 
     /// Returns the orthonormal combinations of the basis functions.

@@ -8,9 +8,10 @@
 //! Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 //!
 //! Basis functions come in contracted [`Shell`]s of Cartesian or spherical functions
-//! ([`ShellKind`]). [`overlap`], [`kinetic`] and [`nuclear_attraction`] (for a list of
-//! [`PointCharge`]s) return the one-electron matrices over a list of shells, and [`EriTensor`]
-//! holds all electron-repulsion integrals in memory.
+//! ([`ShellKind`]). [`overlap`], [`kinetic`], [`nuclear_attraction`] (for a list of
+//! [`PointCharge`]s) and [`gaussian_charge_attraction`] (for [`GaussianCharge`]s) return the
+//! one-electron matrices over a list of shells, and [`EriTensor`] holds all electron-repulsion
+//! integrals in memory.
 
 pub mod boys;
 mod eri_kernel;
@@ -30,7 +31,9 @@ mod two_electron;
 
 pub use eri_tensor::EriTensor;
 pub use one_electron::{
+    GaussianCharge,
     PointCharge,
+    gaussian_charge_attraction,
     kinetic,
     nuclear_attraction,
     overlap,

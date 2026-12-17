@@ -1,8 +1,11 @@
 //! How an SCF calculation is carried out.
 
-use crate::Convergence;
+use crate::{
+    Convergence,
+    Density,
+};
 
-/// How an SCF calculation is carried out: when it stops and how it gets there.
+/// How an SCF calculation is carried out: where it starts, when it stops and how it gets there.
 ///
 /// [`ScfSettings::new`] takes the thresholds, which have no default, and chooses the rest. Other
 /// choices are made by setting the fields.
@@ -13,6 +16,7 @@ use crate::Convergence;
 /// use qc_scf::{
 ///     Acceleration,
 ///     Convergence,
+///     Guess,
 ///     ScfSettings,
 /// };
 ///
@@ -22,6 +26,7 @@ use crate::Convergence;
 ///     max_iterations: 100,
 /// };
 /// let settings = ScfSettings::new(convergence);
+/// assert_eq!(settings.guess, Guess::Sap);
 /// assert_eq!(settings.acceleration, Acceleration::Diis { history: 8 });
 ///
 /// let plain = ScfSettings {
@@ -30,8 +35,10 @@ use crate::Convergence;
 /// };
 /// assert_eq!(plain.convergence, convergence);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ScfSettings {
+    /// Where the iterations start.
+    pub guess: Guess,
     /// When the iterations count as converged, and when they give up.
     pub convergence: Convergence,
     /// How the Fock matrices of earlier iterations are used to converge faster.
@@ -39,13 +46,39 @@ pub struct ScfSettings {
 }
 
 impl ScfSettings {
-    /// Returns settings with the given thresholds and the default [`Acceleration`].
+    /// Returns settings with the given thresholds and the default [`Guess`] and [`Acceleration`].
     pub fn new(convergence: Convergence) -> Self {
         Self {
+            guess: Guess::default(),
             convergence,
             acceleration: Acceleration::default(),
         }
     }
+}
+
+/// Where the SCF iterations start: the matrix whose orbitals are filled first.
+///
+/// The guess changes the number of iterations, not the equations solved. Where they have several
+/// solutions, it can change which one is found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Guess {
+    /// The core Hamiltonian, in which the electrons don't feel each other. Every electron sees the
+    /// bare nuclei, so the orbitals of heavy atoms are too low and too compact.
+    Core,
+    /// The superposition of the potentials of the neutral atoms (SAP, Lehtola, Visscher, Engel,
+    /// <https://doi.org/10.1063/5.0004046>), see
+    /// [`ScfSystem::sap_hamiltonian`](crate::ScfSystem::sap_hamiltonian).
+    ///
+    /// The potentials are non-relativistic, available for all elements up to 118, and independent
+    /// of the basis.
+    #[default]
+    Sap,
+    /// The Fock matrix of a given density, in the same basis functions in the same order.
+    ///
+    /// The converged density of a neighbouring geometry is a good start, which also tends to keep
+    /// a scan in the same electronic state. It needs one more build of the Fock matrix before the
+    /// first iteration.
+    Density(Density),
 }
 
 /// How the Fock matrices of earlier iterations are used to converge faster.
