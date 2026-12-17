@@ -1,4 +1,4 @@
-<!-- synced: 7607ed2 -->
+<!-- synced: bd91617 -->
 # qc_scf
 
 SCF calculations: restricted Hartree–Fock with DIIS from the SAP guess (M4, M5.1–2), and its
@@ -6,7 +6,7 @@ building blocks. Entry points: `ScfSystem`, `rhf`, `ScfSettings`, `Guess`, `Conv
 `Acceleration`, `RhfResult`, `ScfError`, `Density`, trait `JkBuilder`, `InCoreJk`.
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_integral`, `qc_matrix`,
-`qc_molecule` (dev: `qc_utils`, `criterion`) · **Used by:** none yet
+`qc_molecule`, `qc_shell` (dev: `qc_utils`, `criterion`) · **Used by:** none yet
 
 ## Modules
 
@@ -40,7 +40,7 @@ building blocks. Entry points: `ScfSystem`, `rhf`, `ScfSettings`, `Guess`, `Conv
   `X` is `N × n_orbitals`, so MO counts come from it, never from `N`. The error of `XᵀSX = 1`
   grows as 1/(smallest kept eigenvalue), up to about 1e-8 at the threshold 1e-8.
 - SAP: `ScfSystem::sap_hamiltonian` = core Hamiltonian + attraction to the screening charges
-  `(c_k, α_k)`. Computed on demand, so `ScfSystem` keeps the atoms and shells. Ghosts have none.
+  `(c_k, α_k)`. Computed on demand, so `ScfSystem` keeps the atoms and the `AoBasis`. Ghosts have none.
 - `Guess::Density` builds `F[P]` first (one extra build, not counted in `n_iterations`); the
   density needn't be idempotent in the new overlap, and `F[P]` doesn't enter the DIIS history.
 - DIIS minimises over `e_last + Σ c_i (e_i − e_last)`, without a Lagrange multiplier, with the

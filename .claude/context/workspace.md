@@ -1,4 +1,4 @@
-<!-- synced: 7607ed2 -->
+<!-- synced: bd91617 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -17,19 +17,20 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 |-------|---------|
 | `qc_utils` | `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
-| `qc_integral` | McMurchie–Davidson integrals: Boys function, `Shell`, S, T, V, `EriTensor` |
+| `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
+| `qc_integral` | McMurchie–Davidson integrals: Boys function, S, T, V, `EriTensor` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
-| `qc_basis` | BSE JSON basis sets, inline shells, shells for a molecule in AO order |
+| `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`), `JkBuilder` trait and in-core `InCoreJk` |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 
 ## Dependency layers
 
-`qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_integral` depends on `qc_matrix`
-and `qc_utils` (`memory`); `qc_basis` on `qc_integral` and `qc_molecule`; `qc_scf` on `qc_basis`,
-`qc_integral`, `qc_matrix` and `qc_molecule`. Elsewhere `qc_utils`
-is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
+`qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_shell` depends on `qc_matrix`;
+`qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
+`qc_molecule` (`qc_integral` only for tests); `qc_scf` on all of them. Elsewhere `qc_utils` is a
+dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
 (`pyproject.toml`, `uv.lock`): `mpmath`, `pyscf`, `basis-set-exchange`.
@@ -41,7 +42,7 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   explicit required `unit`; `.xyz` files are in Å. PySCF uses CODATA 2010 bohr, so PySCF
   reference geometries are given in bohr (D6).
 - Integrals: own McMurchie–Davidson in `qc_integral`, Boys reference + tabulated fast path
-  (D1, D2). `qc_integral` owns `Shell`/`PointCharge` and knows no molecule type.
+  (D1, D2). Neither `qc_shell` nor `qc_integral` (owns `PointCharge`) knows a molecule type.
 - Basis functions: Cartesian and spherical, kind required per shell (`ShellKind`); computed in
   Cartesian, then transformed (D3).
 - Ordering/normalisation (D4): PySCF/libcint order (Cartesian lexicographic, spherical
@@ -66,6 +67,10 @@ is a dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserr
   history); convergence thresholds are always given explicitly.
 - Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
   diatom by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit coupling).
+- Basis (author, 2026-12-17): public functions take an `AoBasis` (crate `qc_shell`), not `&[Shell]`.
+- Operators (author, 2026-12-17; not implemented yet, roadmap R2): one-electron matrices come from
+  operators in a separate crate, whose API is still experimental. They replace the free functions
+  `overlap`, `kinetic`, … of `qc_integral`.
 - Dense matrices (D26): `qc_matrix` types only; no other crate names faer. New matrix
   operations are added to `qc_matrix` when first needed.
 - Memory (author, 2026-12-15): every allocation growing faster than `N²` (ERI tensor, later

@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 3 (orbital symmetry) |
+| M5 Robust SCF | agreed (2026-12-16), next: refactoring R1–R4, then increment 3 (orbital symmetry) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -220,7 +220,28 @@ latter.
    `F_m(T) → (α/(p+α))^{m+1/2} F_m(T α/(p+α))`, arXiv:2603.16989 eq. 11; the same integrals
    describe finite nuclei), data, guess from a density. Verification vs. PySCF `make_sap`.
    Finding: the largest deviation (1.3e-12 Eₕ) is PySCF's (`qc_scf.md`). (done: 7607ed2)
-3. [ ] **Next.** Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
+   Before 3 (author, 2026-12-17): refactoring, numbers unchanged, existing tests pass.
+   - R1 [x] crate `qc_shell`: `Shell`, `ShellKind`, spherical transformation, and `AoBasis`, which
+     replaces `&[Shell]` in all public functions. Benchmarks unchanged (`qc_integral.md`). Function
+     labels left to increment 3, their first use. (done: bd91617)
+   - R2 [ ] **Next.** one-electron operators in a separate crate (author, 2026-12-17). The proposal
+     below is agreed as a direction, but the author wants to experiment with how operators are
+     written, so treat the API as provisional. Once they exist, the free functions (`overlap`,
+     `kinetic`, …) go. Sketch: `basis.matrix(&op)`; a trait for separable operators with
+     `element(&self, [x, y, z]: [Axis; 3]) -> f64` and the number of ket derivatives; a second kind
+     for `1/r` (`Attraction::nuclei(&molecule)`). ERIs stay separate.
+   - R3 [ ] crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
+     same basis, not only the same size.
+   - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
+     increments 3–5). Generic over spin only with UHF (M8).
+   - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`, DIIS until CCSD needs it.
+   - R2 proposal, after reading `hilbert_space` and `atomic_systems` of `coupled_chan_rs`: take over
+     "an operator is a local rule, the basis does the loops". A Cartesian primitive factorises
+     into x, y, z, the counterpart of the subspaces in `operator_mel!`, except that a direction the
+     operator doesn't act on gives an overlap, not a Kronecker delta. Not taken over: states as
+     `dyn Any` and element-by-element matrices, because integrals are shared by whole shell pairs.
+     Function labels (atom, l, m) with filters serve increment 3.
+3. [ ] Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
    diagonalised per block, orbital labels. First diatomics (`|Λ|`, g/u), then atom + diatom
    (`A′`/`A″`); may become two increments. Verification: labels and energies vs. PySCF, same
    energy as without symmetry.
@@ -478,9 +499,11 @@ maintenance), or extract into a shared crate both use (cleanest long term, more 
 D26, faer-based helpers would now go into `qc_matrix`.
 
 ### D23 Crate layout — partly decided (2026-12-14/15)
-Decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`, no molecule dependency),
-`qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf` for J/K (M3.2b). Open: crates
-from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
+Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency), `qc_utils`,
+`qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf`. Agreed 2026-12-17: `qc_shell` (basis
+functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and a crate for
+one-electron operators (name open, R2).
+Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
 (scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
 start, longer compile times later).
 

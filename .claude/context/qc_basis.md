@@ -1,14 +1,14 @@
-<!-- synced: 9917bee -->
+<!-- synced: bd91617 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
 files (roadmap D5) and/or written inline in the `basis` input section, and placed on a molecule
-as `qc_integral::Shell`s. Entry points: `BasisSet::read_bse_json` / `from_bse_json`,
+as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_json`,
 `input::BasisInput::to_basis_set`, `BasisSet::shells(element)`, `BasisSet::set_kind`,
-`BasisSet::molecule_shells(&Molecule)`.
+`BasisSet::ao_basis(&Molecule)`.
 
-**Depends on (internal):** `qc_integral`, `qc_molecule` · external `schemars`, `serde`,
-`serde_json`, `thiserror` (dev: `json5`, `qc_utils` with `input`) · **Used by:** `qc_scf`
+**Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
+`serde_json`, `thiserror` (dev: `json5`, `qc_integral`, `qc_utils` with `input`) · **Used by:** `qc_scf`
 (reads the SAP data, whose "shells" are charges, so it relies on coefficients kept as in the file)
 
 ## Modules
@@ -18,8 +18,8 @@ as `qc_integral::Shell`s. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 - `basis_set` — `BasisSet`, `ContractedShell`, per-element entries (usable, ECP, Slater), the
   shell conversion shared by file and inline shells, errors.
 - `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`.
-- `molecule_shells` — `BasisSet::molecule_shells` and `MoleculeShellsError`; generated
-  `reference_values.rs` (`reference_scripts/molecule_shells.py`).
+- `ao_basis` — `BasisSet::ao_basis` and `AoBasisError`; generated
+  `reference_values.rs` (`reference_scripts/ao_basis.py`).
 - `test_data/` — STO-3G and cc-pVDZ for H, O, def2-SVP for H, I (ECP), from
   `reference_scripts/bse_data.py` (bse 0.12), with the library's licence.
 

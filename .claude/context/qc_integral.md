@@ -1,22 +1,20 @@
-<!-- synced: 7607ed2 -->
+<!-- synced: bd91617 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
-D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `overlap`,
-`kinetic`, `nuclear_attraction`, `gaussian_charge_attraction`, `EriTensor::compute`, `boys_reference`, `BoysTable`.
+D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_shell::AoBasis`:
+`overlap`, `kinetic`, `nuclear_attraction`, `gaussian_charge_attraction`, `EriTensor::compute`; also
+`boys_reference`, `BoysTable`. The one-electron functions will be replaced by operators (roadmap R2).
 
-**Depends on (internal):** `qc_matrix`, `qc_utils` (feature `memory`; test macros) · external
-`thiserror` (dev: `criterion`) · **Used by:** `qc_basis` (tests only)
+**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
+(dev: `criterion`) · **Used by:** `qc_scf`, `qc_basis` (tests only)
 
 ## Modules
 
-- `shell` — `Shell`, `ShellKind`, `ShellError`, Cartesian component order; crate-private
-  `function_offsets`, `odd_double_factorial`.
 - `boys`, `boys/table` — reference path (series/asymptotic + downward recursion) and
   `BoysTable` (8-term Taylor on a 0.1 grid, then downward recursion).
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
-- `spherical` (private) — `cartesian_to_spherical(l)` rows of normalised real solid harmonics.
 - `one_electron` — S, T, V (`PointCharge`, `GaussianCharge`) via a private `PrimitiveIntegral` trait and one
   shell-pair loop (`symmetric_matrix`).
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
@@ -42,14 +40,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points: `Shell::new`, `ove
 
 ## Conventions and invariants
 
-- `Shell::new` takes coefficients for normalised primitives (BSE convention) and stores them
-  multiplied by primitive norm and contraction renormalisation, so `⟨x^l|x^l⟩ = 1` (axial
-  convention, D4) independent of `kind`. Cartesian components:
-  `⟨x^i y^j z^k|·⟩ = (2i−1)!!(2j−1)!!(2k−1)!!/(2l−1)!!`; differs from PySCF by `√(4π/(2l+1))`
-  per function for `l ≥ 2`.
-- Component order: Cartesian descending `i` then `j` (PySCF), spherical `m = −l..l`, p stays
-  `x, y, z` (identity transform for `l ≤ 1`). Spherical rows: HJO 6.4 polynomial for the signs,
-  normalised numerically.
+- Function order and normalisation are those of `qc_shell` (`qc_shell.md`).
 - Hermite recurrences with `X_PA = −b X_AB / p`, `X_PB = a X_AB / p`, `X_AB = A − B`;
   `R_{tuv}` with `X_PC = P − C`. V sign: `V = −Σ_C Z_C ⟨1/|r − C|⟩` (electron charge −1).
 - ERI: chemists' notation, `2π^{5/2}/(pq√(p+q)) Σ E^{ab}_{tuv} Σ (−1)^{τ+ν+φ} E^{cd}_{τνφ}
@@ -99,8 +90,8 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   linearity in the charges; mpmath worst 1.1e-14 abs. (tested 5e-14).
 - Gaussian-smeared charges: `−q (μν|ss)` with s of exponent `α/2` from the reference ERI kernel, up
   to g, both kinds, `α` = 0.04 to 900 (5e-14); `α` = 1e16 equals the point charge.
-- Spherical: explicit d rows, `C G Cᵀ = 1` and contracted overlap = 1 for `l ≤ 6`, PySCF
-  spherical S, T, V within the same tolerances, mixed kinds.
+- Spherical: contracted overlap = 1 for `l ≤ 6`, PySCF spherical S, T, V within the same
+  tolerances, mixed kinds.
 - ERI kernel (M3.1): Coulomb law of s Gaussians and one-centre form (1e-12 rel.); distant
   densities `3/R` (p, Cartesian) and `5/R` (d, spherical) at 60 bohr; PySCF `int2e`, 8 quartets
   up to L = 11, both kinds: worst 3.2e-16 abs. (tested 1e-14); 8 permutational symmetries and
@@ -151,6 +142,11 @@ quartets of six spherical shells on different centres with 1 or 3 primitives eac
 | (H2O)3 cc-pVDZ (N = 72) | 6181 ms | 135 ms | 126 ms |
 
 With default τ: H2O 2.40 ms, (H2O)3 76 ms. Runs of the same code differ by up to 5 %.
+
+The author also works on a second, about 2× slower machine (model not recorded); compare runs only on
+the same one. Baseline there (2026-12-17, 1 / 3 primitives): ssss 123 µs / 0.49 ms, pppp 0.42 / 6.4 ms,
+dddd 2.67 / 73 ms, ffff 14.4 / 512 ms, H2O 5.7 ms (default τ 5.9), (H2O)3 335 ms (198). Before the
+split of `qc_shell` the same within −9 to +2 %.
 
 - Batches of ket primitives (M3.6), before → after: pppp, 3 4.44 → 2.19 ms; dddd, 3 48.2 → 27.0;
   ffff, 3 292 → 216; H2O 4.45 → 2.32; (H2O)3 263 → 135, default τ 136 → 76 ms. Single primitives
