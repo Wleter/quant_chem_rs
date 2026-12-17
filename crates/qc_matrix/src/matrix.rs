@@ -127,6 +127,22 @@ impl Matrix {
         self.data.iter().zip(&other.data).map(|(x, y)| x * y).sum()
     }
 
+    /// Adds `factor · other` to this matrix.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shapes differ.
+    pub fn add_scaled(&mut self, factor: f64, other: &Matrix) {
+        assert_eq!(
+            (self.nrows, self.ncols),
+            (other.nrows, other.ncols),
+            "sum of matrices of different shapes"
+        );
+        for (x, y) in self.data.iter_mut().zip(&other.data) {
+            *x += factor * y;
+        }
+    }
+
     /// Returns the largest absolute value of an element, 0 for an empty matrix and NaN if any
     /// element is NaN.
     pub fn max_abs(&self) -> f64 {
@@ -246,6 +262,19 @@ mod tests {
     #[should_panic(expected = "different shapes")]
     fn test_elementwise_dot_shape_mismatch_panics() {
         Matrix::zeros(2, 3).elementwise_dot(&Matrix::zeros(3, 2));
+    }
+
+    #[test]
+    fn test_add_scaled() {
+        let mut a = Matrix::from_column_major(2, 2, vec![1.0, 2.0, 3.0, 4.0]);
+        a.add_scaled(-2.0, &Matrix::from_column_major(2, 2, vec![5.0, 6.0, 7.0, 8.0]));
+        assert_eq!(a.as_slice(), [-9.0, -10.0, -11.0, -12.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "sum of matrices of different shapes")]
+    fn test_add_scaled_shape_mismatch_panics() {
+        Matrix::zeros(2, 3).add_scaled(1.0, &Matrix::zeros(3, 2));
     }
 
     #[test]

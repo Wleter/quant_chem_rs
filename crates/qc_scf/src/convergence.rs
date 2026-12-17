@@ -46,7 +46,8 @@ pub enum ScfError {
         /// was none.
         commutator: f64,
     },
-    /// A Fock matrix could not be diagonalised, e.g. because the iterations diverged.
-    #[error("cannot diagonalise the Fock matrix")]
+    /// A Fock matrix could not be extrapolated or diagonalised, e.g. because the iterations
+    /// diverged.
+    #[error("cannot extrapolate or diagonalise the Fock matrix")]
     Eigen(#[from] EigenError),
 }

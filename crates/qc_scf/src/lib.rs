@@ -7,17 +7,19 @@
 //!   of a Fock matrix, so that code using them doesn't depend on how the electron-repulsion
 //!   integrals are obtained. [`InCoreJk`] builds them from an [`EriTensor`](qc_integral::EriTensor)
 //!   held in memory.
-//! - [`rhf`] iterates to the Hartree–Fock solution of a closed-shell molecule, until the
-//!   [`Convergence`] thresholds are met.
+//! - [`rhf`] iterates to the Hartree–Fock solution of a closed-shell molecule. [`ScfSettings`] hold
+//!   the [`Convergence`] thresholds and the convergence [`Acceleration`].
 //!
 //! All quantities are in Hartree atomic units. Density matrices count electrons, see [`Density`].
 
 mod convergence;
 mod density;
+mod diis;
 mod in_core;
 mod jk;
 mod orthogonalization;
 mod rhf;
+mod settings;
 mod system;
 #[cfg(test)]
 mod test_utils;
@@ -37,5 +39,9 @@ pub use orthogonalization::Orthogonalization;
 pub use rhf::{
     RhfResult,
     rhf,
+};
+pub use settings::{
+    Acceleration,
+    ScfSettings,
 };
 pub use system::ScfSystem;

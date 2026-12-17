@@ -6,13 +6,15 @@ use qc_matrix::{
     SymmetricEigen,
 };
 
+use crate::diis::Diis;
 use crate::{
-    Convergence,
+    Acceleration,
     Density,
     Jk,
     JkBuilder,
     JkRequest,
     ScfError,
+    ScfSettings,
     ScfSystem,
 };
 
@@ -28,8 +30,8 @@ pub struct RhfResult {
     /// The orbital coefficients: element `(μ, i)` belongs to basis function `μ` in orbital `i`.
     ///
     /// The lowest `N/2` orbitals are doubly occupied and give [`density`](Self::density) exactly.
-    /// They are eigenfunctions of the Fock matrix of the iteration before the last, which agrees
-    /// with the Fock matrix of `density` to the precision of the convergence.
+    /// They are eigenfunctions of the Fock matrix that the iterations before the last gave, which
+    /// agrees with the Fock matrix of `density` to the precision of the convergence.
     pub coefficients: Matrix,
     /// The density matrix.
     pub density: Density,
@@ -42,11 +44,11 @@ pub struct RhfResult {
 
 /// Returns the restricted Hartree–Fock solution of `system`, a closed-shell molecule.
 ///
-/// Solves the Roothaan–Hall equations `F C = S C ε` by plain iteration (Szabo and Ostlund,
-/// *Modern Quantum Chemistry*, section 3.4.6). The first orbitals are those of the core
-/// Hamiltonian, and every iteration fills the lowest orbitals of the last Fock matrix
-/// `F = h + J[P] − K[P^α]`. Without convergence acceleration, difficult molecules may oscillate
-/// and end in [`ScfError::NotConverged`].
+/// Solves the Roothaan–Hall equations `F C = S C ε` by iteration (Szabo and Ostlund, *Modern
+/// Quantum Chemistry*, section 3.4.6). The first orbitals are those of the core Hamiltonian. Every
+/// iteration fills the lowest orbitals and builds their Fock matrix `F = h + J[P] − K[P^α]`. The
+/// next orbitals are those of `F`, or of its combination with earlier Fock matrices if
+/// [`ScfSettings::acceleration`] asks for it.
 ///
 /// `jk` supplies the electron repulsion and must use the same shells as `system`.
 ///
@@ -54,8 +56,9 @@ pub struct RhfResult {
 ///
 /// - [`ScfError::NotSinglet`] if the molecule has unpaired electrons.
 /// - [`ScfError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
-/// - [`ScfError::NotConverged`] if the thresholds of `convergence` are not met in time.
-/// - [`ScfError::Eigen`] if a Fock matrix cannot be diagonalised.
+/// - [`ScfError::NotConverged`] if the thresholds of [`ScfSettings::convergence`] are not met in
+///   time.
+/// - [`ScfError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
 ///
 /// # Panics
 ///
@@ -77,6 +80,7 @@ pub struct RhfResult {
 /// use qc_scf::{
 ///     Convergence,
 ///     InCoreJk,
+///     ScfSettings,
 ///     ScfSystem,
 ///     rhf,
 /// };
@@ -105,16 +109,16 @@ pub struct RhfResult {
 ///     1e-12,
 ///     &MemoryBudget::unlimited(),
 /// )?);
-/// let convergence = Convergence {
+/// let settings = ScfSettings::new(Convergence {
 ///     energy: 1e-10,
 ///     commutator: 1e-7,
 ///     max_iterations: 100,
-/// };
-/// let result = rhf(&system, &mut jk, &convergence)?;
+/// });
+/// let result = rhf(&system, &mut jk, &settings)?;
 /// assert!((result.energy - (-1.1167143)).abs() < 1e-7);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, convergence: &Convergence) -> Result<RhfResult, ScfError> {
+pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, ScfError> {
     assert_eq!(
         jk.n_functions(),
         system.n_functions(),
@@ -131,20 +135,27 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, convergence: &Convergence
         return Err(ScfError::BasisTooSmall { n_occupied, n_orbitals });
     }
 
-    let mut fock = system.core_hamiltonian().clone();
+    let convergence = &settings.convergence;
+    let mut diis = match settings.acceleration {
+        Acceleration::None => None,
+        Acceleration::Diis { history } => Some(Diis::new(history)),
+    };
+    // The matrix whose orbitals are filled next.
+    let mut effective_fock = system.core_hamiltonian().clone();
     let mut previous_energy = f64::INFINITY;
     let mut energy_change = f64::INFINITY;
-    let mut commutator = f64::INFINITY;
+    let mut largest_commutator = f64::INFINITY;
     for iteration in 1..=convergence.max_iterations {
-        let (orbital_energies, coefficients) = orbitals(system, &fock)?;
+        let (orbital_energies, coefficients) = orbitals(system, &effective_fock)?;
         let density = Density::closed_shell(coefficients.columns(0..n_occupied));
-        fock = fock_matrix(system, jk, &density);
+        let fock = fock_matrix(system, jk, &density);
 
         let electronic_energy = electronic_energy(system, &fock, &density);
         energy_change = electronic_energy - previous_energy;
         previous_energy = electronic_energy;
-        commutator = largest_commutator(system, &fock, &density);
-        if energy_change.abs() < convergence.energy && commutator < convergence.commutator {
+        let commutator = commutator(system, &fock, &density);
+        largest_commutator = commutator.max_abs();
+        if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
             return Ok(RhfResult {
                 energy: electronic_energy + system.nuclear_repulsion(),
                 electronic_energy,
@@ -155,11 +166,15 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, convergence: &Convergence
                 n_dropped: system.orthogonalization().n_dropped(),
             });
         }
+        effective_fock = match &mut diis {
+            Some(diis) => diis.extrapolate(fock, commutator)?,
+            None => fock,
+        };
     }
     Err(ScfError::NotConverged {
         iterations: convergence.max_iterations,
         energy_change: energy_change.abs(),
-        commutator,
+        commutator: largest_commutator,
     })
 }
 
@@ -184,13 +199,13 @@ fn electronic_energy(system: &ScfSystem, fock: &Matrix, density: &Density) -> f6
     density.alpha().elementwise_dot(system.core_hamiltonian()) + density.alpha().elementwise_dot(fock)
 }
 
-/// Returns the largest absolute element of `Xᵀ (F P^α S − S P^α F) X`.
-fn largest_commutator(system: &ScfSystem, fock: &Matrix, density: &Density) -> f64 {
+/// Returns `Xᵀ (F P^α S − S P^α F) X`.
+fn commutator(system: &ScfSystem, fock: &Matrix, density: &Density) -> Matrix {
     let x = system.orthogonalization().matrix();
     // S P F is the transpose of F P S.
     let product = x.transpose() * (fock * density.alpha() * system.overlap()) * x;
     let transposed = product.transpose().to_owned();
-    (product - transposed).max_abs()
+    product - transposed
 }
 
 #[cfg(test)]
@@ -218,15 +233,19 @@ mod tests {
         H2O_CC_PVDZ,
         H2O_CC_PVDZ_CARTESIAN,
         H2O_STO_3G,
+        H2O_STRETCHED_STO_3G,
         HEH_STO_3G,
     };
     use super::*;
-    use crate::InCoreJk;
     use crate::test_utils::{
         CC_PVDZ,
         STO_3G,
         molecule,
         molecule_shells,
+    };
+    use crate::{
+        Convergence,
+        InCoreJk,
     };
 
     /// The errors of the orbital energies are several times the commutator.
@@ -268,9 +287,10 @@ mod tests {
         (system, InCoreJk::new(eri))
     }
 
+    /// Solves with the default acceleration.
     fn solve(molecule: &Molecule, shells: &[Shell], convergence: &Convergence) -> Result<RhfResult, ScfError> {
         let (system, mut jk) = setup(molecule, shells);
-        rhf(&system, &mut jk, convergence)
+        rhf(&system, &mut jk, &ScfSettings::new(*convergence))
     }
 
     /// Water in STO-3G.
@@ -290,7 +310,11 @@ mod tests {
 
     #[test]
     fn test_minimal_basis_vs_pyscf() {
-        for (name, reference) in [("H2", &H2_STO_3G), ("H2O", &H2O_STO_3G)] {
+        for (name, reference) in [
+            ("H2", &H2_STO_3G),
+            ("H2O", &H2O_STO_3G),
+            ("stretched H2O", &H2O_STRETCHED_STO_3G),
+        ] {
             let shells = molecule_shells(&reference.molecule(), STO_3G, ShellKind::Spherical);
             reference.check(name, &shells);
         }
@@ -317,10 +341,57 @@ mod tests {
     }
 
     #[test]
+    fn test_diis_iteration_counts() {
+        // Fock builds needed for the thresholds suggested in `Convergence`: 8, 14 and 12, with
+        // some room for rounding.
+        let convergence = Convergence {
+            energy: 1e-10,
+            commutator: 1e-7,
+            max_iterations: 100,
+        };
+        for (name, reference, basis, most) in [
+            ("STO-3G", &H2O_STO_3G, STO_3G, 9),
+            ("stretched, STO-3G", &H2O_STRETCHED_STO_3G, STO_3G, 16),
+            ("cc-pVDZ", &H2O_CC_PVDZ, CC_PVDZ, 13),
+        ] {
+            let molecule = reference.molecule();
+            let shells = molecule_shells(&molecule, basis, ShellKind::Spherical);
+            let result = solve(&molecule, &shells, &convergence).unwrap();
+            assert!(result.n_iterations <= most, "{name}: {} iterations", result.n_iterations);
+            assert_approx_eq!(abs => result.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_plain_iterations() {
+        let plain = |reference: &RhfReference, acceleration| {
+            let molecule = reference.molecule();
+            let shells = molecule_shells(&molecule, STO_3G, ShellKind::Spherical);
+            let (system, mut jk) = setup(&molecule, &shells);
+            let settings = ScfSettings {
+                acceleration,
+                ..ScfSettings::new(TIGHT)
+            };
+            rhf(&system, &mut jk, &settings)
+        };
+        let result = plain(&H2O_STO_3G, Acceleration::None).unwrap();
+        assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+        let short_history = plain(&H2O_STO_3G, Acceleration::Diis { history: 1 }).unwrap();
+        assert_eq!(short_history.n_iterations, result.n_iterations);
+        assert_eq!(short_history.energy, result.energy);
+
+        // With stretched bonds the plain iterations oscillate between two densities.
+        let Err(ScfError::NotConverged { commutator, .. }) = plain(&H2O_STRETCHED_STO_3G, Acceleration::None) else {
+            panic!("plain iterations oscillate");
+        };
+        assert!(commutator > 0.1);
+    }
+
+    #[test]
     fn test_solution_identities() {
         let (molecule, shells) = h2o_sto_3g();
         let (system, mut jk) = setup(&molecule, &shells);
-        let result = rhf(&system, &mut jk, &TIGHT).unwrap();
+        let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
         let s = system.overlap();
         let alpha = result.density.alpha();
 
@@ -473,6 +544,6 @@ mod tests {
         let (molecule, shells) = h2o_sto_3g();
         let (system, _) = setup(&molecule, &shells);
         let (_, mut jk) = setup(&molecule, &shells[1..]);
-        let _ = rhf(&system, &mut jk, &TIGHT);
+        let _ = rhf(&system, &mut jk, &ScfSettings::new(TIGHT));
     }
 }

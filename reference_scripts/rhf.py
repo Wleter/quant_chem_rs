@@ -8,6 +8,8 @@ Systems, geometries in bohr:
 - `H2O_STO_3G`, `H2O_CC_PVDZ`, `H2O_CC_PVDZ_CARTESIAN`: water at the geometry of the Crawford
   group's programming project 3 (<https://github.com/CrawfordGroup/ProgrammingProjects>), with the
   basis data of the `qc_basis` test fixtures.
+- `H2O_STRETCHED_STO_3G`: water with both bonds stretched to 3.28 bohr, where iterations without
+  convergence acceleration oscillate.
 
 Each system is printed with its total energy and orbital energies. The published energy of water in
 STO-3G is checked with PySCF's own copy of the basis set. The fixture has more digits in its
@@ -37,6 +39,7 @@ H2O: Atoms = [
     ("H", (1.638036840407, 1.136548822547, 0.0)),
     ("H", (-1.638036840407, 1.136548822547, 0.0)),
 ]
+H2O_STRETCHED: Atoms = [("O", (0.0, 0.0, 0.0)), ("H", (2.6, 2.0, 0.0)), ("H", (-2.6, 2.0, 0.0))]
 CRAWFORD_H2O_STO_3G = -74.942079928192
 
 # Least-squares fit of three Gaussians to a 1s Slater function with exponent 1.
@@ -106,7 +109,8 @@ def main() -> None:
     heh_basis = {"He": slater_1s(2.0925), "H": slater_1s(1.24)}
     print_system("HEH_STO_3G", "HeH+ in STO-3G with Slater exponents 2.0925 and 1.24.", HEH, heh_basis, charge=1)
     print_system("H2O_STO_3G", "Water in STO-3G.", H2O, sto_3g)
-    print_system("H2O_CC_PVDZ", "Water in cc-pVDZ, spherical functions.", H2O, cc_pvdz)
+    print_system("H2O_STRETCHED_STO_3G", "Water with stretched bonds in STO-3G.", H2O_STRETCHED, sto_3g)
+    print_system("H2O_CC_PVDZ","Water in cc-pVDZ, spherical functions.", H2O, cc_pvdz)
     description = "Water in cc-pVDZ, Cartesian functions."
     print_system("H2O_CC_PVDZ_CARTESIAN", description, H2O, cc_pvdz, cart=True)
 
