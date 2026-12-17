@@ -1,91 +1,80 @@
 //! One-electron operators and their matrices over a basis. **Experimental:** the way operators are
 //! written is still being tried out.
 //!
-//! An [`Operator`] turns into its matrix `⟨φ_μ|O|φ_ν⟩` with [`OperatorMatrix::matrix`]. There are
-//! three ways to get one:
+//! An [`Operator`] says what its matrix elements `⟨φ_μ|O|φ_ν⟩` are. How they are computed is hidden
+//! behind [`OperatorMatrix::matrix`]. There are two kinds, which can be multiplied by numbers and
+//! added to each other:
 //!
-//! - [`DifferentialOperator`]: a formula in the coordinates and derivatives. [`kinetic`] and
-//!   [`identity`] (the overlap) are made this way.
 //! - [`LocalRule`]: a closure that combines the one-dimensional integrals of the three directions.
-//! - [`Attraction`]: the potential of nuclei or other charges, which doesn't factorise into the
-//!   three directions.
+//!   [`overlap`] and [`kinetic`] are made this way.
+//! - [`Potential`]: a sum of terms [`inverse_distance`], which don't factorise into the three
+//!   directions, such as the attraction to the nuclei.
 //!
-//! All operators are real. Those of momentum and angular momentum are `−i` times a real operator,
-//! [`gradient`] and [`position`] `× ∇`. All quantities are in Hartree atomic units.
+//! All operators are real. Those of momentum and angular momentum are `−i` times the real operators
+//! `∇` and `r × ∇`. All quantities are in Hartree atomic units.
 //!
 //! # Examples
 //!
 //! ```
 //! use qc_operator::{
-//!     LocalRule,
 //!     OperatorMatrix,
-//!     Order,
-//!     gradient,
+//!     Potential,
+//!     inverse_distance,
 //!     kinetic,
-//!     position,
 //! };
 //! use qc_shell::{
 //!     AoBasis,
-//!     PairSymmetry,
 //!     Shell,
 //!     ShellKind,
 //! };
 //!
-//! let shell = |l| {
-//!     Shell::new(
-//!         [0.0, 0.0, 0.5],
-//!         l,
-//!         ShellKind::Spherical,
-//!         vec![0.8],
-//!         vec![1.0],
-//!     )
-//! };
-//! let basis = AoBasis::new(vec![shell(0)?, shell(1)?]);
+//! // The hydrogen atom with one s Gaussian exp(−α r²). The best exponent is α = 8 / 9π, with the
+//! // energy −4 / 3π.
+//! let pi = std::f64::consts::PI;
+//! let nuclei = [(1.0, [0.0; 3])];
+//! let s = Shell::new(
+//!     [0.0; 3],
+//!     0,
+//!     ShellKind::Spherical,
+//!     vec![8.0 / (9.0 * pi)],
+//!     vec![1.0],
+//! )?;
+//! let basis = AoBasis::new(vec![s]);
 //!
-//! // The kinetic energy of a normalised s Gaussian with exponent α is 3α/2.
-//! let t = basis.matrix(&kinetic());
-//! assert!((t[(0, 0)] - 1.2).abs() < 1e-14);
-//!
-//! // The z component of r × ∇, as a formula and as a rule. It is the derivative with respect to the
-//! // angle around the z axis, so it turns p_y (∝ sin φ) into p_x (∝ cos φ).
-//! let [x, y, _] = position();
-//! let [dx, dy, _] = gradient();
-//! let formula = basis.matrix(&(&x * &dy - &y * &dx));
-//! let order = Order {
-//!     position: 1,
-//!     derivative: 1,
-//! };
-//! let rule = LocalRule::new(order, PairSymmetry::Antisymmetric, |[x, y, z]| {
-//!     (x.position() * y.derivative() - x.derivative() * y.position()) * z.overlap()
-//! });
-//! assert!((formula[(1, 2)] - 1.0).abs() < 1e-14);
-//! assert!((basis.matrix(&rule)[(1, 2)] - 1.0).abs() < 1e-14);
+//! let attraction: Potential = nuclei
+//!     .iter()
+//!     .map(|&(charge, position)| -charge * inverse_distance(position))
+//!     .sum();
+//! let hamiltonian = basis.matrix(&(kinetic() + attraction));
+//! assert!((hamiltonian[(0, 0)] + 4.0 / (3.0 * pi)).abs() < 1e-14);
 //! # Ok::<(), qc_shell::ShellError>(())
 //! ```
 
-mod attraction;
 mod axis;
-mod differential;
-mod separable;
+mod combination;
+mod local_rule;
+mod potential;
 
-pub use attraction::Attraction;
 pub use axis::{
     Axis,
     Order,
 };
-pub use differential::{
-    DifferentialOperator,
-    gradient,
-    identity,
+pub use combination::{
+    OperatorSum,
+    Scaled,
+};
+pub use local_rule::{
+    LocalRule,
     kinetic,
-    position,
+    overlap,
+};
+pub use potential::{
+    Potential,
+    inverse_distance,
+    smeared_inverse_distance,
 };
 use qc_matrix::Matrix;
 use qc_shell::AoBasis;
-pub use separable::{
-    LocalRule,
-    SeparableOperator,
-};
 
 /// A real one-electron operator.
 pub trait Operator {
@@ -104,6 +93,9 @@ impl OperatorMatrix for AoBasis {
         operator.matrix_over(self)
     }
 }
+
+#[cfg(test)]
+mod differential;
 
 #[cfg(test)]
 // Generated file, kept as written so that regeneration gives no diff.

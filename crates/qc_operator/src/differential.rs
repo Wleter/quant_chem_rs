@@ -1,4 +1,6 @@
-//! Operators written as formulas in the coordinates and derivatives.
+//! Operators written as formulas in the coordinates and derivatives, to check local rules.
+//!
+//! The order and the symmetry, which a [`LocalRule`] has to declare, follow from the formula.
 
 use std::collections::BTreeMap;
 use std::ops::{
@@ -12,8 +14,8 @@ use qc_shell::PairSymmetry;
 
 use crate::{
     Axis,
+    LocalRule,
     Order,
-    SeparableOperator,
 };
 
 /// A polynomial in the coordinates `x, y, z` and the derivatives `∂/∂x, ∂/∂y, ∂/∂z`.
@@ -25,23 +27,6 @@ use crate::{
 /// Two operators are equal if they are the same polynomial, however it was written. The
 /// coefficients are compared exactly, so rounding errors can make operators differ that are equal
 /// on paper.
-///
-/// # Examples
-///
-/// ```
-/// use qc_operator::{
-///     gradient,
-///     identity,
-///     position,
-/// };
-///
-/// let [x, _, z] = position();
-/// let [dx, _, _] = gradient();
-/// assert_eq!(&dx * &x - &x * &dx, identity());
-///
-/// // The z component of the electronic dipole moment operator with respect to z = 1.5.
-/// let dipole = -1.0 * (z - 1.5 * identity());
-/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct DifferentialOperator {
     /// Coefficients of `x^n (∂/∂x)^m · y^… · z^…`, coordinates left of the derivatives in each
@@ -124,6 +109,49 @@ impl DifferentialOperator {
         });
         Self::from_terms(terms)
     }
+
+    /// Returns the highest powers in the formula.
+    pub fn order(&self) -> Order {
+        let powers = || self.terms.keys().flatten();
+        Order {
+            position: powers().map(|power| power.position).max().unwrap_or(0),
+            derivative: powers().map(|power| power.derivative).max().unwrap_or(0),
+        }
+    }
+
+    /// Returns the symmetry of the matrix, found by comparing the operator with its adjoint.
+    pub fn symmetry(&self) -> PairSymmetry {
+        let adjoint = self.adjoint();
+        if adjoint == *self {
+            PairSymmetry::Symmetric
+        } else if -adjoint == *self {
+            PairSymmetry::Antisymmetric
+        } else {
+            PairSymmetry::General
+        }
+    }
+
+    /// Returns the operator as a local rule.
+    pub fn rule(&self) -> LocalRule<impl Fn([Axis<'_>; 3]) -> f64> {
+        self.rule_with_symmetry(self.symmetry())
+    }
+
+    /// Returns the operator as a local rule that declares `symmetry`.
+    pub fn rule_with_symmetry(&self, symmetry: PairSymmetry) -> LocalRule<impl Fn([Axis<'_>; 3]) -> f64> {
+        LocalRule::new(self.order(), symmetry, |axes| self.element(axes))
+    }
+
+    /// Returns the integral between two primitives.
+    fn element(&self, axes: [Axis<'_>; 3]) -> f64 {
+        let terms = self.terms.iter().map(|(powers, coefficient)| {
+            let factors = axes.iter().zip(powers);
+            coefficient
+                * factors
+                    .map(|(axis, p)| axis.element(p.position, p.derivative))
+                    .product::<f64>()
+        });
+        terms.sum()
+    }
 }
 
 impl Power {
@@ -141,38 +169,6 @@ impl Power {
             coefficient *= ((b - k) * (c - k)) as f64 / (k + 1) as f64;
             (term, current)
         })
-    }
-}
-
-impl SeparableOperator for DifferentialOperator {
-    fn order(&self) -> Order {
-        let powers = || self.terms.keys().flatten();
-        Order {
-            position: powers().map(|power| power.position).max().unwrap_or(0),
-            derivative: powers().map(|power| power.derivative).max().unwrap_or(0),
-        }
-    }
-
-    fn symmetry(&self) -> PairSymmetry {
-        let adjoint = self.adjoint();
-        if adjoint == *self {
-            PairSymmetry::Symmetric
-        } else if -adjoint == *self {
-            PairSymmetry::Antisymmetric
-        } else {
-            PairSymmetry::General
-        }
-    }
-
-    fn element(&self, axes: [Axis<'_>; 3]) -> f64 {
-        let terms = self.terms.iter().map(|(powers, coefficient)| {
-            let factors = axes.iter().zip(powers);
-            coefficient
-                * factors
-                    .map(|(axis, p)| axis.element(p.position, p.derivative))
-                    .product::<f64>()
-        });
-        terms.sum()
     }
 }
 

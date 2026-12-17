@@ -5,7 +5,6 @@ use qc_integral::{
     PointCharge,
     gaussian_charge_attraction,
     nuclear_attraction,
-    overlap,
 };
 use qc_molecule::{
     Atom,
@@ -19,6 +18,13 @@ use qc_shell::{
 };
 use qc_utils::assert_approx_eq;
 
+use super::differential::{
+    self,
+    DifferentialOperator,
+    gradient,
+    identity,
+    position,
+};
 use super::reference_values::{
     GRADIENT,
     POSITION,
@@ -69,7 +75,7 @@ fn test_vs_pyscf() {
         for (k, (operator, reference)) in operators.iter().zip(references).enumerate() {
             assert_eq!(reference.len(), n * n);
             let expected = Matrix::from_fn(n, n, |i, j| reference[i * n + j]);
-            assert_approx_eq!(abs mat => basis.matrix(operator), expected, TOLERANCE, "{name}, component {k}");
+            assert_approx_eq!(abs mat => basis.matrix(&operator.rule()), expected, TOLERANCE, "{name}, component {k}");
         }
     };
     check("position", &position(), &POSITION);
@@ -80,70 +86,77 @@ fn test_vs_pyscf() {
 }
 
 #[test]
-fn test_identity_and_kinetic_vs_qc_integral() {
+fn test_overlap_and_kinetic_vs_qc_integral() {
     // These are checked against PySCF in `qc_integral`, which uses other recurrences.
     for basis in [spherical(), mixed()] {
-        assert_approx_eq!(abs mat => basis.matrix(&identity()), overlap(&basis), TOLERANCE, "overlap");
+        assert_approx_eq!(
+            abs mat => basis.matrix(&overlap()), qc_integral::overlap(&basis), TOLERANCE, "overlap"
+        );
         assert_approx_eq!(
             abs mat => basis.matrix(&kinetic()), qc_integral::kinetic(&basis), TOLERANCE, "kinetic energy"
         );
     }
 }
 
-#[test]
-fn test_rule_equals_formula() {
-    // x ∂/∂x has no symmetry, ∂²/∂z² ∂/∂y is antisymmetric, the kinetic energy symmetric.
+/// Checks that `rule` has the matrix of `formula`, computed without using its symmetry.
+fn check_rule(name: &str, rule: &impl Operator, formula: &DifferentialOperator) {
     let basis = mixed();
-    let [x, ..] = position();
+    let expected = basis.matrix(&formula.rule_with_symmetry(PairSymmetry::General));
+    assert_approx_eq!(abs mat => basis.matrix(rule), expected, TOLERANCE, "{name}");
+}
+
+#[test]
+fn test_rules_equal_formulas() {
+    let [x, y, _] = position();
     let [dx, dy, dz] = gradient();
     let order = |position, derivative| Order { position, derivative };
-    let check = |name: &str, rule: &dyn Fn() -> Matrix, formula: DifferentialOperator| {
-        assert_approx_eq!(abs mat => rule(), basis.matrix(&formula), TOLERANCE, "{name}");
-    };
-    check(
-        "x ∂/∂x",
-        &|| {
-            basis.matrix(&LocalRule::new(order(1, 1), PairSymmetry::General, |[x, y, z]| {
-                x.element(1, 1) * y.overlap() * z.overlap()
-            }))
-        },
-        &x * &dx,
-    );
-    check(
-        "∂²/∂z² ∂/∂y",
-        &|| {
-            basis.matrix(&LocalRule::new(order(0, 2), PairSymmetry::Antisymmetric, |[x, y, z]| {
-                x.overlap() * y.derivative() * z.element(0, 2)
-            }))
-        },
-        &dy * &(&dz * &dz),
-    );
-    check(
-        "kinetic energy",
-        &|| {
-            basis.matrix(&LocalRule::new(order(0, 2), PairSymmetry::Symmetric, |axes| {
-                let [sx, sy, sz] = axes.map(Axis::overlap);
-                let [tx, ty, tz] = axes.map(|axis| -0.5 * axis.element(0, 2));
-                tx * sy * sz + sx * ty * sz + sx * sy * tz
-            }))
-        },
-        kinetic(),
-    );
+    check_rule("overlap", &overlap(), &identity());
+    check_rule("kinetic energy", &kinetic(), &differential::kinetic());
+    let rule = LocalRule::new(order(1, 1), PairSymmetry::General, |[x, y, z]| {
+        x.element(1, 1) * y.overlap() * z.overlap()
+    });
+    check_rule("x ∂/∂x", &rule, &(&x * &dx));
+    let rule = LocalRule::new(order(0, 2), PairSymmetry::Antisymmetric, |[x, y, z]| {
+        x.overlap() * y.derivative() * z.element(0, 2)
+    });
+    check_rule("∂²/∂z² ∂/∂y", &rule, &(&dy * &(&dz * &dz)));
+    let rule = LocalRule::new(order(1, 1), PairSymmetry::Antisymmetric, |[x, y, z]| {
+        (x.position() * y.derivative() - x.derivative() * y.position()) * z.overlap()
+    });
+    check_rule("(r × ∇)_z", &rule, &(&x * &dy - &y * &dx));
 }
 
 #[test]
 fn test_symmetry_shortcut_changes_nothing() {
     // The elements that follow from the symmetry equal those computed with bra and ket exchanged.
-    let basis = mixed();
-    for operator in [kinetic(), rotation()[0].clone()] {
+    for operator in [differential::kinetic(), rotation()[0].clone()] {
         assert_ne!(operator.symmetry(), PairSymmetry::General);
-        let rule = LocalRule::new(operator.order(), PairSymmetry::General, |axes| operator.element(axes));
-        assert_approx_eq!(abs mat => basis.matrix(&operator), basis.matrix(&rule), TOLERANCE, "{operator:?}");
+        check_rule("symmetry", &operator.rule(), &operator);
     }
 }
 
 #[test]
-fn test_operator_products() {
+fn test_sums_and_multiples() {
+    // Terms with different orders and symmetries: the kinetic energy is symmetric, ∂/∂x is
+    // antisymmetric and x ∂/∂x neither.
+    let [x, ..] = position();
+    let [dx, ..] = gradient();
+    let x_dx = &x * &dx;
+    let sum = kinetic() + 0.7 * (dx.rule() + -2.0 * (0.5 * x_dx.rule())) + overlap();
+    let formula = differential::kinetic() + 0.7 * (dx.clone() - x_dx.clone()) + identity();
+    assert_eq!(formula.symmetry(), PairSymmetry::General);
+    check_rule("sum", &sum, &formula);
+
+    // A potential on either side.
+    let basis = mixed();
+    let potential = || -3.0 * inverse_distance([0.3, 0.1, -0.4]);
+    let expected = basis.matrix(&potential()) + basis.matrix(&kinetic());
+    assert_eq!(basis.matrix(&(potential() + kinetic())), expected);
+    assert_eq!(basis.matrix(&(kinetic() + potential())), expected);
+}
+
+#[test]
+fn test_formula_products() {
     let [x, y, _] = position();
     let [dx, dy, dz] = gradient();
     // [∂/∂x, x] = 1, [∂/∂x, y] = 0 and ∂² x² = x² ∂² + 4 x ∂ + 2.
@@ -160,12 +173,11 @@ fn test_operator_products() {
     let [a, b, c] = [x.clone() + dy.clone(), &dx * &dz - identity(), &x * &dx + y];
     assert_eq!(&(&a * &b) * &c, &a * &(&b * &c));
     let zero = a.clone() - a;
-    assert_eq!((zero.order(), zero.clone()), (Order::default(), 0.0 * identity()));
-    assert_eq!(spherical().matrix(&zero).max_abs(), 0.0);
+    assert_eq!((zero.order(), zero), (Order::default(), 0.0 * identity()));
 }
 
 #[test]
-fn test_order_and_symmetry() {
+fn test_formula_order_and_symmetry() {
     let [x, y, _] = position();
     let [dx, dy, _] = gradient();
     let order = |position, derivative| Order { position, derivative };
@@ -173,7 +185,7 @@ fn test_order_and_symmetry() {
         (identity(), order(0, 0), PairSymmetry::Symmetric),
         (&x * &(&x * &y), order(2, 0), PairSymmetry::Symmetric),
         (dx.clone(), order(0, 1), PairSymmetry::Antisymmetric),
-        (kinetic(), order(0, 2), PairSymmetry::Symmetric),
+        (differential::kinetic(), order(0, 2), PairSymmetry::Symmetric),
         (&x * &dy - &y * &dx, order(1, 1), PairSymmetry::Antisymmetric),
         (&x * &dx, order(1, 1), PairSymmetry::General),
         // x ∂/∂x + ½ is antisymmetric.
@@ -200,23 +212,28 @@ fn test_rule_beyond_its_order_panics() {
 }
 
 #[test]
-fn test_attraction() {
+fn test_potential() {
+    // The functions of `qc_integral` have the sign of the attraction of an electron to a charge.
     let basis = spherical();
     let atom = |symbol, position| Atom::new(Element::from_symbol(symbol).unwrap(), position);
     let ghost = Atom::ghost(Element::from_symbol("Ne").unwrap(), [0.0, 0.0, 5.0]);
     let positions = [[0.1, -0.2, 0.3], [1.1, 0.7, -0.9]];
     let molecule = Molecule::new(vec![atom("O", positions[0]), ghost, atom("C", positions[1])], 0, 1).unwrap();
     let charges = [(8.0, positions[0]), (6.0, positions[1])].map(|(charge, position)| PointCharge { charge, position });
-    assert_eq!(
-        basis.matrix(&Attraction::nuclei(&molecule)),
-        nuclear_attraction(&basis, &charges)
-    );
+    let points = nuclear_attraction(&basis, &charges);
+    assert_eq!(basis.matrix(&Potential::nuclei(&molecule)), points);
 
-    let smeared = vec![GaussianCharge {
+    let smeared = GaussianCharge {
         charge: 2.0,
         exponent: 0.9,
         position: [0.3, 0.1, -0.4],
-    }];
-    let expected = gaussian_charge_attraction(&basis, &smeared);
-    assert_eq!(basis.matrix(&Attraction::Gaussians(smeared)), expected);
+    };
+    let gaussian = gaussian_charge_attraction(&basis, &[smeared]);
+    let potential = || -2.0 * smeared_inverse_distance(smeared.position, smeared.exponent);
+    assert_eq!(basis.matrix(&potential()), gaussian);
+
+    // Both kinds in one potential, and none.
+    let both: Potential = [Potential::nuclei(&molecule), potential()].into_iter().sum();
+    assert_eq!(basis.matrix(&both), points + gaussian);
+    assert_eq!(basis.matrix(&Potential::default()).max_abs(), 0.0);
 }
