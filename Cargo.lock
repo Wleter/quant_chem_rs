@@ -1348,6 +1348,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_operator"
+version = "0.1.0"
+dependencies = [
+ "qc_integral",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_shell",
+ "qc_utils",
+]
+
+[[package]]
 name = "qc_scf"
 version = "0.1.0"
 dependencies = [

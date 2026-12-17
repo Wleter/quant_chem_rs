@@ -1,0 +1,13 @@
+[package]
+name = "qc_operator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_integral.workspace = true
+qc_matrix.workspace = true
+qc_molecule.workspace = true
+qc_shell.workspace = true
+
+[dev-dependencies]
+qc_utils.workspace = true

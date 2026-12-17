@@ -2,7 +2,7 @@
 //! point charges and Gaussian-smeared charges.
 //!
 //! Each matrix is indexed by the functions of an [`AoBasis`]. Integrals are computed over Cartesian
-//! components and then transformed for spherical shells ([`cartesian_to_spherical`]). Shell pairs
+//! components and then transformed ([`AoBasis::matrix_from_shell_pairs`]). Shell pairs
 //! are expanded in Hermite Gaussians (`hermite` module): with the one-dimensional overlaps
 //! `S_ij = E_0^{ij} √(π / p)` the overlap and kinetic integrals factorise into products over `x`,
 //! `y` and `z`, and the potential of a point charge becomes a sum over Hermite Coulomb integrals
@@ -10,16 +10,12 @@
 
 use std::f64::consts::PI;
 
-use qc_matrix::{
-    Matrix,
-    MatrixRef,
-};
+use qc_matrix::Matrix;
 use qc_shell::{
     AoBasis,
+    PairSymmetry,
     Shell,
-    ShellKind,
     cartesian_components,
-    cartesian_to_spherical,
 };
 
 use crate::boys::BoysTable;
@@ -319,47 +315,12 @@ fn overlap_1d(e: &[HermiteE; 3], k: usize, a: [usize; 3], b: [usize; 3]) -> f64 
     e[k].get(a[k], b[k], 0)
 }
 
-/// Builds the symmetric matrix of a one-electron operator from its shell-pair blocks.
-///
-/// Each block is computed over Cartesian components and transformed to real solid harmonics on
-/// the side of each spherical shell with `l ≥ 2`.
+/// Builds the symmetric matrix of a one-electron operator.
 fn symmetric_matrix<O: PrimitiveIntegral>(basis: &AoBasis, operator: &mut O) -> Matrix {
-    let shells = basis.shells();
-    let n = basis.n_functions();
-    let mut matrix = Matrix::zeros(n, n);
-
-    // Transformations for every l up to the largest of a spherical shell, used for l ≥ 2.
-    let l_max_spherical = shells.iter().filter(|s| s.kind() == ShellKind::Spherical).map(Shell::l).max();
-    let transformations: Vec<Matrix> = (0..=l_max_spherical.unwrap_or(0)).map(cartesian_to_spherical).collect();
-    let transformation =
-        |shell: &Shell| (shell.kind() == ShellKind::Spherical && shell.l() >= 2).then(|| &transformations[shell.l()]);
-
     let mut e: [HermiteE; 3] = Default::default();
-    let mut block = Vec::new();
-    for (a, shell_a) in shells.iter().enumerate() {
-        for (b, shell_b) in shells.iter().enumerate().skip(a) {
-            block.clear();
-            block.resize(shell_a.n_cartesian() * shell_b.n_cartesian(), 0.0);
-            shell_pair_block(shell_a, shell_b, operator, &mut e, &mut block);
-
-            let cartesian = MatrixRef::from_row_major_slice(&block, shell_a.n_cartesian(), shell_b.n_cartesian());
-            let rows = match transformation(shell_a) {
-                Some(c) => c * cartesian,
-                None => cartesian.to_owned(),
-            };
-            let transformed = match transformation(shell_b) {
-                Some(c) => rows * c.transpose(),
-                None => rows,
-            };
-            for (i, mu) in basis.functions(a).enumerate() {
-                for (j, nu) in basis.functions(b).enumerate() {
-                    matrix[(mu, nu)] = transformed[(i, j)];
-                    matrix[(nu, mu)] = transformed[(i, j)];
-                }
-            }
-        }
-    }
-    matrix
+    basis.matrix_from_shell_pairs(PairSymmetry::Symmetric, |a, b, block| {
+        shell_pair_block(a, b, operator, &mut e, block);
+    })
 }
 
 /// Adds the contracted integrals of the pair `(a, b)` to `block`, row-major with the
@@ -397,6 +358,10 @@ mod reference_values;
 
 #[cfg(test)]
 mod tests {
+    use qc_shell::{
+        ShellKind,
+        cartesian_to_spherical,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::reference_values::{

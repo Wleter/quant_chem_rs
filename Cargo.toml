@@ -5,6 +5,7 @@ members = [
     "crates/qc_shell",
     "crates/qc_integral",
     "crates/qc_molecule",
+    "crates/qc_operator",
     "crates/qc_basis",
     "crates/qc_scf",
 ]

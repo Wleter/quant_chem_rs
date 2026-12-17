@@ -5,12 +5,14 @@
 //! their functions, the atomic orbitals (AOs) over which all matrices and integrals are given.
 //!
 //! The crate also fixes the order of the Cartesian components ([`cartesian_components`]) and the
-//! transformation to spherical functions ([`cartesian_to_spherical`]). It knows neither molecules
-//! nor integrals.
+//! transformation to spherical functions ([`cartesian_to_spherical`]), and assembles matrices from
+//! blocks of shell pairs ([`AoBasis::matrix_from_shell_pairs`]). It knows neither molecules nor
+//! integrals.
 //!
 //! All quantities are in Hartree atomic units: lengths in bohr, exponents in bohr⁻².
 
 mod ao_basis;
+mod pair_matrix;
 mod shell;
 mod spherical;
 
@@ -18,6 +20,7 @@ pub use ao_basis::{
     AoBasis,
     function_offsets,
 };
+pub use pair_matrix::PairSymmetry;
 pub use shell::{
     Shell,
     ShellError,
