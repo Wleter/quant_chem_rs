@@ -19,7 +19,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, S, T, V, `EriTensor` |
-| `qc_operator` | Experimental: one-electron operators as formulas or local rules, `basis.matrix(&op)` |
+| `qc_operator` | Experimental: one-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`), `JkBuilder` trait and in-core `InCoreJk` |
@@ -70,9 +70,9 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
   diatom by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit coupling).
 - Basis (author, 2026-12-17): public functions take an `AoBasis` (crate `qc_shell`), not `&[Shell]`.
-- Operators (author, 2026-12-17; roadmap R2): one-electron matrices will come from operators in a
-  separate crate, `qc_operator`, whose API is still experimental. Once settled, they replace the free
-  functions `overlap`, `kinetic`, … of `qc_integral`.
+- Operators (author, 2026-12-17; roadmap R2): one-electron matrices come from operators in
+  `qc_operator`: the caller writes the matrix element (a local rule or a sum of potentials), the
+  computation is hidden. They will replace the free functions `overlap`, `kinetic`, … of `qc_integral`.
 - Dense matrices (D26): `qc_matrix` types only; no other crate names faer. New matrix
   operations are added to `qc_matrix` when first needed.
 - Memory (author, 2026-12-15): every allocation growing faster than `N²` (ERI tensor, later

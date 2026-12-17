@@ -227,13 +227,13 @@ latter.
    - R2 [ ] **In progress.** one-electron operators in a separate crate (author, 2026-12-17). The
      proposal below is agreed as a direction, but the author wants to experiment with how operators
      are written, so treat the API as provisional. ERIs stay separate.
-     First version built (`qc_operator.md`): `basis.matrix(&op)` with formulas
-     (`DifferentialOperator`), local rules (`LocalRule`) and `Attraction`.
-     Open for the author: which style(s) to keep (Claude recommends formulas, with rules as the
-     extension point); crate name; `&x * &dy` with references; whether kinetic energy and
-     attraction can be summed into one operator. Performance measured: formulas cost 1.2–1.5× the
-     free functions for water, negligible next to the ERIs. Then, if the author agrees: switch
-     `qc_scf` to operators, remove the free functions (`overlap`, `kinetic`, …).
+     Decided (author, 2026-12-17): the goal is that the user sees the matrix element and the
+     computation is hidden. Local rules (`LocalRule`) are the main style, with built-in overlap and
+     kinetic energy; attraction is a sum of `inverse_distance` terms (`Potential`); formulas are for
+     tests only; operators can be added and scaled. Built (`qc_operator.md`), about as fast as the
+     free functions. Remaining: switch `qc_scf` to operators, remove the public `overlap`, `kinetic`,
+     … of `qc_integral` (the old overlap and kinetic code stays as a check in tests).
+     The same style for two-electron integrals: F34, F35.
    - R3 [ ] crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
      same basis, not only the same size.
    - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
@@ -575,6 +575,8 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F31 | Scalar relativity, all-electron (spin-free X2C) | Heavy atoms without ECPs | later | open (D27) |
 | F32 | Perturbative spin-orbit coupling between states | `Ω`-resolved curves of heavy molecules | later | open (D27) |
 | F33 | Two-/four-component SCF and CC | Strong spin-orbit coupling | later | open (D27) |
+| F34 | Choice of the two-electron interaction | Range-separated DFT (`erf(ω r12)/r12`) | later | direction agreed (2026-12-17), when a method needs it |
+| F35 | Two-electron integrals as local rules (Rys quadrature) | Derivative integrals: gradients (F26), relativistic terms (D27) | later | direction agreed (2026-12-17), consider with F26 |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
@@ -594,3 +596,15 @@ Notes on the less obvious ones:
   recurrence (<https://doi.org/10.1063/1.455553>), specialised kernels for low angular momentum.
   The McMurchie–Davidson engine stays as the reference path. Needs its own design when
   scheduled (after M9 shows where the time goes).
+- **F34** The style of `qc_operator` (the caller writes the matrix element, its computation is hidden)
+  for two electrons, step 1: the interaction becomes a parameter, sketch
+  `EriTensor::compute(&basis, &inverse_distance_12())` or `&long_range(omega)`. Mainly the Boys
+  function values change (as for Gaussian charges in `qc_integral`), the kernel stays, and the choice
+  is made once per calculation, so it should cost almost nothing.
+- **F35** Step 2: a closure for the element. `1/r12 = (2/√π) ∫₀^∞ exp(−t² r12²) dt` factorises for each
+  `t`, and for Gaussians a few values of `t` are exact (Rys quadrature), so `(ab|cd)` is a sum of
+  products of one-dimensional integrals and a rule like
+  `|[x, y, z]| x.overlap() * y.overlap() * z.overlap()` works, with the sum over `t` hidden. The closure
+  is compiled into the loop; the cost is a second integral algorithm with delicate roots and weights.
+  Worth it for derivatives, not for plain `1/r12`, where the current kernel is fast. The same
+  quadrature makes `1/|r − C|` a local rule, for derivatives around a potential.
