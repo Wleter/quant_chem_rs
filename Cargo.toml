@@ -7,6 +7,7 @@ members = [
     "crates/qc_molecule",
     "crates/qc_operator",
     "crates/qc_basis",
+    "crates/qc_jk",
     "crates/qc_scf",
 ]
 resolver = "3"
@@ -35,6 +36,7 @@ qc_integral = { path = "crates/qc_integral" }
 qc_operator = { path = "crates/qc_operator" }
 qc_molecule = { path = "crates/qc_molecule" }
 qc_basis = { path = "crates/qc_basis" }
+qc_jk = { path = "crates/qc_jk" }
 
 # Pinned to the head of the `experimental` branch on 2026-12-14. Bump `rev` deliberately.
 unit_systems = { git = "https://github.com/Wleter/coupled_chan_rs.git", rev = "448834e8a56df14a32ae5cb8a97873ac8d64ad1a", features = ["au"] }

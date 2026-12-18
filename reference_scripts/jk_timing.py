@@ -1,5 +1,5 @@
 """Times PySCF's in-core J/K build on one thread, for comparison with the `in_core_jk` benchmark of
-`qc_scf`.
+`qc_jk`.
 
 The integrals are random numbers in the 8-fold packed layout, because the time depends only on the
 number of functions.

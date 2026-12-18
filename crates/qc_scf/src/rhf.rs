@@ -1,5 +1,10 @@
 //! Restricted Hartree–Fock for closed shells.
 
+use qc_jk::{
+    Jk,
+    JkBuilder,
+    JkRequest,
+};
 use qc_matrix::{
     EigenError,
     Matrix,
@@ -11,9 +16,6 @@ use crate::{
     Acceleration,
     Density,
     Guess,
-    Jk,
-    JkBuilder,
-    JkRequest,
     ScfError,
     ScfSettings,
     ScfSystem,
@@ -63,13 +65,14 @@ pub struct RhfResult {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system`, or the density of [`Guess::Density`] and `system`, have different
-/// numbers of basis functions.
+/// Panics if `jk` and `system` have different bases, or the density of [`Guess::Density`] and
+/// `system` different numbers of basis functions.
 ///
 /// # Examples
 ///
 /// ```
 /// use qc_integral::EriTensor;
+/// use qc_jk::InCoreJk;
 /// use qc_molecule::{
 ///     Atom,
 ///     Element,
@@ -77,7 +80,6 @@ pub struct RhfResult {
 /// };
 /// use qc_scf::{
 ///     Convergence,
-///     InCoreJk,
 ///     ScfSettings,
 ///     ScfSystem,
 ///     rhf,
@@ -123,10 +125,9 @@ pub struct RhfResult {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, ScfError> {
-    assert_eq!(
-        jk.n_functions(),
-        system.n_functions(),
-        "the J/K builder and the system have different numbers of basis functions"
+    assert!(
+        jk.basis() == system.basis(),
+        "the J/K builder and the system have different bases"
     );
     if system.multiplicity() != 1 {
         return Err(ScfError::NotSinglet {
@@ -231,6 +232,7 @@ mod reference_values;
 #[cfg(test)]
 mod tests {
     use qc_integral::EriTensor;
+    use qc_jk::InCoreJk;
     use qc_molecule::{
         Atom,
         Element,
@@ -253,15 +255,12 @@ mod tests {
         HEH_STO_3G,
     };
     use super::*;
+    use crate::Convergence;
     use crate::test_utils::{
         CC_PVDZ,
         STO_3G,
         ao_basis,
         molecule,
-    };
-    use crate::{
-        Convergence,
-        InCoreJk,
     };
 
     /// The errors of the orbital energies are several times the commutator.
@@ -318,7 +317,7 @@ mod tests {
         }
     }
 
-    fn setup(molecule: &Molecule, basis: &AoBasis) -> (ScfSystem, InCoreJk) {
+    fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis) -> (ScfSystem<'a>, InCoreJk<'a>) {
         let system = ScfSystem::new(molecule, basis, 1e-8).unwrap();
         let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
         (system, InCoreJk::new(eri))
@@ -622,11 +621,19 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "different numbers of basis functions")]
+    #[should_panic(expected = "the J/K builder and the system have different bases")]
     fn test_mismatched_builder_panics() {
-        let (molecule, basis) = h2o_sto_3g();
-        let (system, _) = setup(&molecule, &basis);
-        let (_, mut jk) = setup(&molecule, &AoBasis::new(basis.shells()[1..].to_vec()));
+        // The builder's basis has the same number of functions, at other positions.
+        let (water, basis) = h2o_sto_3g();
+        let (system, _) = setup(&water, &basis);
+        let shifted: Vec<_> = H2O_STO_3G
+            .atoms
+            .iter()
+            .map(|&(symbol, [x, y, z])| (symbol, [x, y, z + 0.1]))
+            .collect();
+        let shifted = ao_basis(&molecule(&shifted, 0, 1), STO_3G, ShellKind::Spherical);
+        assert_eq!(shifted.n_functions(), basis.n_functions());
+        let (_, mut jk) = setup(&water, &shifted);
         let _ = rhf(&system, &mut jk, &ScfSettings::new(TIGHT));
     }
 }

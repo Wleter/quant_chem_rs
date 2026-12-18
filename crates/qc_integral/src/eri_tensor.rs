@@ -50,16 +50,19 @@ const PRIMITIVE_THRESHOLD_FACTOR: f64 = 1e-2;
 /// The elements are reserved from a [`MemoryBudget`] and held for the lifetime of the tensor,
 /// so the budget counts them until the tensor is dropped. The type is deliberately not
 /// `Clone`: a copy would double the memory outside the budget.
+///
+/// The tensor borrows its basis, so code that receives a tensor can tell which functions its
+/// indices refer to (see [`EriTensor::basis`]).
 #[derive(Debug)]
-pub struct EriTensor {
-    n_functions: usize,
+pub struct EriTensor<'a> {
+    basis: &'a AoBasis,
     /// Unique elements in packed order.
     values: Vec<f64>,
     /// The share of the budget held by `values`.
     _reservation: MemoryReservation,
 }
 
-impl EriTensor {
+impl<'a> EriTensor<'a> {
     /// Default screening threshold `τ` for [`EriTensor::compute`], in Eₕ.
     ///
     /// Each skipped element is below `τ` in magnitude, so energies change by much less than a
@@ -104,7 +107,7 @@ impl EriTensor {
     ///
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn compute(basis: &AoBasis, screening_threshold: f64, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub fn compute(basis: &'a AoBasis, screening_threshold: f64, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         assert!(
             screening_threshold.is_finite() && screening_threshold >= 0.0,
             "the screening threshold must be finite and non-negative, got {screening_threshold}"
@@ -145,15 +148,20 @@ impl EriTensor {
             }
         }
         Ok(Self {
-            n_functions,
+            basis,
             values,
             _reservation: reservation,
         })
     }
 
+    /// Returns the basis whose functions the indices refer to.
+    pub fn basis(&self) -> &'a AoBasis {
+        self.basis
+    }
+
     /// Returns the number of basis functions `N`.
     pub fn n_functions(&self) -> usize {
-        self.n_functions
+        self.basis.n_functions()
     }
 
     /// Returns `(ij|kl)` for any order of the indices.
@@ -162,7 +170,7 @@ impl EriTensor {
     ///
     /// Panics if an index is not below [`EriTensor::n_functions`].
     pub fn get(&self, i: usize, j: usize, k: usize, l: usize) -> f64 {
-        let n = self.n_functions;
+        let n = self.n_functions();
         assert!(
             i < n && j < n && k < n && l < n,
             "index ({i}, {j}, {k}, {l}) out of range for {n} functions"
@@ -290,7 +298,7 @@ mod tests {
     const SUM_TOLERANCE: f64 = 1e-13;
 
     /// Computes the tensor with an unlimited budget.
-    fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor {
+    fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor<'_> {
         EriTensor::compute(basis, screening_threshold, &MemoryBudget::unlimited()).unwrap()
     }
 
@@ -302,6 +310,7 @@ mod tests {
         let budget = MemoryBudget::new(bytes + 10);
         let _held = budget.reserve(10, "other data").unwrap();
         let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        assert!(std::ptr::eq(tensor.basis(), &basis));
         assert_eq!(budget.used(), bytes + 10);
         drop(tensor);
         assert_eq!(budget.used(), 10);
@@ -322,9 +331,10 @@ mod tests {
     }
 
     /// The unscreened H2O cc-pVDZ tensor, computed once for all tests that need it.
-    fn ccpvdz_full() -> &'static EriTensor {
-        static TENSOR: OnceLock<EriTensor> = OnceLock::new();
-        TENSOR.get_or_init(|| compute(&H2O_CCPVDZ.basis(), 0.0))
+    fn ccpvdz_full() -> &'static EriTensor<'static> {
+        static BASIS: OnceLock<AoBasis> = OnceLock::new();
+        static TENSOR: OnceLock<EriTensor<'static>> = OnceLock::new();
+        TENSOR.get_or_init(|| compute(BASIS.get_or_init(|| H2O_CCPVDZ.basis()), 0.0))
     }
 
     fn check_against_reference(name: &str, tensor: &EriTensor, system: &EriTensorSystem) {
@@ -342,7 +352,8 @@ mod tests {
     #[test]
     fn test_vs_reference() {
         // Single elements from mpmath, sums over the whole tensor from PySCF.
-        let sto3g = compute(&H2O_STO3G.basis(), 0.0);
+        let basis = H2O_STO3G.basis();
+        let sto3g = compute(&basis, 0.0);
         // Every unique element is listed for STO-3G, in packed order.
         assert_eq!(H2O_STO3G.elements.len(), H2O_STO3G.n_unique);
         check_against_reference("H2O STO-3G", &sto3g, &H2O_STO3G);
@@ -398,7 +409,8 @@ mod tests {
     fn test_packed_order_and_index_symmetry() {
         // The STO-3G reference lists all unique elements in packed order, so element n of the
         // slice must be the n-th listed one, and `get` must return it for all 8 index orders.
-        let tensor = compute(&H2O_STO3G.basis(), 0.0);
+        let basis = H2O_STO3G.basis();
+        let tensor = compute(&basis, 0.0);
         for (n, &([i, j, k, l], _)) in H2O_STO3G.elements.iter().enumerate() {
             let value = tensor.as_slice()[n];
             for [p, q, r, s] in [
@@ -517,7 +529,8 @@ mod tests {
 
     #[test]
     fn test_no_shells() {
-        let tensor = compute(&AoBasis::new(Vec::new()), EriTensor::DEFAULT_SCREENING_THRESHOLD);
+        let basis = AoBasis::new(Vec::new());
+        let tensor = compute(&basis, EriTensor::DEFAULT_SCREENING_THRESHOLD);
         assert_eq!((tensor.n_functions(), tensor.as_slice().len()), (0, 0));
     }
 

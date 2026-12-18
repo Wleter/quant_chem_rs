@@ -1,4 +1,4 @@
-"""Reference Coulomb and exchange matrices for the `qc_scf` tests of `InCoreJk`, from PySCF.
+"""Reference Coulomb and exchange matrices for the `qc_jk` tests of `InCoreJk`, from PySCF.
 
     J[D]_mn = sum_ls (mn|ls) D_ls,    K[D]_mn = sum_ls (ml|ns) D_ls
 
@@ -20,7 +20,7 @@ The Cartesian matrices refer to basis functions in the axial `x^l` normalisation
 `get_jk` is checked against direct sums over PySCF's integral tensor.
 
 Usage (from the repository root):
-    uv run reference_scripts/coulomb_exchange.py > crates/qc_scf/src/in_core/reference_values.rs
+    uv run reference_scripts/coulomb_exchange.py > crates/qc_jk/src/in_core/reference_values.rs
 """
 
 import numpy as np

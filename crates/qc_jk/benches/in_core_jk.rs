@@ -1,6 +1,6 @@
 //! `InCoreJk` for one density: J only, K only and both together.
 //!
-//! Run with `cargo bench -p qc_scf --bench in_core_jk`. Throughput is reported per unique
+//! Run with `cargo bench -p qc_jk --bench in_core_jk`. Throughput is reported per unique
 //! integral. `reference_scripts/jk_timing.py` times PySCF for the same numbers of functions.
 
 use std::hint::black_box;
@@ -13,12 +13,12 @@ use criterion::{
     criterion_main,
 };
 use qc_integral::EriTensor;
-use qc_matrix::Matrix;
-use qc_scf::{
+use qc_jk::{
     InCoreJk,
     JkBuilder,
     JkRequest,
 };
+use qc_matrix::Matrix;
 use qc_shell::{
     AoBasis,
     Shell,
@@ -41,7 +41,8 @@ fn bench_in_core_jk(c: &mut Criterion) {
     let mut group = c.benchmark_group("in_core_jk");
     group.sample_size(20);
     for n in [24, 50, 100] {
-        let eri = EriTensor::compute(&s_functions(n), 0.0, &MemoryBudget::unlimited()).unwrap();
+        let basis = s_functions(n);
+        let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
         group.throughput(Throughput::Elements(eri.as_slice().len() as u64));
         let mut builder = InCoreJk::new(eri);
         let density = Matrix::from_fn(n, n, |i, j| ((i * j) as f64 + (i + j) as f64).sin());

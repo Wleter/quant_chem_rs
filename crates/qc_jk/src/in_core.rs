@@ -5,6 +5,7 @@ use qc_matrix::{
     Matrix,
     MatrixRef,
 };
+use qc_shell::AoBasis;
 
 use crate::{
     Jk,
@@ -20,18 +21,18 @@ const SYMMETRY_TOLERANCE: f64 = 1e-10;
 ///
 /// Each [`build`](JkBuilder::build) goes once through the `~N⁴/8` unique integrals, whatever the
 /// number of densities, and runs on one thread. Integrals screened out of the tensor count as
-/// zero.
+/// zero. The basis is that of the tensor, which it borrows.
 ///
 /// # Examples
 ///
 /// ```
 /// use qc_integral::EriTensor;
-/// use qc_matrix::Matrix;
-/// use qc_scf::{
+/// use qc_jk::{
 ///     InCoreJk,
 ///     JkBuilder,
 ///     JkRequest,
 /// };
+/// use qc_matrix::Matrix;
 /// use qc_shell::{
 ///     AoBasis,
 ///     Shell,
@@ -53,29 +54,29 @@ const SYMMETRY_TOLERANCE: f64 = 1e-10;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug)]
-pub struct InCoreJk {
-    eri: EriTensor,
+pub struct InCoreJk<'a> {
+    eri: EriTensor<'a>,
 }
 
-impl InCoreJk {
+impl<'a> InCoreJk<'a> {
     /// Creates a builder that uses the integrals in `eri`.
-    pub fn new(eri: EriTensor) -> Self {
+    pub fn new(eri: EriTensor<'a>) -> Self {
         Self { eri }
     }
 
     /// Returns the electron-repulsion tensor.
-    pub fn eri(&self) -> &EriTensor {
+    pub fn eri(&self) -> &EriTensor<'a> {
         &self.eri
     }
 }
 
-impl JkBuilder for InCoreJk {
-    fn n_functions(&self) -> usize {
-        self.eri.n_functions()
+impl JkBuilder for InCoreJk<'_> {
+    fn basis(&self) -> &AoBasis {
+        self.eri.basis()
     }
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
-        let n = self.n_functions();
+        let n = self.eri.n_functions();
         let densities: Vec<Matrix> = densities.iter().map(|&density| symmetrised(density, n)).collect();
         let mut coulomb: Vec<Option<Coulomb>> = densities
             .iter()
@@ -320,32 +321,30 @@ mod tests {
         }
     }
 
-    fn builder(basis: &AoBasis) -> InCoreJk {
+    fn builder(basis: &AoBasis) -> InCoreJk<'_> {
         InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap())
     }
 
     /// Water in cc-pVDZ with all functions of the given kind.
-    fn h2o(kind: ShellKind) -> InCoreJk {
-        builder(&ao_basis(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind))
+    fn h2o(kind: ShellKind) -> AoBasis {
+        ao_basis(&molecule(H2O_ATOMS), CC_PVDZ, kind)
     }
 
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one
     /// centre and p, f on another.
-    fn high_l(kind: ShellKind) -> InCoreJk {
+    fn high_l(kind: ShellKind) -> AoBasis {
         let a = (0..=4).map(|l| ([0.1, -0.2, 0.3], l, [1.7, 0.45], [0.6, 0.5]));
         let b = [1, 3].map(|l| ([1.1, 0.7, -0.9], l, [0.9, 0.3], [0.4, 0.7]));
-        let basis: AoBasis = a
-            .chain(b)
+        a.chain(b)
             .map(|(center, l, exponents, coefficients)| {
                 Shell::new(center, l, kind, exponents.to_vec(), coefficients.to_vec()).unwrap()
             })
-            .collect();
-        builder(&basis)
+            .collect()
     }
 
     /// Four s functions at positions without symmetry, so that all unique integrals differ.
-    fn four_s() -> InCoreJk {
-        let basis: AoBasis = [
+    fn four_s() -> AoBasis {
+        [
             ([0.0, 0.0, 0.0], 1.1),
             ([0.9, 0.2, -0.3], 0.6),
             ([-0.4, 1.3, 0.5], 0.8),
@@ -353,8 +352,7 @@ mod tests {
         ]
         .into_iter()
         .map(|(center, exponent)| Shell::new(center, 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap())
-        .collect();
-        builder(&basis)
+        .collect()
     }
 
     /// A symmetric matrix without structure, different for each `seed`.
@@ -369,31 +367,38 @@ mod tests {
         (jk.j.unwrap(), jk.k.unwrap())
     }
 
-    fn check_vs_pyscf(name: &str, mut builder: InCoreJk, reference: &JkReference) {
-        assert_eq!(builder.n_functions(), reference.n_functions, "{name}");
-        let (j, k) = build_jk(&mut builder, &reference.matrix(reference.density));
+    fn check_vs_pyscf(name: &str, basis: &AoBasis, reference: &JkReference) {
+        assert_eq!(basis.n_functions(), reference.n_functions, "{name}");
+        let (j, k) = build_jk(&mut builder(basis), &reference.matrix(reference.density));
         assert_approx_eq!(abs mat => j, reference.matrix(reference.coulomb), PYSCF_TOLERANCE, "{name} J");
         assert_approx_eq!(abs mat => k, reference.matrix(reference.exchange), PYSCF_TOLERANCE, "{name} K");
     }
 
     #[test]
     fn test_h2o_vs_pyscf() {
-        check_vs_pyscf("H2O spherical", h2o(ShellKind::Spherical), &H2O_SPHERICAL);
+        check_vs_pyscf("H2O spherical", &h2o(ShellKind::Spherical), &H2O_SPHERICAL);
     }
 
     #[test]
     #[ignore = "slow: integral tensors with g functions"]
     fn test_cartesian_and_high_l_vs_pyscf() {
-        check_vs_pyscf("H2O Cartesian", h2o(ShellKind::Cartesian), &H2O_CARTESIAN);
-        check_vs_pyscf("high l spherical", high_l(ShellKind::Spherical), &HIGH_L_SPHERICAL);
-        check_vs_pyscf("high l Cartesian", high_l(ShellKind::Cartesian), &HIGH_L_CARTESIAN);
+        check_vs_pyscf("H2O Cartesian", &h2o(ShellKind::Cartesian), &H2O_CARTESIAN);
+        check_vs_pyscf("high l spherical", &high_l(ShellKind::Spherical), &HIGH_L_SPHERICAL);
+        check_vs_pyscf("high l Cartesian", &high_l(ShellKind::Cartesian), &HIGH_L_CARTESIAN);
+    }
+
+    #[test]
+    fn test_basis_is_the_tensors() {
+        let basis = four_s();
+        assert!(std::ptr::eq(builder(&basis).basis(), &basis));
     }
 
     #[test]
     fn test_vs_definition() {
         // Direct sums over all N⁴ index orders.
-        let mut builder = four_s();
-        let n = builder.n_functions();
+        let basis = four_s();
+        let mut builder = builder(&basis);
+        let n = basis.n_functions();
         let density = symmetric_matrix(n, 0);
         let sum = |term: &dyn Fn(usize, usize) -> f64| -> f64 {
             (0..n)
@@ -412,7 +417,8 @@ mod tests {
     #[test]
     fn test_requests_and_several_densities() {
         // Each density gets the same matrices as alone, and only the requested ones.
-        let mut builder = four_s();
+        let basis = four_s();
+        let mut builder = builder(&basis);
         let densities = [0, 1, 2].map(|seed| symmetric_matrix(4, seed));
         let views = densities.each_ref().map(Matrix::as_ref);
         let separate = densities.each_ref().map(|density| build_jk(&mut builder, density));
@@ -429,8 +435,9 @@ mod tests {
 
     #[test]
     fn test_linear_in_density() {
-        let mut builder = four_s();
-        let n = builder.n_functions();
+        let basis = four_s();
+        let mut builder = builder(&basis);
+        let n = basis.n_functions();
         let [a, b] = [0, 1].map(|seed| symmetric_matrix(n, seed));
         let combine = |x: &Matrix, y: &Matrix| Matrix::from_fn(n, n, |i, j| 0.7 * x[(i, j)] - 1.9 * y[(i, j)]);
         let (j_a, k_a) = build_jk(&mut builder, &a);
@@ -442,8 +449,9 @@ mod tests {
 
     #[test]
     fn test_energy_identities() {
-        let mut builder = four_s();
-        let n = builder.n_functions();
+        let basis = four_s();
+        let mut builder = builder(&basis);
+        let n = basis.n_functions();
         for seed in 0..5 {
             // tr(D J[D]) is twice the electrostatic self-energy of the charge density of D.
             let density = symmetric_matrix(n, seed);
@@ -481,7 +489,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "square matrix over the 4 basis functions")]
     fn test_wrong_shape_panics() {
-        four_s().build(&[Matrix::zeros(4, 3).as_ref()], JkRequest::J);
+        builder(&four_s()).build(&[Matrix::zeros(4, 3).as_ref()], JkRequest::J);
     }
 
     #[test]
@@ -489,6 +497,6 @@ mod tests {
     fn test_asymmetric_density_panics() {
         let mut density = Matrix::identity(4);
         density[(2, 1)] = 1e-6;
-        four_s().build(&[density.as_ref()], JkRequest::K);
+        builder(&four_s()).build(&[density.as_ref()], JkRequest::K);
     }
 }

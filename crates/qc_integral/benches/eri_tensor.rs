@@ -95,7 +95,7 @@ fn water_basis(n_molecules: usize) -> AoBasis {
         .collect()
 }
 
-fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor {
+fn compute(basis: &AoBasis, screening_threshold: f64) -> EriTensor<'_> {
     EriTensor::compute(black_box(basis), screening_threshold, &MemoryBudget::unlimited()).unwrap()
 }
 

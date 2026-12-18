@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_basis.workspace = true
-qc_integral.workspace = true
+qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true
 qc_operator.workspace = true
@@ -13,9 +13,5 @@ qc_shell.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-criterion.workspace = true
+qc_integral.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
-
-[[bench]]
-name = "in_core_jk"
-harness = false

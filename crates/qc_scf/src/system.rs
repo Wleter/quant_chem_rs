@@ -21,11 +21,12 @@ use crate::sap::screening_potential;
 
 /// A molecule in a basis: everything an SCF method needs besides the electron repulsion.
 ///
-/// It is independent of the method, so several calculations can share it.
+/// It is independent of the method, so several calculations can share it. It borrows the basis,
+/// so a [`JkBuilder`](qc_jk::JkBuilder) can be checked to use the very same one.
 #[derive(Clone, Debug)]
-pub struct ScfSystem {
+pub struct ScfSystem<'a> {
     atoms: Vec<Atom>,
-    basis: AoBasis,
+    basis: &'a AoBasis,
     overlap: Matrix,
     core_hamiltonian: Matrix,
     orthogonalization: Orthogonalization,
@@ -35,7 +36,7 @@ pub struct ScfSystem {
     multiplicity: u32,
 }
 
-impl ScfSystem {
+impl<'a> ScfSystem<'a> {
     /// Computes the one-electron matrices of `molecule` in `basis`.
     ///
     /// Combinations of basis functions whose overlap eigenvalue is below `overlap_threshold` are
@@ -49,12 +50,12 @@ impl ScfSystem {
     /// # Panics
     ///
     /// Panics if `overlap_threshold` is not positive and finite.
-    pub fn new(molecule: &Molecule, basis: &AoBasis, overlap_threshold: f64) -> Result<Self, EigenError> {
+    pub fn new(molecule: &Molecule, basis: &'a AoBasis, overlap_threshold: f64) -> Result<Self, EigenError> {
         let overlap = basis.matrix(&overlap());
         let orthogonalization = Orthogonalization::new(overlap.as_ref(), overlap_threshold)?;
         Ok(Self {
             atoms: molecule.atoms().to_vec(),
-            basis: basis.clone(),
+            basis,
             overlap,
             core_hamiltonian: basis.matrix(&(kinetic() + Potential::nuclei(molecule))),
             orthogonalization,
@@ -63,6 +64,11 @@ impl ScfSystem {
             n_beta: molecule.n_beta() as usize,
             multiplicity: molecule.multiplicity(),
         })
+    }
+
+    /// Returns the basis.
+    pub fn basis(&self) -> &'a AoBasis {
+        self.basis
     }
 
     /// Returns the number of basis functions.
