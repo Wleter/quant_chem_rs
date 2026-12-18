@@ -24,6 +24,11 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 
+- [ ] **workspace** `qc_scf/src/test_utils.rs`, `qc_hartree_fock/src/test_utils.rs`,
+  `qc_jk/src/test_utils.rs` — three copies of the test helpers that load the H/O basis fixtures
+  of `qc_basis` and build molecules. Possible fix: a `test-utils` feature of `qc_basis` exporting
+  the fixtures and the helpers. (found: e28a1ae)
+
 ## Planned work (author's requests)
 
 - [ ] **HIGH PRIORITY, workspace** — use symmetry for speed (author, 2026-12-16; roadmap D13, F18):

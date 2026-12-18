@@ -1,4 +1,4 @@
-<!-- synced: 0596aa5 -->
+<!-- synced: c852df0 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -6,7 +6,7 @@ out of `qc_scf` in roadmap R3, so that direct SCF and density fitting can be add
 touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk`.
 
 **Depends on (internal):** `qc_integral`, `qc_matrix`, `qc_shell` (dev: `qc_basis`, `qc_molecule`,
-`qc_utils`, `criterion`) · **Used by:** `qc_scf`
+`qc_utils`, `criterion`) · **Used by:** `qc_hartree_fock`
 
 ## Modules
 

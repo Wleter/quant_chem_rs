@@ -1,4 +1,4 @@
-<!-- synced: b091ef8 -->
+<!-- synced: c852df0 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
@@ -9,6 +9,7 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 
 **Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
 `serde_json`, `thiserror` (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`
+(dev: `qc_jk`, `qc_hartree_fock`)
 (reads the SAP data, whose "shells" are charges, so it relies on coefficients kept as in the file)
 
 ## Modules

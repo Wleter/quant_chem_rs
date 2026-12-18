@@ -1,4 +1,4 @@
-<!-- synced: 0596aa5 -->
+<!-- synced: c852df0 -->
 # qc_shell
 
 Gaussian basis functions: contracted shells and the basis they form. Split from `qc_integral`
@@ -6,7 +6,7 @@ Gaussian basis functions: contracted shells and the basis they form. Split from 
 doesn't depend on integrals. Entry points: `Shell::new`, `ShellKind`, `AoBasis`.
 
 **Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · external `thiserror` · **Used by:**
-`qc_integral`, `qc_operator`, `qc_basis`, `qc_jk`, `qc_scf`
+`qc_integral`, `qc_operator`, `qc_basis`, `qc_jk`, `qc_scf` (dev: `qc_hartree_fock`)
 
 ## Modules
 

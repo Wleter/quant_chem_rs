@@ -1,4 +1,4 @@
-<!-- synced: 0596aa5 -->
+<!-- synced: c852df0 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -8,7 +8,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
 instead; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk` (dev: `qc_scf`)
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk` (dev: `qc_hartree_fock`)
 
 ## Modules
 
@@ -98,7 +98,7 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   lengths (all batch widths, padded batches, left-over primitive), bra/ket exchanged: worst below
   9e-16 abs. (tested 5e-15); `CompactHermiteCoulomb` vs. `HermiteCoulomb` up to order 16 (3e-14 of
   the largest integral of the order; at order 14 both are rounding-limited at 1e-14, checked with
-  mpmath). (gg|gg) is covered by the `qc_scf` J/K test vs. PySCF.
+  mpmath). (gg|gg) is covered by the `qc_jk` J/K test vs. PySCF.
 - `EriTensor` (τ = 0, fast kernel): H2O STO-3G all 406 elements and H2O cc-pVDZ 300 sampled
   elements vs. mpmath worst 2.7e-15 (the 4.8 Eₕ O 1s element) and 5.0e-16 abs. (tested
   5e-15); shells sharing primitives (p, d, s) vs. the reference kernel (5e-15); sums of all unique

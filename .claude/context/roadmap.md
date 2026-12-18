@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: crate layout R5, then increment 3 (orbital symmetry) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 3 (orbital symmetry) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -240,10 +240,13 @@ latter.
    - R4 [x] split `rhf`: `Orbitals` (diagonalisation, `Orbitals::of`) and occupation (`lowest(n)`)
      as separate steps; `RhfResult::orbitals` replaces `orbital_energies` and `coefficients`.
      Generic over spin only with UHF (M8). (done: e28a1ae)
-   - R5 [ ] **Next, layout to be decided** (author, 2026-12-18): crates with a precise intent, a
-     Hartree–Fock crate (`qc_hartree_fock`) instead of everything in `qc_scf`, and DIIS as a
-     numerical method of its own.
-   - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`, DIIS until CCSD needs it.
+   - R5 [x] crates with a precise intent (author, 2026-12-18, option A): `qc_scf` keeps the SCF
+     procedure independent of the Hamiltonian (system, orbitals, density, guesses, settings),
+     `qc_hartree_fock` gets `rhf` and `HartreeFockError` (was `ScfError`), `qc_iteration` gets a
+     public `Diis` over iterates and errors. The loop moves into `qc_scf` when it becomes generic
+     (M8). (done: c852df0)
+   - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`; DIIS stays matrix-only
+     until CCSD needs it.
    - R2 proposal, after reading `hilbert_space` and `atomic_systems` of `coupled_chan_rs`: take over
      "an operator is a local rule, the basis does the loops". A Cartesian primitive factorises
      into x, y, z, the counterpart of the subspaces in `operator_mel!`, except that a direction the
@@ -511,7 +514,9 @@ D26, faer-based helpers would now go into `qc_matrix`.
 Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency), `qc_utils`,
 `qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf`. Agreed 2026-12-17: `qc_shell` (basis
 functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and
-`qc_operator` (one-electron operators, R2); all three exist.
+`qc_operator` (one-electron operators, R2); all three exist. Agreed 2026-12-18 (R5): every crate
+has one precise intent; `qc_iteration` (DIIS), `qc_hartree_fock` (HF methods), `qc_scf` narrowed
+to the Hamiltonian-independent SCF procedure.
 Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
 (scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
 start, longer compile times later).

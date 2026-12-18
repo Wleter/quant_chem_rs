@@ -1,4 +1,4 @@
-<!-- synced: 0596aa5 -->
+<!-- synced: c852df0 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -23,7 +23,9 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
-| `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`) |
+| `qc_iteration` | Convergence acceleration of iterations: `Diis` |
+| `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
+| `qc_hartree_fock` | Hartree–Fock methods: `rhf` (UHF, ROHF in M8) |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 
@@ -32,8 +34,9 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_shell` depends on `qc_matrix`;
 `qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
-and `qc_molecule`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_scf` on all of
-them except `qc_integral` (dev only). Elsewhere `qc_utils` is a
+and `qc_molecule`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
+`qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`;
+`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
@@ -73,6 +76,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
   history); convergence thresholds are always given explicitly.
 - Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
   diatom by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit coupling).
+- Crates (author, 2026-12-18): each crate has one precise intent its name states; generic
+  numerical methods get their own crates (e.g. `qc_iteration`), not a home in a physics crate.
 - Basis (author, 2026-12-17): public functions take an `AoBasis` (crate `qc_shell`), not `&[Shell]`.
 - Operators (author, 2026-12-17; roadmap R2): one-electron matrices come from operators in
   `qc_operator`: the caller writes the matrix element (a local rule or a sum of potentials), the
