@@ -1,11 +1,11 @@
-<!-- synced: 441e804 -->
+<!-- synced: fa24711 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
 (M4, M5.1–2). UHF and ROHF come here in M8. Entry points: `rhf`, `RhfResult`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix` (dev: `qc_basis`,
-`qc_integral`, `qc_molecule`, `qc_shell`, `qc_utils`) · **Used by:** none yet
+`qc_integral`, `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils`) · **Used by:** none yet
 
 ## Modules
 
@@ -14,6 +14,10 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - `error` — `HartreeFockError` (was `qc_scf::ScfError` until R5; `NotSinglet` is RHF-specific).
 
 ## Conventions and invariants
+
+- `rhf` itself knows no symmetry: blocks come with the `ScfSystem`. The convergence test takes the
+  largest element of `Xᵀ(FPS − SPF)X`, which depends on the choice of `X`, so iteration counts of
+  linear molecules can differ with and without symmetry (not measured); energies don't.
 
 - `rhf` panics unless `jk.basis() == system.basis()` (value comparison), so a builder for another
   geometry of the same size is caught.
@@ -28,8 +32,13 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 ## Verification
 
 - RHF total and orbital energies vs. PySCF 2.15.1 (tested 1e-9 Eₕ): H2 and H2O STO-3G, HeH⁺ with
-  Szabo–Ostlund's exponents, H2O cc-pVDZ spherical and Cartesian. Measured for spherical
-  cc-pVDZ with plain iterations: 4e-13 Eₕ in the total energy. Stretched H2O STO-3G also tested.
+  Szabo–Ostlund's exponents, H2O cc-pVDZ spherical and Cartesian, N2 and CO cc-pVDZ. Measured for
+  spherical cc-pVDZ with plain iterations: 4e-13 Eₕ in the total energy. Stretched H2O STO-3G
+  also tested. Tests use the detected symmetry.
+- Orbital symmetries of H2, HeH⁺, N2, CO vs. PySCF `Dooh`/`Coov` (labels without x/y component,
+  all orbitals in energy order). Tilted Cartesian N2: D∞h, C∞v and no symmetry give the same
+  energy (1e-10), orbital energies (1e-9) and density (1e-8).
+- SAP orbital energies of N2, CO vs. PySCF differ by up to 1.2e-11 (todo, test ignored).
 - SAP orbital energies vs. PySCF three-centre integrals (its `make_sap` fails for Cartesian
   functions), tested 5e-12: the worst, 1.3e-12 (H2O cc-pVDZ, level 18), is PySCF's error. With
   mpmath V and screening matrices ours is off by 4e-15; PySCF's screening matrix by 4.5e-13

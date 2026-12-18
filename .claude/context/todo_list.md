@@ -16,6 +16,13 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   value (Å geometries differ at ~1e-12, energies likewise). Possible fix: take `a0` (and `Eₕ`)
   directly from CODATA recommended values. `qc_molecule` tests use tolerance 1e-12 for this.
   (found: 7c45e56)
+- [ ] **qc_scf** `sap.rs` / `reference_scripts/rhf.py` — possible: SAP orbital energies of N2 and CO
+  in cc-pVDZ differ from PySCF by up to 1.2e-11 Eₕ (N2, virtual index 17) and 6.2e-12 (CO, index
+  21), against 5e-12 tested and ≤ 1.3e-12 for H2O. Identical with and without symmetry, so not
+  from `qc_symmetry`; RHF energies and orbitals agree. For O the earlier mpmath check blamed
+  PySCF's screening integrals (large `Σ|c_k|`); confirm the same for C and N with mpmath
+  three-centre integrals. Test `test_linear_sap_vs_pyscf` is `#[ignore]`d until then.
+  (found: 27f2c54)
 
 ## Style / structure
 

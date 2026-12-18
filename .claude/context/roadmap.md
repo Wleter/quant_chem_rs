@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 3b (symmetry blocks in SCF) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 3c (planar molecules, Cs) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -264,9 +264,11 @@ latter.
      and the O atom. Deviation: rotation by substituting frame coordinates into the harmonics
      instead of rotation-matrix recursions; the fixture is cc-pVDZ for H, C, N, O in one file.
      (done: 27f2c54)
-   - 3b [ ] `qc_scf`: blocks in `Orthogonalization` (Cartesian via `r^{2k}Y`, D10) and `Orbitals`,
+   - 3b [x] `qc_scf`: blocks in `Orthogonalization` (Cartesian via `r^{2k}Y`, D10) and `Orbitals`,
      labels; RHF energies equal without symmetry (1e-10), labels and orbital energies vs. PySCF
-     `Dooh`/`Coov`, tilted = aligned.
+     `Dooh`/`Coov`, tilted = aligned. API: `ScfSystem::new(molecule, basis, &symmetry,
+     threshold)`, `Orbitals::labels()` (`OrbitalLabel`, `1σg`). Finding: SAP orbital energies of
+     N2/CO differ from PySCF by up to 1.2e-11 (todo; not from symmetry). (done: fa24711)
    - 3c [ ] planar molecules (Cs): detection and `a′`/`a″` labels, same transforms. Verification
      vs. PySCF `Cs`.
    - Claude's choices: the second perpendicular direction (`πx`/`πy`, plane of collinear points)

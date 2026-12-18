@@ -1,4 +1,4 @@
-<!-- synced: 441e804 -->
+<!-- synced: fa24711 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -7,16 +7,21 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 `Orbitals`, `Density`, `ScfSettings`, `Guess`, `Convergence`, `Acceleration`.
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_operator`, `qc_matrix`,
-`qc_molecule`, `qc_shell` (dev: `qc_basis` with `test-utils`, `qc_utils`) · **Used by:** `qc_hartree_fock`
+`qc_molecule`, `qc_shell`, `qc_symmetry` (dev: `qc_basis` with `test-utils`, `qc_utils`) ·
+**Used by:** `qc_hartree_fock`
 
 ## Modules
 
-- `orthogonalization` — `Orthogonalization`, `X` with `XᵀSX = 1` (D10).
-- `system` — `ScfSystem<'a>`: S, h = T + V, `X`, nuclear repulsion, electron counts, the borrowed
-  `AoBasis`; method-independent.
+- `orthogonalization` — `Orthogonalization::new(&S, &SymmetryAdaptedBasis, threshold)`:
+  `X = U diag(X_b)` with `XᵀSX = 1`, D10 rule per block (symmetric if the block drops nothing),
+  `blocks()` = orbital columns per symmetry (empty blocks left out).
+- `system` — `ScfSystem<'a>`: `new(molecule, basis, &Symmetry, threshold)`; S, h = T + V, `X`,
+  nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent. Panics if
+  `UᵀhU` couples blocks above 1e-8 relative (symmetry of another molecule).
 - `density` — `Density` (D8), closed shells only so far.
-- `orbitals` — `Orbitals::of(system, fock)`: diagonalisation in the orthonormal basis `X`,
-  ascending energies, `N × n_orbitals` coefficients; `lowest(n)` is the aufbau occupation (R4).
+- `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
+  ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
+  (number per symmetry + `SymmetryLabel`, `1σg`); `lowest(n)` is the aufbau occupation (R4).
 - `convergence` — `Convergence` (no `Default`, author's choice).
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
   `Acceleration::{None, Diis}`.
@@ -42,6 +47,12 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   H2O cc-pVDZ `XᵀSX = 1` (1e-13) and `X = Xᵀ`; with a duplicated p shell and a nearly equal pair
   of s shells exactly 4 functions are dropped and `S X Xᵀ S = S` within the threshold.
 - `Orbitals`: H2 STO-3G core Hamiltonian vs. the 2 × 2 closed form `(h₁₁ ± h₁₂)/(1 ± S₁₂)`
-  (1e-14); `CᵀSC = 1`, `FC = SCε` (1e-12) for core and SAP Hamiltonians of H2O, also with 3
-  dropped functions.
+  (1e-14, labels `1σg`, `1σu`); `CᵀSC = 1`, `FC = SCε` (1e-12) for core and SAP Hamiltonians of
+  H2O, also with 3 dropped functions; tilted N2 cc-pVDZ with D∞h: same energies as without
+  symmetry (1e-11), numbering per block. The core Hamiltonian of N2 puts 1σu below 1σg (tiny
+  splitting), SAP and RHF the other way.
+- Orthogonalisation with symmetry: N2 blocks equal the adapted blocks, `XᵀSX = 1` (1e-13); N2 with
+  copied p, d shells and near-equal s shells on both atoms drops the same number with and without
+  symmetry, spherical and Cartesian (D10), and still spans the basis.
+- `ScfSystem` panics for the N2 symmetry with a ghost in place of one nucleus.
 - SAP orbital energies are tested in `qc_hartree_fock` (with the RHF references).

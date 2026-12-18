@@ -1,12 +1,13 @@
-<!-- synced: 27f2c54 -->
+<!-- synced: fa24711 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
-Linear molecules so far (3a); planar Cs comes in 3c, the use in `qc_scf` in 3b. Entry points:
+Linear molecules so far (3a); planar Cs comes in 3c. `qc_scf` orthogonalises and diagonalises
+per block (3b). Entry points:
 `Symmetry::detect`, `LinearSymmetry`, `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
-`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** none yet
+`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf` (dev: `qc_hartree_fock`)
 
 ## Modules
 
@@ -15,7 +16,8 @@ Linear molecules so far (3a); planar Cs comes in 3c, the use in `qc_scf` in 3b. 
 - `label` — `SymmetryLabel::{A, Linear(LinearLabel)}`, `Parity`, `Component`; `Ord` = block order
   (Λ, then g/u, then x/y); `Display` as `σg`, `πux`, `a`.
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
-  (columns = adapted functions), sorted blocks.
+  (columns = adapted functions), sorted blocks; `Block::new` is public so that `qc_scf` labels its
+  orbital columns with it.
 - `shell_functions` (private) — `axial_functions(l, kind, frame)`: a shell's functions with definite
   `m` about `e₃` of a frame.
 - `polynomial` (private) — homogeneous polynomials over Cartesian components; substitution of

@@ -1,4 +1,4 @@
-<!-- synced: 27f2c54 -->
+<!-- synced: fa24711 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -36,7 +36,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
 and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
-`qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`;
+`qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`;
 `qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
