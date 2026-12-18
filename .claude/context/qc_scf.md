@@ -1,9 +1,9 @@
-<!-- synced: 0596aa5 -->
+<!-- synced: e28a1ae -->
 # qc_scf
 
 SCF calculations: restricted Hartree–Fock with DIIS from the SAP guess (M4, M5.1–2), and its
 building blocks. Entry points: `ScfSystem`, `rhf`, `ScfSettings`, `Guess`, `Convergence`,
-`Acceleration`, `RhfResult`, `ScfError`, `Density`. J/K come from `qc_jk` (moved there in R3).
+`Acceleration`, `RhfResult`, `ScfError`, `Density`, `Orbitals`. J/K come from `qc_jk` (moved there in R3).
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_jk`, `qc_operator`, `qc_matrix`,
 `qc_molecule`, `qc_shell` (dev: `qc_integral`, `qc_utils`) · **Used by:** none yet
@@ -13,6 +13,9 @@ building blocks. Entry points: `ScfSystem`, `rhf`, `ScfSettings`, `Guess`, `Conv
 - `orthogonalization` — `Orthogonalization`, `X` with `XᵀSX = 1` (D10).
 - `system` — `ScfSystem`: S, h = T + V, `X`, nuclear repulsion, electron counts; method-independent.
 - `density` — `Density` (D8), closed shells only so far.
+- `orbitals` — `Orbitals::of(system, fock)`: diagonalisation in the orthonormal basis `X`,
+  ascending energies, `N × n_orbitals` coefficients; `lowest(n)` is the aufbau occupation (R4).
+  `rhf` and its tests (SAP orbital energies) use it; `RhfResult::orbitals` holds one.
 - `convergence` — `Convergence` (no `Default`, author's choice) and `ScfError`.
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
   `Acceleration::{None, Diis}`.
@@ -63,6 +66,9 @@ building blocks. Entry points: `ScfSystem`, `rhf`, `ScfSettings`, `Guess`, `Conv
   19 → 8, cc-pVDZ 45 → 12; H2O stretched to 3.28 bohr STO-3G – → 14, cc-pVDZ – → 14; O3 cc-pVDZ
   – → 14; OH⁻ cc-pVDZ 36 → 12. DIIS(5) is equal or up to 3 slower, rarely one faster. All DIIS runs
   also reached 1e-11/1e-11, in at most 21 iterations.
+- `Orbitals`: H2 STO-3G core Hamiltonian vs. the 2 × 2 closed form `(h₁₁ ± h₁₂)/(1 ± S₁₂)`
+  (1e-14); `CᵀSC = 1`, `FC = SCε` (1e-12) for core and SAP Hamiltonians of H2O, also with 3
+  dropped functions.
 - RHF identities: `CᵀSC = 1`, `tr(PS) = N`, idempotency, `FC = SCε`, orbital-energy sum, rigid
   motion, duplicated shell (3 dropped, same energy), ghost atom, every `ScfError` except `Eigen`.
   A J/K builder over a shifted basis of the same size panics.

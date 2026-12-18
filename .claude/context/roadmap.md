@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: refactoring R4, then increment 3 (orbital symmetry) |
+| M5 Robust SCF | agreed (2026-12-16), next: crate layout R5, then increment 3 (orbital symmetry) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -237,8 +237,12 @@ latter.
    - R3 [x] crate `qc_jk`: `JkBuilder`, `InCoreJk`. `rhf` checks that both sides use the same basis:
      `EriTensor<'a>` and `ScfSystem<'a>` borrow their `AoBasis` (author, 2026-12-18: a reference,
      not a copy), `JkBuilder::basis()` replaces `n_functions()`. (done: 0596aa5)
-   - R4 [ ] **Next.** split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
-     increments 3–5). Generic over spin only with UHF (M8).
+   - R4 [x] split `rhf`: `Orbitals` (diagonalisation, `Orbitals::of`) and occupation (`lowest(n)`)
+     as separate steps; `RhfResult::orbitals` replaces `orbital_energies` and `coefficients`.
+     Generic over spin only with UHF (M8). (done: e28a1ae)
+   - R5 [ ] **Next, layout to be decided** (author, 2026-12-18): crates with a precise intent, a
+     Hartree–Fock crate (`qc_hartree_fock`) instead of everything in `qc_scf`, and DIIS as a
+     numerical method of its own.
    - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`, DIIS until CCSD needs it.
    - R2 proposal, after reading `hilbert_space` and `atomic_systems` of `coupled_chan_rs`: take over
      "an operator is a local rule, the basis does the loops". A Cartesian primitive factorises
