@@ -5,17 +5,14 @@ use qc_jk::{
     JkBuilder,
     JkRequest,
 };
-use qc_matrix::{
-    EigenError,
-    Matrix,
-    SymmetricEigen,
-};
+use qc_matrix::Matrix;
 
 use crate::diis::Diis;
 use crate::{
     Acceleration,
     Density,
     Guess,
+    Orbitals,
     ScfError,
     ScfSettings,
     ScfSystem,
@@ -28,14 +25,12 @@ pub struct RhfResult {
     pub energy: f64,
     /// The energy of the electrons, without the nuclear repulsion.
     pub electronic_energy: f64,
-    /// The orbital energies in ascending order.
-    pub orbital_energies: Vec<f64>,
-    /// The orbital coefficients: element `(μ, i)` belongs to basis function `μ` in orbital `i`.
+    /// The orbitals.
     ///
     /// The lowest `N/2` orbitals are doubly occupied and give [`density`](Self::density) exactly.
     /// They are eigenfunctions of the Fock matrix that the iterations before the last gave, which
     /// agrees with the Fock matrix of `density` to the precision of the convergence.
-    pub coefficients: Matrix,
+    pub orbitals: Orbitals,
     /// The density matrix.
     pub density: Density,
     /// The number of iterations.
@@ -162,8 +157,8 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -
     let mut energy_change = f64::INFINITY;
     let mut largest_commutator = f64::INFINITY;
     for iteration in 1..=convergence.max_iterations {
-        let (orbital_energies, coefficients) = orbitals(system, &effective_fock)?;
-        let density = Density::closed_shell(coefficients.columns(0..n_occupied));
+        let orbitals = Orbitals::of(system, &effective_fock)?;
+        let density = Density::closed_shell(orbitals.lowest(n_occupied));
         let fock = fock_matrix(system, jk, &density);
 
         let electronic_energy = electronic_energy(system, &fock, &density);
@@ -175,8 +170,7 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -
             return Ok(RhfResult {
                 energy: electronic_energy + system.nuclear_repulsion(),
                 electronic_energy,
-                orbital_energies,
-                coefficients,
+                orbitals,
                 density,
                 n_iterations: iteration,
                 n_dropped: system.orthogonalization().n_dropped(),
@@ -192,13 +186,6 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -
         energy_change: energy_change.abs(),
         commutator: largest_commutator,
     })
-}
-
-/// Solves `F C = S C ε` and returns the orbital energies `ε`, ascending, and the coefficients `C`.
-fn orbitals(system: &ScfSystem, fock: &Matrix) -> Result<(Vec<f64>, Matrix), EigenError> {
-    let x = system.orthogonalization().matrix();
-    let SymmetricEigen { values, vectors } = (x.transpose() * fock * x).as_ref().symmetric_eigen()?;
-    Ok((values, x * vectors))
 }
 
 /// Returns `F = h + J[P] − K[P^α]`. One build for `P^α` suffices, because `J[P] = 2 J[P^α]`.
@@ -304,15 +291,15 @@ mod tests {
 
         fn check(&self, name: &str, basis: &AoBasis) {
             let (system, mut jk) = setup(&self.molecule(), basis);
-            let (sap_energies, _) = orbitals(&system, &system.sap_hamiltonian()).unwrap();
+            let sap_orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
             assert_approx_eq!(
-                abs iter => sap_energies, self.sap_orbital_energies, SAP_TOLERANCE, "{name} SAP orbital energies"
+                abs iter => sap_orbitals.energies(), self.sap_orbital_energies, SAP_TOLERANCE, "{name} SAP orbital energies"
             );
 
             let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
             assert_approx_eq!(abs => result.energy, self.energy, PYSCF_TOLERANCE, "{name} total energy");
             assert_approx_eq!(
-                abs iter => result.orbital_energies, self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
+                abs iter => result.orbitals.energies(), self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
             );
         }
     }
@@ -475,7 +462,7 @@ mod tests {
         let s = system.overlap();
         let alpha = result.density.alpha();
 
-        let c = &result.coefficients;
+        let (c, orbital_energies) = (result.orbitals.coefficients(), result.orbitals.energies());
         assert_approx_eq!(abs mat => c.transpose() * s * c, Matrix::identity(7), 1e-13, "Cᵀ S C = 1");
         assert_approx_eq!(abs => result.density.total().elementwise_dot(s), 10.0, 1e-13, "tr(P S) = N");
         assert_approx_eq!(abs mat => alpha * s * alpha, alpha, 1e-13, "P^α S P^α = P^α");
@@ -485,10 +472,10 @@ mod tests {
 
         // With F and J, K built anew: F C = S C ε, and E_el = Σ_i 2 ε_i − ½ tr(P (J[P] − ½ K[P])).
         let fock = fock_matrix(&system, &mut jk, &result.density);
-        let energies = Matrix::from_fn(7, 7, |i, j| if i == j { result.orbital_energies[i] } else { 0.0 });
+        let energies = Matrix::from_fn(7, 7, |i, j| if i == j { orbital_energies[i] } else { 0.0 });
         assert_approx_eq!(abs mat => &fock * c, s * c * energies, 1e-8, "F C = S C ε");
         let repulsion = alpha.elementwise_dot(&(fock - system.core_hamiltonian()));
-        let twice_occupied: f64 = result.orbital_energies[..5].iter().map(|energy| 2.0 * energy).sum();
+        let twice_occupied: f64 = orbital_energies[..5].iter().map(|energy| 2.0 * energy).sum();
         assert_approx_eq!(abs => result.electronic_energy, twice_occupied - repulsion, 1e-8, "orbital energy sum");
     }
 
@@ -520,8 +507,8 @@ mod tests {
         let p_shell = shells.iter().find(|shell| shell.l() == 1).unwrap().clone();
         shells.push(p_shell);
         let result = solve(&molecule, &AoBasis::new(shells), &TIGHT).unwrap();
-        assert_eq!((result.n_dropped, result.orbital_energies.len()), (3, 7));
-        assert_eq!((result.coefficients.nrows(), result.coefficients.ncols()), (10, 7));
+        assert_eq!((result.n_dropped, result.orbitals.len()), (3, 7));
+        assert_eq!(result.orbitals.coefficients().nrows(), 10);
         assert_approx_eq!(abs => result.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
     }
 
