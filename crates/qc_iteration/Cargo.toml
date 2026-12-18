@@ -1,0 +1,10 @@
+[package]
+name = "qc_iteration"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_matrix.workspace = true
+
+[dev-dependencies]
+qc_utils.workspace = true

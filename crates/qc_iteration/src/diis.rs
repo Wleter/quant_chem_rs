@@ -1,4 +1,4 @@
-//! Extrapolation of Fock matrices by Pulay's DIIS.
+//! Extrapolation of an iteration by Pulay's DIIS.
 
 use std::collections::VecDeque;
 
@@ -11,10 +11,32 @@ use qc_matrix::{
 /// has a unit diagonal, so its rounding errors are near `1e-16`.
 const DEPENDENCE_THRESHOLD: f64 = 1e-12;
 
-/// The last Fock matrices and their errors, from which DIIS extrapolates to a vanishing error
-/// (<https://doi.org/10.1002/jcc.540030413>).
+/// Direct inversion in the iterative subspace (DIIS, Pulay,
+/// <https://doi.org/10.1002/jcc.540030413>): the last iterates `x_i` of an iteration and their
+/// errors `e_i`, from which it extrapolates to a vanishing error.
+///
+/// An iterate is whatever the iteration improves step by step, e.g. the Fock matrix of an SCF
+/// calculation. Its error is a quantity that vanishes at the solution and depends about linearly on
+/// the iterate near it, e.g. the commutator of the Fock and density matrices. Iterates and errors
+/// may have different shapes, but all iterates must have one shape and all errors another.
+///
+/// # Examples
+///
+/// ```
+/// use qc_iteration::Diis;
+/// use qc_matrix::Matrix;
+///
+/// // The error e(x) = 2x − 6 is linear and vanishes at x = 3, so two iterates find it.
+/// let scalar = |value| Matrix::from_column_major(1, 1, vec![value]);
+/// let mut diis = Diis::new(8);
+/// let first = diis.extrapolate(scalar(0.0), scalar(-6.0))?;
+/// assert_eq!(first, scalar(0.0));
+/// let second = diis.extrapolate(scalar(1.0), scalar(-4.0))?;
+/// assert!((second[(0, 0)] - 3.0).abs() < 1e-14);
+/// # Ok::<(), qc_matrix::EigenError>(())
+/// ```
 #[derive(Debug)]
-pub(crate) struct Diis {
+pub struct Diis {
     /// The largest number of iterations kept, at least 1.
     history: usize,
     /// The iterations kept, oldest first.
@@ -23,47 +45,58 @@ pub(crate) struct Diis {
 
 #[derive(Debug)]
 struct Iteration {
-    fock: Matrix,
+    iterate: Matrix,
     error: Matrix,
 }
 
 impl Diis {
     /// Returns an empty history of at most `history` iterations, but at least one.
-    pub(crate) fn new(history: usize) -> Self {
+    ///
+    /// With a history of one, [`extrapolate`](Self::extrapolate) returns each iterate unchanged.
+    pub fn new(history: usize) -> Self {
         Self {
             history: history.max(1),
             iterations: VecDeque::new(),
         }
     }
 
-    /// Adds a Fock matrix with its error, forgets the oldest one if there are too many, and returns
-    /// the combination `Σ_i c_i F_i`, `Σ_i c_i = 1`, that minimises `‖Σ_i c_i e_i‖`.
+    /// Adds an iterate with its error, forgets the oldest one if there are too many, and returns
+    /// the combination `Σ_i c_i x_i`, `Σ_i c_i = 1`, that minimises `‖Σ_i c_i e_i‖`.
+    ///
+    /// The errors are compared after scaling their differences to unit length, so errors spanning
+    /// many orders of magnitude are combined accurately. Combinations of earlier iterations that
+    /// are linearly dependent to rounding get no weight, so a stalled iteration falls back towards
+    /// the last iterate instead of failing.
     ///
     /// # Errors
     ///
     /// Returns an [`EigenError`] if the errors have infinite or NaN elements.
-    pub(crate) fn extrapolate(&mut self, fock: Matrix, error: Matrix) -> Result<Matrix, EigenError> {
+    ///
+    /// # Panics
+    ///
+    /// Panics if the iterate or the error has another shape than the earlier ones still kept.
+    pub fn extrapolate(&mut self, iterate: Matrix, error: Matrix) -> Result<Matrix, EigenError> {
         if self.iterations.len() == self.history {
             self.iterations.pop_front();
         }
-        let mut extrapolated = fock.clone();
+        let mut extrapolated = iterate.clone();
         // With `c_last = 1 − Σ_i c_i` over the earlier iterations, the constraint is gone: the
         // error is `e_last + Σ_i c_i (e_i − e_last)`, and the `c_i` are free.
         let differences: Vec<Matrix> = self.iterations.iter().map(|earlier| earlier.error.clone() - &error).collect();
         let coefficients = least_squares(&differences, &error)?;
         for (earlier, coefficient) in self.iterations.iter().zip(&coefficients) {
-            extrapolated.add_scaled(*coefficient, &earlier.fock);
+            extrapolated.add_scaled(*coefficient, &earlier.iterate);
         }
-        extrapolated.add_scaled(-coefficients.iter().sum::<f64>(), &fock);
+        extrapolated.add_scaled(-coefficients.iter().sum::<f64>(), &iterate);
 
-        self.iterations.push_back(Iteration { fock, error });
+        self.iterations.push_back(Iteration { iterate, error });
         Ok(extrapolated)
     }
 }
 
 /// Returns the `c` that minimises `‖r + Σ_i c_i d_i‖`.
 ///
-/// The `d_i` are scaled to unit length, because the errors of an SCF calculation span many orders
+/// The `d_i` are scaled to unit length, because the errors of an iteration often span many orders
 /// of magnitude. Combinations of them that vanish to rounding get no weight.
 fn least_squares(d: &[Matrix], r: &Matrix) -> Result<Vec<f64>, EigenError> {
     let n = d.len();
@@ -100,7 +133,7 @@ mod tests {
         Matrix::from_column_major(elements.len(), 1, elements.to_vec())
     }
 
-    /// An error that is linear in the "Fock matrix" `f` and vanishes at `(1, −2, 0.5)`.
+    /// An error that is linear in the iterate `f` and vanishes at `(1, −2, 0.5)`.
     fn linear_error(f: &Matrix) -> Matrix {
         let a = Matrix::from_column_major(3, 3, vec![2.0, 0.3, -0.1, 0.5, 1.0, 0.2, 0.0, -0.4, 3.0]);
         a * (f.clone() - &column(&[1.0, -2.0, 0.5]))
@@ -124,7 +157,7 @@ mod tests {
         // ‖c e_1 + (1 − c) e_2‖² = c² + 4 (1 − c)² is smallest at c = 4/5.
         let mut diis = Diis::new(2);
         let first = diis.extrapolate(column(&[10.0]), column(&[1.0, 0.0])).unwrap();
-        assert_eq!(first, column(&[10.0]), "a single Fock matrix is returned unchanged");
+        assert_eq!(first, column(&[10.0]), "a single iterate is returned unchanged");
         let second = diis.extrapolate(column(&[20.0]), column(&[0.0, 2.0])).unwrap();
         assert_approx_eq!(abs mat => second, column(&[12.0]), 1e-13);
     }
@@ -164,6 +197,14 @@ mod tests {
         assert_approx_eq!(abs => last(2), 25.0, 1e-12);
         // The first and the last error cancel with the coefficients 2 and −1.
         assert_approx_eq!(abs => last(3), -10.0, 1e-12);
+    }
+
+    #[test]
+    #[should_panic(expected = "different shapes")]
+    fn test_shape_change_panics() {
+        let mut diis = Diis::new(8);
+        diis.extrapolate(column(&[1.0]), column(&[1.0, 0.0])).unwrap();
+        let _ = diis.extrapolate(column(&[2.0]), column(&[1.0]));
     }
 
     #[test]

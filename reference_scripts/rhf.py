@@ -1,4 +1,4 @@
-"""Reference energies for the `qc_scf` tests of `rhf`, from PySCF.
+"""Reference energies for the `qc_hartree_fock` tests of `rhf`, from PySCF.
 
 Systems, geometries in bohr:
 
@@ -20,7 +20,7 @@ The published energy of water in STO-3G is checked with PySCF's own copy of the 
 fixture has more digits in its contraction coefficients, which lowers the energy by 2.6e-8 hartree.
 
 Usage (from the repository root):
-    uv run reference_scripts/rhf.py > crates/qc_scf/src/rhf/reference_values.rs
+    uv run reference_scripts/rhf.py > crates/qc_hartree_fock/src/rhf/reference_values.rs
 """
 
 import json

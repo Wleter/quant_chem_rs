@@ -1,22 +1,22 @@
 //! Restricted Hartree–Fock for closed shells.
 
+use qc_iteration::Diis;
 use qc_jk::{
     Jk,
     JkBuilder,
     JkRequest,
 };
 use qc_matrix::Matrix;
-
-use crate::diis::Diis;
-use crate::{
+use qc_scf::{
     Acceleration,
     Density,
     Guess,
     Orbitals,
-    ScfError,
     ScfSettings,
     ScfSystem,
 };
+
+use crate::HartreeFockError;
 
 /// A converged restricted Hartree–Fock solution. Energies are in Eₕ.
 #[derive(Clone, Debug)]
@@ -52,11 +52,11 @@ pub struct RhfResult {
 ///
 /// # Errors
 ///
-/// - [`ScfError::NotSinglet`] if the molecule has unpaired electrons.
-/// - [`ScfError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
-/// - [`ScfError::NotConverged`] if the thresholds of [`ScfSettings::convergence`] are not met in
-///   time.
-/// - [`ScfError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
+/// - [`HartreeFockError::NotSinglet`] if the molecule has unpaired electrons.
+/// - [`HartreeFockError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
+/// - [`HartreeFockError::NotConverged`] if the thresholds of [`ScfSettings::convergence`] are not
+///   met in time.
+/// - [`HartreeFockError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
 ///
 /// # Panics
 ///
@@ -66,6 +66,7 @@ pub struct RhfResult {
 /// # Examples
 ///
 /// ```
+/// use qc_hartree_fock::rhf;
 /// use qc_integral::EriTensor;
 /// use qc_jk::InCoreJk;
 /// use qc_molecule::{
@@ -77,7 +78,6 @@ pub struct RhfResult {
 ///     Convergence,
 ///     ScfSettings,
 ///     ScfSystem,
-///     rhf,
 /// };
 /// use qc_shell::{
 ///     AoBasis,
@@ -119,20 +119,20 @@ pub struct RhfResult {
 /// assert!((result.energy - (-1.1167143)).abs() < 1e-7);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, ScfError> {
+pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, HartreeFockError> {
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"
     );
     if system.multiplicity() != 1 {
-        return Err(ScfError::NotSinglet {
+        return Err(HartreeFockError::NotSinglet {
             multiplicity: system.multiplicity(),
         });
     }
     let n_occupied = system.n_alpha();
     let n_orbitals = system.orthogonalization().n_orbitals();
     if n_occupied > n_orbitals {
-        return Err(ScfError::BasisTooSmall { n_occupied, n_orbitals });
+        return Err(HartreeFockError::BasisTooSmall { n_occupied, n_orbitals });
     }
 
     let convergence = &settings.convergence;
@@ -181,7 +181,7 @@ pub fn rhf(system: &ScfSystem, jk: &mut dyn JkBuilder, settings: &ScfSettings) -
             None => fock,
         };
     }
-    Err(ScfError::NotConverged {
+    Err(HartreeFockError::NotConverged {
         iterations: convergence.max_iterations,
         energy_change: energy_change.abs(),
         commutator: largest_commutator,
@@ -225,6 +225,7 @@ mod tests {
         Element,
         Molecule,
     };
+    use qc_scf::Convergence;
     use qc_shell::{
         AoBasis,
         Shell,
@@ -242,7 +243,6 @@ mod tests {
         HEH_STO_3G,
     };
     use super::*;
-    use crate::Convergence;
     use crate::test_utils::{
         CC_PVDZ,
         STO_3G,
@@ -311,7 +311,7 @@ mod tests {
     }
 
     /// Solves with the default guess and acceleration.
-    fn solve(molecule: &Molecule, basis: &AoBasis, convergence: &Convergence) -> Result<RhfResult, ScfError> {
+    fn solve(molecule: &Molecule, basis: &AoBasis, convergence: &Convergence) -> Result<RhfResult, HartreeFockError> {
         let (system, mut jk) = setup(molecule, basis);
         rhf(&system, &mut jk, &ScfSettings::new(*convergence))
     }
@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(short_history.energy, result.energy);
 
         // With stretched bonds the plain iterations oscillate between two densities.
-        let Err(ScfError::NotConverged { commutator, .. }) = plain(&H2O_STRETCHED_STO_3G, Acceleration::None) else {
+        let Err(HartreeFockError::NotConverged { commutator, .. }) = plain(&H2O_STRETCHED_STO_3G, Acceleration::None) else {
             panic!("plain iterations oscillate");
         };
         assert!(commutator > 0.1);
@@ -538,7 +538,7 @@ mod tests {
     fn test_not_converged() {
         let (molecule, basis) = h2o_sto_3g();
         let limited = |max_iterations| solve(&molecule, &basis, &Convergence { max_iterations, ..TIGHT });
-        let Err(ScfError::NotConverged {
+        let Err(HartreeFockError::NotConverged {
             iterations: 3,
             energy_change,
             commutator,
@@ -549,7 +549,7 @@ mod tests {
         assert!(energy_change.is_finite() && energy_change > TIGHT.energy);
         assert!(commutator.is_finite() && commutator > TIGHT.commutator);
 
-        let Err(ScfError::NotConverged { energy_change, .. }) = limited(1) else {
+        let Err(HartreeFockError::NotConverged { energy_change, .. }) = limited(1) else {
             panic!("a single iteration has no energy change");
         };
         assert_eq!(energy_change, f64::INFINITY);
@@ -557,7 +557,7 @@ mod tests {
         // Exactly as many iterations as needed are enough, one less is not.
         let needed = solve(&molecule, &basis, &TIGHT).unwrap().n_iterations;
         assert_eq!(limited(needed).unwrap().n_iterations, needed);
-        assert!(matches!(limited(needed - 1), Err(ScfError::NotConverged { .. })));
+        assert!(matches!(limited(needed - 1), Err(HartreeFockError::NotConverged { .. })));
     }
 
     #[test]
@@ -584,7 +584,10 @@ mod tests {
                     ..convergence
                 },
             );
-            assert!(matches!(result, Err(ScfError::NotConverged { .. })), "{convergence:?}");
+            assert!(
+                matches!(result, Err(HartreeFockError::NotConverged { .. })),
+                "{convergence:?}"
+            );
         }
     }
 
@@ -593,14 +596,14 @@ mod tests {
         let triplet = molecule(H2_STO_3G.atoms, 0, 3);
         let basis = ao_basis(&triplet, STO_3G, ShellKind::Spherical);
         let error = solve(&triplet, &basis, &TIGHT).unwrap_err();
-        assert_eq!(error, ScfError::NotSinglet { multiplicity: 3 });
+        assert_eq!(error, HartreeFockError::NotSinglet { multiplicity: 3 });
 
         let (water, basis) = h2o_sto_3g();
         let one_shell = AoBasis::new(basis.shells()[..1].to_vec());
         let error = solve(&water, &one_shell, &TIGHT).unwrap_err();
         assert_eq!(
             error,
-            ScfError::BasisTooSmall {
+            HartreeFockError::BasisTooSmall {
                 n_occupied: 5,
                 n_orbitals: 1
             }

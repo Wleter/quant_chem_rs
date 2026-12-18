@@ -1,7 +1,4 @@
-//! When SCF iterations stop, and the ways they fail.
-
-use qc_matrix::EigenError;
-use thiserror::Error;
+//! When SCF iterations stop.
 
 /// When SCF iterations count as converged, and when they give up.
 ///
@@ -21,33 +18,4 @@ pub struct Convergence {
     pub commutator: f64,
     /// The largest number of iterations. One iteration is one build of the Fock matrix.
     pub max_iterations: usize,
-}
-
-/// Why an SCF calculation gave no result.
-#[derive(Clone, Debug, PartialEq, Error)]
-pub enum ScfError {
-    /// Restricted Hartree–Fock was asked for a molecule with unpaired electrons.
-    #[error("restricted Hartree–Fock needs a singlet, but the multiplicity is {multiplicity}")]
-    NotSinglet { multiplicity: u32 },
-    /// The basis has too few linearly independent functions to hold the electrons.
-    #[error("{n_occupied} occupied orbitals are needed, but the basis gives only {n_orbitals}")]
-    BasisTooSmall { n_occupied: usize, n_orbitals: usize },
-    /// The iterations didn't meet the [`Convergence`] thresholds.
-    #[error(
-        "SCF not converged after {iterations} iterations: last energy change {energy_change:e} Eₕ, \
-         largest commutator element {commutator:e} Eₕ"
-    )]
-    NotConverged {
-        iterations: usize,
-        /// The absolute energy difference of the last two iterations, in Eₕ; infinite if there
-        /// were fewer than two.
-        energy_change: f64,
-        /// The largest element of the commutator in the last iteration, in Eₕ; infinite if there
-        /// was none.
-        commutator: f64,
-    },
-    /// A Fock matrix could not be extrapolated or diagonalised, e.g. because the iterations
-    /// diverged.
-    #[error("cannot extrapolate or diagonalise the Fock matrix")]
-    Eigen(#[from] EigenError),
 }

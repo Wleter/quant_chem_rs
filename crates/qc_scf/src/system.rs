@@ -22,7 +22,8 @@ use crate::sap::screening_potential;
 /// A molecule in a basis: everything an SCF method needs besides the electron repulsion.
 ///
 /// It is independent of the method, so several calculations can share it. It borrows the basis,
-/// so a [`JkBuilder`](qc_jk::JkBuilder) can be checked to use the very same one.
+/// so that other data computed for a basis, such as electron-repulsion integrals, can be checked
+/// to belong to the same one.
 #[derive(Clone, Debug)]
 pub struct ScfSystem<'a> {
     atoms: Vec<Atom>,

@@ -1316,12 +1316,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_hartree_fock"
+version = "0.1.0"
+dependencies = [
+ "qc_basis",
+ "qc_integral",
+ "qc_iteration",
+ "qc_jk",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_scf",
+ "qc_shell",
+ "qc_utils",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "qc_integral"
 version = "0.1.0"
 dependencies = [
  "criterion",
  "qc_matrix",
  "qc_shell",
+ "qc_utils",
+]
+
+[[package]]
+name = "qc_iteration"
+version = "0.1.0"
+dependencies = [
+ "qc_matrix",
  "qc_utils",
 ]
 
@@ -1378,14 +1402,11 @@ name = "qc_scf"
 version = "0.1.0"
 dependencies = [
  "qc_basis",
- "qc_integral",
- "qc_jk",
  "qc_matrix",
  "qc_molecule",
  "qc_operator",
  "qc_shell",
  "qc_utils",
- "thiserror 2.0.21",
 ]
 
 [[package]]
