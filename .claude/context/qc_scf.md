@@ -1,4 +1,4 @@
-<!-- synced: c852df0 -->
+<!-- synced: 441e804 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -7,7 +7,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 `Orbitals`, `Density`, `ScfSettings`, `Guess`, `Convergence`, `Acceleration`.
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_operator`, `qc_matrix`,
-`qc_molecule`, `qc_shell` (dev: `qc_utils`) · **Used by:** `qc_hartree_fock`
+`qc_molecule`, `qc_shell` (dev: `qc_basis` with `test-utils`, `qc_utils`) · **Used by:** `qc_hartree_fock`
 
 ## Modules
 
@@ -24,7 +24,6 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON (HelFEM non-relativistic, GRASP
   relativistic) and their licence, written by `reference_scripts/bse_data.py`. Only HelFEM is
   compiled in; GRASP waits for D27.
-- `test_utils` — test molecules and basis-set files (copied in `qc_hartree_fock`, see todo).
 
 ## Conventions and invariants
 

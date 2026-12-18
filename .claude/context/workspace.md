@@ -1,4 +1,4 @@
-<!-- synced: c852df0 -->
+<!-- synced: 441e804 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -128,3 +128,5 @@ See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each con
 - Python reference scripts in `reference_scripts/`, run with `uv run reference_scripts/<name>.py`;
   env in the gitignored `.venv`. Scripts import shared helpers from `one_electron_integrals.py`.
   Generated Rust files are included as `#[rustfmt::skip] mod reference_values;`.
+- Tests needing H/O molecules in STO-3G or cc-pVDZ use `qc_basis::test_utils` (dev-dependency
+  `qc_basis = { workspace = true, features = ["test-utils"] }`); don't copy the helpers.

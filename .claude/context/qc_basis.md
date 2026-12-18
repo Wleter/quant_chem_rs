@@ -1,4 +1,4 @@
-<!-- synced: c852df0 -->
+<!-- synced: 441e804 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
@@ -9,7 +9,7 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 
 **Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
 `serde_json`, `thiserror` (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`
-(dev: `qc_jk`, `qc_hartree_fock`)
+(dev with `test-utils`: `qc_scf`, `qc_jk`, `qc_hartree_fock`)
 (reads the SAP data, whose "shells" are charges, so it relies on coefficients kept as in the file)
 
 ## Modules
@@ -21,6 +21,9 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 - `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`.
 - `ao_basis` — `BasisSet::ao_basis` and `AoBasisError`; generated
   `reference_values.rs` (`reference_scripts/ao_basis.py`).
+- `test_utils` (feature `test-utils`, also under `cfg(test)`) — `STO_3G`, `CC_PVDZ` fixture
+  strings, `molecule(atoms, charge, multiplicity)`, `ao_basis(molecule, json, kind)`: the single
+  copy of the test helpers; other crates enable the feature in `dev-dependencies` only.
 - `test_data/` — STO-3G and cc-pVDZ for H, O, def2-SVP for H, I (ECP), from
   `reference_scripts/bse_data.py` (bse 0.12), with the library's licence.
 
