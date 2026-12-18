@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 3a (symmetry-adapted functions, linear molecules) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 3b (symmetry blocks in SCF) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -256,19 +256,22 @@ latter.
 3. [ ] Symmetry for orbitals (D13, design agreed 2026-12-18): labelled blocks of
    symmetry-adapted functions, Fock matrix diagonalised per block, orbital labels (`1σg`, `1πux`,
    `3a′`, numbered per irrep). New crate `qc_symmetry` (`qc_molecule`, `qc_shell`, `qc_matrix`).
-   - 3a [ ] `qc_symmetry`: detection of linear molecules (tolerance 1e-10 bohr; inversion needs
+   - 3a [x] `qc_symmetry`: detection of linear molecules (tolerance 1e-10 bohr; inversion needs
      equal nuclei, ghost flags and shells), per-shell frame transforms (`r^{2k}Y` split, real
      rotation matrices), `SymmetryAdaptedBasis` (transform `U`, labelled blocks). Verification:
      `U` orthogonal for spherical shells, `r^{2k}Y` closed forms, S and h block-diagonal (1e-12)
-     for N2, CO, HCN cc-pVDZ, also tilted.
+     for N2, CO, HCN cc-pVDZ, also tilted. Measured: between blocks ≤ 1e-14 relative, also CO2
+     and the O atom. Deviation: rotation by substituting frame coordinates into the harmonics
+     instead of rotation-matrix recursions; the fixture is cc-pVDZ for H, C, N, O in one file.
+     (done: 27f2c54)
    - 3b [ ] `qc_scf`: blocks in `Orthogonalization` (Cartesian via `r^{2k}Y`, D10) and `Orbitals`,
      labels; RHF energies equal without symmetry (1e-10), labels and orbital energies vs. PySCF
      `Dooh`/`Coov`, tilted = aligned.
    - 3c [ ] planar molecules (Cs): detection and `a′`/`a″` labels, same transforms. Verification
      vs. PySCF `Cs`.
    - Claude's choices: the second perpendicular direction (`πx`/`πy`, plane of collinear points)
-     is the lab axis closest to perpendicular, stable along scans; C and N cc-pVDZ fixtures added
-     to `qc_basis/test_data`.
+     is the lab axis closest to perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ
+     fixtures added to `qc_basis/test_data`.
 4. [ ] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
    curve stays in one configuration.
 5. [ ] Damping and level shifting.

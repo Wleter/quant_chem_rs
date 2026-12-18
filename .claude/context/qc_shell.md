@@ -1,4 +1,4 @@
-<!-- synced: c852df0 -->
+<!-- synced: 27f2c54 -->
 # qc_shell
 
 Gaussian basis functions: contracted shells and the basis they form. Split from `qc_integral`
@@ -6,7 +6,7 @@ Gaussian basis functions: contracted shells and the basis they form. Split from 
 doesn't depend on integrals. Entry points: `Shell::new`, `ShellKind`, `AoBasis`.
 
 **Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · external `thiserror` · **Used by:**
-`qc_integral`, `qc_operator`, `qc_basis`, `qc_jk`, `qc_scf` (dev: `qc_hartree_fock`)
+`qc_integral`, `qc_operator`, `qc_basis`, `qc_symmetry`, `qc_jk`, `qc_scf` (dev: `qc_hartree_fock`)
 
 ## Modules
 
@@ -15,8 +15,10 @@ doesn't depend on integrals. Entry points: `Shell::new`, `ShellKind`, `AoBasis`.
 - `pair_matrix` — `AoBasis::matrix_from_shell_pairs`: the loop over shell pairs, spherical
   transformation and (anti)symmetry shared by all one-electron matrices.
 - `shell` — `Shell`, `ShellKind`, `ShellError`, Cartesian component order.
-- `spherical` — `cartesian_to_spherical(l)`, rows of normalised real solid harmonics, and
-  `transform_axis` for one index of a four-index block.
+- `spherical` — `cartesian_to_spherical(l)`, rows of normalised real solid harmonics (p as
+  identity), `solid_harmonics(l)` (always `m = −l..l`, p as `y, z, x`; for symmetry),
+  `cartesian_overlaps(l)` (component metric), and `transform_axis` for one index of a four-index
+  block.
 
 ## Conventions and invariants
 

@@ -1,0 +1,50 @@
+<!-- synced: 27f2c54 -->
+# qc_symmetry
+
+Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
+Linear molecules so far (3a); planar Cs comes in 3c, the use in `qc_scf` in 3b. Entry points:
+`Symmetry::detect`, `LinearSymmetry`, `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
+
+**Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
+`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** none yet
+
+## Modules
+
+- `symmetry` — `Symmetry::{None, Linear}`, `LinearSymmetry` (origin, axis, perpendicular,
+  optional inversion centre, `without_inversion`), detection, `inverted_shell` pairing.
+- `label` — `SymmetryLabel::{A, Linear(LinearLabel)}`, `Parity`, `Component`; `Ord` = block order
+  (Λ, then g/u, then x/y); `Display` as `σg`, `πux`, `a`.
+- `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
+  (columns = adapted functions), sorted blocks.
+- `shell_functions` (private) — `axial_functions(l, kind, frame)`: a shell's functions with definite
+  `m` about `e₃` of a frame.
+- `polynomial` (private) — homogeneous polynomials over Cartesian components; substitution of
+  frame coordinates, `· r²`.
+
+## Conventions and invariants
+
+- No reorientation (author): frames are built in the input coordinates. Rotation is done by
+  substituting `x′ = e₁·r, …` into `qc_shell::solid_harmonics` (no Wigner recursion needed).
+- Detection tolerance 1e-10 bohr (points equal, point on axis). Axis from the first atom to the
+  farthest point; a single centre is linear about z. Perpendicular `e₁`: the coordinate axis with
+  the smallest component along the axis, projected; jumps only where that choice switches.
+- Inversion centre = centroid of the atoms; requires mirrored atoms of equal element and ghost
+  flag, and mirrored centres with equal shell lists (paired in order; `l`, kind, exponents,
+  coefficients compared exactly).
+- `U` per shell: spherical → the frame harmonics projected on the shell's functions (orthogonal);
+  Cartesian → `r^{2k} S_{l−2k,m}` normalised in `qc_shell::cartesian_overlaps` (orthonormal in the
+  shell metric). Inversion pairs `(φ_A ± (−1)^l φ_B)/√2`; shells on the centre get parity `(−1)^l`.
+  `Symmetry::None` keeps spherical shells as identity and still splits Cartesian ones (D10).
+- `m > 0` ↔ `Component::X` (cos, even under reflection in the axis–`e₁` plane), `m < 0` ↔ `Y`.
+- Mismatched symmetry and basis panic (off-axis shell, missing inversion partner).
+
+## Verification
+
+- Polynomial substitution (identity, 45° frame), `r²` product; d split closed form (`r²/√5`).
+- Per shell, `l ≤ 5`, both kinds, tilted frame: orthonormal (1e-13); turning the frame by θ about
+  `e₃` mixes `f_m`, `f_−m` exactly by `cos/sin(mθ)` (1e-13), which checks `m` and the x/y pairing.
+- Detection: atom, N2, CO, HCN, CO2, tilted N2 (closed-form perpendicular), H2O → None, off-axis
+  1e-8 → None and 1e-12 → linear, ghost partner and different basis remove the inversion.
+- Blocks: N2 (aligned, tilted, Cartesian), CO, HCN, CO2, O atom, H2O `None`: block sizes by hand
+  count; `Uᵀ S U` and `Uᵀ h U` between blocks ≤ 1e-14 × largest element, x and y blocks equal to
+  the same tolerance; `U` orthonormal in the shell metric (1e-13).

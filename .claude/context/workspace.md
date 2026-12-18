@@ -1,4 +1,4 @@
-<!-- synced: 441e804 -->
+<!-- synced: 27f2c54 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -22,6 +22,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
+| `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
 | `qc_iteration` | Convergence acceleration of iterations: `Diis` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
@@ -34,7 +35,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_shell` depends on `qc_matrix`;
 `qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
-and `qc_molecule`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
+and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
 `qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`;
 `qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
