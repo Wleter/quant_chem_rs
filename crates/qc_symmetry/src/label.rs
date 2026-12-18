@@ -5,13 +5,24 @@ use std::fmt;
 /// The symmetry species of a block of functions or of an orbital.
 ///
 /// Labels are ordered, and [`SymmetryAdaptedBasis`](crate::SymmetryAdaptedBasis) sorts its blocks
-/// in this order. They display in the lower case used for orbitals: `a`, `σg`, `πux`, `δy`.
+/// in this order. They display in the lower case used for orbitals: `a`, `σg`, `πux`, `δy`, `a′`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SymmetryLabel {
     /// No symmetry: every function belongs to one block.
     A,
     /// A block of a linear molecule.
     Linear(LinearLabel),
+    /// A block of a planar molecule.
+    Planar(Reflection),
+}
+
+/// The behaviour of a function under reflection in the plane of a planar molecule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Reflection {
+    /// Even (a′).
+    Even,
+    /// Odd (a″).
+    Odd,
 }
 
 /// The symmetry species of a function of a linear molecule.
@@ -55,6 +66,8 @@ impl fmt::Display for SymmetryLabel {
         match self {
             Self::A => f.write_str("a"),
             Self::Linear(label) => label.fmt(f),
+            Self::Planar(Reflection::Even) => f.write_str("a′"),
+            Self::Planar(Reflection::Odd) => f.write_str("a″"),
         }
     }
 }
@@ -98,6 +111,8 @@ mod tests {
         assert_eq!(linear(1, Some(Parity::Ungerade), Some(Component::X)).to_string(), "πux");
         assert_eq!(linear(2, None, Some(Component::Y)).to_string(), "δy");
         assert_eq!(linear(7, None, Some(Component::X)).to_string(), "Λ7x");
+        assert_eq!(SymmetryLabel::Planar(Reflection::Even).to_string(), "a′");
+        assert_eq!(SymmetryLabel::Planar(Reflection::Odd).to_string(), "a″");
     }
 
     #[test]

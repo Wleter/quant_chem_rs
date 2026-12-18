@@ -8,8 +8,10 @@
 //!   operations, such as the overlap, the core Hamiltonian or a Fock matrix, has no elements
 //!   between different blocks.
 //!
-//! Linear molecules (an atom counts as one) are covered so far: their functions are labelled by
-//! the angular momentum `Λ` about the axis and, with an inversion centre, by g/u.
+//! Linear molecules (an atom counts as one) and planar ones are covered so far. Functions of linear
+//! molecules are labelled by the angular momentum `Λ` about the axis and, with an inversion
+//! centre, by g/u; those of planar molecules as even (a′) or odd (a″) under reflection in the
+//! plane (point group Cs).
 //!
 //! All lengths are in bohr.
 
@@ -29,9 +31,11 @@ pub use label::{
     Component,
     LinearLabel,
     Parity,
+    Reflection,
     SymmetryLabel,
 };
 pub use symmetry::{
     LinearSymmetry,
+    PlanarSymmetry,
     Symmetry,
 };

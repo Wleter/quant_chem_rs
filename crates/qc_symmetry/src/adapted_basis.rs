@@ -13,12 +13,14 @@ use crate::label::{
     Component,
     LinearLabel,
     Parity,
+    Reflection,
     SymmetryLabel,
 };
 use crate::polynomial::IDENTITY_FRAME;
 use crate::shell_functions::axial_functions;
 use crate::symmetry::{
     LinearSymmetry,
+    PlanarSymmetry,
     Symmetry,
     TOLERANCE,
     distance,
@@ -67,12 +69,14 @@ impl<'a> SymmetryAdaptedBasis<'a> {
     /// # Panics
     ///
     /// Panics if `symmetry` is linear and a shell is not on its axis, or the inversion maps a shell
-    /// onto no equal shell, i.e. if `symmetry` was not detected for this basis.
+    /// onto no equal shell, or if `symmetry` is planar and a shell is not in the plane, i.e. if
+    /// `symmetry` doesn't fit this basis.
     pub fn new(symmetry: &Symmetry, basis: &'a AoBasis) -> Self {
         let mut columns = Vec::with_capacity(basis.n_functions());
         match symmetry {
             Symmetry::None => no_symmetry_columns(basis, &mut columns),
             Symmetry::Linear(linear) => linear_columns(linear, basis, &mut columns),
+            Symmetry::Planar(planar) => planar_columns(planar, basis, &mut columns),
         }
         assert_eq!(
             columns.len(),
@@ -197,6 +201,23 @@ fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Co
                 coefficients.extend(scattered(theirs, &f.coefficients, partner_sign * FRAC_1_SQRT_2));
                 columns.push((label(f.m, Some(parity)), coefficients));
             }
+        }
+    }
+}
+
+/// Functions even or odd under reflection in the plane: those with definite `m` about its normal.
+/// Every shell lies in the plane, so the reflection maps each onto itself.
+fn planar_columns(planar: &PlanarSymmetry, basis: &AoBasis, columns: &mut Vec<Column>) {
+    for (shell_index, shell) in basis.shells().iter().enumerate() {
+        assert!(planar.contains(shell.center()), "shell {shell_index} is not in the plane");
+        let own = basis.functions(shell_index).start;
+        for f in axial_functions(shell.l(), shell.kind(), planar.frame()) {
+            let reflection = if f.is_even_in_plane() {
+                Reflection::Even
+            } else {
+                Reflection::Odd
+            };
+            columns.push((SymmetryLabel::Planar(reflection), scattered(own, &f.coefficients, 1.0)));
         }
     }
 }
@@ -459,7 +480,6 @@ mod tests {
         let water = [("O", [0.0, 0.0, 0.0]), ("H", [0.0, 1.43, 1.1]), ("H", [0.0, -1.43, 1.1])];
         let molecule = molecule(&water, 0, 1);
         let basis = ao_basis(&molecule, CC_PVDZ, ShellKind::Spherical);
-        assert_eq!(Symmetry::detect(&molecule, &basis), Symmetry::None);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
         assert_eq!(adapted.transform(), &Matrix::identity(basis.n_functions()));
         assert_eq!(block_sizes(&adapted), sizes(&[("a", 24)]));
@@ -468,6 +488,54 @@ mod tests {
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
         assert_eq!(block_sizes(&adapted), sizes(&[("a", 25)]));
         check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_planar() {
+        // Water in the yz plane, HNO in general orientation: per atom with 3s2p1d the s, the two
+        // in-plane p and the d with even |m| about the normal are a′, the other p and two d a″;
+        // H 2s1p gives 4 a′ and 1 a″.
+        let water = [("O", [0.0, 0.0, 0.0]), ("H", [0.0, 1.43, 1.1]), ("H", [0.0, -1.43, 1.1])];
+        let hno = [("N", [0.0, 0.0, 0.0]), ("O", [2.29, 0.0, 0.0]), ("H", [-0.618, 1.902, 0.0])];
+        for (atoms, expected) in [
+            (water.to_vec(), [("a′", 18), ("a″", 6)]),
+            (tilted(&water), [("a′", 18), ("a″", 6)]),
+            (tilted(&hno), [("a′", 24), ("a″", 9)]),
+        ] {
+            for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
+                let (molecule, basis) = closed_shell(&atoms, kind);
+                let symmetry = Symmetry::detect(&molecule, &basis);
+                assert!(matches!(symmetry, Symmetry::Planar(_)), "{symmetry:?}");
+                let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+                if kind == ShellKind::Spherical {
+                    assert_eq!(block_sizes(&adapted), sizes(&expected));
+                }
+                check(&molecule, &adapted);
+            }
+        }
+    }
+
+    #[test]
+    fn test_plane_of_linear_molecule() {
+        // A plane containing the axis of N2, as at the collinear points of a scan: per N atom
+        // 10 a′ and 4 a″.
+        let (molecule, basis) = closed_shell(&tilted(&N2), ShellKind::Spherical);
+        let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
+            panic!("N2 is linear");
+        };
+        let plane = PlanarSymmetry::new(linear.origin(), linear.perpendicular());
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
+        assert_eq!(block_sizes(&adapted), sizes(&[("a′", 20), ("a″", 8)]));
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not in the plane")]
+    fn test_off_plane_panics() {
+        // The plane z = 0 is perpendicular to N2 and contains neither atom.
+        let (_, basis) = closed_shell(&N2, ShellKind::Spherical);
+        let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
+        SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
     }
 
     #[test]

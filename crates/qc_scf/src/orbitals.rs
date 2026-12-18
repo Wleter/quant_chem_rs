@@ -221,7 +221,10 @@ mod tests {
             let orbitals = Orbitals::of(&system, &fock).unwrap();
             assert_eq!((orbitals.len(), orbitals.coefficients().ncols()), (7, 7));
             assert_eigenfunctions(&system, &fock, &orbitals);
-            assert_eq!(label_names(&orbitals), ["1a", "2a", "3a", "4a", "5a", "6a", "7a"]);
+            // Water in the yz plane: p_x is the only function odd under the reflection.
+            let mut labels = label_names(&orbitals);
+            labels.sort();
+            assert_eq!(labels, ["1a′", "1a″", "2a′", "3a′", "4a′", "5a′", "6a′"]);
 
             let occupied = orbitals.lowest(5);
             assert_eq!((occupied.nrows(), occupied.ncols()), (7, 5));

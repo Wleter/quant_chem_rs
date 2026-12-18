@@ -22,6 +22,20 @@ pub enum Symmetry {
     None,
     /// All nuclei and basis functions lie on one axis.
     Linear(LinearSymmetry),
+    /// All nuclei and basis functions lie in one plane.
+    Planar(PlanarSymmetry),
+}
+
+/// The symmetry plane of a planar molecule (point group Cs).
+///
+/// The reflection in the plane is the symmetry operation; functions are even (a′) or odd (a″)
+/// under it. A linear molecule also lies in such planes, so a calculation may use the plane of
+/// a scan at its collinear points too, to keep the labels of neighbouring points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarSymmetry {
+    origin: [f64; 3],
+    /// Two directions in the plane and the normal.
+    frame: Frame,
 }
 
 /// The symmetry elements of a linear molecule: the axis, and possibly an inversion centre.
@@ -41,8 +55,9 @@ impl Symmetry {
     /// Returns the symmetry of `molecule` in `basis`, in the coordinates they are given in.
     ///
     /// The molecule is linear if all atoms and basis-function centres lie on one line within
-    /// 1e-10 bohr; a single centre counts as linear about the z axis. Other molecules get
-    /// [`Symmetry::None`] for now.
+    /// 1e-10 bohr; a single centre counts as linear about the z axis. Otherwise it is planar if
+    /// they all lie in one plane within the same tolerance, as every molecule of three atoms
+    /// does. Other molecules get [`Symmetry::None`] for now.
     ///
     /// A linear molecule has an inversion centre if inverting through the centroid of the atoms
     /// maps every atom onto one of the same element and ghost status, and the shells of every
@@ -54,6 +69,9 @@ impl Symmetry {
     /// with its component along the axis removed. It changes continuously with the axis, except
     /// where another coordinate axis becomes the most nearly perpendicular one; for an axis along
     /// x, y or z (as in most scans of diatomics) it is fixed.
+    ///
+    /// The plane of a planar molecule is the one through the first atom, the point farthest from
+    /// it and the point farthest from the line through these two.
     pub fn detect(molecule: &Molecule, basis: &AoBasis) -> Self {
         let points: Vec<[f64; 3]> = molecule
             .atoms()
@@ -80,13 +98,68 @@ impl Symmetry {
             frame: frame_about(axis),
             inversion_center: None,
         };
-        if !points.iter().all(|&point| linear.contains(point)) {
-            return Self::None;
+        if points.iter().all(|&point| linear.contains(point)) {
+            return Self::Linear(LinearSymmetry {
+                inversion_center: inversion_center(molecule, basis),
+                ..linear
+            });
         }
-        Self::Linear(LinearSymmetry {
-            inversion_center: inversion_center(molecule, basis),
-            ..linear
-        })
+
+        let off_axis = |point: [f64; 3]| cross(axis, sub(point, origin));
+        let widest = points
+            .iter()
+            .copied()
+            .max_by(|a, b| norm(off_axis(*a)).total_cmp(&norm(off_axis(*b))))
+            .expect("points off the axis exist");
+        let planar = PlanarSymmetry::new(origin, off_axis(widest));
+        if points.iter().all(|&point| planar.contains(point)) {
+            Self::Planar(planar)
+        } else {
+            Self::None
+        }
+    }
+}
+
+impl PlanarSymmetry {
+    /// Returns the reflection in the plane through `point` (bohr) with the normal `normal`, which
+    /// needn't be normalised.
+    ///
+    /// The basis and the molecule must lie in the plane, see
+    /// [`SymmetryAdaptedBasis::new`](crate::SymmetryAdaptedBasis::new).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `normal` is zero or not finite.
+    pub fn new(point: [f64; 3], normal: [f64; 3]) -> Self {
+        let length = norm(normal);
+        assert!(
+            length > 0.0 && length.is_finite(),
+            "the normal of a plane must be non-zero and finite, got {normal:?}"
+        );
+        Self {
+            origin: point,
+            frame: frame_about(normal.map(|x| x / length)),
+        }
+    }
+
+    /// Returns a point in the plane in bohr.
+    pub fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+
+    /// Returns the unit normal of the plane.
+    pub fn normal(&self) -> [f64; 3] {
+        self.frame[2]
+    }
+
+    /// Returns two directions in the plane and the normal as the rows of a right-handed frame.
+    pub(crate) fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    /// Returns whether `point` lies in the plane.
+    pub(crate) fn contains(&self, point: [f64; 3]) -> bool {
+        dot(sub(point, self.origin), self.normal()).abs() <= TOLERANCE
     }
 }
 
@@ -238,6 +311,10 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::test_utils::{
+        rotate,
+        rotation,
+    };
 
     fn detect(atoms: &[(&str, [f64; 3])]) -> Symmetry {
         let n_electrons: u32 = atoms
@@ -251,7 +328,7 @@ mod tests {
     fn linear(symmetry: Symmetry) -> LinearSymmetry {
         match symmetry {
             Symmetry::Linear(linear) => linear,
-            Symmetry::None => panic!("not linear"),
+            other => panic!("not linear: {other:?}"),
         }
     }
 
@@ -306,21 +383,66 @@ mod tests {
         assert_vector(symmetry.inversion_center().unwrap(), shift);
     }
 
+    fn planar(symmetry: Symmetry) -> PlanarSymmetry {
+        match symmetry {
+            Symmetry::Planar(planar) => planar,
+            other => panic!("not planar: {other:?}"),
+        }
+    }
+
+    /// Asserts that `normal` is ± `expected`; its sign is of no consequence.
+    fn assert_normal(normal: [f64; 3], expected: [f64; 3]) {
+        assert_approx_eq!(abs => dot(normal, expected).abs(), 1.0, 1e-14, "{normal:?} vs. {expected:?}");
+    }
+
     #[test]
-    fn test_not_linear() {
-        assert_eq!(
-            detect(&[("O", [0.0; 3]), ("H", [0.0, 1.4, 1.1]), ("H", [0.0, -1.4, 1.1])]),
-            Symmetry::None
-        );
-        // Off the axis by more than the tolerance, and by less.
-        assert_eq!(
-            detect(&[("H", [0.0; 3]), ("C", [0.0, 1e-8, 2.0]), ("N", [0.0, 0.0, 4.2])]),
-            Symmetry::None
-        );
+    fn test_three_atoms_are_planar() {
+        let water = planar(detect(&[("O", [0.0; 3]), ("H", [0.0, 1.4, 1.1]), ("H", [0.0, -1.4, 1.1])]));
+        assert_normal(water.normal(), [1.0, 0.0, 0.0]);
+        assert_eq!(water.origin(), [0.0; 3]);
+
+        // Off the axis by more than the tolerance (bent, so planar), and by less (linear).
+        let bent = planar(detect(&[("H", [0.0; 3]), ("C", [0.0, 1e-8, 2.0]), ("N", [0.0, 0.0, 4.2])]));
+        assert_normal(bent.normal(), [1.0, 0.0, 0.0]);
         assert!(matches!(
             detect(&[("H", [0.0; 3]), ("C", [0.0, 1e-12, 2.0]), ("N", [0.0, 0.0, 4.2])]),
             Symmetry::Linear(_)
         ));
+    }
+
+    #[test]
+    fn test_more_atoms() {
+        // Formaldehyde in a tilted plane, and with one H out of it by more and by less than the
+        // tolerance. Pyramidal ammonia has no symmetry used here.
+        let r = rotation([0.6, 0.0, 0.8], 0.9);
+        let formaldehyde = |h_off: f64| -> Vec<(&'static str, [f64; 3])> {
+            [
+                ("C", [0.0, 0.0, 0.0]),
+                ("O", [0.0, 0.0, 2.28]),
+                ("H", [1.77, 0.0, -1.1]),
+                ("H", [-1.77, h_off, -1.1]),
+            ]
+            .map(|(symbol, position)| (symbol, rotate(&r, position)))
+            .to_vec()
+        };
+        let symmetry = planar(detect(&formaldehyde(0.0)));
+        assert_normal(symmetry.normal(), rotate(&r, [0.0, 1.0, 0.0]));
+        assert!(matches!(detect(&formaldehyde(1e-12)), Symmetry::Planar(_)));
+        assert_eq!(detect(&formaldehyde(1e-8)), Symmetry::None);
+
+        let ammonia = [
+            ("N", [0.0, 0.0, 0.0]),
+            ("H", [1.77, 0.0, -0.7]),
+            ("H", [-0.885, 1.533, -0.7]),
+            ("H", [-0.885, -1.533, -0.7]),
+        ];
+        assert_eq!(detect(&ammonia), Symmetry::None);
+    }
+
+    #[test]
+    #[should_panic(expected = "the normal of a plane must be non-zero and finite")]
+    fn test_zero_normal_panics() {
+        let _ = PlanarSymmetry::new([0.0; 3], [0.0; 3]);
     }
 
     #[test]

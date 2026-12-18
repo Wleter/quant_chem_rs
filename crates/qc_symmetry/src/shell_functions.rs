@@ -19,11 +19,22 @@ use crate::polynomial::{
 /// A combination of the functions of one shell with a definite `m` about `e₃` of a frame.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AxialFunction {
+    /// The degree `l − 2k` of the harmonic `S_{l−2k,m}` the function is made of.
+    pub(crate) l: usize,
     /// The angular momentum about `e₃`: in the azimuth `φ` about `e₃` (measured from `e₁` towards
     /// `e₂`), the function goes as `cos(mφ)` for `m ≥ 0` and as `sin(|m|φ)` for `m < 0`.
     pub(crate) m: i32,
     /// The coefficients in the functions of the shell.
     pub(crate) coefficients: Vec<f64>,
+}
+
+impl AxialFunction {
+    /// Returns whether the function is even under reflection in the plane of `e₁` and `e₂`:
+    /// the power of the third coordinate in `S_lm` is `l − |m|` minus an even number, and `r²` is
+    /// even.
+    pub(crate) fn is_even_in_plane(&self) -> bool {
+        (self.l + self.m.unsigned_abs() as usize).is_multiple_of(2)
+    }
 }
 
 /// Returns the functions of a shell of angular momentum `l` and `kind` rewritten as functions
@@ -45,6 +56,7 @@ pub(crate) fn axial_functions(l: usize, kind: ShellKind, frame: &Frame) -> Vec<A
             let projection = &shell_functions * &overlaps;
             harmonics_in_molecule_coordinates(l, frame)
                 .map(|(m, p)| AxialFunction {
+                    l,
                     m,
                     coefficients: (0..2 * l + 1)
                         .map(|mu| (0..n_cartesian(l)).map(|a| projection[(mu, a)] * p[a]).sum())
@@ -59,13 +71,13 @@ pub(crate) fn axial_functions(l: usize, kind: ShellKind, frame: &Frame) -> Vec<A
                     for degree in (l_harmonic..l).step_by(2) {
                         p = times_r_squared(&p, degree);
                     }
-                    (m, p)
+                    (l_harmonic, m, p)
                 })
             })
-            .map(|(m, mut p)| {
+            .map(|(l, m, mut p)| {
                 let norm = quadratic_form(&overlaps, &p).sqrt();
                 p.iter_mut().for_each(|c| *c /= norm);
-                AxialFunction { m, coefficients: p }
+                AxialFunction { l, m, coefficients: p }
             })
             .collect(),
     }
@@ -142,6 +154,26 @@ mod tests {
         let expected = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0].map(|c| c / 5.0_f64.sqrt());
         for (a, b) in r_squared.coefficients.iter().zip(expected) {
             assert_approx_eq!(*a, b, 1e-15);
+        }
+    }
+
+    #[test]
+    fn test_reflection_parity() {
+        // Reflecting in the plane of e₁ and e₂ turns e₃ round: in the frame (e₁, e₂, −e₃) every
+        // function is the same up to the sign of its parity.
+        let frame = tilted_frame();
+        let mut reflected = frame;
+        reflected[2] = frame[2].map(|x| -x);
+        for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
+            for l in 0..=4 {
+                let functions = axial_functions(l, kind, &frame);
+                for (f, g) in functions.iter().zip(axial_functions(l, kind, &reflected)) {
+                    let sign = if f.is_even_in_plane() { 1.0 } else { -1.0 };
+                    for (a, b) in f.coefficients.iter().zip(&g.coefficients) {
+                        assert_approx_eq!(abs => *b, sign * a, 1e-13, "{kind:?}, l = {l}, m = {}", f.m);
+                    }
+                }
+            }
         }
     }
 

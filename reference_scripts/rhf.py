@@ -12,16 +12,20 @@ Systems, geometries in bohr:
   convergence acceleration oscillate.
 - `N2_CC_PVDZ`, `CO_CC_PVDZ`: N2 at R = 2.074 and CO at R = 2.132 in cc-pVDZ, linear molecules with
   and without an inversion centre.
+- `HNO_CC_PVDZ`: HNO near its equilibrium geometry (N–O 2.28, N–H 2.0 bohr, angle 108°) in cc-pVDZ, a
+  planar molecule with no other symmetry.
 
 Each system is printed with its total energy and orbital energies, and with the orbital energies of
 the superposition-of-atomic-potentials (SAP) Hamiltonian that starts the iterations, from PySCF's
 three-centre integrals with the data of `qc_scf` (`sap_helfem_large.json`; PySCF itself has only the
 GRASP fits).
 
-Linear molecules are solved with PySCF's linear point groups (`Dooh`, `Coov`), and their orbital
-symmetries are printed in the notation of `qc_symmetry` without the x/y component: the irrep `A1g`
-becomes `σg`, `E1u` (either component) `πu`, `E2` `δ`. Components are left out because PySCF and
-`qc_symmetry` may order the two orbitals of a pair differently.
+Linear molecules are solved with PySCF's linear point groups (`Dooh`, `Coov`), HNO with `Cs`, and
+their orbital symmetries are printed in the notation of `qc_symmetry` without the x/y component: the
+irrep `A1g` becomes `σg`, `E1u` (either component) `πu`, `E2` `δ`, `A'` `a′`. Components are left
+out because PySCF and `qc_symmetry` may order the two orbitals of a pair differently. Water is
+solved without symmetry: of its two mirror planes, PySCF's `Cs` need not pick the molecular plane
+that `qc_symmetry` uses.
 
 The published energy of water in STO-3G is checked with PySCF's own copy of the basis set. The
 fixture has more digits in its contraction coefficients, which lowers the energy by 2.6e-8 hartree.
@@ -60,6 +64,7 @@ H2O: Atoms = [
 H2O_STRETCHED: Atoms = [("O", (0.0, 0.0, 0.0)), ("H", (2.6, 2.0, 0.0)), ("H", (-2.6, 2.0, 0.0))]
 N2: Atoms = [("N", (0.0, 0.0, -1.037)), ("N", (0.0, 0.0, 1.037))]
 CO: Atoms = [("C", (0.0, 0.0, 0.0)), ("O", (0.0, 0.0, 2.132))]
+HNO: Atoms = [("N", (0.0, 0.0, 0.0)), ("O", (2.28, 0.0, 0.0)), ("H", (-0.618, 1.902, 0.0))]
 CRAWFORD_H2O_STO_3G = -74.942079928192
 
 # Least-squares fit of three Gaussians to a 1s Slater function with exponent 1.
@@ -73,8 +78,11 @@ def slater_1s(zeta: float) -> list[PyscfShell]:
     return [[0, *([exponent * zeta**2, coefficient] for exponent, coefficient in primitives)]]
 
 
-def linear_label(irrep: str) -> str:
-    """Returns the `qc_symmetry` label, without component, of an irrep of `Dooh` or `Coov`."""
+def symmetry_label(irrep: str) -> str:
+    """Returns the `qc_symmetry` label, without component, of an irrep of `Dooh`, `Coov` or `Cs`."""
+    planar = {"A'": "a′", 'A"': "a″"}
+    if irrep in planar:
+        return planar[irrep]
     match = re.fullmatch(r"(A1|E(\d+))([gu]?)[xy]?", irrep)
     assert match is not None, f"unexpected irrep {irrep} (Σ⁻ has no functions of atom-centred shells)"
     lambda_ = 0 if match[1] == "A1" else int(match[2])
@@ -82,7 +90,7 @@ def linear_label(irrep: str) -> str:
 
 
 def solve(mol: gto.Mole) -> tuple[float, np.ndarray, list[str]]:
-    """Returns the total RHF energy, the orbital energies and, for a linear point group, the orbital
+    """Returns the total RHF energy, the orbital energies and, if `mol` has a point group, the orbital
     symmetries of `mol`, tightly converged."""
     mf = scf.RHF(mol)
     mf.conv_tol = 1e-11
@@ -95,7 +103,7 @@ def solve(mol: gto.Mole) -> tuple[float, np.ndarray, list[str]]:
     labels: list[str] = []
     if mol.symmetry:
         irreps = symm.label_orb_symm(mol, mol.irrep_name, mol.symm_orb, mf.mo_coeff)
-        labels = [linear_label(str(irrep)) for irrep in irreps]
+        labels = [symmetry_label(str(irrep)) for irrep in irreps]
     return float(energy), orbital_energies, labels
 
 
@@ -144,7 +152,7 @@ def print_system(
     cart: bool = False,
     symmetry: str | None = None,
 ) -> None:
-    """Prints one reference system, solved in the linear point group `symmetry` if given."""
+    """Prints one reference system, solved in the point group `symmetry` if given."""
     symbols = {symbol for symbol, _ in atoms}
     used_basis = {symbol: shells for symbol, shells in basis.items() if symbol in symbols}
     mol = gto.M(
@@ -189,6 +197,7 @@ def main() -> None:
     print_system("H2O_CC_PVDZ_CARTESIAN", description, H2O, cc_pvdz, cart=True)
     print_system("N2_CC_PVDZ", "N2 in cc-pVDZ, spherical functions.", N2, cc_pvdz_hcno, symmetry="Dooh")
     print_system("CO_CC_PVDZ", "CO in cc-pVDZ, spherical functions.", CO, cc_pvdz_hcno, symmetry="Coov")
+    print_system("HNO_CC_PVDZ", "HNO in cc-pVDZ, spherical functions.", HNO, cc_pvdz_hcno, symmetry="Cs")
 
 
 if __name__ == "__main__":

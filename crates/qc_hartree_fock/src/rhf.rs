@@ -239,6 +239,7 @@ mod tests {
     };
     use qc_symmetry::{
         LinearLabel,
+        PlanarSymmetry,
         Symmetry,
         SymmetryLabel,
     };
@@ -253,6 +254,7 @@ mod tests {
         H2O_STO_3G,
         H2O_STRETCHED_STO_3G,
         HEH_STO_3G,
+        HNO_CC_PVDZ,
         N2_CC_PVDZ,
     };
     use super::*;
@@ -296,8 +298,8 @@ mod tests {
         pub(super) orbital_energies: &'static [f64],
         /// The orbital energies of [`ScfSystem::sap_hamiltonian`].
         pub(super) sap_orbital_energies: &'static [f64],
-        /// For linear molecules the symmetry of each orbital without x/y component (`σg`, `πu`),
-        /// otherwise empty.
+        /// The symmetry of each orbital without x/y component (`σg`, `πu`, `a′`) if PySCF solved
+        /// with symmetry, otherwise empty.
         pub(super) orbital_symmetries: &'static [&'static str],
     }
 
@@ -427,8 +429,32 @@ mod tests {
     }
 
     #[test]
+    fn test_planar_vs_pyscf() {
+        let basis = ao_basis(&HNO_CC_PVDZ.molecule(), CC_PVDZ_HCNO, ShellKind::Spherical);
+        HNO_CC_PVDZ.check("HNO", &basis);
+    }
+
+    /// Asserts that `molecule` in `basis` has the same RHF solution with each of `symmetries` as
+    /// without symmetry.
+    fn assert_same_solution(molecule: &Molecule, basis: &AoBasis, symmetries: impl IntoIterator<Item = Symmetry>) {
+        let solve_with = |symmetry: Symmetry| {
+            let (system, mut jk) = setup_with(molecule, basis, &symmetry);
+            rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap()
+        };
+        let plain = solve_with(Symmetry::None);
+        for symmetry in symmetries {
+            let name = format!("{symmetry:?}");
+            let result = solve_with(symmetry);
+            assert_approx_eq!(abs => result.energy, plain.energy, 1e-10, "{name}");
+            assert_approx_eq!(abs iter => result.orbitals.energies(), plain.orbitals.energies(), 1e-9, "{name}");
+            assert_approx_eq!(abs mat => result.density.alpha(), plain.density.alpha(), 1e-8, "{name}");
+        }
+    }
+
+    #[test]
     fn test_symmetry_changes_no_energy() {
-        // N2 in general orientation, Cartesian: with D∞h, C∞v and no symmetry the same solution.
+        // N2 in general orientation, Cartesian: with D∞h, C∞v, a plane containing the axis and no
+        // symmetry the same solution.
         let axis = [0.6, 0.48, 0.64];
         let atoms: Vec<(&str, [f64; 3])> = [-1.037, 1.037]
             .map(|t| ("N", std::array::from_fn(|k| 0.3 + t * axis[k])))
@@ -439,17 +465,34 @@ mod tests {
             panic!("N2 is linear");
         };
         assert!(linear.inversion_center().is_some());
-        let solve_with = |symmetry: Symmetry| {
-            let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
-            rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap()
-        };
-        let plain = solve_with(Symmetry::None);
-        for symmetry in [Symmetry::Linear(linear.clone()), Symmetry::Linear(linear.without_inversion())] {
-            let result = solve_with(symmetry);
-            assert_approx_eq!(abs => result.energy, plain.energy, 1e-10);
-            assert_approx_eq!(abs iter => result.orbitals.energies(), plain.orbitals.energies(), 1e-9);
-            assert_approx_eq!(abs mat => result.density.alpha(), plain.density.alpha(), 1e-8);
-        }
+        let plane = PlanarSymmetry::new(linear.origin(), linear.perpendicular());
+        let symmetries = [
+            Symmetry::Linear(linear.clone()),
+            Symmetry::Linear(linear.without_inversion()),
+            Symmetry::Planar(plane),
+        ];
+        assert_same_solution(&molecule, &basis, symmetries);
+    }
+
+    #[test]
+    fn test_planar_symmetry_changes_no_energy() {
+        // HNO in general orientation, Cartesian.
+        let r = [[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]];
+        let atoms: Vec<(&str, [f64; 3])> = HNO_CC_PVDZ
+            .atoms
+            .iter()
+            .map(|&(symbol, p)| {
+                (
+                    symbol,
+                    std::array::from_fn(|i| 0.2 + (0..3).map(|k| r[i][k] * p[k]).sum::<f64>()),
+                )
+            })
+            .collect();
+        let molecule = molecule(&atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Cartesian);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        assert!(matches!(symmetry, Symmetry::Planar(_)), "{symmetry:?}");
+        assert_same_solution(&molecule, &basis, [symmetry]);
     }
 
     #[test]
