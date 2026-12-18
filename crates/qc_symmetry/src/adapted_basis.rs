@@ -47,7 +47,8 @@ pub struct SymmetryAdaptedBasis<'a> {
     blocks: Vec<Block>,
 }
 
-/// Consecutive symmetry-adapted functions with the same label.
+/// Consecutive symmetry-adapted functions with the same label, such as columns of
+/// [`SymmetryAdaptedBasis::transform`] or orthonormal functions built from them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     label: SymmetryLabel,
@@ -89,10 +90,7 @@ impl<'a> SymmetryAdaptedBasis<'a> {
             }
             match blocks.last_mut() {
                 Some(block) if block.label == label => block.functions.end += 1,
-                _ => blocks.push(Block {
-                    label,
-                    functions: column..column + 1,
-                }),
+                _ => blocks.push(Block::new(label, column..column + 1)),
             }
         }
         Self {
@@ -119,13 +117,17 @@ impl<'a> SymmetryAdaptedBasis<'a> {
 }
 
 impl Block {
+    /// Creates the block of the functions with indices `functions`, all of symmetry `label`.
+    pub fn new(label: SymmetryLabel, functions: Range<usize>) -> Self {
+        Self { label, functions }
+    }
+
     /// Returns the label shared by the functions of the block.
     pub fn label(&self) -> SymmetryLabel {
         self.label
     }
 
-    /// Returns the indices of the functions of the block, the columns of
-    /// [`SymmetryAdaptedBasis::transform`].
+    /// Returns the indices of the functions of the block.
     pub fn functions(&self) -> Range<usize> {
         self.functions.clone()
     }

@@ -3,9 +3,11 @@
 //!
 //! - [`ScfSystem`] holds what a molecule and a basis determine alone: the one-electron matrices,
 //!   the nuclear repulsion, the numbers of electrons and an [`Orthogonalization`], the orthonormal
-//!   combinations of the basis functions without the linearly dependent ones.
-//! - [`Orbitals`] are the eigenfunctions of a Fock matrix or another one-electron Hamiltonian; the
-//!   occupied ones give a [`Density`].
+//!   combinations of the basis functions without the linearly dependent ones, in the blocks of a
+//!   point-group symmetry (crate `qc_symmetry`).
+//! - [`Orbitals`] are the eigenfunctions of a Fock matrix or another one-electron Hamiltonian,
+//!   found per symmetry block and labelled ([`OrbitalLabel`]); the occupied ones give a
+//!   [`Density`].
 //! - [`ScfSettings`] hold the initial [`Guess`], the [`Convergence`] thresholds and the convergence
 //!   [`Acceleration`].
 //!
@@ -21,7 +23,10 @@ mod system;
 
 pub use convergence::Convergence;
 pub use density::Density;
-pub use orbitals::Orbitals;
+pub use orbitals::{
+    OrbitalLabel,
+    Orbitals,
+};
 pub use orthogonalization::Orthogonalization;
 pub use settings::{
     Acceleration,

@@ -26,6 +26,7 @@ import numpy as np
 import pyscf
 from one_electron_integrals import rust_floats, to_axial_normalisation
 from pyscf import gto
+from pyscf.data.elements import ELEMENTS
 
 FIXTURE = Path("crates/qc_basis/test_data/cc-pvdz_h_o.json")
 # (symbol, position in bohr), as in `one_electron_integrals.py`.
@@ -55,9 +56,9 @@ def pyscf_basis(bse_element: dict[str, Any]) -> list[PyscfShell]:
 
 
 def read_basis(path: Path) -> dict[str, list[PyscfShell]]:
-    """Returns the shells of oxygen and hydrogen in the BSE JSON file at `path`."""
+    """Returns the shells of every element in the BSE JSON file at `path`, by element symbol."""
     elements = json.loads(path.read_text())["elements"]
-    return {"O": pyscf_basis(elements["8"]), "H": pyscf_basis(elements["1"])}
+    return {str(ELEMENTS[int(z)]): pyscf_basis(element) for z, element in elements.items()}
 
 
 def h2o_ccpvdz(cart: bool) -> gto.Mole:

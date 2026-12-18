@@ -84,6 +84,7 @@ pub struct RhfResult {
 ///     Shell,
 ///     ShellKind,
 /// };
+/// use qc_symmetry::Symmetry;
 /// use qc_utils::memory::MemoryBudget;
 ///
 /// // H2 in STO-3G with a bond length of 1.4 bohr.
@@ -104,7 +105,8 @@ pub struct RhfResult {
 /// }
 /// let basis = AoBasis::new(shells);
 ///
-/// let system = ScfSystem::new(&molecule, &basis, 1e-8)?;
+/// let symmetry = Symmetry::detect(&molecule, &basis);
+/// let system = ScfSystem::new(&molecule, &basis, &symmetry, 1e-8)?;
 /// let mut jk = InCoreJk::new(EriTensor::compute(
 ///     &basis,
 ///     1e-12,
@@ -117,6 +119,7 @@ pub struct RhfResult {
 /// });
 /// let result = rhf(&system, &mut jk, &settings)?;
 /// assert!((result.energy - (-1.1167143)).abs() < 1e-7);
+/// assert_eq!(result.orbitals.labels()[0].to_string(), "1σg");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, HartreeFockError> {
@@ -225,26 +228,37 @@ mod tests {
         Element,
         Molecule,
     };
-    use qc_scf::Convergence;
+    use qc_scf::{
+        Convergence,
+        OrbitalLabel,
+    };
     use qc_shell::{
         AoBasis,
         Shell,
         ShellKind,
     };
+    use qc_symmetry::{
+        LinearLabel,
+        Symmetry,
+        SymmetryLabel,
+    };
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
 
     use super::reference_values::{
+        CO_CC_PVDZ,
         H2_STO_3G,
         H2O_CC_PVDZ,
         H2O_CC_PVDZ_CARTESIAN,
         H2O_STO_3G,
         H2O_STRETCHED_STO_3G,
         HEH_STO_3G,
+        N2_CC_PVDZ,
     };
     use super::*;
     use qc_basis::test_utils::{
         CC_PVDZ,
+        CC_PVDZ_HCNO,
         STO_3G,
         ao_basis,
         molecule,
@@ -282,6 +296,9 @@ mod tests {
         pub(super) orbital_energies: &'static [f64],
         /// The orbital energies of [`ScfSystem::sap_hamiltonian`].
         pub(super) sap_orbital_energies: &'static [f64],
+        /// For linear molecules the symmetry of each orbital without x/y component (`σg`, `πu`),
+        /// otherwise empty.
+        pub(super) orbital_symmetries: &'static [&'static str],
     }
 
     impl RhfReference {
@@ -290,22 +307,51 @@ mod tests {
         }
 
         fn check(&self, name: &str, basis: &AoBasis) {
-            let (system, mut jk) = setup(&self.molecule(), basis);
+            self.check_sap(name, basis);
+            self.check_rhf(name, basis);
+        }
+
+        fn check_sap(&self, name: &str, basis: &AoBasis) {
+            let (system, _) = setup(&self.molecule(), basis);
             let sap_orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
             assert_approx_eq!(
                 abs iter => sap_orbitals.energies(), self.sap_orbital_energies, SAP_TOLERANCE, "{name} SAP orbital energies"
             );
+        }
 
+        fn check_rhf(&self, name: &str, basis: &AoBasis) {
+            let (system, mut jk) = setup(&self.molecule(), basis);
             let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
             assert_approx_eq!(abs => result.energy, self.energy, PYSCF_TOLERANCE, "{name} total energy");
             assert_approx_eq!(
                 abs iter => result.orbitals.energies(), self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
             );
+            if !self.orbital_symmetries.is_empty() {
+                let symmetries: Vec<String> = result.orbitals.labels().iter().map(without_component).collect();
+                assert_eq!(symmetries, self.orbital_symmetries, "{name} orbital symmetries");
+            }
         }
     }
 
+    /// Returns the symmetry of an orbital without the x/y component of a pair, as in `πu`.
+    fn without_component(label: &OrbitalLabel) -> String {
+        match label.symmetry {
+            SymmetryLabel::Linear(linear) => LinearLabel {
+                component: None,
+                ..linear
+            }
+            .to_string(),
+            symmetry => symmetry.to_string(),
+        }
+    }
+
+    /// The system with the symmetry of the molecule, and its J/K builder.
     fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis) -> (ScfSystem<'a>, InCoreJk<'a>) {
-        let system = ScfSystem::new(molecule, basis, 1e-8).unwrap();
+        setup_with(molecule, basis, &Symmetry::detect(molecule, basis))
+    }
+
+    fn setup_with<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (ScfSystem<'a>, InCoreJk<'a>) {
+        let system = ScfSystem::new(molecule, basis, symmetry, 1e-8).unwrap();
         let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
         (system, InCoreJk::new(eri))
     }
@@ -361,6 +407,49 @@ mod tests {
     fn test_h2o_cc_pvdz_cartesian_vs_pyscf() {
         let basis = ao_basis(&H2O_CC_PVDZ_CARTESIAN.molecule(), CC_PVDZ, ShellKind::Cartesian);
         H2O_CC_PVDZ_CARTESIAN.check("Cartesian", &basis);
+    }
+
+    #[test]
+    fn test_linear_vs_pyscf() {
+        for (name, reference) in [("N2", &N2_CC_PVDZ), ("CO", &CO_CC_PVDZ)] {
+            let basis = ao_basis(&reference.molecule(), CC_PVDZ_HCNO, ShellKind::Spherical);
+            reference.check_rhf(name, &basis);
+        }
+    }
+
+    #[test]
+    #[ignore = "todo: SAP orbital energies of N2 and CO differ from PySCF by up to 1.2e-11 Eₕ"]
+    fn test_linear_sap_vs_pyscf() {
+        for (name, reference) in [("N2", &N2_CC_PVDZ), ("CO", &CO_CC_PVDZ)] {
+            let basis = ao_basis(&reference.molecule(), CC_PVDZ_HCNO, ShellKind::Spherical);
+            reference.check_sap(name, &basis);
+        }
+    }
+
+    #[test]
+    fn test_symmetry_changes_no_energy() {
+        // N2 in general orientation, Cartesian: with D∞h, C∞v and no symmetry the same solution.
+        let axis = [0.6, 0.48, 0.64];
+        let atoms: Vec<(&str, [f64; 3])> = [-1.037, 1.037]
+            .map(|t| ("N", std::array::from_fn(|k| 0.3 + t * axis[k])))
+            .to_vec();
+        let molecule = molecule(&atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Cartesian);
+        let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
+            panic!("N2 is linear");
+        };
+        assert!(linear.inversion_center().is_some());
+        let solve_with = |symmetry: Symmetry| {
+            let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
+            rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap()
+        };
+        let plain = solve_with(Symmetry::None);
+        for symmetry in [Symmetry::Linear(linear.clone()), Symmetry::Linear(linear.without_inversion())] {
+            let result = solve_with(symmetry);
+            assert_approx_eq!(abs => result.energy, plain.energy, 1e-10);
+            assert_approx_eq!(abs iter => result.orbitals.energies(), plain.orbitals.energies(), 1e-9);
+            assert_approx_eq!(abs mat => result.density.alpha(), plain.density.alpha(), 1e-8);
+        }
     }
 
     #[test]

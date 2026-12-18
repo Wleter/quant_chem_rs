@@ -9,6 +9,7 @@ qc_matrix.workspace = true
 qc_molecule.workspace = true
 qc_operator.workspace = true
 qc_shell.workspace = true
+qc_symmetry.workspace = true
 
 [dev-dependencies]
 qc_basis = { workspace = true, features = ["test-utils"] }

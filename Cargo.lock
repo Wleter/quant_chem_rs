@@ -1327,6 +1327,7 @@ dependencies = [
  "qc_molecule",
  "qc_scf",
  "qc_shell",
+ "qc_symmetry",
  "qc_utils",
  "thiserror 2.0.21",
 ]
@@ -1405,6 +1406,7 @@ dependencies = [
  "qc_molecule",
  "qc_operator",
  "qc_shell",
+ "qc_symmetry",
  "qc_utils",
 ]
 

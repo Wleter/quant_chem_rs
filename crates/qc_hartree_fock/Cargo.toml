@@ -15,4 +15,5 @@ qc_basis = { workspace = true, features = ["test-utils"] }
 qc_integral.workspace = true
 qc_molecule.workspace = true
 qc_shell.workspace = true
+qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
