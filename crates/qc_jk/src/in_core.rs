@@ -291,7 +291,7 @@ mod tests {
         HIGH_L_SPHERICAL,
     };
     use super::*;
-    use crate::test_utils::{
+    use qc_basis::test_utils::{
         CC_PVDZ,
         ao_basis,
         molecule,
@@ -327,7 +327,7 @@ mod tests {
 
     /// Water in cc-pVDZ with all functions of the given kind.
     fn h2o(kind: ShellKind) -> AoBasis {
-        ao_basis(&molecule(H2O_ATOMS), CC_PVDZ, kind)
+        ao_basis(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind)
     }
 
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one

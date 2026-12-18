@@ -1357,7 +1357,6 @@ dependencies = [
  "qc_basis",
  "qc_integral",
  "qc_matrix",
- "qc_molecule",
  "qc_shell",
  "qc_utils",
 ]

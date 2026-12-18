@@ -249,8 +249,7 @@ mod tests {
 
     use super::*;
     use crate::ContractedShell;
-
-    const CC_PVDZ: &str = include_str!("../test_data/cc-pvdz_h_o.json");
+    use crate::test_utils::CC_PVDZ;
 
     fn test_data() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data")

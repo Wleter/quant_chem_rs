@@ -8,8 +8,6 @@
 
 mod in_core;
 mod jk;
-#[cfg(test)]
-mod test_utils;
 
 pub use in_core::InCoreJk;
 pub use jk::{

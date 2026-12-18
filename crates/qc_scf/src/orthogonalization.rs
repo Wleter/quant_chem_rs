@@ -113,7 +113,7 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
-    use crate::test_utils::{
+    use qc_basis::test_utils::{
         CC_PVDZ,
         ao_basis,
         molecule,

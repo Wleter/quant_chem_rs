@@ -10,8 +10,7 @@ qc_shell.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
-qc_basis.workspace = true
-qc_molecule.workspace = true
+qc_basis = { workspace = true, features = ["test-utils"] }
 qc_utils = { workspace = true, features = ["memory"] }
 
 [[bench]]

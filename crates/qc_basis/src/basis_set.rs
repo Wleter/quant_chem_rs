@@ -411,9 +411,11 @@ mod tests {
     };
 
     use super::*;
+    use crate::test_utils::{
+        CC_PVDZ,
+        STO_3G,
+    };
 
-    const STO_3G: &str = include_str!("../test_data/sto-3g_h_o.json");
-    const CC_PVDZ: &str = include_str!("../test_data/cc-pvdz_h_o.json");
     const DEF2_SVP: &str = include_str!("../test_data/def2-svp_h_i.json");
 
     fn element(symbol: &str) -> Element {

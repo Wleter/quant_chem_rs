@@ -15,6 +15,8 @@ mod ao_basis;
 mod basis_set;
 mod bse;
 pub mod input;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_utils;
 
 pub use ao_basis::AoBasisError;
 pub use basis_set::{

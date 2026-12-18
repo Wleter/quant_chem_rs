@@ -11,6 +11,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[features]
+default = []
+test-utils = []
+
 [dev-dependencies]
 json5.workspace = true
 qc_operator.workspace = true

@@ -243,7 +243,7 @@ mod tests {
         HEH_STO_3G,
     };
     use super::*;
-    use crate::test_utils::{
+    use qc_basis::test_utils::{
         CC_PVDZ,
         STO_3G,
         ao_basis,
@@ -408,7 +408,7 @@ mod tests {
         // The density of a neighbouring geometry, with O shifted by 0.02 bohr.
         let mut atoms = H2O_STO_3G.atoms.to_vec();
         atoms[0].1[1] += 0.02;
-        let neighbour = crate::test_utils::molecule(&atoms, 0, 1);
+        let neighbour = qc_basis::test_utils::molecule(&atoms, 0, 1);
         let neighbour_basis = ao_basis(&neighbour, STO_3G, ShellKind::Spherical);
         let density = solve(&neighbour, &neighbour_basis, &SUGGESTED).unwrap().density;
         let continued = solve_from(Guess::Density(density));

@@ -18,8 +18,6 @@ mod orthogonalization;
 mod sap;
 mod settings;
 mod system;
-#[cfg(test)]
-mod test_utils;
 
 pub use convergence::Convergence;
 pub use density::Density;

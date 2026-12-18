@@ -149,9 +149,12 @@ mod tests {
     };
     use super::*;
     use crate::input::BasisInput;
+    use crate::test_utils::{
+        CC_PVDZ,
+        STO_3G,
+        molecule,
+    };
 
-    const STO_3G: &str = include_str!("../test_data/sto-3g_h_o.json");
-    const CC_PVDZ: &str = include_str!("../test_data/cc-pvdz_h_o.json");
     const DEF2_SVP: &str = include_str!("../test_data/def2-svp_h_i.json");
 
     /// Absolute tolerance for overlap matrices against PySCF. Elements are at most 1 in size, but
@@ -163,11 +166,7 @@ mod tests {
     }
 
     fn h2o() -> Molecule {
-        let atoms = H2O_ATOMS
-            .iter()
-            .map(|&(symbol, position)| Atom::new(element(symbol), position))
-            .collect();
-        Molecule::new(atoms, 0, 1).unwrap()
+        molecule(H2O_ATOMS, 0, 1)
     }
 
     /// Returns `(atom, l)` of each shell. Every atom has shells, so the centres are the atoms.

@@ -10,8 +10,6 @@
 
 mod error;
 mod rhf;
-#[cfg(test)]
-mod test_utils;
 
 pub use error::HartreeFockError;
 pub use rhf::{
