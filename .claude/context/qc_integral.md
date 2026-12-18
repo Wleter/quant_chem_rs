@@ -1,4 +1,4 @@
-<!-- synced: b091ef8 -->
+<!-- synced: 0596aa5 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -8,7 +8,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
 instead; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_scf`
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk` (dev: `qc_scf`)
 
 ## Modules
 
@@ -62,6 +62,8 @@ instead; overlap and kinetic energy are in `qc_operator` only.
   Schwarz bounds `Q_ab = max √(μν|μν)` always computed; screened quartets stay 0. The full
   `~N⁴/8` storage is reserved from the `MemoryBudget` before any integral is computed and held
   until drop, so `EriTensor` is not `Clone`. Serial for now.
+- `EriTensor<'a>` borrows its `AoBasis` (`basis()`; author, R3), so J/K builders and later
+  transformations know which functions the indices mean, and `rhf` can compare bases.
 - Primitive cutoff: per shell pair, the smallest primitive pairs are dropped while the sum of
   their Schwarz bounds stays below `τ/100` (`PRIMITIVE_THRESHOLD_FACTOR`), so an element changes by
   at most `0.01 τ (Q_ab + Q_cd)`. τ = 0 keeps all. `Q_ab` comes from the full pairs.

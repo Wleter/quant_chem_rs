@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: refactoring R1–R4, then increment 3 (orbital symmetry) |
+| M5 Robust SCF | agreed (2026-12-16), next: refactoring R4, then increment 3 (orbital symmetry) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -234,9 +234,10 @@ latter.
      `qc_integral` (PySCF references moved to `qc_operator`); its attraction functions stay public
      for `Potential`. (done: b091ef8)
      The same style for two-electron integrals: F34, F35.
-   - R3 [ ] **Next.** crate `qc_jk` (agreed): `JkBuilder`, `InCoreJk`; `rhf` checks that both sides use the
-     same basis, not only the same size.
-   - R4 [ ] split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
+   - R3 [x] crate `qc_jk`: `JkBuilder`, `InCoreJk`. `rhf` checks that both sides use the same basis:
+     `EriTensor<'a>` and `ScfSystem<'a>` borrow their `AoBasis` (author, 2026-12-18: a reference,
+     not a copy), `JkBuilder::basis()` replaces `n_functions()`. (done: 0596aa5)
+   - R4 [ ] **Next.** split `rhf`: `Orbitals`, diagonalisation and occupation as separate steps (for
      increments 3–5). Generic over spin only with UHF (M8).
    - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`, DIIS until CCSD needs it.
    - R2 proposal, after reading `hilbert_space` and `atomic_systems` of `coupled_chan_rs`: take over
@@ -505,8 +506,8 @@ D26, faer-based helpers would now go into `qc_matrix`.
 ### D23 Crate layout — partly decided (2026-12-14/15)
 Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency), `qc_utils`,
 `qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf`. Agreed 2026-12-17: `qc_shell` (basis
-functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and a crate for
-one-electron operators (name open, R2).
+functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and
+`qc_operator` (one-electron operators, R2); all three exist.
 Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
 (scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
 start, longer compile times later).

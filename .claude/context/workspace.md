@@ -1,4 +1,4 @@
-<!-- synced: b091ef8 -->
+<!-- synced: 0596aa5 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -22,7 +22,8 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
-| `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`), `JkBuilder` trait and in-core `InCoreJk` |
+| `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
+| `qc_scf` | Restricted Hartree–Fock (`ScfSystem`, `rhf`) |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 
@@ -31,7 +32,8 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_shell` depends on `qc_matrix`;
 `qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
-and `qc_molecule`; `qc_scf` on all of them. Elsewhere `qc_utils` is a
+and `qc_molecule`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_scf` on all of
+them except `qc_integral` (dev only). Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
@@ -56,9 +58,11 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
   inline shells in the input; ECP/`sto` elements are an error only when used. Details in
   `qc_basis.md`.
 - ERIs (D7, M3.2): chemists' `(ij|kl)`; in-core 8-fold packed `EriTensor` with Schwarz
-  screening (default `τ = 1e-12`, tests use `τ = 0`). SCF reaches the integrals only through a
-  J/K trait in crate `qc_scf` (several symmetric densities in, J and/or K out, used as
+  screening (default `τ = 1e-12`, tests use `τ = 0`). SCF reaches the integrals only through the
+  J/K trait in crate `qc_jk` (several symmetric densities in, J and/or K out, used as
   `&mut dyn`), so direct SCF and density fitting can be added later.
+- Data computed for a basis (`EriTensor`, J/K builders, `ScfSystem`) borrows its `AoBasis` and
+  exposes it (author, R3), so consumers check they use the same basis, not only the same size.
 - HF variants (D9): RHF → UHF → ROHF.
 - Orthogonalisation (D10): canonical, dropping overlap eigenvalues below ~1e-8; symmetric
   (`S^{-1/2}`) when none is dropped.
