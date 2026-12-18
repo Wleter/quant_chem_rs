@@ -48,10 +48,10 @@ changes are noted as `Deviation: <what and why>`.
 | D7 | ERI notation and storage (in-core, direct, density fitting) | M3 | decided: chemists' `(ij\|kl)`, in-core first, behind an abstraction that direct SCF and DF can implement later (2026-12-15) |
 | D8 | Density-matrix convention | M4 | decided: densities count electrons; struct `Density` with named accessors `alpha()`, `total()`, … (2026-12-16) |
 | D9 | HF variants and their order (RHF, UHF, ROHF) | M4 | decided: all three, in the order RHF → UHF → ROHF (2026-12-16) |
-| D10 | Orthogonalisation of the AO basis | M4 | decided: canonical with threshold ~1e-8, symmetric when nothing is dropped (2026-12-16) |
+| D10 | Orthogonalisation of the AO basis | M4 | decided: canonical with threshold ~1e-8, symmetric when nothing is dropped (2026-12-16); Cartesian shells in normalised `r^{2k}Y` functions (2026-12-18) |
 | D11 | Initial guess | M5 | decided: SAP by default, the previous point's density in PES scans; SAP data bundled (2026-12-16) |
 | D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
-| D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16) |
+| D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16); design 2026-12-18: user frame kept, all linear and planar molecules, explicit `Symmetry` (default detect) |
 | D14 | Tensor storage for post-HF | M10 | open |
 | D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | open |
@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 3 (orbital symmetry) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 3a (symmetry-adapted functions, linear molecules) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -253,10 +253,22 @@ latter.
      operator doesn't act on gives an overlap, not a Kronecker delta. Not taken over: states as
      `dyn Any` and element-by-element matrices, because integrals are shared by whole shell pairs.
      Function labels (atom, l, m) with filters serve increment 3.
-3. [ ] Symmetry for orbitals (D13): labelled blocks of symmetry-adapted functions, Fock matrix
-   diagonalised per block, orbital labels. First diatomics (`|Λ|`, g/u), then atom + diatom
-   (`A′`/`A″`); may become two increments. Verification: labels and energies vs. PySCF, same
-   energy as without symmetry.
+3. [ ] Symmetry for orbitals (D13, design agreed 2026-12-18): labelled blocks of
+   symmetry-adapted functions, Fock matrix diagonalised per block, orbital labels (`1σg`, `1πux`,
+   `3a′`, numbered per irrep). New crate `qc_symmetry` (`qc_molecule`, `qc_shell`, `qc_matrix`).
+   - 3a [ ] `qc_symmetry`: detection of linear molecules (tolerance 1e-10 bohr; inversion needs
+     equal nuclei, ghost flags and shells), per-shell frame transforms (`r^{2k}Y` split, real
+     rotation matrices), `SymmetryAdaptedBasis` (transform `U`, labelled blocks). Verification:
+     `U` orthogonal for spherical shells, `r^{2k}Y` closed forms, S and h block-diagonal (1e-12)
+     for N2, CO, HCN cc-pVDZ, also tilted.
+   - 3b [ ] `qc_scf`: blocks in `Orthogonalization` (Cartesian via `r^{2k}Y`, D10) and `Orbitals`,
+     labels; RHF energies equal without symmetry (1e-10), labels and orbital energies vs. PySCF
+     `Dooh`/`Coov`, tilted = aligned.
+   - 3c [ ] planar molecules (Cs): detection and `a′`/`a″` labels, same transforms. Verification
+     vs. PySCF `Cs`.
+   - Claude's choices: the second perpendicular direction (`πx`/`πy`, plane of collinear points)
+     is the lab axis closest to perpendicular, stable along scans; C and N cc-pVDZ fixtures added
+     to `qc_basis/test_data`.
 4. [ ] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
    curve stays in one configuration.
 5. [ ] Damping and level shifting.
@@ -372,6 +384,11 @@ RCCSD(T) for open shells needs.
 (~1e-8), and symmetric (`S^{-1/2}`) when none is dropped. Robust for diffuse basis sets.
 Consequence: if the number of dropped functions changes along a PES, the energy makes a small
 jump, so results report that number.
+Added 2026-12-18 (author, with D13): Cartesian shells are orthogonalised in their normalised
+`r^{2k} Y_{l−2k,m}` functions (orthonormal within a shell, like spherical ones), with or without
+symmetry. Then symmetry adaptation is an orthogonal change of basis for every shell kind, so the
+same functions are dropped with and without symmetry and independent of the orientation.
+Rejected: accepting a possibly different drop near the threshold; no symmetry for Cartesian bases.
 
 ### D11 Initial guess — decided (2026-12-16)
 Superposition of atomic potentials (SAP) by default, in PES scans the previous point's density.
@@ -418,6 +435,17 @@ Needed because the author wants to follow specific electronic states along a PEC
   and δ pair → `A′` + `A″`) and T-shaped ones with equal nuclei (C2v), so that they are
   comparable between points. Cartesian d and higher functions have no definite `m` and need
   combining.
+- **Design (author, 2026-12-18):**
+  - The user's frame is kept: symmetry is found in any orientation, orbitals stay in the input
+    frame (rejected: reorienting as PySCF, frame differs from the input).
+  - All linear molecules (D∞h, C∞v; an atom counts as linear about z) and all planar ones (Cs),
+    not only diatomics and atom + diatom.
+  - Explicit: `Symmetry::detect(&molecule, &basis)` passed to `ScfSystem`, `Symmetry::None` to
+    switch off, a lower symmetry may be passed on purpose. Default in the input file: detect.
+  - Method: per shell, rotate into a frame with z′ along the axis (or plane normal) with real
+    rotation matrices of the harmonics, Cartesian shells first split into `r^{2k}Y` (D10); labels
+    from `m` (`Λ = |m|`, cos/sin components as separate blocks), g/u pairs
+    `(φ_A ± (−1)^l φ_B)/√2`, Cs parity `(−1)^{l′+m}`. No projection operators (infinite groups).
 
 ### D27 Relativistic Hamiltonian
 *What it is:* for heavy atoms the Schrödinger equation misses important effects: scalar ones
@@ -516,7 +544,7 @@ Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency
 functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and
 `qc_operator` (one-electron operators, R2); all three exist. Agreed 2026-12-18 (R5): every crate
 has one precise intent; `qc_iteration` (DIIS), `qc_hartree_fock` (HF methods), `qc_scf` narrowed
-to the Hamiltonian-independent SCF procedure.
+to the Hamiltonian-independent SCF procedure. Agreed 2026-12-18 (D13): `qc_symmetry`.
 Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
 (scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
 start, longer compile times later).

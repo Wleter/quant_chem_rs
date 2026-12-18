@@ -68,14 +68,17 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
   exposes it (author, R3), so consumers check they use the same basis, not only the same size.
 - HF variants (D9): RHF → UHF → ROHF.
 - Orthogonalisation (D10): canonical, dropping overlap eigenvalues below ~1e-8; symmetric
-  (`S^{-1/2}`) when none is dropped.
+  (`S^{-1/2}`) when none is dropped. Cartesian shells are orthogonalised in their normalised
+  `r^{2k}Y` functions, with or without symmetry (author, 2026-12-18).
 - Density matrices (D8) count electrons: `P^σ = C^σ_occ C^σ_occᵀ`, `P = P^α + P^β`. They are held
   in a `Density` struct in `qc_scf` and taken by name (`alpha()`, `total()`), never as a bare `D`.
 - SCF start and convergence (D11, D12): SAP guess by default (data bundled, HelFEM fit), the previous point's density in scans; DIIS, then damping and level shifting.
 - SCF settings: parameters that are generally the same may have overridable defaults (e.g. DIIS
   history); convergence thresholds are always given explicitly.
-- Symmetry (D13): for orbital labels and occupations first. Diatomics by `|Λ|` and g/u, atom +
-  diatom by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit coupling).
+- Symmetry (D13): for orbital labels and occupations first. Linear molecules (atoms included) by
+  `|Λ|` and g/u, planar ones by `A′`/`A″`. Labels are an own type (`Ω` later, with spin-orbit
+  coupling). The user's frame is kept (no reorientation); symmetry is explicit
+  (`Symmetry::detect`, `Symmetry::None`), default in input: detect (author, 2026-12-18).
 - Crates (author, 2026-12-18): each crate has one precise intent its name states; generic
   numerical methods get their own crates (e.g. `qc_iteration`), not a home in a physics crate.
 - Basis (author, 2026-12-17): public functions take an `AoBasis` (crate `qc_shell`), not `&[Shell]`.
