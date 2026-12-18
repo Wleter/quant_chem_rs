@@ -32,11 +32,23 @@ use crate::shell::{
 /// p the result is the identity, which keeps p in the order `x, y, z` (rather than `m = −1, 0, 1`,
 /// i.e. `y, z, x`), as in PySCF.
 pub fn cartesian_to_spherical(l: usize) -> Matrix {
-    let n_cart = n_cartesian(l);
     if l <= 1 {
-        return Matrix::identity(n_cart);
+        Matrix::identity(n_cartesian(l))
+    } else {
+        solid_harmonics(l)
     }
-    let components: Vec<[usize; 3]> = cartesian_components(l).collect();
+}
+
+/// Returns the `(2l + 1) × (l + 1)(l + 2)/2` matrix whose row `m + l` holds the coefficients of
+/// the normalised real solid harmonic `S_lm` in the Cartesian components of a shell, in the order
+/// `m = −l, …, l` for every `l`.
+///
+/// Equal to [`cartesian_to_spherical`] for `l ≥ 2`. For p the rows are `y, z, x` (`m = −1, 0, 1`),
+/// so that `m` can be read off for every `l`: in the azimuth `φ` about z, `S_lm` depends on
+/// `φ` as `cos(mφ)` for `m ≥ 0` and as `sin(|m|φ)` for `m < 0`.
+pub fn solid_harmonics(l: usize) -> Matrix {
+    let n_cart = n_cartesian(l);
+    let overlaps = cartesian_overlaps(l);
 
     let mut transformation = Matrix::zeros(2 * l + 1, n_cart);
     for (row, m) in (-(l as isize)..=l as isize).enumerate() {
@@ -63,9 +75,9 @@ pub fn cartesian_to_spherical(l: usize) -> Matrix {
         }
 
         let mut norm_squared: f64 = 0.0;
-        for (a, &power_a) in components.iter().enumerate() {
-            for (b, &power_b) in components.iter().enumerate() {
-                norm_squared += transformation[(row, a)] * transformation[(row, b)] * component_overlap(l, power_a, power_b);
+        for a in 0..n_cart {
+            for b in 0..n_cart {
+                norm_squared += transformation[(row, a)] * transformation[(row, b)] * overlaps[(a, b)];
             }
         }
         let scale = norm_squared.sqrt().recip();
@@ -107,6 +119,19 @@ pub fn transform_axis(block: &[f64], dims: [usize; 4], axis: usize, transformati
         }
     }
     result
+}
+
+/// Returns the overlaps of the Cartesian components of a shell of angular momentum `l` with each
+/// other, in the order of [`cartesian_components`].
+///
+/// They don't depend on the exponents, since all components share the radial contraction. In the
+/// axial normalisation of [`Shell`](crate::Shell), `⟨x^i y^j z^k|x^i′ y^j′ z^k′⟩ =
+/// (i + i′ − 1)!! (j + j′ − 1)!! (k + k′ − 1)!! / (2l − 1)!!` if all three sums are even, and zero
+/// otherwise.
+pub fn cartesian_overlaps(l: usize) -> Matrix {
+    let components: Vec<[usize; 3]> = cartesian_components(l).collect();
+    let n = components.len();
+    Matrix::from_fn(n, n, |a, b| component_overlap(l, components[a], components[b]))
 }
 
 /// Returns the overlap of the Cartesian components `a` and `b` of a shell of angular momentum
@@ -163,10 +188,8 @@ mod tests {
         // Real solid harmonics of one l are orthonormal: C G Cᵀ = 1 with the component
         // overlaps G. A wrong sign or coefficient in the formula breaks the orthogonality.
         for l in 0..=6 {
-            let components: Vec<[usize; 3]> = cartesian_components(l).collect();
-            let n = components.len();
-            let overlaps = Matrix::from_fn(n, n, |a, b| component_overlap(l, components[a], components[b]));
-            let c = cartesian_to_spherical(l);
+            let overlaps = cartesian_overlaps(l);
+            let c = solid_harmonics(l);
             let product = &c * &overlaps * c.transpose();
             assert_approx_eq!(abs mat => product, Matrix::identity(2 * l + 1), 1e-14, "l = {l}");
         }
@@ -176,5 +199,33 @@ mod tests {
     fn test_s_and_p_are_identity() {
         assert_eq!(cartesian_to_spherical(0), Matrix::identity(1));
         assert_eq!(cartesian_to_spherical(1), Matrix::identity(3));
+    }
+
+    #[test]
+    fn test_harmonics_in_m_order() {
+        assert_eq!(solid_harmonics(0), Matrix::identity(1));
+        // m = −1, 0, 1 are y, z, x.
+        let p = solid_harmonics(1);
+        for (m, component) in [1, 2, 0].into_iter().enumerate() {
+            for a in 0..3 {
+                assert_approx_eq!(p[(m, a)], f64::from(u8::from(a == component)), 1e-15, "m = {m}, {a}");
+            }
+        }
+        for l in 2..=4 {
+            assert_eq!(solid_harmonics(l), cartesian_to_spherical(l), "l = {l}");
+        }
+    }
+
+    #[test]
+    fn test_cartesian_overlaps() {
+        // d: ⟨xx|xx⟩ = 1, ⟨xx|yy⟩ = ⟨xy|xy⟩ = 1/3, odd powers vanish.
+        let overlaps = cartesian_overlaps(2);
+        let [xx, xy, xz, yy, _, zz] = [0, 1, 2, 3, 4, 5];
+        assert_approx_eq!(overlaps[(xx, xx)], 1.0, 1e-15);
+        assert_approx_eq!(overlaps[(xx, yy)], 1.0 / 3.0, 1e-15);
+        assert_approx_eq!(overlaps[(zz, xx)], 1.0 / 3.0, 1e-15);
+        assert_approx_eq!(overlaps[(xy, xy)], 1.0 / 3.0, 1e-15);
+        assert_eq!(overlaps[(xy, xz)], 0.0);
+        assert_eq!(overlaps[(xx, xy)], 0.0);
     }
 }

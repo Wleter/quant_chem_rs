@@ -17,6 +17,9 @@ use crate::BasisSet;
 /// The cc-pVDZ basis set of H and O in Basis Set Exchange JSON.
 pub const CC_PVDZ: &str = include_str!("../test_data/cc-pvdz_h_o.json");
 
+/// The cc-pVDZ basis set of H, C, N and O in Basis Set Exchange JSON.
+pub const CC_PVDZ_HCNO: &str = include_str!("../test_data/cc-pvdz_h_c_n_o.json");
+
 /// The STO-3G basis set of H and O in Basis Set Exchange JSON.
 pub const STO_3G: &str = include_str!("../test_data/sto-3g_h_o.json");
 

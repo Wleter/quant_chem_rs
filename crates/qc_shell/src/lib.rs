@@ -30,6 +30,8 @@ pub use shell::{
     n_cartesian,
 };
 pub use spherical::{
+    cartesian_overlaps,
     cartesian_to_spherical,
+    solid_harmonics,
     transform_axis,
 };

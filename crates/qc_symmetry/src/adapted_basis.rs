@@ -1,0 +1,482 @@
+//! Symmetry-adapted combinations of the basis functions, in labelled blocks.
+
+use std::f64::consts::FRAC_1_SQRT_2;
+use std::ops::Range;
+
+use qc_matrix::Matrix;
+use qc_shell::{
+    AoBasis,
+    ShellKind,
+};
+
+use crate::label::{
+    Component,
+    LinearLabel,
+    Parity,
+    SymmetryLabel,
+};
+use crate::polynomial::IDENTITY_FRAME;
+use crate::shell_functions::axial_functions;
+use crate::symmetry::{
+    LinearSymmetry,
+    Symmetry,
+    TOLERANCE,
+    distance,
+    inverted_shell,
+};
+
+/// The basis functions combined into symmetry-adapted functions, grouped in blocks of one
+/// [`SymmetryLabel`] each.
+///
+/// The [`transform`](Self::transform) `U` is square: its column `i` holds the coefficients of
+/// symmetry-adapted function `i` in the basis functions. A matrix `M` over the basis of an operator
+/// that commutes with the symmetry operations (overlap, core Hamiltonian, Fock matrix) becomes
+/// block-diagonal as `Uᵀ M U`: its elements between functions of different blocks vanish.
+///
+/// Within each shell, the functions are orthonormal in the overlaps of the shell's functions,
+/// and pairs on centres related by inversion are combined as `(φ_A ± φ_B)/√2`. So `U` is
+/// orthogonal for spherical shells and leaves the eigenvalues of the overlap unchanged. Cartesian
+/// shells are split into `r^{2k} S_{l−2k,m}` (with [`Symmetry::None`] too), e.g. a d shell into
+/// five d functions and the s-type `r²`, which are orthonormal within the shell.
+///
+/// It borrows the basis, so that matrices can be checked to belong to it.
+#[derive(Clone, Debug)]
+pub struct SymmetryAdaptedBasis<'a> {
+    basis: &'a AoBasis,
+    transform: Matrix,
+    blocks: Vec<Block>,
+}
+
+/// Consecutive symmetry-adapted functions with the same label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    label: SymmetryLabel,
+    functions: Range<usize>,
+}
+
+/// A symmetry-adapted function as a label and coefficients of some basis functions.
+type Column = (SymmetryLabel, Vec<(usize, f64)>);
+
+impl<'a> SymmetryAdaptedBasis<'a> {
+    /// Combines the functions of `basis` into functions adapted to `symmetry`.
+    ///
+    /// The blocks are sorted by label, see [`SymmetryLabel`]; within a block the functions follow
+    /// the order of the shells.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `symmetry` is linear and a shell is not on its axis, or the inversion maps a shell
+    /// onto no equal shell, i.e. if `symmetry` was not detected for this basis.
+    pub fn new(symmetry: &Symmetry, basis: &'a AoBasis) -> Self {
+        let mut columns = Vec::with_capacity(basis.n_functions());
+        match symmetry {
+            Symmetry::None => no_symmetry_columns(basis, &mut columns),
+            Symmetry::Linear(linear) => linear_columns(linear, basis, &mut columns),
+        }
+        assert_eq!(
+            columns.len(),
+            basis.n_functions(),
+            "one symmetry-adapted function per basis function"
+        );
+        columns.sort_by_key(|(label, _)| *label);
+
+        let n = basis.n_functions();
+        let mut transform = Matrix::zeros(n, n);
+        let mut blocks: Vec<Block> = Vec::new();
+        for (column, (label, coefficients)) in columns.into_iter().enumerate() {
+            for (function, coefficient) in coefficients {
+                transform[(function, column)] = coefficient;
+            }
+            match blocks.last_mut() {
+                Some(block) if block.label == label => block.functions.end += 1,
+                _ => blocks.push(Block {
+                    label,
+                    functions: column..column + 1,
+                }),
+            }
+        }
+        Self {
+            basis,
+            transform,
+            blocks,
+        }
+    }
+
+    /// Returns the basis.
+    pub fn basis(&self) -> &'a AoBasis {
+        self.basis
+    }
+
+    /// Returns the `N × N` transform `U`, whose columns are the symmetry-adapted functions.
+    pub fn transform(&self) -> &Matrix {
+        &self.transform
+    }
+
+    /// Returns the blocks in order. Their function ranges cover `0..N` without gaps.
+    pub fn blocks(&self) -> &[Block] {
+        &self.blocks
+    }
+}
+
+impl Block {
+    /// Returns the label shared by the functions of the block.
+    pub fn label(&self) -> SymmetryLabel {
+        self.label
+    }
+
+    /// Returns the indices of the functions of the block, the columns of
+    /// [`SymmetryAdaptedBasis::transform`].
+    pub fn functions(&self) -> Range<usize> {
+        self.functions.clone()
+    }
+}
+
+/// Every function in one block: spherical shells unchanged, Cartesian ones split into
+/// `r^{2k} S_{l−2k,m}`.
+fn no_symmetry_columns(basis: &AoBasis, columns: &mut Vec<Column>) {
+    for (shell_index, shell) in basis.shells().iter().enumerate() {
+        let functions = basis.functions(shell_index);
+        match shell.kind() {
+            ShellKind::Spherical => columns.extend(functions.map(|i| (SymmetryLabel::A, vec![(i, 1.0)]))),
+            ShellKind::Cartesian => {
+                for function in axial_functions(shell.l(), shell.kind(), &IDENTITY_FRAME) {
+                    columns.push((SymmetryLabel::A, scattered(functions.start, &function.coefficients, 1.0)));
+                }
+            }
+        }
+    }
+}
+
+/// Functions with definite `m` about the axis, combined into g and u pairs with an inversion
+/// centre.
+fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Column>) {
+    for (shell_index, shell) in basis.shells().iter().enumerate() {
+        assert!(linear.contains(shell.center()), "shell {shell_index} is not on the axis");
+        let own = basis.functions(shell_index).start;
+        let functions = axial_functions(shell.l(), shell.kind(), linear.frame());
+        let label = |m: i32, parity| {
+            SymmetryLabel::Linear(LinearLabel {
+                lambda: m.unsigned_abs(),
+                parity,
+                component: match m.signum() {
+                    1 => Some(Component::X),
+                    -1 => Some(Component::Y),
+                    _ => None,
+                },
+            })
+        };
+
+        let Some(center) = linear.inversion_center() else {
+            for f in functions {
+                columns.push((label(f.m, None), scattered(own, &f.coefficients, 1.0)));
+            }
+            continue;
+        };
+        // Inversion through the centre maps a function at A with angular part p onto (−1)^l times
+        // the same function at the image of A.
+        let even_l = shell.l() % 2 == 0;
+        if distance(shell.center(), center) <= TOLERANCE {
+            let parity = if even_l { Parity::Gerade } else { Parity::Ungerade };
+            for f in functions {
+                columns.push((label(f.m, Some(parity)), scattered(own, &f.coefficients, 1.0)));
+            }
+            continue;
+        }
+        let partner = inverted_shell(basis, shell_index, center)
+            .unwrap_or_else(|| panic!("inversion maps shell {shell_index} onto no equal shell"));
+        if partner < shell_index {
+            continue;
+        }
+        let theirs = basis.functions(partner).start;
+        let sign = if even_l { 1.0 } else { -1.0 };
+        for f in functions {
+            for (parity, partner_sign) in [(Parity::Gerade, sign), (Parity::Ungerade, -sign)] {
+                let mut coefficients = scattered(own, &f.coefficients, FRAC_1_SQRT_2);
+                coefficients.extend(scattered(theirs, &f.coefficients, partner_sign * FRAC_1_SQRT_2));
+                columns.push((label(f.m, Some(parity)), coefficients));
+            }
+        }
+    }
+}
+
+/// Returns `(start + i, factor · coefficients[i])` for every `i`.
+fn scattered(start: usize, coefficients: &[f64], factor: f64) -> Vec<(usize, f64)> {
+    coefficients
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (start + i, factor * c))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use qc_basis::test_utils::{
+        CC_PVDZ,
+        CC_PVDZ_HCNO,
+        ao_basis,
+        molecule,
+    };
+    use qc_molecule::Molecule;
+    use qc_operator::{
+        OperatorMatrix,
+        Potential,
+        kinetic,
+        overlap,
+    };
+    use qc_shell::cartesian_overlaps;
+    use qc_utils::assert_approx_eq;
+
+    use super::*;
+    use crate::test_utils::{
+        rotate,
+        rotation,
+    };
+
+    const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
+    const CO: [(&str, [f64; 3]); 2] = [("C", [0.0, 0.0, -1.2]), ("O", [0.0, 0.0, 0.93])];
+    const HCN: [(&str, [f64; 3]); 3] = [("H", [0.0, 0.0, -3.0]), ("C", [0.0, 0.0, -1.0]), ("N", [0.0, 0.0, 1.18])];
+    const CO2: [(&str, [f64; 3]); 3] = [("O", [0.0, 0.0, -2.2]), ("C", [0.0; 3]), ("O", [0.0, 0.0, 2.2])];
+    const O: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
+
+    /// The atoms rotated by 1.1 about `(1, 2, 3)/√14` and shifted.
+    fn tilted(atoms: &[(&'static str, [f64; 3])]) -> Vec<(&'static str, [f64; 3])> {
+        let norm = 14.0_f64.sqrt();
+        let r = rotation([1.0 / norm, 2.0 / norm, 3.0 / norm], 1.1);
+        let shift = [0.4, -0.7, 0.2];
+        atoms
+            .iter()
+            .map(|&(symbol, position)| {
+                let rotated = rotate(&r, position);
+                (symbol, std::array::from_fn(|k| rotated[k] + shift[k]))
+            })
+            .collect()
+    }
+
+    fn closed_shell(atoms: &[(&str, [f64; 3])], kind: ShellKind) -> (Molecule, AoBasis) {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, kind);
+        (molecule, basis)
+    }
+
+    /// The overlaps of the functions within each shell, zero between shells.
+    fn shell_metric(basis: &AoBasis) -> Matrix {
+        let n = basis.n_functions();
+        let mut metric = Matrix::zeros(n, n);
+        for (index, shell) in basis.shells().iter().enumerate() {
+            let range = basis.functions(index);
+            let block = match shell.kind() {
+                ShellKind::Spherical => Matrix::identity(range.len()),
+                ShellKind::Cartesian => cartesian_overlaps(shell.l()),
+            };
+            for (a, i) in range.clone().enumerate() {
+                for (b, j) in range.clone().enumerate() {
+                    metric[(i, j)] = block[(a, b)];
+                }
+            }
+        }
+        metric
+    }
+
+    /// Checks that `U` is orthonormal in the shell metric, and that the overlap and the core
+    /// Hamiltonian have no elements between blocks and equal x and y blocks, relative to their
+    /// largest element.
+    fn check(molecule: &Molecule, adapted: &SymmetryAdaptedBasis<'_>) {
+        let basis = adapted.basis();
+        let u = adapted.transform();
+        let n = basis.n_functions();
+        let orthonormality = u.transpose() * shell_metric(basis) * u;
+        assert_approx_eq!(abs mat => orthonormality, Matrix::identity(n), 1e-13);
+
+        let block_of = |i: usize| adapted.blocks().iter().position(|b| b.functions().contains(&i)).unwrap();
+        for matrix in [
+            basis.matrix(&overlap()),
+            basis.matrix(&(kinetic() + Potential::nuclei(molecule))),
+        ] {
+            let adapted_matrix = u.transpose() * &matrix * u;
+            let scale = matrix.max_abs();
+            for i in 0..n {
+                for j in 0..n {
+                    if block_of(i) != block_of(j) {
+                        assert!(
+                            adapted_matrix[(i, j)].abs() <= 1e-14 * scale,
+                            "element ({i}, {j}) between blocks {} and {}: {:e}",
+                            adapted.blocks()[block_of(i)].label(),
+                            adapted.blocks()[block_of(j)].label(),
+                            adapted_matrix[(i, j)]
+                        );
+                    }
+                }
+            }
+
+            // The x and y blocks of a pair have equal matrices.
+            for x_block in adapted.blocks() {
+                let SymmetryLabel::Linear(
+                    label @ LinearLabel {
+                        component: Some(Component::X),
+                        ..
+                    },
+                ) = x_block.label()
+                else {
+                    continue;
+                };
+                let y_label = SymmetryLabel::Linear(LinearLabel {
+                    component: Some(Component::Y),
+                    ..label
+                });
+                let y_block = adapted.blocks().iter().find(|b| b.label() == y_label).unwrap();
+                for (i, k) in x_block.functions().zip(y_block.functions()) {
+                    for (j, l) in x_block.functions().zip(y_block.functions()) {
+                        assert_approx_eq!(abs => adapted_matrix[(i, j)], adapted_matrix[(k, l)], 1e-14 * scale, "{label}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn block_sizes(adapted: &SymmetryAdaptedBasis<'_>) -> Vec<(String, usize)> {
+        adapted
+            .blocks()
+            .iter()
+            .map(|block| (block.label().to_string(), block.functions().len()))
+            .collect()
+    }
+
+    fn sizes(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
+        expected.iter().map(|&(label, n)| (label.to_owned(), n)).collect()
+    }
+
+    #[test]
+    fn test_homonuclear_diatomic() {
+        // Per N atom 3s 2p 1d: σ from 3 s, 2 p_z and d_z²; π from 2 p and 1 d; δ from 1 d. Each
+        // pair of equal functions gives one g and one u function.
+        let expected = sizes(&[
+            ("σg", 6),
+            ("σu", 6),
+            ("πgx", 3),
+            ("πgy", 3),
+            ("πux", 3),
+            ("πuy", 3),
+            ("δgx", 1),
+            ("δgy", 1),
+            ("δux", 1),
+            ("δuy", 1),
+        ]);
+        for atoms in [N2.to_vec(), tilted(&N2)] {
+            let (molecule, basis) = closed_shell(&atoms, ShellKind::Spherical);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            assert_eq!(block_sizes(&adapted), expected);
+            check(&molecule, &adapted);
+        }
+    }
+
+    #[test]
+    fn test_cartesian() {
+        // The Cartesian d shells add one s-type σg and σu function.
+        let (molecule, basis) = closed_shell(&tilted(&N2), ShellKind::Cartesian);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        assert_eq!(adapted.blocks()[0].functions().len(), 7);
+        assert_eq!(adapted.blocks()[1].functions().len(), 7);
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_without_inversion() {
+        let expected = sizes(&[("σ", 12), ("πx", 6), ("πy", 6), ("δx", 2), ("δy", 2)]);
+        for atoms in [CO.to_vec(), tilted(&CO)] {
+            let (molecule, basis) = closed_shell(&atoms, ShellKind::Spherical);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            assert_eq!(block_sizes(&adapted), expected);
+            check(&molecule, &adapted);
+        }
+
+        // N2 with the inversion left out on purpose.
+        let (molecule, basis) = closed_shell(&N2, ShellKind::Spherical);
+        let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
+            panic!("N2 is linear");
+        };
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::Linear(linear.without_inversion()), &basis);
+        assert_eq!(block_sizes(&adapted), expected);
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_polyatomic() {
+        // HCN: H 2s1p, C and N 3s2p1d. CO2: the C functions are g or u by their own l.
+        let (molecule, basis) = closed_shell(&tilted(&HCN), ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        assert_eq!(
+            block_sizes(&adapted),
+            sizes(&[("σ", 15), ("πx", 7), ("πy", 7), ("δx", 2), ("δy", 2)])
+        );
+        check(&molecule, &adapted);
+
+        let (molecule, basis) = closed_shell(&tilted(&CO2), ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        assert_eq!(
+            block_sizes(&adapted),
+            sizes(&[
+                ("σg", 10),
+                ("σu", 8),
+                ("πgx", 4),
+                ("πgy", 4),
+                ("πux", 5),
+                ("πuy", 5),
+                ("δgx", 2),
+                ("δgy", 2),
+                ("δux", 1),
+                ("δuy", 1),
+            ])
+        );
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_atom() {
+        // O 3s2p1d: s and d are g, p is u.
+        let (molecule, basis) = closed_shell(&O, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        assert_eq!(
+            block_sizes(&adapted),
+            sizes(&[
+                ("σg", 4),
+                ("σu", 2),
+                ("πgx", 1),
+                ("πgy", 1),
+                ("πux", 2),
+                ("πuy", 2),
+                ("δgx", 1),
+                ("δgy", 1),
+            ])
+        );
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_no_symmetry() {
+        // Spherical functions stay as they are; Cartesian d shells are split into d and r².
+        let water = [("O", [0.0, 0.0, 0.0]), ("H", [0.0, 1.43, 1.1]), ("H", [0.0, -1.43, 1.1])];
+        let molecule = molecule(&water, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ, ShellKind::Spherical);
+        assert_eq!(Symmetry::detect(&molecule, &basis), Symmetry::None);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        assert_eq!(adapted.transform(), &Matrix::identity(basis.n_functions()));
+        assert_eq!(block_sizes(&adapted), sizes(&[("a", 24)]));
+
+        let basis = ao_basis(&molecule, CC_PVDZ, ShellKind::Cartesian);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        assert_eq!(block_sizes(&adapted), sizes(&[("a", 25)]));
+        check(&molecule, &adapted);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not on the axis")]
+    fn test_other_basis_panics() {
+        let (molecule, basis) = closed_shell(&N2, ShellKind::Spherical);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        let (_, other) = closed_shell(
+            &HCN.map(|(symbol, [x, y, z])| (symbol, [x + 0.5, y, z])),
+            ShellKind::Spherical,
+        );
+        SymmetryAdaptedBasis::new(&symmetry, &other);
+    }
+}

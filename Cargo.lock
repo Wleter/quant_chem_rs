@@ -1418,6 +1418,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_symmetry"
+version = "0.1.0"
+dependencies = [
+ "qc_basis",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_operator",
+ "qc_shell",
+ "qc_utils",
+]
+
+[[package]]
 name = "qc_utils"
 version = "0.1.0"
 dependencies = [

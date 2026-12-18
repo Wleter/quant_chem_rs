@@ -1,0 +1,14 @@
+[package]
+name = "qc_symmetry"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_matrix.workspace = true
+qc_molecule.workspace = true
+qc_shell.workspace = true
+
+[dev-dependencies]
+qc_basis = { workspace = true, features = ["test-utils"] }
+qc_operator.workspace = true
+qc_utils.workspace = true
