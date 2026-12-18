@@ -48,7 +48,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   of s shells exactly 4 functions are dropped and `S X Xᵀ S = S` within the threshold.
 - `Orbitals`: H2 STO-3G core Hamiltonian vs. the 2 × 2 closed form `(h₁₁ ± h₁₂)/(1 ± S₁₂)`
   (1e-14, labels `1σg`, `1σu`); `CᵀSC = 1`, `FC = SCε` (1e-12) for core and SAP Hamiltonians of
-  H2O, also with 3 dropped functions; tilted N2 cc-pVDZ with D∞h: same energies as without
+  H2O (Cs: 6 a′, 1 a″), also with 3 dropped functions; tilted N2 cc-pVDZ with D∞h: same energies as without
   symmetry (1e-11), numbering per block. The core Hamiltonian of N2 puts 1σu below 1σg (tiny
   splitting), SAP and RHF the other way.
 - Orthogonalisation with symmetry: N2 blocks equal the adapted blocks, `XᵀSX = 1` (1e-13); N2 with

@@ -2,19 +2,21 @@
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
-Linear molecules so far (3a); planar Cs comes in 3c. `qc_scf` orthogonalises and diagonalises
-per block (3b). Entry points:
-`Symmetry::detect`, `LinearSymmetry`, `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
+Linear molecules (3a) and planar ones, Cs (3c). `qc_scf` orthogonalises and diagonalises per
+block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`,
+`SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
 `test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf` (dev: `qc_hartree_fock`)
 
 ## Modules
 
-- `symmetry` — `Symmetry::{None, Linear}`, `LinearSymmetry` (origin, axis, perpendicular,
-  optional inversion centre, `without_inversion`), detection, `inverted_shell` pairing.
-- `label` — `SymmetryLabel::{A, Linear(LinearLabel)}`, `Parity`, `Component`; `Ord` = block order
-  (Λ, then g/u, then x/y); `Display` as `σg`, `πux`, `a`.
+- `symmetry` — `Symmetry::{None, Linear, Planar}`, `LinearSymmetry` (origin, axis, perpendicular,
+  optional inversion centre, `without_inversion`), `PlanarSymmetry::new(point, normal)` (public, so
+  a scan can keep its plane at collinear points), detection, `inverted_shell` pairing.
+- `label` — `SymmetryLabel::{A, Linear(LinearLabel), Planar(Reflection)}`, `Parity`, `Component`,
+  `Reflection::{Even, Odd}`; `Ord` = block order (Λ, then g/u, then x/y; a′ before a″); `Display`
+  as `σg`, `πux`, `a`, `a′` (U+2032), `a″` (U+2033).
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
   (columns = adapted functions), sorted blocks; `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.
@@ -30,6 +32,10 @@ per block (3b). Entry points:
 - Detection tolerance 1e-10 bohr (points equal, point on axis). Axis from the first atom to the
   farthest point; a single centre is linear about z. Perpendicular `e₁`: the coordinate axis with
   the smallest component along the axis, projected; jumps only where that choice switches.
+- Planar (only if not linear): normal = axis × (point farthest from the axis); every point within
+  1e-10 bohr of the plane. Three atoms are always planar.
+- Planar functions: `axial_functions` about the normal; even (a′) iff `l − 2k + |m|` is even (the
+  power of the normal coordinate in `S_{l−2k,m}` is `l − 2k − |m|` minus an even number).
 - Inversion centre = centroid of the atoms; requires mirrored atoms of equal element and ghost
   flag, and mirrored centres with equal shell lists (paired in order; `l`, kind, exponents,
   coefficients compared exactly).
@@ -38,15 +44,19 @@ per block (3b). Entry points:
   shell metric). Inversion pairs `(φ_A ± (−1)^l φ_B)/√2`; shells on the centre get parity `(−1)^l`.
   `Symmetry::None` keeps spherical shells as identity and still splits Cartesian ones (D10).
 - `m > 0` ↔ `Component::X` (cos, even under reflection in the axis–`e₁` plane), `m < 0` ↔ `Y`.
-- Mismatched symmetry and basis panic (off-axis shell, missing inversion partner).
+- Mismatched symmetry and basis panic (off-axis or off-plane shell, missing inversion partner).
 
 ## Verification
 
 - Polynomial substitution (identity, 45° frame), `r²` product; d split closed form (`r²/√5`).
 - Per shell, `l ≤ 5`, both kinds, tilted frame: orthonormal (1e-13); turning the frame by θ about
   `e₃` mixes `f_m`, `f_−m` exactly by `cos/sin(mθ)` (1e-13), which checks `m` and the x/y pairing.
-- Detection: atom, N2, CO, HCN, CO2, tilted N2 (closed-form perpendicular), H2O → None, off-axis
-  1e-8 → None and 1e-12 → linear, ghost partner and different basis remove the inversion.
-- Blocks: N2 (aligned, tilted, Cartesian), CO, HCN, CO2, O atom, H2O `None`: block sizes by hand
+  Flipping `e₃` changes each function by its reflection parity (1e-13).
+- Detection: atom, N2, CO, HCN, CO2, tilted N2 (closed-form perpendicular), H2O → planar (normal
+  x), HCN off-axis 1e-8 → planar and 1e-12 → linear, tilted formaldehyde → planar (H off-plane
+  1e-12 still planar, 1e-8 None), NH3 → None, ghost partner and different basis remove the
+  inversion.
+- Blocks: N2 (aligned, tilted, Cartesian), CO, HCN, CO2, O atom, H2O `None`, H2O (aligned, tilted)
+  and tilted HNO Cs in both kinds, tilted N2 with a plane through its axis: block sizes by hand
   count; `Uᵀ S U` and `Uᵀ h U` between blocks ≤ 1e-14 × largest element, x and y blocks equal to
   the same tolerance; `U` orthonormal in the shell metric (1e-13).

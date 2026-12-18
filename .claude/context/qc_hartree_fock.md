@@ -32,12 +32,15 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 ## Verification
 
 - RHF total and orbital energies vs. PySCF 2.15.1 (tested 1e-9 Eₕ): H2 and H2O STO-3G, HeH⁺ with
-  Szabo–Ostlund's exponents, H2O cc-pVDZ spherical and Cartesian, N2 and CO cc-pVDZ. Measured for
+  Szabo–Ostlund's exponents, H2O cc-pVDZ spherical and Cartesian, N2, CO and HNO cc-pVDZ. Measured for
   spherical cc-pVDZ with plain iterations: 4e-13 Eₕ in the total energy. Stretched H2O STO-3G
   also tested. Tests use the detected symmetry.
-- Orbital symmetries of H2, HeH⁺, N2, CO vs. PySCF `Dooh`/`Coov` (labels without x/y component,
-  all orbitals in energy order). Tilted Cartesian N2: D∞h, C∞v and no symmetry give the same
-  energy (1e-10), orbital energies (1e-9) and density (1e-8).
+- Orbital symmetries of H2, HeH⁺, N2, CO vs. PySCF `Dooh`/`Coov` and of HNO vs. `Cs` (labels
+  without x/y component, all orbitals in energy order). Water references have no labels: PySCF's
+  `Cs` for C2v water need not pick the molecular plane. Tilted Cartesian N2: D∞h, C∞v, a plane
+  through the axis and no symmetry give the same energy (1e-10), orbital energies (1e-9) and
+  density (1e-8); tilted Cartesian HNO with Cs likewise. Water tests now run with Cs; the
+  iteration-count bounds still hold.
 - SAP orbital energies of N2, CO vs. PySCF differ by up to 1.2e-11 (todo, test ignored).
 - SAP orbital energies vs. PySCF three-centre integrals (its `make_sap` fails for Cartesian
   functions), tested 5e-12: the worst, 1.3e-12 (H2O cc-pVDZ, level 18), is PySCF's error. With

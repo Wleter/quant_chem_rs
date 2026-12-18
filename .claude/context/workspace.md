@@ -22,7 +22,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
-| `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear so far) |
+| `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
 | `qc_iteration` | Convergence acceleration of iterations: `Diis` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |

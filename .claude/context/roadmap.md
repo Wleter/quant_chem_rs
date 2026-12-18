@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 3c (planar molecules, Cs) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 4 (occupations per irrep) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -269,11 +269,16 @@ latter.
      `Dooh`/`Coov`, tilted = aligned. API: `ScfSystem::new(molecule, basis, &symmetry,
      threshold)`, `Orbitals::labels()` (`OrbitalLabel`, `1σg`). Finding: SAP orbital energies of
      N2/CO differ from PySCF by up to 1.2e-11 (todo; not from symmetry). (done: fa24711)
-   - 3c [ ] planar molecules (Cs): detection and `a′`/`a″` labels, same transforms. Verification
-     vs. PySCF `Cs`.
-   - Claude's choices: the second perpendicular direction (`πx`/`πy`, plane of collinear points)
-     is the lab axis closest to perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ
-     fixtures added to `qc_basis/test_data`.
+   - 3c [x] planar molecules (Cs): detection (if not linear; normal from the point farthest from
+     the axis) and `a′`/`a″` labels, same transforms; `PlanarSymmetry::new(point, normal)` public
+     for planes of linear molecules. Verification: HNO cc-pVDZ total/orbital energies and labels
+     vs. PySCF `Cs`; Cs = no symmetry for tilted HNO and N2 with a plane (1e-10). Deviation: water
+     is solved with Cs but its PySCF references stay without labels (PySCF may pick the other
+     mirror plane). (done: <16bbe1a>)
+   - Claude's choices: the second perpendicular direction (`πx`/`πy`) is the lab axis closest to
+     perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ fixtures added to
+     `qc_basis/test_data`; the plane at collinear points of a scan is passed explicitly, not
+     detected.
 4. [ ] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
    curve stays in one configuration.
 5. [ ] Damping and level shifting.
