@@ -17,8 +17,8 @@ use crate::Operator;
 
 /// A sum of the potentials [`inverse_distance`] and [`smeared_inverse_distance`] with coefficients.
 ///
-/// Adding potentials with [`sum`](Iterator::sum) gives one potential, whose centres share most of the
-/// work when the matrix is computed. `+` works too, but computes a matrix for each side.
+/// Adding potentials with [`sum`](Iterator::sum) gives one potential, whose centres share most of
+/// the work when the matrix is computed. `+` works too, but computes a matrix for each side.
 ///
 /// # Examples
 ///
