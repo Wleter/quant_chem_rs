@@ -16,6 +16,7 @@
 //! All lengths are in bohr.
 
 mod adapted_basis;
+pub mod input;
 mod label;
 mod polynomial;
 mod shell_functions;
@@ -31,6 +32,7 @@ pub use label::{
     Component,
     LinearLabel,
     Parity,
+    ParseSymmetryLabelError,
     Reflection,
     SymmetryLabel,
 };

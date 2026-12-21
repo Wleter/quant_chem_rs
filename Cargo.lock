@@ -1408,7 +1408,11 @@ dependencies = [
  "qc_shell",
  "qc_symmetry",
  "qc_utils",
+ "schemars",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "unit_systems",
 ]
 
 [[package]]
@@ -1430,6 +1434,10 @@ dependencies = [
  "qc_operator",
  "qc_shell",
  "qc_utils",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2004,6 +2012,8 @@ source = "git+https://github.com/Wleter/coupled_chan_rs.git?rev=448834e8a56df14a
 dependencies = [
  "num-rational",
  "num-traits",
+ "schemars",
+ "serde",
  "thiserror 2.0.21",
 ]
 

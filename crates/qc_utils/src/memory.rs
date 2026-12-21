@@ -7,7 +7,8 @@
 //! Each [`MemoryReservation`] gives its bytes back when it is dropped, so the budget tracks the
 //! total held at any time. Small data (matrices of size `N²`, scratch buffers) is not tracked.
 //!
-//! The limit will come from the input file; until then callers construct the budget directly.
+//! The limit comes from the input file as a [`MemoryInput`] (feature `input`), such as
+//! `[8, "GiB"]`.
 //!
 //! # Examples
 //!
@@ -42,6 +43,15 @@ use std::sync::atomic::{
 };
 
 use thiserror::Error;
+
+#[cfg(feature = "input")]
+mod input;
+#[cfg(feature = "input")]
+pub use input::{
+    MemoryInput,
+    MemoryInputError,
+    MemoryUnit,
+};
 
 /// A limit on the total size of the tracked allocations of a calculation, and the running
 /// total of what is reserved.

@@ -10,8 +10,12 @@ qc_molecule.workspace = true
 qc_operator.workspace = true
 qc_shell.workspace = true
 qc_symmetry.workspace = true
+qc_utils = { workspace = true, features = ["input"] }
+schemars.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+unit_systems = { workspace = true, features = ["serde", "schemars"] }
 
 [dev-dependencies]
 qc_basis = { workspace = true, features = ["test-utils"] }
-qc_utils.workspace = true
+serde_json.workspace = true

@@ -9,9 +9,11 @@
 //! Violations of `anyOf`/`oneOf` (enums with data, untagged enums, optional structs) are not
 //! reported: the validator only says that no variant matched, which doesn't help the user. Such
 //! values are left to serde, whose error names the variant problem. This follows
-//! `coupled_chan_rs/crates/cc_calculations/src/problems.rs`. The exception is a `oneOf` whose
+//! `coupled_chan_rs/crates/cc_calculations/src/problem.rs`. The exception is a `oneOf` whose
 //! alternatives are all constants, the schema of an enum of unit variants with doc comments: it
-//! is reported like an `enum`, with the allowed values.
+//! is reported like an `enum`, with the allowed values. An internally tagged enum flattened into
+//! a section can avoid the `oneOf` altogether with [`sections_by_tag`], whose tag selects the
+//! variant's schema and keeps the paths of its errors.
 //!
 //! An `Option` field gets an `anyOf` schema (the value or `null`), which hides errors inside it.
 //! For an optional field with `#[serde(default)]`, `#[schemars(with = "T")]` gives it the plain
@@ -20,9 +22,16 @@
 use std::fmt;
 
 use jsonschema::error::ValidationErrorKind;
-use schemars::JsonSchema;
+use schemars::{
+    JsonSchema,
+    Schema,
+};
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{
+    Map,
+    Value,
+    json,
+};
 use thiserror::Error;
 
 /// One place where an input value doesn't match its schema.
@@ -105,6 +114,8 @@ fn violation(error: &jsonschema::ValidationError<'_>) -> Option<SchemaViolation>
             let allowed: Vec<String> = options.as_array().into_iter().flatten().map(Value::to_string).collect();
             not_allowed(error.instance(), &allowed)
         }
+        // Only `sections_by_tag` generates `false` schemas, for fields of another variant.
+        ValidationErrorKind::FalseSchema => "not allowed with this choice of the tag (e.g. `method`)".to_owned(),
         _ => error.to_string(),
     };
 
@@ -149,6 +160,242 @@ fn readable_path(pointer: &str) -> String {
         .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
         .collect::<Vec<_>>()
         .join(".")
+}
+
+/// Rewrites the schema of an internally tagged enum so that the tag selects the schema of the
+/// variant's fields with `if`/`then` instead of a `oneOf`. Use it as
+/// `#[schemars(transform = qc_utils::input::sections_by_tag)]` on the enum.
+///
+/// The enum is meant to be `#[serde(flatten)]`ed into an input section, so that the tag and the
+/// variant's fields (typically whole subsections) sit beside the other entries:
+///
+/// ```json5
+/// { method: "rhf", scf: { ... }, molecule: { ... } }
+/// ```
+///
+/// A `oneOf` over the variants would hide every error inside a variant behind "no variant
+/// matched" (see the [module documentation](self)). With `if`/`then`, the validator checks the
+/// fields of the chosen variant only and reports their violations with their paths
+/// (`scf.convergence.energy`), and an editor still knows which fields belong to which tag. A
+/// wrong tag value is reported with the allowed values; the tag's schema keeps the variants' doc
+/// comments.
+///
+/// A field of another variant (`ccsd: { ... }` with `method: "rhf"`) is reported at its own path
+/// as not allowed with the chosen tag. For keys no variant knows, give the section that flattens
+/// the enum `#[schemars(extend("unevaluatedProperties" = false))]` instead of
+/// `#[serde(deny_unknown_fields)]` (which serde doesn't support together with `flatten`).
+///
+/// # Panics
+///
+/// Panics if the schema is not a `oneOf` of object schemas that all have one property with a
+/// `const` value (the tag), or if a variant's schema has keys other than `type`, `properties`,
+/// `required` and `description` (e.g. from `deny_unknown_fields` on the enum). These are errors
+/// in the enum's attributes, found when its schema is first generated.
+///
+/// # Examples
+///
+/// ```
+/// use qc_utils::input::{
+///     InputError,
+///     deserialize_validated,
+/// };
+/// use schemars::JsonSchema;
+/// use serde::Deserialize;
+/// use serde_json::json;
+///
+/// #[derive(Deserialize, JsonSchema)]
+/// #[schemars(extend("unevaluatedProperties" = false))]
+/// struct Calculation {
+///     name: String,
+///     #[serde(flatten)]
+///     method: Method,
+/// }
+///
+/// #[derive(Deserialize, JsonSchema)]
+/// #[serde(tag = "method", rename_all = "snake_case")]
+/// #[schemars(transform = qc_utils::input::sections_by_tag)]
+/// enum Method {
+///     /// The quick one.
+///     Quick,
+///     /// The careful one.
+///     Careful { careful: Settings },
+/// }
+///
+/// #[derive(Deserialize, JsonSchema)]
+/// #[serde(deny_unknown_fields)]
+/// struct Settings {
+///     #[schemars(range(min = 1))]
+///     passes: u32,
+/// }
+///
+/// let input = json!({ "name": "a", "method": "careful", "careful": { "passes": 2 } });
+/// let calculation: Calculation = deserialize_validated(input).unwrap();
+/// assert!(matches!(calculation.method, Method::Careful { careful: Settings { passes: 2 } }));
+///
+/// let input = json!({ "name": "a", "method": "careful", "careful": { "passes": 0 } });
+/// let Err(InputError::Schema(violations)) = deserialize_validated::<Calculation>(input) else {
+///     panic!("expected a schema violation");
+/// };
+/// assert_eq!(violations[0].path, "careful.passes");
+/// ```
+pub fn sections_by_tag(schema: &mut Schema) {
+    let Some(Value::Array(variants)) = schema.remove("oneOf") else {
+        panic!("`sections_by_tag` needs the `oneOf` schema of an internally tagged enum");
+    };
+    let tag = tag_name(&variants);
+
+    let variants: Vec<TaggedVariant> = variants
+        .into_iter()
+        .map(|variant| TaggedVariant::new(variant, &tag))
+        .collect();
+
+    // Every field of every variant is listed at the top level with the schema `true`, so it
+    // always counts as evaluated, also when its variant's `then` fails; otherwise
+    // `unevaluatedProperties` would add a misleading error for it. Each `then` forbids the
+    // fields of the other variants instead.
+    let mut properties = Map::new();
+    properties.insert(
+        tag.clone(),
+        json!({ "oneOf": variants.iter().map(|v| &v.tag_value).collect::<Vec<_>>() }),
+    );
+    for variant in &variants {
+        properties.extend(variant.properties.keys().map(|name| (name.clone(), Value::Bool(true))));
+    }
+
+    let conditions: Vec<Value> = variants
+        .iter()
+        .map(|variant| {
+            let mut then_properties = variant.properties.clone();
+            for name in properties.keys().filter(|name| **name != tag) {
+                then_properties.entry(name.clone()).or_insert(Value::Bool(false));
+            }
+            json!({
+                "if": { "properties": { &tag: { "const": variant.tag_value["const"] } }, "required": [&tag] },
+                "then": { "properties": then_properties, "required": variant.required },
+            })
+        })
+        .collect();
+
+    schema.insert("type".to_owned(), json!("object"));
+    schema.insert("properties".to_owned(), Value::Object(properties));
+    schema.insert("required".to_owned(), json!([&tag]));
+    schema.insert("allOf".to_owned(), Value::Array(conditions));
+}
+
+/// The parts of one variant's schema that [`sections_by_tag`] rearranges.
+struct TaggedVariant {
+    /// The schema of the tag (`const`, `type`, the variant's description).
+    tag_value: Value,
+    /// The schemas of the variant's fields, without the tag.
+    properties: Map<String, Value>,
+    /// The required fields, without the tag.
+    required: Vec<Value>,
+}
+
+impl TaggedVariant {
+    fn new(variant: Value, tag: &str) -> Self {
+        let Value::Object(mut variant) = variant else {
+            panic!("a variant schema is not an object: {variant}");
+        };
+        let unexpected: Vec<&String> = variant
+            .keys()
+            .filter(|key| !["type", "properties", "required", "description"].contains(&key.as_str()))
+            .collect();
+        assert!(
+            unexpected.is_empty(),
+            "`sections_by_tag` can't move the keys {unexpected:?} of a variant schema into `then`"
+        );
+
+        let Some(Value::Object(mut properties)) = variant.remove("properties") else {
+            panic!("a variant schema has no `properties`");
+        };
+        let mut tag_value = properties.remove(tag).expect("every variant has the tag");
+        if let (Some(description), Value::Object(tag_value)) = (variant.remove("description"), &mut tag_value) {
+            tag_value.insert("description".to_owned(), description);
+        }
+        let required = match variant.remove("required") {
+            Some(Value::Array(required)) => required.into_iter().filter(|name| name != tag).collect(),
+            _ => Vec::new(),
+        };
+
+        Self {
+            tag_value,
+            properties,
+            required,
+        }
+    }
+}
+
+/// Requires the number of a physical quantity written as `[value, "unit"]` (such as
+/// `unit_systems::quantities::Scalar`) to be positive. Use it as
+/// `#[schemars(transform = qc_utils::input::positive_quantity)]` on the field.
+///
+/// The quantity's own schema can't say this, because the sign is a property of the field.
+/// Violations are reported at the number, e.g. `convergence.energy.0`.
+///
+/// # Examples
+///
+/// ```
+/// use qc_utils::input::{
+///     InputError,
+///     deserialize_validated,
+/// };
+/// use schemars::JsonSchema;
+/// use serde::Deserialize;
+/// use serde_json::json;
+///
+/// #[derive(Deserialize, JsonSchema)]
+/// struct Settings {
+///     #[schemars(transform = qc_utils::input::positive_quantity)]
+///     threshold: (f64, String),
+/// }
+///
+/// let input = json!({ "threshold": [0, "Hartree"] });
+/// let Err(InputError::Schema(violations)) = deserialize_validated::<Settings>(input) else {
+///     panic!("expected a schema violation");
+/// };
+/// assert_eq!(violations[0].path, "threshold.0");
+/// ```
+pub fn positive_quantity(schema: &mut Schema) {
+    constrain_quantity_value(schema, "exclusiveMinimum");
+}
+
+/// Requires the number of a physical quantity written as `[value, "unit"]` to be at least 0, as
+/// [`positive_quantity`] requires it to be positive.
+pub fn non_negative_quantity(schema: &mut Schema) {
+    constrain_quantity_value(schema, "minimum");
+}
+
+/// Adds the bound `keyword: 0` to the first item of an array schema. The schema may be a `$ref`
+/// to the quantity's definition, which 2020-12 schemas allow beside other keywords.
+fn constrain_quantity_value(schema: &mut Schema, keyword: &str) {
+    let object = schema.ensure_object();
+    match object.get_mut("prefixItems").and_then(|items| items.get_mut(0)) {
+        Some(Value::Object(value)) => {
+            value.insert(keyword.to_owned(), json!(0));
+        }
+        Some(_) => panic!("the first item of a quantity schema is not an object"),
+        None => {
+            object.insert("prefixItems".to_owned(), json!([{ keyword: 0 }]));
+        }
+    }
+}
+
+/// Returns the name of the property that has a `const` value in every variant schema.
+fn tag_name(variants: &[Value]) -> String {
+    let has_const = |variant: &Value, name: &str| variant["properties"][name].get("const").is_some();
+    let first = variants.first().expect("an enum schema has at least one variant");
+    let candidates = first["properties"]
+        .as_object()
+        .into_iter()
+        .flat_map(|properties| properties.keys());
+    let tags: Vec<&String> = candidates
+        .filter(|name| variants.iter().all(|variant| has_const(variant, name)))
+        .collect();
+    match tags.as_slice() {
+        [tag] => (*tag).clone(),
+        _ => panic!("`sections_by_tag` needs exactly one tag property with a `const` value, found {tags:?}"),
+    }
 }
 
 #[cfg(test)]
@@ -283,5 +530,200 @@ mod tests {
         assert_eq!(readable_path(""), "(root)");
         assert_eq!(readable_path("/atoms/1/element"), "atoms.1.element");
         assert_eq!(readable_path("/a~1b/c~0d"), "a/b.c~d");
+    }
+
+    /// A section with a flattened enum whose tag selects the subsection.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[schemars(extend("unevaluatedProperties" = false))]
+    struct Calculation {
+        name: String,
+        #[serde(flatten)]
+        method: Method,
+    }
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[serde(tag = "method", rename_all = "snake_case")]
+    #[schemars(transform = sections_by_tag)]
+    enum Method {
+        /// No settings.
+        Quick,
+        /// Settings in `careful`.
+        Careful {
+            #[serde(default)]
+            careful: Careful,
+        },
+        /// Settings in `tuned`, required.
+        Tuned { tuned: Careful },
+    }
+
+    #[derive(Debug, Default, PartialEq, Deserialize, JsonSchema)]
+    #[serde(default, deny_unknown_fields)]
+    struct Careful {
+        #[schemars(range(min = 1))]
+        passes: u32,
+    }
+
+    fn calculation_violations(value: Value) -> Vec<SchemaViolation> {
+        match deserialize_validated::<Calculation>(value) {
+            Err(InputError::Schema(violations)) => violations,
+            other => panic!("expected schema violations, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sections_by_tag_schema() {
+        let schema = schemars::schema_for!(Calculation);
+        let schema = schema.as_value();
+        let tag_values: Vec<&Value> = schema["properties"]["method"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| &value["const"])
+            .collect();
+        assert_eq!(tag_values, ["quick", "careful", "tuned"]);
+        assert_eq!(
+            schema["properties"]["method"]["oneOf"][1]["description"],
+            "Settings in `careful`."
+        );
+        assert_eq!(schema["required"], json!(["name", "method"]));
+
+        let conditions = schema["allOf"].as_array().unwrap();
+        assert_eq!(conditions.len(), 3);
+        assert_eq!(conditions[1]["if"]["properties"]["method"]["const"], "careful");
+        assert!(conditions[1]["then"]["properties"]["careful"].is_object());
+        assert_eq!(conditions[0]["then"]["properties"]["careful"], false);
+        assert_eq!(conditions[2]["then"]["properties"]["careful"], false);
+        assert_eq!(schema["properties"]["careful"], true);
+        assert_eq!(conditions[1]["then"]["required"], json!([]));
+        assert_eq!(conditions[2]["then"]["required"], json!(["tuned"]));
+        assert_eq!(schema["unevaluatedProperties"], false);
+        assert!(schema.get("oneOf").is_none());
+    }
+
+    #[test]
+    fn sections_by_tag_valid_input() {
+        let quick: Calculation = deserialize_validated(json!({ "name": "a", "method": "quick" })).unwrap();
+        assert_eq!(quick.name, "a");
+        assert!(matches!(quick.method, Method::Quick));
+
+        let value = json!({ "name": "a", "method": "tuned", "tuned": { "passes": 2 } });
+        let tuned: Calculation = deserialize_validated(value).unwrap();
+        assert!(matches!(
+            tuned.method,
+            Method::Tuned {
+                tuned: Careful { passes: 2 }
+            }
+        ));
+
+        let default: Calculation = deserialize_validated(json!({ "name": "a", "method": "careful" })).unwrap();
+        assert!(matches!(default.method, Method::Careful { careful } if careful == Careful::default()));
+
+        let value = json!({ "name": "a", "method": "careful", "careful": { "passes": 3 } });
+        let careful: Calculation = deserialize_validated(value).unwrap();
+        assert!(matches!(
+            careful.method,
+            Method::Careful {
+                careful: Careful { passes: 3 }
+            }
+        ));
+    }
+
+    #[test]
+    fn sections_by_tag_violations_keep_their_paths() {
+        let value = json!({ "name": "a", "method": "careful", "careful": { "passes": 0, "speed": 1 } });
+        let mut paths: Vec<String> = calculation_violations(value).into_iter().map(|v| v.path).collect();
+        paths.sort_unstable();
+        assert_eq!(
+            paths,
+            ["careful", "careful.passes"],
+            "no extra error for the evaluated `careful`"
+        );
+
+        let violations = calculation_violations(json!({ "name": "a", "method": "tuned" }));
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].path, "(root)");
+        assert!(violations[0].message.contains("tuned"), "{}", violations[0].message);
+    }
+
+    #[test]
+    fn sections_by_tag_rejects_unknown_tags_and_foreign_sections() {
+        let violations = calculation_violations(json!({ "name": "a", "method": "slow" }));
+        assert_eq!(
+            violations,
+            [SchemaViolation {
+                path: "method".to_owned(),
+                message: r#""slow" is not one of the allowed values: "quick", "careful", "tuned""#.to_owned(),
+            }]
+        );
+
+        let violations = calculation_violations(json!({ "name": "a", "method": "quick", "careful": { "passes": 2 } }));
+        assert_eq!(
+            violations,
+            [SchemaViolation {
+                path: "careful".to_owned(),
+                message: "not allowed with this choice of the tag (e.g. `method`)".to_owned(),
+            }]
+        );
+
+        let violations = calculation_violations(json!({ "name": "a", "method": "quick", "extra": 1 }));
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert_eq!(violations[0].path, "(root)");
+        assert!(violations[0].message.contains("extra"), "{}", violations[0].message);
+
+        let violations = calculation_violations(json!({ "name": "a" }));
+        assert_eq!(violations.len(), 1, "{violations:?}");
+        assert!(violations[0].message.contains("method"), "{}", violations[0].message);
+    }
+
+    #[test]
+    #[should_panic(expected = "needs the `oneOf` schema of an internally tagged enum")]
+    fn sections_by_tag_panics_without_one_of() {
+        sections_by_tag(&mut schemars::schema_for!(Careful));
+    }
+
+    /// A quantity with its own schema definition, referenced by `$ref`.
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[allow(dead_code, reason = "only the schema is tested")]
+    struct Quantity(f64, String);
+
+    #[derive(Debug, Deserialize, JsonSchema)]
+    #[allow(dead_code, reason = "only the schema is tested")]
+    struct Bounds {
+        #[serde(default)]
+        #[schemars(with = "(f64, String)", transform = positive_quantity)]
+        inline: Option<(f64, String)>,
+        #[serde(default)]
+        #[schemars(with = "Quantity", transform = positive_quantity)]
+        referenced: Option<Quantity>,
+        #[serde(default)]
+        #[schemars(with = "Quantity", transform = non_negative_quantity)]
+        non_negative: Option<Quantity>,
+    }
+
+    #[test]
+    fn quantity_bounds() {
+        let schema = schemars::schema_for!(Bounds);
+        let properties = &schema.as_value()["properties"];
+        assert_eq!(properties["referenced"]["prefixItems"], json!([{ "exclusiveMinimum": 0 }]));
+        assert!(properties["referenced"].get("$ref").is_some());
+        assert_eq!(properties["inline"]["prefixItems"][0]["exclusiveMinimum"], 0);
+        assert_eq!(properties["inline"]["prefixItems"][0]["type"], "number");
+
+        let value = json!({ "inline": [1e-9, "a"], "referenced": [2, "b"], "non_negative": [0, "c"] });
+        assert!(deserialize_validated::<Bounds>(value).is_ok());
+
+        let violations = |value| match deserialize_validated::<Bounds>(value) {
+            Err(InputError::Schema(violations)) => violations,
+            other => panic!("expected schema violations, got {other:?}"),
+        };
+        let found = violations(json!({ "inline": [0, "a"], "referenced": [-1, "b"], "non_negative": [-1e-9, "c"] }));
+        let mut paths: Vec<&str> = found.iter().map(|v| v.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["inline.0", "non_negative.0", "referenced.0"]);
+
+        // The quantity's own schema still applies beside the bound.
+        let found = violations(json!({ "referenced": [1, 2] }));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path, "referenced.1");
     }
 }

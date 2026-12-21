@@ -15,6 +15,7 @@
 
 mod convergence;
 mod density;
+pub mod input;
 mod occupation;
 mod orbitals;
 mod orthogonalization;

@@ -1,6 +1,9 @@
 //! Labels of symmetry blocks.
 
 use std::fmt;
+use std::str::FromStr;
+
+use thiserror::Error;
 
 /// The symmetry species of a block of functions or of an orbital.
 ///
@@ -123,10 +126,12 @@ impl fmt::Display for SymmetryLabel {
     }
 }
 
+/// The letters of `Λ = 0, 1, …`; larger `Λ` are written `Λ7`.
+const LAMBDA_LETTERS: [&str; 7] = ["σ", "π", "δ", "φ", "γ", "η", "ι"];
+
 impl fmt::Display for LinearLabel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const LETTERS: [&str; 7] = ["σ", "π", "δ", "φ", "γ", "η", "ι"];
-        match LETTERS.get(self.lambda as usize) {
+        match LAMBDA_LETTERS.get(self.lambda as usize) {
             Some(letter) => f.write_str(letter)?,
             None => write!(f, "Λ{}", self.lambda)?,
         }
@@ -143,9 +148,174 @@ impl fmt::Display for LinearLabel {
     }
 }
 
+/// Error returned when parsing a [`SymmetryLabel`] from a string.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "`{0}` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx) or in \
+     ASCII (a', a'', sigma_g, pi_u, delta_x)"
+)]
+pub struct ParseSymmetryLabelError(pub String);
+
+impl FromStr for SymmetryLabel {
+    type Err = ParseSymmetryLabelError;
+
+    /// Parses a label in the form [`Display`](fmt::Display) writes it, such as `a′` (U+2032),
+    /// `a″` (U+2033), `σg`, `πu` or `πux`, or in its ASCII form, for typing:
+    ///
+    /// - `a'` and `a''` for `a′` and `a″`;
+    /// - the name of the Greek letter (`sigma`, `pi`, `delta`, `phi`, `gamma`, `eta`, `iota`, and
+    ///   `lambda7` for `Λ7`), followed by `_` and the rest if there is one: `sigma_g`, `pi_ux`,
+    ///   `delta_x`, `sigma`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_symmetry::SymmetryLabel;
+    ///
+    /// let pi_u: SymmetryLabel = "πu".parse().unwrap();
+    /// assert_eq!(pi_u.to_string(), "πu");
+    /// assert_eq!("pi_u".parse(), Ok(pi_u));
+    /// assert_eq!("a''".parse::<SymmetryLabel>().unwrap().to_string(), "a″");
+    /// assert!("pu".parse::<SymmetryLabel>().is_err());
+    /// ```
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let label = match text {
+            "a" => Some(Self::A),
+            "a′" | "a'" => Some(Self::Planar(Reflection::Even)),
+            "a″" | "a''" => Some(Self::Planar(Reflection::Odd)),
+            _ => parse_linear(text).map(Self::Linear),
+        };
+        label.ok_or_else(|| ParseSymmetryLabelError(text.to_owned()))
+    }
+}
+
+/// ASCII names of the letters in [`LAMBDA_LETTERS`].
+const LAMBDA_NAMES: [&str; 7] = ["sigma", "pi", "delta", "phi", "gamma", "eta", "iota"];
+
+/// Parses `σ`, `πu`, `δgx`, `Λ7`, `sigma`, `pi_u`, `delta_gx`, `lambda7` and the like, or returns
+/// `None`.
+fn parse_linear(text: &str) -> Option<LinearLabel> {
+    // The Greek form has the parity and component right after the letter, the ASCII form after
+    // an underscore.
+    let (lambda, suffix) = match split_lambda(text, &LAMBDA_LETTERS, "Λ") {
+        Some(found) => found,
+        None => {
+            let (lambda, rest) = split_lambda(text, &LAMBDA_NAMES, "lambda")?;
+            match rest.strip_prefix('_') {
+                Some(suffix) if !suffix.is_empty() => (lambda, suffix),
+                None if rest.is_empty() => (lambda, rest),
+                _ => return None,
+            }
+        }
+    };
+
+    let (parity, rest) = match suffix.as_bytes().first() {
+        Some(b'g') => (Some(Parity::Gerade), &suffix[1..]),
+        Some(b'u') => (Some(Parity::Ungerade), &suffix[1..]),
+        _ => (None, suffix),
+    };
+    let component = match rest {
+        "" => None,
+        "x" if lambda > 0 => Some(Component::X),
+        "y" if lambda > 0 => Some(Component::Y),
+        _ => return None,
+    };
+
+    Some(LinearLabel {
+        lambda,
+        parity,
+        component,
+    })
+}
+
+/// Splits `text` into `Λ` and the rest: `Λ` from the start of `text`, which is one of `names`
+/// (`Λ = 0, 1, …`) or `numbered` followed by `Λ ≥ 7` without leading zeros (`Λ7`, `lambda12`).
+fn split_lambda<'a>(text: &'a str, names: &[&str; 7], numbered: &str) -> Option<(u32, &'a str)> {
+    let named = names
+        .iter()
+        .enumerate()
+        .find_map(|(lambda, name)| Some((lambda as u32, text.strip_prefix(name)?)));
+    if named.is_some() {
+        return named;
+    }
+
+    let digits = text.strip_prefix(numbered)?;
+    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+    let lambda: u32 = digits[..end].parse().ok()?;
+    // Below 7 the letters are used, so `Λ1` is not a label.
+    if (lambda as usize) < names.len() || digits.starts_with('0') {
+        return None;
+    }
+    Some((lambda, &digits[end..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_inverts_display() {
+        let mut labels = vec![
+            SymmetryLabel::A,
+            SymmetryLabel::Planar(Reflection::Even),
+            SymmetryLabel::Planar(Reflection::Odd),
+        ];
+        for lambda in [0, 1, 2, 6, 7, 12] {
+            for parity in [None, Some(Parity::Gerade), Some(Parity::Ungerade)] {
+                let components: &[Option<Component>] = if lambda == 0 {
+                    &[None]
+                } else {
+                    &[None, Some(Component::X), Some(Component::Y)]
+                };
+                labels.extend(components.iter().map(|&component| linear(lambda, parity, component)));
+            }
+        }
+        for label in labels {
+            assert_eq!(label.to_string().parse(), Ok(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn test_parse_ascii() {
+        for (ascii, greek) in [
+            ("a'", "a′"),
+            ("a''", "a″"),
+            ("sigma", "σ"),
+            ("sigma_g", "σg"),
+            ("pi_u", "πu"),
+            ("pi_ux", "πux"),
+            ("pi_x", "πx"),
+            ("delta_gy", "δgy"),
+            ("phi_u", "φu"),
+            ("gamma", "γ"),
+            ("eta_g", "ηg"),
+            ("iota_uy", "ιuy"),
+            ("lambda7", "Λ7"),
+            ("lambda12_gx", "Λ12gx"),
+        ] {
+            assert_eq!(ascii.parse::<SymmetryLabel>(), greek.parse(), "{ascii}");
+            assert_eq!(ascii.parse::<SymmetryLabel>().unwrap().to_string(), greek, "{ascii}");
+        }
+    }
+
+    #[test]
+    fn test_parse_rejects() {
+        for text in [
+            "", "A", "a'''", "a′'", "σx", "σgy", "πz", "πgg", "πxg", "Λ", "Λ1", "Λ07", "Λ7z", "σ g", "πu ", "σ_g", "sigmag",
+            "sigma_", "sigma_x", "pi_", "pix", "pi__u", "Sigma_g", "lambda1", "lambda07", "lambda", "Λ7_g",
+        ] {
+            assert_eq!(
+                text.parse::<SymmetryLabel>(),
+                Err(ParseSymmetryLabelError(text.to_owned())),
+                "{text:?}"
+            );
+        }
+        assert_eq!(
+            ParseSymmetryLabelError("pu".to_owned()).to_string(),
+            "`pu` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx) or in ASCII (a', a'', \
+             sigma_g, pi_u, delta_x)"
+        );
+    }
 
     fn linear(lambda: u32, parity: Option<Parity>, component: Option<Component>) -> SymmetryLabel {
         SymmetryLabel::Linear(LinearLabel {
