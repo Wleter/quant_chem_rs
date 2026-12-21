@@ -14,6 +14,9 @@ Systems, geometries in bohr:
   and without an inversion centre.
 - `HNO_CC_PVDZ`: HNO near its equilibrium geometry (N–O 2.28, N–H 2.0 bohr, angle 108°) in cc-pVDZ, a
   planar molecule with no other symmetry.
+- `N2_STRETCHED_GROUND`, `N2_STRETCHED_PI_G`: total energies of N2 at R = 4.0 in cc-pVDZ in two
+  configurations, fixed by the electrons per irrep. Iterations that fill the lowest orbitals can end
+  in either, depending on the guess.
 
 Each system is printed with its total energy and orbital energies, and with the orbital energies of
 the superposition-of-atomic-potentials (SAP) Hamiltonian that starts the iterations, from PySCF's
@@ -44,6 +47,7 @@ from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import PyscfShell, pyscf_basis, read_basis
 from one_electron_integrals import rust_floats
 from pyscf import df, gto, scf, symm
+from pyscf.scf import hf_symm
 
 STO_3G = Path("crates/qc_basis/test_data/sto-3g_h_o.json")
 CC_PVDZ_HCNO = Path("crates/qc_basis/test_data/cc-pvdz_h_c_n_o.json")
@@ -65,6 +69,20 @@ H2O_STRETCHED: Atoms = [("O", (0.0, 0.0, 0.0)), ("H", (2.6, 2.0, 0.0)), ("H", (-
 N2: Atoms = [("N", (0.0, 0.0, -1.037)), ("N", (0.0, 0.0, 1.037))]
 CO: Atoms = [("C", (0.0, 0.0, 0.0)), ("O", (0.0, 0.0, 2.132))]
 HNO: Atoms = [("N", (0.0, 0.0, 0.0)), ("O", (2.28, 0.0, 0.0)), ("H", (-0.618, 1.902, 0.0))]
+N2_STRETCHED: Atoms = [("N", (0.0, 0.0, -2.0)), ("N", (0.0, 0.0, 2.0))]
+# Electrons per irrep of `Dooh` of two closed-shell configurations of stretched N2.
+N2_CONFIGURATIONS = [
+    (
+        "N2_STRETCHED_GROUND",
+        "N2 at R = 4.0 in cc-pVDZ, ground configuration 1σg² 1σu² 2σg² 2σu² 1πu⁴ 3σg².",
+        {"A1g": 6, "A1u": 4, "E1ux": 2, "E1uy": 2},
+    ),
+    (
+        "N2_STRETCHED_PI_G",
+        "N2 at R = 4.0 in cc-pVDZ, with the πu pair moved to πg: 1σg² 1σu² 2σg² 2σu² 3σg² 1πg⁴.",
+        {"A1g": 6, "A1u": 4, "E1gx": 2, "E1gy": 2},
+    ),
+]
 CRAWFORD_H2O_STO_3G = -74.942079928192
 
 # Least-squares fit of three Gaussians to a 1s Slater function with exponent 1.
@@ -89,10 +107,13 @@ def symmetry_label(irrep: str) -> str:
     return LAMBDA_LETTERS[lambda_] + match[3]
 
 
-def solve(mol: gto.Mole) -> tuple[float, np.ndarray, list[str]]:
+def solve(mol: gto.Mole, irrep_nelec: dict[str, int] | None = None) -> tuple[float, np.ndarray, list[str]]:
     """Returns the total RHF energy, the orbital energies and, if `mol` has a point group, the orbital
-    symmetries of `mol`, tightly converged."""
+    symmetries of `mol`, tightly converged, with the electrons per irrep `irrep_nelec` if given."""
     mf = scf.RHF(mol)
+    if irrep_nelec is not None:
+        assert isinstance(mf, hf_symm.SymAdaptedRHF), "electrons per irrep need a point group"
+        mf.irrep_nelec = irrep_nelec
     mf.conv_tol = 1e-11
     # The errors of the orbital energies are linear in the gradient.
     mf.conv_tol_grad = 1e-10
@@ -177,6 +198,19 @@ def print_system(
     print("};")
 
 
+def print_configurations(basis: dict[str, list[PyscfShell]]) -> None:
+    """Prints the total energies of N2 stretched to R = 4.0 bohr in two fixed configurations."""
+    used_basis = {"N": basis["N"]}
+    mol = gto.M(atom=N2_STRETCHED, unit="Bohr", basis=used_basis, symmetry="Dooh", verbose=0)
+    assert mol.groupname == "Dooh"
+    for name, description, irrep_nelec in N2_CONFIGURATIONS:
+        energy, _, labels = solve(mol, irrep_nelec)
+        occupied = sorted(labels[: mol.nelectron // 2])
+        print()
+        print(f"/// {description} Occupied: {', '.join(occupied)}.")
+        print(f"pub(super) const {name}: f64 = {energy!r};")
+
+
 def main() -> None:
     check_published_energy()
     print("//! Total and orbital energies in hartree from PySCF, for the `rhf` tests.")
@@ -198,6 +232,7 @@ def main() -> None:
     print_system("N2_CC_PVDZ", "N2 in cc-pVDZ, spherical functions.", N2, cc_pvdz_hcno, symmetry="Dooh")
     print_system("CO_CC_PVDZ", "CO in cc-pVDZ, spherical functions.", CO, cc_pvdz_hcno, symmetry="Coov")
     print_system("HNO_CC_PVDZ", "HNO in cc-pVDZ, spherical functions.", HNO, cc_pvdz_hcno, symmetry="Cs")
+    print_configurations(cc_pvdz_hcno)
 
 
 if __name__ == "__main__":

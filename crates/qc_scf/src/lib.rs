@@ -8,13 +8,14 @@
 //! - [`Orbitals`] are the eigenfunctions of a Fock matrix or another one-electron Hamiltonian,
 //!   found per symmetry block and labelled ([`OrbitalLabel`]); the occupied ones give a
 //!   [`Density`].
-//! - [`ScfSettings`] hold the initial [`Guess`], the [`Convergence`] thresholds and the convergence
-//!   [`Acceleration`].
+//! - [`ScfSettings`] hold the initial [`Guess`], the [`Occupation`] of the orbitals, the
+//!   [`Convergence`] thresholds and the convergence [`Acceleration`].
 //!
 //! All quantities are in Hartree atomic units. Density matrices count electrons, see [`Density`].
 
 mod convergence;
 mod density;
+mod occupation;
 mod orbitals;
 mod orthogonalization;
 mod sap;
@@ -23,6 +24,10 @@ mod system;
 
 pub use convergence::Convergence;
 pub use density::Density;
+pub use occupation::{
+    Occupation,
+    OccupationError,
+};
 pub use orbitals::{
     OrbitalLabel,
     Orbitals,

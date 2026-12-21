@@ -214,3 +214,9 @@ pub(super) const HNO_CC_PVDZ: RhfReference = RhfReference {
     ],
     orbital_symmetries: &["a′", "a′", "a′", "a′", "a′", "a′", "a″", "a′", "a″", "a′", "a′", "a′", "a′", "a″", "a′", "a′", "a′", "a″", "a′", "a″", "a′", "a′", "a″", "a′", "a′", "a″", "a′", "a′", "a″", "a′", "a″", "a′", "a′"],
 };
+
+/// N2 at R = 4.0 in cc-pVDZ, ground configuration 1σg² 1σu² 2σg² 2σu² 1πu⁴ 3σg². Occupied: πu, πu, σg, σg, σg, σu, σu.
+pub(super) const N2_STRETCHED_GROUND: f64 = -108.2709524152296;
+
+/// N2 at R = 4.0 in cc-pVDZ, with the πu pair moved to πg: 1σg² 1σu² 2σg² 2σu² 3σg² 1πg⁴. Occupied: πg, πg, σg, σg, σg, σu, σu.
+pub(super) const N2_STRETCHED_PI_G: f64 = -108.04013351695625;

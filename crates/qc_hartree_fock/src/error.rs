@@ -1,6 +1,7 @@
 //! The ways a Hartree–Fock calculation fails.
 
 use qc_matrix::EigenError;
+use qc_scf::OccupationError;
 use thiserror::Error;
 
 /// Why a Hartree–Fock calculation gave no result.
@@ -12,6 +13,9 @@ pub enum HartreeFockError {
     /// The basis has too few linearly independent functions to hold the electrons.
     #[error("{n_occupied} occupied orbitals are needed, but the basis gives only {n_orbitals}")]
     BasisTooSmall { n_occupied: usize, n_orbitals: usize },
+    /// The occupation per symmetry of the settings doesn't fit the orbitals of the system.
+    #[error("the occupation doesn't fit the orbitals")]
+    Occupation(#[from] OccupationError),
     /// The iterations didn't meet the [`Convergence`](qc_scf::Convergence) thresholds.
     #[error(
         "SCF not converged after {iterations} iterations: last energy change {energy_change:e} Eₕ, \

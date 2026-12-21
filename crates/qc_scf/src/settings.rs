@@ -3,9 +3,11 @@
 use crate::{
     Convergence,
     Density,
+    Occupation,
 };
 
-/// How an SCF calculation is carried out: where it starts, when it stops and how it gets there.
+/// How an SCF calculation is carried out: where it starts, which orbitals are occupied, when it
+/// stops and how it gets there.
 ///
 /// [`ScfSettings::new`] takes the thresholds, which have no default, and chooses the rest. Other
 /// choices are made by setting the fields.
@@ -17,6 +19,7 @@ use crate::{
 ///     Acceleration,
 ///     Convergence,
 ///     Guess,
+///     Occupation,
 ///     ScfSettings,
 /// };
 ///
@@ -27,6 +30,7 @@ use crate::{
 /// };
 /// let settings = ScfSettings::new(convergence);
 /// assert_eq!(settings.guess, Guess::Sap);
+/// assert_eq!(settings.occupation, Occupation::Aufbau);
 /// assert_eq!(settings.acceleration, Acceleration::Diis { history: 8 });
 ///
 /// let plain = ScfSettings {
@@ -39,6 +43,8 @@ use crate::{
 pub struct ScfSettings {
     /// Where the iterations start.
     pub guess: Guess,
+    /// Which orbitals the electrons occupy.
+    pub occupation: Occupation,
     /// When the iterations count as converged, and when they give up.
     pub convergence: Convergence,
     /// How the Fock matrices of earlier iterations are used to converge faster.
@@ -46,10 +52,12 @@ pub struct ScfSettings {
 }
 
 impl ScfSettings {
-    /// Returns settings with the given thresholds and the default [`Guess`] and [`Acceleration`].
+    /// Returns settings with the given thresholds and the default [`Guess`], [`Occupation`] and
+    /// [`Acceleration`].
     pub fn new(convergence: Convergence) -> Self {
         Self {
             guess: Guess::default(),
+            occupation: Occupation::default(),
             convergence,
             acceleration: Acceleration::default(),
         }

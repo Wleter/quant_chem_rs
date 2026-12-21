@@ -1,17 +1,23 @@
 //! Molecular orbitals as eigenfunctions of a Fock-like matrix.
 
-use std::collections::HashMap;
+use std::collections::{
+    BTreeMap,
+    HashMap,
+};
 use std::fmt;
 
 use qc_matrix::{
     EigenError,
     Matrix,
-    MatrixRef,
     SymmetricEigen,
 };
 use qc_symmetry::SymmetryLabel;
 
-use crate::ScfSystem;
+use crate::{
+    Occupation,
+    OccupationError,
+    ScfSystem,
+};
 
 /// Orbitals of a one-electron Hamiltonian `F` over the basis of an [`ScfSystem`]: the solutions
 /// of `F C = S C ε` with `Cᵀ S C = 1`, in ascending order of `ε`, each with a symmetry label.
@@ -138,15 +144,94 @@ impl Orbitals {
         &self.labels
     }
 
-    /// Returns the coefficients of the `n` orbitals of lowest energy, one column each: the
-    /// orbitals occupied by `n` electrons of one spin in the aufbau order.
+    /// Returns the indices of the orbitals that `n` electrons of one spin occupy in
+    /// `occupation`, in ascending energy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`OccupationError`] if `occupation` has counts per symmetry that don't fit
+    /// these orbitals: a count for one function of a pair, more orbitals of a species than there
+    /// are, or a sum other than `n`.
     ///
     /// # Panics
     ///
-    /// Panics if there are fewer than `n` orbitals.
-    pub fn lowest(&self, n: usize) -> MatrixRef<'_> {
-        assert!(n <= self.len(), "{n} orbitals requested, but there are only {}", self.len());
-        self.coefficients.columns(0..n)
+    /// Panics if `occupation` is [`Occupation::Aufbau`] and there are fewer than `n` orbitals.
+    pub fn occupied(&self, occupation: &Occupation, n: usize) -> Result<Vec<usize>, OccupationError> {
+        let counts = match occupation {
+            Occupation::Aufbau => {
+                assert!(n <= self.len(), "{n} orbitals requested, but there are only {}", self.len());
+                return Ok((0..n).collect());
+            }
+            Occupation::PerSymmetry(counts) => counts,
+        };
+        let mut sizes: HashMap<SymmetryLabel, usize> = HashMap::new();
+        for label in &self.labels {
+            *sizes.entry(label.symmetry).or_default() += 1;
+        }
+        let mut given = 0;
+        for (&symmetry, &requested) in counts {
+            if symmetry.species() != symmetry {
+                return Err(OccupationError::NotSpecies { symmetry });
+            }
+            let components = symmetry.components();
+            let available = components
+                .iter()
+                .map(|component| sizes.get(component).copied().unwrap_or(0))
+                .min()
+                .unwrap_or(0);
+            if requested > available {
+                return Err(OccupationError::TooFewOrbitals {
+                    symmetry,
+                    requested,
+                    available,
+                });
+            }
+            given += requested * components.len();
+        }
+        if given != n {
+            return Err(OccupationError::WrongTotal { given, required: n });
+        }
+        // Orbitals are numbered per symmetry in ascending energy, so the lowest `requested` of
+        // each have numbers up to `requested`.
+        let is_occupied = |label: &OrbitalLabel| {
+            counts
+                .get(&label.symmetry.species())
+                .is_some_and(|&requested| label.number <= requested)
+        };
+        Ok((0..self.len()).filter(|&i| is_occupied(&self.labels[i])).collect())
+    }
+
+    /// Returns the occupation per symmetry species of the orbitals `occupied`, as
+    /// [`Occupation::PerSymmetry`] with the species that have occupied orbitals.
+    ///
+    /// Applied to the same orbitals, the result occupies `occupied` again if those are the lowest
+    /// of each species and occupy both functions of every `Λ > 0` pair equally. A pair with only
+    /// one function occupied counts as fully occupied, so the result then holds one orbital more
+    /// for each such pair.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is out of range.
+    pub fn occupation(&self, occupied: &[usize]) -> Occupation {
+        let mut counts: BTreeMap<SymmetryLabel, usize> = BTreeMap::new();
+        for &i in occupied {
+            *counts.entry(self.labels[i].symmetry.species()).or_default() += 1;
+        }
+        for (symmetry, count) in &mut counts {
+            *count = count.div_ceil(symmetry.components().len());
+        }
+        Occupation::PerSymmetry(counts)
+    }
+
+    /// Returns the coefficients of the orbitals `indices`, one column each in the given order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is out of range.
+    pub fn coefficients_of(&self, indices: &[usize]) -> Matrix {
+        Matrix::from_fn(self.coefficients.nrows(), indices.len(), |mu, column| {
+            self.coefficients[(mu, indices[column])]
+        })
     }
 }
 
@@ -157,7 +242,11 @@ mod tests {
         AoBasis,
         ShellKind,
     };
-    use qc_symmetry::Symmetry;
+    use qc_symmetry::{
+        LinearLabel,
+        Parity,
+        Symmetry,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -226,7 +315,7 @@ mod tests {
             labels.sort();
             assert_eq!(labels, ["1a′", "1a″", "2a′", "3a′", "4a′", "5a′", "6a′"]);
 
-            let occupied = orbitals.lowest(5);
+            let occupied = orbitals.coefficients_of(&orbitals.occupied(&Occupation::Aufbau, 5).unwrap());
             assert_eq!((occupied.nrows(), occupied.ncols()), (7, 5));
             assert_eq!(occupied[(3, 4)], orbitals.coefficients()[(3, 4)]);
         }
@@ -298,7 +387,7 @@ mod tests {
         let system = detected(&no_electrons, &basis);
         let orbitals = Orbitals::of(&system, &Matrix::zeros(0, 0)).unwrap();
         assert!(orbitals.is_empty());
-        assert_eq!(orbitals.lowest(0).ncols(), 0);
+        assert!(orbitals.occupied(&Occupation::Aufbau, 0).unwrap().is_empty());
     }
 
     #[test]
@@ -307,7 +396,9 @@ mod tests {
         let h2 = molecule(&[("H", [0.0; 3]), ("H", [0.0, 0.0, 1.4])], 0, 1);
         let basis = ao_basis(&h2, STO_3G, ShellKind::Spherical);
         let system = detected(&h2, &basis);
-        let _ = Orbitals::of(&system, system.core_hamiltonian()).unwrap().lowest(3);
+        let _ = Orbitals::of(&system, system.core_hamiltonian())
+            .unwrap()
+            .occupied(&Occupation::Aufbau, 3);
     }
 
     #[test]
@@ -317,5 +408,138 @@ mod tests {
         let basis = ao_basis(&h2, STO_3G, ShellKind::Spherical);
         let system = detected(&h2, &basis);
         let _ = Orbitals::of(&system, &Matrix::zeros(3, 3));
+    }
+
+    /// The SAP orbitals of N2 in cc-pVDZ along z, with D∞h.
+    fn n2_sap_orbitals() -> Orbitals {
+        let n2 = molecule(&[("N", [0.0; 3]), ("N", [0.0, 0.0, 2.07])], 0, 1);
+        let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let system = detected(&n2, &basis);
+        Orbitals::of(&system, &system.sap_hamiltonian()).unwrap()
+    }
+
+    /// The occupation with the given counts per species, the species named as displayed.
+    fn per_symmetry(orbitals: &Orbitals, counts: &[(&str, usize)]) -> Occupation {
+        let species = |name: &str| {
+            orbitals
+                .labels()
+                .iter()
+                .map(|label| label.symmetry.species())
+                .find(|species| species.to_string() == name)
+                .unwrap_or_else(|| panic!("no species {name}"))
+        };
+        Occupation::PerSymmetry(counts.iter().map(|&(name, count)| (species(name), count)).collect())
+    }
+
+    fn occupied_names(orbitals: &Orbitals, occupied: &[usize]) -> Vec<String> {
+        let mut names: Vec<String> = occupied.iter().map(|&i| orbitals.labels()[i].to_string()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn test_per_symmetry() {
+        let orbitals = n2_sap_orbitals();
+        // The ground configuration σg³ σu² πu¹ (in doubly occupied orbitals) is also the aufbau one
+        // of the SAP orbitals.
+        let ground = per_symmetry(&orbitals, &[("σg", 3), ("σu", 2), ("πu", 1)]);
+        let occupied = orbitals.occupied(&ground, 7).unwrap();
+        assert!(occupied.is_sorted(), "ascending energy");
+        assert_eq!(
+            occupied_names(&orbitals, &occupied),
+            ["1πux", "1πuy", "1σg", "1σu", "2σg", "2σu", "3σg"]
+        );
+        assert_eq!(occupied, orbitals.occupied(&Occupation::Aufbau, 7).unwrap());
+        assert_eq!(orbitals.occupation(&occupied), ground);
+
+        // An excited configuration: 3σg moved to the πg pair, which takes two orbitals.
+        let excited = per_symmetry(&orbitals, &[("σg", 1), ("σu", 2), ("πu", 1), ("πg", 1)]);
+        let occupied = orbitals.occupied(&excited, 7).unwrap();
+        assert_eq!(
+            occupied_names(&orbitals, &occupied),
+            ["1πgx", "1πgy", "1πux", "1πuy", "1σg", "1σu", "2σu"]
+        );
+        assert_eq!(orbitals.occupation(&occupied), excited);
+        let coefficients = orbitals.coefficients_of(&occupied);
+        assert_eq!(coefficients[(5, 6)], orbitals.coefficients()[(5, occupied[6])]);
+
+        // A zero count is allowed and leaves the species empty.
+        let with_zero = per_symmetry(&orbitals, &[("σg", 3), ("σu", 2), ("πu", 1), ("πg", 0)]);
+        assert_eq!(
+            orbitals.occupied(&with_zero, 7).unwrap(),
+            orbitals.occupied(&ground, 7).unwrap()
+        );
+    }
+
+    #[test]
+    fn test_occupation_of_half_pair() {
+        // Only 1πux occupied: the pair counts as full.
+        let orbitals = n2_sap_orbitals();
+        let pi_ux = orbitals
+            .labels()
+            .iter()
+            .position(|label| label.to_string() == "1πux")
+            .unwrap();
+        assert_eq!(orbitals.occupation(&[pi_ux]), per_symmetry(&orbitals, &[("πu", 1)]));
+    }
+
+    #[test]
+    fn test_without_symmetry() {
+        let water = molecule(&H2O, 0, 1);
+        let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
+        let system = ScfSystem::new(&water, &basis, &Symmetry::None, 1e-8).unwrap();
+        let orbitals = Orbitals::of(&system, system.core_hamiltonian()).unwrap();
+        let all = Occupation::PerSymmetry([(SymmetryLabel::A, 5)].into());
+        assert_eq!(orbitals.occupied(&all, 5).unwrap(), [0, 1, 2, 3, 4]);
+        assert_eq!(orbitals.occupation(&[0, 1, 2, 3, 4]), all);
+    }
+
+    #[test]
+    fn test_occupation_errors() {
+        let orbitals = n2_sap_orbitals();
+        let pi_ux = orbitals
+            .labels()
+            .iter()
+            .find(|label| label.to_string() == "1πux")
+            .unwrap()
+            .symmetry;
+        assert_eq!(
+            orbitals.occupied(&Occupation::PerSymmetry([(pi_ux, 1)].into()), 1),
+            Err(OccupationError::NotSpecies { symmetry: pi_ux })
+        );
+
+        let sigma = |parity| {
+            SymmetryLabel::Linear(LinearLabel {
+                lambda: 0,
+                parity,
+                component: None,
+            })
+        };
+        // cc-pVDZ N2 has 6 σg orbitals: per atom 3 s, 2 p_z and 1 d_z² function (3s2p1d), in g and
+        // u combinations.
+        let sigma_g = sigma(Some(Parity::Gerade));
+        assert_eq!(
+            orbitals.occupied(&Occupation::PerSymmetry([(sigma_g, 7)].into()), 7),
+            Err(OccupationError::TooFewOrbitals {
+                symmetry: sigma_g,
+                requested: 7,
+                available: 6,
+            })
+        );
+        // D∞h has no σ without parity.
+        assert_eq!(
+            orbitals.occupied(&Occupation::PerSymmetry([(sigma(None), 1)].into()), 1),
+            Err(OccupationError::TooFewOrbitals {
+                symmetry: sigma(None),
+                requested: 1,
+                available: 0,
+            })
+        );
+        // A πu count of 1 holds two electrons of one spin.
+        let short = per_symmetry(&orbitals, &[("σg", 3), ("σu", 2), ("πu", 1)]);
+        assert_eq!(
+            orbitals.occupied(&short, 6),
+            Err(OccupationError::WrongTotal { given: 7, required: 6 })
+        );
     }
 }

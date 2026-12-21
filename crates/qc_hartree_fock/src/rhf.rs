@@ -11,6 +11,7 @@ use qc_scf::{
     Acceleration,
     Density,
     Guess,
+    Occupation,
     Orbitals,
     ScfSettings,
     ScfSystem,
@@ -27,10 +28,14 @@ pub struct RhfResult {
     pub electronic_energy: f64,
     /// The orbitals.
     ///
-    /// The lowest `N/2` orbitals are doubly occupied and give [`density`](Self::density) exactly.
+    /// The orbitals [`occupied`](Self::occupied) are doubly occupied and give
+    /// [`density`](Self::density) exactly.
     /// They are eigenfunctions of the Fock matrix that the iterations before the last gave, which
     /// agrees with the Fock matrix of `density` to the precision of the convergence.
     pub orbitals: Orbitals,
+    /// The indices of the doubly occupied orbitals in [`orbitals`](Self::orbitals), in ascending
+    /// energy.
+    pub occupied: Vec<usize>,
     /// The density matrix.
     pub density: Density,
     /// The number of iterations.
@@ -40,13 +45,21 @@ pub struct RhfResult {
     pub n_dropped: usize,
 }
 
+impl RhfResult {
+    /// Returns the occupation per symmetry species of the converged orbitals, to keep the next
+    /// point of a scan in the same configuration (see [`Orbitals::occupation`]).
+    pub fn occupation(&self) -> Occupation {
+        self.orbitals.occupation(&self.occupied)
+    }
+}
+
 /// Returns the restricted Hartree–Fock solution of `system`, a closed-shell molecule.
 ///
 /// Solves the Roothaan–Hall equations `F C = S C ε` by iteration (Szabo and Ostlund, *Modern
 /// Quantum Chemistry*, section 3.4.6). [`ScfSettings::guess`] determines the first orbitals. Every
-/// iteration fills the lowest orbitals and builds their Fock matrix `F = h + J[P] − K[P^α]`. The
-/// next orbitals are those of `F`, or of its combination with earlier Fock matrices if
-/// [`ScfSettings::acceleration`] asks for it.
+/// iteration fills the orbitals chosen by [`ScfSettings::occupation`] and builds their Fock matrix
+/// `F = h + J[P] − K[P^α]`. The next orbitals are those of `F`, or of its combination with earlier
+/// Fock matrices if [`ScfSettings::acceleration`] asks for it.
 ///
 /// `jk` supplies the electron repulsion and must use the same basis as `system`.
 ///
@@ -54,6 +67,7 @@ pub struct RhfResult {
 ///
 /// - [`HartreeFockError::NotSinglet`] if the molecule has unpaired electrons.
 /// - [`HartreeFockError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
+/// - [`HartreeFockError::Occupation`] if [`ScfSettings::occupation`] doesn't fit the orbitals.
 /// - [`HartreeFockError::NotConverged`] if the thresholds of [`ScfSettings::convergence`] are not
 ///   met in time.
 /// - [`HartreeFockError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
@@ -161,7 +175,8 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
     let mut largest_commutator = f64::INFINITY;
     for iteration in 1..=convergence.max_iterations {
         let orbitals = Orbitals::of(system, &effective_fock)?;
-        let density = Density::closed_shell(orbitals.lowest(n_occupied));
+        let occupied = orbitals.occupied(&settings.occupation, n_occupied)?;
+        let density = Density::closed_shell(orbitals.coefficients_of(&occupied).as_ref());
         let fock = fock_matrix(system, jk, &density);
 
         let electronic_energy = electronic_energy(system, &fock, &density);
@@ -174,6 +189,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
                 energy: electronic_energy + system.nuclear_repulsion(),
                 electronic_energy,
                 orbitals,
+                occupied,
                 density,
                 n_iterations: iteration,
                 n_dropped: system.orthogonalization().n_dropped(),
@@ -230,6 +246,7 @@ mod tests {
     };
     use qc_scf::{
         Convergence,
+        OccupationError,
         OrbitalLabel,
     };
     use qc_shell::{
@@ -238,10 +255,8 @@ mod tests {
         ShellKind,
     };
     use qc_symmetry::{
-        LinearLabel,
         PlanarSymmetry,
         Symmetry,
-        SymmetryLabel,
     };
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
@@ -256,6 +271,8 @@ mod tests {
         HEH_STO_3G,
         HNO_CC_PVDZ,
         N2_CC_PVDZ,
+        N2_STRETCHED_GROUND,
+        N2_STRETCHED_PI_G,
     };
     use super::*;
     use qc_basis::test_utils::{
@@ -337,15 +354,33 @@ mod tests {
 
     /// Returns the symmetry of an orbital without the x/y component of a pair, as in `πu`.
     fn without_component(label: &OrbitalLabel) -> String {
-        match label.symmetry {
-            SymmetryLabel::Linear(linear) => LinearLabel {
-                component: None,
-                ..linear
-            }
-            .to_string(),
-            symmetry => symmetry.to_string(),
-        }
+        label.symmetry.species().to_string()
     }
+
+    /// N2 along z with bond length `r` in bohr, in spherical cc-pVDZ.
+    fn n2(r: f64) -> (Molecule, AoBasis) {
+        let molecule = molecule(&[("N", [0.0, 0.0, -r / 2.0]), ("N", [0.0, 0.0, r / 2.0])], 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+        (molecule, basis)
+    }
+
+    /// The occupation with the given counts per species of the blocks of `system`, the species
+    /// named as displayed.
+    fn per_symmetry(system: &ScfSystem<'_>, counts: &[(&str, usize)]) -> Occupation {
+        let species = |name: &str| {
+            system
+                .orthogonalization()
+                .blocks()
+                .iter()
+                .map(|block| block.label().species())
+                .find(|species| species.to_string() == name)
+                .unwrap_or_else(|| panic!("no species {name}"))
+        };
+        Occupation::PerSymmetry(counts.iter().map(|&(name, count)| (species(name), count)).collect())
+    }
+
+    /// The ground configuration of N2 in doubly occupied orbitals per species.
+    const N2_GROUND: [(&str, usize); 3] = [("σg", 3), ("σu", 2), ("πu", 1)];
 
     /// The system with the symmetry of the molecule, and its J/K builder.
     fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis) -> (ScfSystem<'a>, InCoreJk<'a>) {
@@ -568,6 +603,7 @@ mod tests {
             let (system, mut jk) = setup(&molecule, &basis);
             let settings = ScfSettings {
                 guess: Guess::Core,
+                occupation: Occupation::Aufbau,
                 acceleration,
                 convergence: TIGHT,
             };
@@ -740,6 +776,84 @@ mod tests {
                 n_orbitals: 1
             }
         );
+
+        // The ground configuration of N2 with one σg orbital too few.
+        let (n2, basis) = n2(2.074);
+        let (system, mut jk) = setup(&n2, &basis);
+        let settings = ScfSettings {
+            occupation: per_symmetry(&system, &[("σg", 2), ("σu", 2), ("πu", 1)]),
+            ..ScfSettings::new(TIGHT)
+        };
+        let error = rhf(&system, &mut jk, &settings).unwrap_err();
+        assert_eq!(
+            error,
+            HartreeFockError::Occupation(OccupationError::WrongTotal { given: 6, required: 7 })
+        );
+    }
+
+    #[test]
+    fn test_fixed_configurations_vs_pyscf() {
+        // Stretched N2 in its ground configuration and with the πu pair moved to πg, from both
+        // guesses. With aufbau occupation, the core guess doesn't converge here in 100 iterations
+        // (measured 2026-12-21).
+        let (n2, basis) = n2(4.0);
+        let (system, mut jk) = setup(&n2, &basis);
+        let pi_g = [("σg", 3), ("σu", 2), ("πg", 1)];
+        for (counts, energy, occupied) in [
+            (
+                N2_GROUND,
+                N2_STRETCHED_GROUND,
+                ["1πux", "1πuy", "1σg", "1σu", "2σg", "2σu", "3σg"],
+            ),
+            (pi_g, N2_STRETCHED_PI_G, ["1πgx", "1πgy", "1σg", "1σu", "2σg", "2σu", "3σg"]),
+        ] {
+            for guess in [Guess::Core, Guess::Sap] {
+                let label = format!("{counts:?}, {guess:?}");
+                let occupation = per_symmetry(&system, &counts);
+                let settings = ScfSettings {
+                    guess,
+                    occupation: occupation.clone(),
+                    ..ScfSettings::new(SUGGESTED)
+                };
+                let result = rhf(&system, &mut jk, &settings).unwrap();
+                assert_approx_eq!(abs => result.energy, energy, PYSCF_TOLERANCE, "{label}");
+                assert_eq!(result.occupation(), occupation, "{label}");
+                let mut names: Vec<String> = result
+                    .occupied
+                    .iter()
+                    .map(|&i| result.orbitals.labels()[i].to_string())
+                    .collect();
+                names.sort();
+                assert_eq!(names, occupied, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_scan_keeps_configuration() {
+        // From equilibrium outwards, each point starts from the density and occupation of the
+        // previous one and stays in the ground configuration; the energy rises all the way. Along
+        // this curve aufbau with the previous density stays there as well (measured 2026-12-21), so
+        // this tests passing the occupation on.
+        let mut previous: Option<RhfResult> = None;
+        for r in [2.074, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0] {
+            let (n2, basis) = n2(r);
+            let (system, mut jk) = setup(&n2, &basis);
+            let mut settings = ScfSettings::new(SUGGESTED);
+            if let Some(previous) = &previous {
+                settings.guess = Guess::Density(previous.density.clone());
+                settings.occupation = previous.occupation();
+            }
+            let result = rhf(&system, &mut jk, &settings).unwrap();
+            assert_eq!(result.occupation(), per_symmetry(&system, &N2_GROUND), "R = {r}");
+            if r == 4.0 {
+                assert_approx_eq!(abs => result.energy, N2_STRETCHED_GROUND, PYSCF_TOLERANCE);
+            }
+            if let Some(previous) = &previous {
+                assert!(result.energy > previous.energy, "R = {r}: the energy falls");
+            }
+            previous = Some(result);
+        }
     }
 
     #[test]

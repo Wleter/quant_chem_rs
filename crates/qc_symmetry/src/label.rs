@@ -34,8 +34,59 @@ pub struct LinearLabel {
     pub lambda: u32,
     /// The behaviour under inversion, if the molecule has an inversion centre.
     pub parity: Option<Parity>,
-    /// Which of the two functions of a `Λ > 0` pair, `None` for `Λ = 0`.
+    /// Which of the two functions of a `Λ > 0` pair, `None` for `Λ = 0` and for the pair as a
+    /// whole (see [`SymmetryLabel::species`]).
     pub component: Option<Component>,
+}
+
+impl SymmetryLabel {
+    /// Returns the symmetry species: the label without the [`Component`], which both functions of
+    /// a `Λ > 0` pair share, such as `πu` for `πux` and `πuy`. Other labels are returned
+    /// unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_symmetry::{
+    ///     Component,
+    ///     LinearLabel,
+    ///     Parity,
+    ///     SymmetryLabel,
+    /// };
+    ///
+    /// let pi_ux = SymmetryLabel::Linear(LinearLabel {
+    ///     lambda: 1,
+    ///     parity: Some(Parity::Ungerade),
+    ///     component: Some(Component::X),
+    /// });
+    /// assert_eq!(pi_ux.species().to_string(), "πu");
+    /// ```
+    pub fn species(self) -> Self {
+        match self {
+            Self::Linear(label) => Self::Linear(LinearLabel {
+                component: None,
+                ..label
+            }),
+            other => other,
+        }
+    }
+
+    /// Returns the labels of the functions of the species of `self`: those of both components
+    /// for a `Λ > 0` pair, such as `πux` and `πuy` for `πu` or `πuy`, otherwise the species
+    /// itself.
+    pub fn components(self) -> Vec<Self> {
+        match self {
+            Self::Linear(label) if label.lambda > 0 => [Component::X, Component::Y]
+                .map(|component| {
+                    Self::Linear(LinearLabel {
+                        component: Some(component),
+                        ..label
+                    })
+                })
+                .into(),
+            other => vec![other],
+        }
+    }
 }
 
 /// The behaviour of a function under inversion through the centre of the molecule.
@@ -126,5 +177,22 @@ mod tests {
         labels.sort();
         let names: Vec<String> = labels.iter().map(ToString::to_string).collect();
         assert_eq!(names, ["σg", "σu", "πgx", "πgy"]);
+    }
+
+    #[test]
+    fn test_species() {
+        let pi_gy = linear(1, Some(Parity::Gerade), Some(Component::Y));
+        assert_eq!(pi_gy.species(), linear(1, Some(Parity::Gerade), None));
+        assert_eq!(pi_gy.species().to_string(), "πg");
+        let pair =
+            [pi_gy.species(), pi_gy].map(|label| label.components().iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(pair, [["πgx", "πgy"], ["πgx", "πgy"]]);
+        let sigma = linear(0, None, None);
+        assert_eq!(sigma.species(), sigma);
+        assert_eq!(sigma.components(), [sigma]);
+        let a_prime = SymmetryLabel::Planar(Reflection::Even);
+        assert_eq!(a_prime.species(), a_prime);
+        assert_eq!(a_prime.components(), [a_prime]);
+        assert_eq!(SymmetryLabel::A.components(), [SymmetryLabel::A]);
     }
 }
