@@ -1,4 +1,4 @@
-<!-- synced: e75372c -->
+<!-- synced: 5d1bdd0 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -18,7 +18,10 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   `Reflection::{Even, Odd}`; `Ord` = block order (Λ, then g/u, then x/y; a′ before a″); `Display`
   as `σg`, `πux`, `a`, `a′` (U+2032), `a″` (U+2033).
   `species()` drops the component (`πu`, the key of occupations), `components()` lists the labels
-  of a species (`[πux, πuy]`).
+  of a species (`[πux, πuy]`). `FromStr` inverts `Display` (Greek letters, `a′`/`a″` as U+2032/U+2033, `Λ7` from 7 on) and
+  accepts ASCII aliases (`a'`, `a''`, `sigma_g`, `pi_ux`, `lambda7`; name, then `_` and the rest), `ParseSymmetryLabelError`; used for the
+  occupation keys of the input.
+- `input` — `SymmetryInput::{Detect (default), None}`, `to_symmetry(molecule, basis)` (M6.1).
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
   (columns = adapted functions), sorted blocks; `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.
@@ -50,6 +53,8 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 
 ## Verification
 
+- Labels: parse ∘ display = id for all label kinds up to Λ = 12; ASCII aliases for every letter;
+  rejected forms (`σx`, `Λ1`, `Λ07`, `σ_g`, `sigmag`, `pix`, `Sigma_g`, trailing text). `SymmetryInput`: water STO-3G detect → planar, none; enum error.
 - Polynomial substitution (identity, 45° frame), `r²` product; d split closed form (`r²/√5`).
 - Per shell, `l ≤ 5`, both kinds, tilted frame: orthonormal (1e-13); turning the frame by θ about
   `e₃` mixes `f_m`, `f_−m` exactly by `cos/sin(mθ)` (1e-13), which checks `m` and the x/y pairing.

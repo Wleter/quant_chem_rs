@@ -1,4 +1,4 @@
-<!-- synced: ea645e5 -->
+<!-- synced: 5d1bdd0 -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -16,7 +16,12 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   absolute: `abs =>`, `abs iter =>`, `abs mat =>`). The public arms forward to internal
   `@form [mode]` arms, so relative and absolute share one implementation.
 - `input` — `deserialize_validated<T>(Value) -> Result<T, InputError>`, `SchemaViolation`.
-- `memory` — `MemoryBudget`, `MemoryReservation`, `MemoryError`.
+  `sections_by_tag`: schemars transform for an internally tagged enum flattened into a section
+  (`method` + its subsections, M6). `positive_quantity`, `non_negative_quantity`: field transforms
+  bounding the number of a `[value, "unit"]` quantity (`prefixItems[0]`, also beside a `$ref`).
+- `memory` — `MemoryBudget`, `MemoryReservation`, `MemoryError`. With `input`:
+  `memory/input.rs`, `MemoryInput(f64, MemoryUnit)` (`[8, "GiB"]`, binary units only), `bytes()`
+  (rounded down), `from_bytes` (largest unit ≥ 1, exact below 2⁵³ B, for resolved inputs).
 
 ## Conventions and invariants
 
@@ -27,11 +32,19 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   (they are cryptic), except a `oneOf` of constants (schemars' form of documented unit enums),
   which is reported like an `enum` error. On an `Option<T>` field with `serde(default)`, use
   `#[schemars(with = "T")]` to avoid an `anyOf [T, null]` that hides errors. Same approach as
-  `coupled_chan_rs/crates/cc_calculations/src/problems.rs`. Validator built per call (cold path).
+  `coupled_chan_rs/crates/cc_calculations/src/problem.rs`. Validator built per call (cold path).
 - `MemoryBudget` is a cloneable handle on one shared atomic total. `reserve` either succeeds or
   changes nothing; `filled_vec` checks the byte size, reserves, then uses `try_reserve_exact`, so
   a real allocation failure is an error too. Reservations are returned on drop. Policy
   (`workspace.md`): only allocations growing faster than `N²` are tracked.
+- `sections_by_tag` turns the `oneOf` into: the tag as a `oneOf` of documented consts, every variant
+  field listed at the top level as `true` (so a failed `then` doesn't also raise an
+  `unevaluatedProperties` error for it), and per variant `if {tag: const} then {its fields; the
+  other variants' fields: false}`. A `false` schema is reported as "not allowed with this choice of
+  the tag". The flattening section uses `extend("unevaluatedProperties" = false)`, not
+  `deny_unknown_fields` (unsupported by serde with flatten). Variant-level keys other than
+  `type`/`properties`/`required`/`description` panic. Unlike `coupled_chan_rs`, no second
+  validation pass is needed: jsonschema reports `then` errors with their instance paths.
 
 ## Verification
 
@@ -41,3 +54,10 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   escapes.
 - Memory: reserve up to the limit exactly, release on drop, clones share the total, failed
   reservation takes nothing, size and total overflow, message text; doctest.
+- `sections_by_tag`: schema shape, valid variants (with defaulted and required sections), error
+  paths inside a section without extra root errors, unknown tag, foreign section, unknown key,
+  missing tag, panic without `oneOf`.
+- Quantity bounds: inline tuple and `$ref` schemas, violations at `….0`, the quantity's own
+  schema still applies.
+- `MemoryInput`: units, parsing, rounding, serialisation, decimal unit lists the binary ones,
+  schema violations with paths, `bytes` errors, `from_bytes` round trips.

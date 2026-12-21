@@ -1,4 +1,4 @@
-<!-- synced: 36f0f5d -->
+<!-- synced: 5d1bdd0 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -37,6 +37,15 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON (HelFEM non-relativistic, GRASP
   relativistic) and their licence, written by `reference_scripts/bse_data.py`. Only HelFEM is
   compiled in; GRASP waits for D27.
+- `input` — the `scf` input section (M6.1): `ScfInput` (all entries defaulted, container
+  `serde(default)`; `overlap_threshold` 1e-8 is read by the caller for `ScfSystem::new`),
+  `ConvergenceInput` (defaults `[1e-10, "Hartree"]`, `[1e-7, "Hartree"]`, 100; partial overrides;
+  energies are `unit_systems` `Scalar<Energy>`, converted to Eₕ in `to_settings`, `ScfInputError::Unit`
+  for units the schema didn't check), `GuessInput::{Sap, Core}`,
+  `AccelerationInput::{Diis, None}` + `diis_history` (8), `occupation` as label → count map,
+  `DampingInput`/`LevelShiftInput` with optional `until_iteration` / `while_commutator_above`
+  (both = `ScfInputError::TwoConditions`, none = always); `to_settings()`. The resolved section
+  serialises back to an equal input. Species/electron-count checks stay with the SCF method.
 
 ## Conventions and invariants
 
@@ -51,6 +60,11 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 ## Verification
 
+- Input (M6.1): empty section = `ScfSettings::new(suggested)`, partial convergence, full section
+  (Hartree and au), eV converted vs. CODATA 2022 `Eₕ = 27.211386245981 eV` (1e-11), wrong or
+  non-energy units at `….1`, non-positive values at `….0`,
+  incl. occupation/damping/level shift and serialisation round trip, every schema violation with
+  its path, label and two-condition errors.
 - Orthogonalisation: 2 × 2 closed forms for both forms of `X` and both sides of the threshold;
   H2O cc-pVDZ `XᵀSX = 1` (1e-13) and `X = Xᵀ`; with a duplicated p shell and a nearly equal pair
   of s shells exactly 4 functions are dropped and `S X Xᵀ S = S` within the threshold.

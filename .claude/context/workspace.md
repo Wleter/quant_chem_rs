@@ -96,7 +96,9 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - Input (D18): JSON5 main, also TOML/JSON/JSONC; schemas generated with `schemars`, input
   sections validated with `qc_utils::input::deserialize_validated` before conversion (dotted
   error paths). Prefer flat structs with checked combinations over `anyOf`/`oneOf` shapes, whose
-  errors lose their path. Single quantities as `[value, "unit"]`.
+  errors lose their path. Single quantities as `[value, "unit"]`: `unit_systems` `Scalar<Q>`
+  (features `serde`, `schemars`), sign bounds with `qc_utils::input::positive_quantity` (author,
+  2026-12-21; memory has its own `MemoryInput`, `unit_systems` has no byte units).
 - serde and schemars: always derive `Serialize`/`Deserialize`/`JsonSchema` (author,
   2026-12-14); custom behaviour through attributes, not hand-written impls or `schema_with`.
 - Licences: the project has none for now (author, 2026-12-17). Third-party data gets its licence

@@ -335,8 +335,8 @@ Decided (author, 2026-12-21):
   `warnings`. No `basis list` subcommand; `check` prints the basis summary. `status`:
   `converged` | `not_converged` | `failed` (with diagnostics or the error; input null when it
   couldn't be parsed).
-- Claude's choices: input types behind each crate's `input` feature (`ScfInput` in `qc_scf`,
-  `SymmetryInput` in `qc_symmetry`, `MemoryInput` in `qc_utils`); the `if/then` transform as a
+- Claude's choices: input types in each crate's `input` module (`ScfInput` in `qc_scf`,
+  `SymmetryInput` in `qc_symmetry`; `MemoryInput` in `qc_utils` with feature `input`); the `if/then` transform as a
   `#[schemars(transform = …)]` helper in `qc_utils::input`; top level with
   `unevaluatedProperties: false` (flatten rules out `deny_unknown_fields`); `RhfResult` records
   the iteration history; energy components computed in `qc_calculation`.
@@ -347,8 +347,16 @@ keys, method/section mismatch, every memory error); output validates against its
 switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
 `CARGO_BIN_EXE_qc_cli`.
 
-1. [ ] Library input sections: `ScfInput` (defaults, flat occupation/damping/level shift),
+1. [x] Library input sections: `ScfInput` (defaults, flat occupation/damping/level shift),
    `SymmetryInput`, `MemoryInput`, `if/then` schema helper in `qc_utils::input`.
+   Deviations: input modules are unconditional like those of `qc_molecule`/`qc_basis` (no feature);
+   `acceleration: "diis" | "none"` with a separate `diis_history` (flat, instead of `{ diis: {
+   history } }`); occupation keys parsed by a new `FromStr` for `SymmetryLabel` (exact inverse of
+   `Display`); fields of other variants get `false` schemas in `then`, since a failed `then`
+   otherwise drew a second, misleading `unevaluatedProperties` error.
+   After review (author, 2026-12-21): energies as `unit_systems` `Scalar<Energy>` (`[1e-10,
+   "Hartree"]`, any energy unit), with sign bounds from `qc_utils::input::positive_quantity`;
+   ASCII aliases for symmetry labels (`sigma_g`, `pi_u`, `a'`, `a''`). (done: 5d1bdd0)
 2. [ ] `qc_calculation` input: `CalculationInput`, `resolve()` → `ResolvedInput` (memory default
    from `sysinfo`), check with the basis summary.
 3. [ ] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
