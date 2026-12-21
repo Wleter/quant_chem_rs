@@ -25,7 +25,10 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   (found: 27f2c54)
 - [ ] **qc_scf** `orbitals.rs` (`lowest`, aufbau occupation) — with symmetry, an odd number of
   occupied orbitals can end inside a degenerate Λ > 0 pair, so only `πux` (not `πuy`) is occupied
-  and the closed-shell result silently breaks the cylindrical symmetry. Possible fix: an error
+  and the closed-shell result silently breaks the cylindrical symmetry. Probably seen (M5.5): N2
+  cc-pVDZ at 4.0 bohr from the core guess with aufbau stalls at commutator 6e-3 with constant energy,
+  with or without DIIS, damping, level shift (a πux-only density couples σ and δx blocks, which the
+  per-block diagonalisation ignores); confirm by printing the occupation. Possible fix: an error
   when the last occupied and first virtual orbital are the two components of one pair. Per-symmetry
   occupations (M5.4) can't do this. (found: 16bbe1a)
 

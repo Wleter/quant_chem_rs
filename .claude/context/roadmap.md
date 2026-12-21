@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 5 (damping, level shifting) |
+| M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -253,7 +253,7 @@ latter.
      operator doesn't act on gives an overlap, not a Kronecker delta. Not taken over: states as
      `dyn Any` and element-by-element matrices, because integrals are shared by whole shell pairs.
      Function labels (atom, l, m) with filters serve increment 3.
-3. [ ] Symmetry for orbitals (D13, design agreed 2026-12-18): labelled blocks of
+3. [x] Symmetry for orbitals (D13, design agreed 2026-12-18): labelled blocks of
    symmetry-adapted functions, Fock matrix diagonalised per block, orbital labels (`1σg`, `1πux`,
    `3a′`, numbered per irrep). New crate `qc_symmetry` (`qc_molecule`, `qc_shell`, `qc_matrix`).
    - 3a [x] `qc_symmetry`: detection of linear molecules (tolerance 1e-10 bohr; inversion needs
@@ -274,7 +274,7 @@ latter.
      for planes of linear molecules. Verification: HNO cc-pVDZ total/orbital energies and labels
      vs. PySCF `Cs`; Cs = no symmetry for tilted HNO and N2 with a plane (1e-10). Deviation: water
      is solved with Cs but its PySCF references stay without labels (PySCF may pick the other
-     mirror plane). (done: <16bbe1a>)
+     mirror plane). (done: 16bbe1a)
    - Claude's choices: the second perpendicular direction (`πx`/`πy`) is the lab axis closest to
      perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ fixtures added to
      `qc_basis/test_data`; the plane at collinear points of a scan is passed explicitly, not
@@ -291,7 +291,14 @@ latter.
    `SymmetryLabel::species/components`. Verification: N2 cc-pVDZ at 4.0 bohr in two configurations
    vs. PySCF `irrep_nelec` (1e-9), from core (aufbau doesn't converge there) and SAP; scan
    2.074–6.0 bohr stays in the ground configuration. (done: e75372c)
-5. [ ] Damping and level shifting.
+5. [x] Damping and level shifting.
+   Decided (author, 2026-12-21): optional fields `ScfSettings::{damping, level_shift}`, off by
+   default, parameters explicit (no defaults), combinable with DIIS, each with a condition when it
+   is active (an optional schedule may come later); damping mixes Fock matrices (mixing densities
+   possibly later as an option); with a level shift, the returned orbital energies are unshifted.
+   Built: `Damping`, `LevelShift`, `Active::{Always, Iterations, CommutatorAbove}`,
+   `Orbitals::remove_level_shift`. Verification in `qc_hartree_fock.md`. Finding: they don't rescue
+   N2 at 4.0 bohr from the core guess with aufbau (todo: half-filled π pair). (done: 36f0f5d)
 
 ### M6 Input, output, CLI — needs D18, D19, D20
 1. Input schema (serde + schemars), validation with clear errors, resolved-input echo.

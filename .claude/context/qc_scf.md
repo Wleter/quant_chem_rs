@@ -1,4 +1,4 @@
-<!-- synced: e75372c -->
+<!-- synced: 36f0f5d -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -23,10 +23,14 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
   (number per symmetry + `SymmetryLabel`, `1σg`); `occupied(&Occupation, n)` = indices (validates
   per-symmetry counts each call), `occupation(indices)` = counts back (a half-filled pair counts as
-  full), `coefficients_of(indices)`.
+  full), `coefficients_of(indices)`, `remove_level_shift(occupied, b)` (unoccupied energies − b,
+  re-sorted and renumbered, indices mapped).
 - `convergence` — `Convergence` (no `Default`, author's choice).
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
   `Acceleration::{None, Diis}`, field `occupation` (default aufbau).
+  `Damping { factor, active }` (`mix` of Fock matrices), `LevelShift { shift, active }` (`matrix` =
+  `b(S − S P^α S)`), `Active::{Always, Iterations(n), CommutatorAbove(x)}`, decided per iteration;
+  fields `damping`, `level_shift`, `None` by default (M5.5). Invalid factors/shifts panic.
 - `occupation` — `Occupation::{Aufbau, PerSymmetry(BTreeMap<species, count>)}` (M5.4), counts of
   occupied orbitals of one spin per species, a pair counted once; `OccupationError`.
 - `sap` — crate-private `screening_potential(atoms)`, parses the bundled HelFEM data once.

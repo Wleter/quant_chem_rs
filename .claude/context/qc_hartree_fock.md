@@ -1,4 +1,4 @@
-<!-- synced: e75372c -->
+<!-- synced: 36f0f5d -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -45,6 +45,10 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   through the axis and no symmetry give the same energy (1e-10), orbital energies (1e-9) and
   density (1e-8); tilted Cartesian HNO with Cs likewise. Water tests now run with Cs; the
   iteration-count bounds still hold.
+- Damping/level shift (M5.5): H2O and N2 cc-pVDZ total and orbital energies vs. PySCF (1e-9) with
+  each and both (so the shift is removed); stretched H2O STO-3G plain from core: none → 98 with
+  damping 0.5. With DIIS, aids always on slow it (14 → 25–27), limited to large commutators not.
+  Order per iteration: DIIS on raw F, damping with the previous unshifted matrix, then shift.
 - Fixed occupations (M5.4): N2 cc-pVDZ at R = 4.0, ground and πu→πg configurations, from core and
   SAP guesses, vs. PySCF `irrep_nelec` (1e-9). Aufbau from the core guess doesn't converge there
   in 100 iterations; from SAP it finds the ground state. Scan R = 2.074 … 6.0 passing density and
