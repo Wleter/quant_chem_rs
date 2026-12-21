@@ -27,19 +27,20 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_iteration` | Convergence acceleration of iterations: `Diis` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf` (UHF, ROHF in M8) |
+| `qc_calculation` | A calculation as a whole: `CalculationInput` → `ResolvedInput`, `SystemSummary` (run and output in M6.3) |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
 
 ## Dependency layers
 
-`qc_utils`, `qc_matrix` and `qc_molecule` are leaf crates. `qc_shell` depends on `qc_matrix`;
+`qc_utils` and `qc_matrix` are leaf crates; `qc_molecule` depends on `qc_utils` (`file-hash`). `qc_shell` depends on `qc_matrix`;
 `qc_integral` on `qc_shell`, `qc_matrix` and `qc_utils` (`memory`); `qc_basis` on `qc_shell` and
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
 and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
 `qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`;
-`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. Elsewhere `qc_utils` is a
+`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. `qc_calculation` on `qc_basis`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_utils`. Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
-`serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `unit_systems`
+`serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `sha2` 0.10 (`qc_utils` feature `file-hash`), `sysinfo` 0.39 (feature `system` only), `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
 (`pyproject.toml`, `uv.lock`): `mpmath`, `pyscf`, `basis-set-exchange`.
 
@@ -117,6 +118,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
   `memory` as `[8, "GiB"]` (binary units only), default half of total physical memory (`sysinfo`).
   Progress via the `log` facade in libraries, own stderr logger in `qc_cli`; existing output
   needs `--force`.
+- Files named in inputs (author, 2026-12-21): paths stay as written in the resolved input, each
+  with its SHA-256 beside it (`xyz_file_sha256`, `file_sha256`); a given hash must match the file.
 - Parallelism (D15 open): shared-memory and distributed CPU plus GPU wanted eventually.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.

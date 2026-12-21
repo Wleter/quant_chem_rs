@@ -1,4 +1,4 @@
-<!-- synced: 27f2c54 -->
+<!-- synced: ee84fda -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
@@ -8,7 +8,7 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 `BasisSet::ao_basis(&Molecule)`.
 
 **Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
-`serde_json`, `thiserror` (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`
+`serde_json`, `thiserror`, `qc_utils` (`file-hash`) (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`, `qc_calculation`
 (dev with `test-utils`: `qc_scf`, `qc_jk`, `qc_hartree_fock`, `qc_symmetry`)
 (reads the SAP data, whose "shells" are charges, so it relies on coefficients kept as in the file)
 
@@ -18,7 +18,7 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
   with inline shells).
 - `basis_set` — `BasisSet`, `ContractedShell`, per-element entries (usable, ECP, Slater), the
   shell conversion shared by file and inline shells, errors.
-- `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`.
+- `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`. Optional `file_sha256` (M6.2): checked before the file is read, an error without `file`.
 - `ao_basis` — `BasisSet::ao_basis` and `AoBasisError`; generated
   `reference_values.rs` (`reference_scripts/ao_basis.py`).
 - `test_utils` (feature `test-utils`, also under `cfg(test)`) — `STO_3G`, `CC_PVDZ`,

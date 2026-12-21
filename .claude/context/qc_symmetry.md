@@ -1,4 +1,4 @@
-<!-- synced: 5d1bdd0 -->
+<!-- synced: ee84fda -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -7,11 +7,11 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
-`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf` (dev: `qc_hartree_fock`)
+`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf`, `qc_calculation` (dev: `qc_hartree_fock`)
 
 ## Modules
 
-- `symmetry` — `Symmetry::{None, Linear, Planar}`, `LinearSymmetry` (origin, axis, perpendicular,
+- `symmetry` — `Symmetry::{None, Linear, Planar}`, `point_group()` (`D∞h`, `C∞v`, `Cs`, `C1`), `LinearSymmetry` (origin, axis, perpendicular,
   optional inversion centre, `without_inversion`), `PlanarSymmetry::new(point, normal)` (public, so
   a scan can keep its plane at collinear points), detection, `inverted_shell` pairing.
 - `label` — `SymmetryLabel::{A, Linear(LinearLabel), Planar(Reflection)}`, `Parity`, `Component`,

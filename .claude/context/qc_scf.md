@@ -8,7 +8,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_operator`, `qc_matrix`,
 `qc_molecule`, `qc_shell`, `qc_symmetry` (dev: `qc_basis` with `test-utils`, `qc_utils`) ·
-**Used by:** `qc_hartree_fock`
+**Used by:** `qc_hartree_fock`, `qc_calculation`
 
 ## Modules
 

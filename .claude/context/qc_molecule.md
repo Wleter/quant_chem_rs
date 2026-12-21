@@ -1,4 +1,4 @@
-<!-- synced: d1c0dbf -->
+<!-- synced: ee84fda -->
 # qc_molecule
 
 Elements, atoms (including ghost atoms) and validated molecules with charge, multiplicity and
@@ -6,14 +6,14 @@ nuclear repulsion energy, in atomic units. The `molecule` input section (explici
 or `.xyz` file) and its conversion to `Molecule`. Entry points: `Molecule::new`,
 `input::MoleculeInput::to_molecule`, `xyz::read_xyz`, `Element`.
 
-**Depends on (internal):** none · external `unit_systems`, `serde`, `schemars`, `thiserror`
-(dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** `qc_basis`
+**Depends on (internal):** `qc_utils` (`file-hash`) · external `unit_systems`, `serde`, `schemars`,
+`thiserror` (dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** `qc_basis`, `qc_calculation`
 
 ## Modules
 
 - `element` — `Element` (Z in `1..=118`, symbol table checked against PySCF), serde as symbol.
 - `molecule` — `Atom`, `Molecule`, `MoleculeError`.
-- `input` — `MoleculeInput`, `AtomInput`, `MoleculeInputError`, unit conversion.
+- `input` — `MoleculeInput`, `AtomInput`, `MoleculeInputError`, unit conversion. Optional `xyz_file_sha256` (M6.2): checked before the file is read (`FileHashError` from `qc_utils` feature `file-hash`), an error without `xyz_file`.
 - `xyz` — strict single-frame `.xyz` parser (Å → bohr).
 - `test_data/` — `h2o_ghost.json5`, `h2o.xyz`.
 

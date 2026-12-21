@@ -357,8 +357,20 @@ switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
    After review (author, 2026-12-21): energies as `unit_systems` `Scalar<Energy>` (`[1e-10,
    "Hartree"]`, any energy unit), with sign bounds from `qc_utils::input::positive_quantity`;
    ASCII aliases for symmetry labels (`sigma_g`, `pi_u`, `a'`, `a''`). (done: 5d1bdd0)
-2. [ ] `qc_calculation` input: `CalculationInput`, `resolve()` → `ResolvedInput` (memory default
+2. [x] `qc_calculation` input: `CalculationInput`, `resolve()` → `ResolvedInput` (memory default
    from `sysinfo`), check with the basis summary.
+   Decided (author, 2026-12-21): file paths (`xyz_file`, basis `file`) stay as written in the
+   resolved input, each with its SHA-256 beside it (`xyz_file_sha256`, `file_sha256`; a given hash
+   that doesn't match is an error); the summary for `check` is serialisable and reused by the
+   `system` output: basis name/version, function type, per element `(9s4p1d) → [3s2p1d]`,
+   functions per atom and total, α/β electrons, point group, functions and orbitals per block.
+   API as proposed: `CalculationInput::resolve(self, base_dir) -> ResolvedInput`.
+   Claude's choices: `IntegralsInput` in `qc_calculation`; `output` section in M6.3;
+   `symmetry: "detect"` kept as written; no physical memory from `sysinfo` = error.
+   Deviations: `summary()` returns `Result` (the overlap diagonalisation can fail) and the type is
+   `SystemSummary` (it holds electrons and symmetry too); extra accessor `basis_set()`;
+   `Symmetry::point_group()` added to `qc_symmetry`; hashing in `qc_utils` feature `file-hash`
+   (`sha2`), checked by `to_molecule`/`to_basis_set` themselves. (done: ee84fda)
 3. [ ] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
    components, status on failure, output schema.
 4. [ ] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,

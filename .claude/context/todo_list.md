@@ -32,6 +32,11 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   when the last occupied and first virtual orbital are the two components of one pair. Per-symmetry
   occupations (M5.4) can't do this. (found: 16bbe1a)
 
+- [ ] **qc_calculation** `src/input.rs` (`default_memory`) — the default memory limit is half of the
+  host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
+  can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
+  fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
+
 ## Style / structure
 
 - [ ] **reference_scripts** `exact_integrals.py`, `one_electron_integrals.py`,

@@ -1,4 +1,4 @@
-<!-- synced: 5d1bdd0 -->
+<!-- synced: ee84fda -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -7,7 +7,7 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
 
 **Depends on (internal):** none · feature `input`: `serde`, `serde_json`, `schemars`,
 `jsonschema` (no default features, `resolve-file` only, so no HTTP stack), `thiserror`; feature
-`memory`: `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis`
+`memory`: `thiserror`; feature `file-hash`: `sha2`, `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis` (`file-hash`), `qc_scf` (`input`), `qc_calculation` (`input`, `memory`, `file-hash`)
 (tests, `input`)
 
 ## Modules
@@ -19,6 +19,7 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   `sections_by_tag`: schemars transform for an internally tagged enum flattened into a section
   (`method` + its subsections, M6). `positive_quantity`, `non_negative_quantity`: field transforms
   bounding the number of a `[value, "unit"]` quantity (`prefixItems[0]`, also beside a `$ref`).
+- `file_hash` (feature `file-hash`, dependency `sha2`) — `file_sha256(path)` (64 lowercase hex digits), `check_file_sha256(path, expected)` (either case), `FileHashError::{Read, Mismatch}`, `SHA256_PATTERN` for schemas. Test file `test_data/abc.txt` (FIPS 180-2 example).
 - `memory` — `MemoryBudget`, `MemoryReservation`, `MemoryError`. With `input`:
   `memory/input.rs`, `MemoryInput(f64, MemoryUnit)` (`[8, "GiB"]`, binary units only), `bytes()`
   (rounded down), `from_bytes` (largest unit ≥ 1, exact below 2⁵³ B, for resolved inputs).
