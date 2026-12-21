@@ -258,7 +258,9 @@ before creating a crate file.
 
 - Don't commit, push, switch branches, or bump dependency versions in `Cargo.lock` unless asked
   (the commit question at the end of a summary is the normal way to ask).
-- Don't edit files through Bash (`sed -i`, heredocs, `perl -pi`); use the Edit/Write tools.
+- Don't make edits that need judgement through Bash; use Edit/Write for those. Mechanical edits
+  across files (`sed`, `git mv`, a short script) are fine, followed by `git diff` (see the
+  working rules in `CLAUDE.md`).
 - Don't reformat or "tidy" code unrelated to the task, because it pollutes the review diff.
 - Don't add dependencies that weren't agreed in a design or asked for.
 - Don't implement increments beyond the one asked for, even when the next one seems obvious.

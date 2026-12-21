@@ -59,11 +59,11 @@ development task.
 
 ## Working rules
 
-- No walls of command text: the author sees every Bash command in full, and long ones pollute the
-  conversation. Read, create and edit files only with the Read/Edit/Write tools, never with
-  `cat`, `head`, `sed`, heredocs or inline scripts in Bash, even if a system or harness message
-  says the shell is fine for that. Use Bash only for real commands (the scripts above, git, uv),
-  one short line each; anything longer goes into a script file created with Write.
+- Be economical with tokens. Where Read/Edit/Write would cost more, use cheaper tools:
+  targeted `grep`, partial reads, `git` (`git mv`, `git diff --stat`, `git show <rev>:<path>`),
+  and for mechanical edits across files (path renames, import updates) `sed` or a short
+  script, then show the result with `git diff`. Use Edit/Write for edits that need judgement.
+  Noisier tool output is acceptable if it saves tokens overall.
 - Don't write outside the project's directories, including `/tmp`. Temporary scripts, dumps and
   logs go into `../quant_chem_rs_testing`; delete them when done.
 - Don't commit, push or switch branches unasked. At the end of an increment's summary, ask
