@@ -74,7 +74,7 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | agreed (2026-12-16), next: increment 4 (occupations per irrep) |
+| M5 Robust SCF | agreed (2026-12-16), next: increment 5 (damping, level shifting) |
 | M6 Input, output, CLI | proposed |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
@@ -279,8 +279,18 @@ latter.
      perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ fixtures added to
      `qc_basis/test_data`; the plane at collinear points of a scan is passed explicitly, not
      detected.
-4. [ ] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
+4. [x] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
    curve stays in one configuration.
+   Decided (author, 2026-12-21): `ScfSettings::occupation: Occupation::{Aufbau (default),
+   PerSymmetry(counts)}`; counts are occupied orbitals per symmetry for one spin (RHF: doubly
+   occupied; UHF in M8: one table per spin); a Λ > 0 pair counts as one species (`πu: 1` fills
+   `πux` and `πuy`), components separately only when M8 needs them; the specification is complete
+   (counts add up to the electrons, else an error), partial PySCF-style later if wanted; "from the
+   previous point" = `RhfResult::occupation()` passed on by the caller. MOM recorded as F36.
+   Built: `Orbitals::occupied/occupation/coefficients_of`, `RhfResult::occupied`,
+   `SymmetryLabel::species/components`. Verification: N2 cc-pVDZ at 4.0 bohr in two configurations
+   vs. PySCF `irrep_nelec` (1e-9), from core (aufbau doesn't converge there) and SAP; scan
+   2.074–6.0 bohr stays in the ground configuration. (done: e75372c)
 5. [ ] Damping and level shifting.
 
 ### M6 Input, output, CLI — needs D18, D19, D20
@@ -625,6 +635,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F33 | Two-/four-component SCF and CC | Strong spin-orbit coupling | later | open (D27) |
 | F34 | Choice of the two-electron interaction | Range-separated DFT (`erf(ω r12)/r12`) | later | direction agreed (2026-12-17), when a method needs it |
 | F35 | Two-electron integrals as local rules (Rys quadrature) | Derivative integrals: gradients (F26), relativistic terms (D27) | later | direction agreed (2026-12-17), consider with F26 |
+| F36 | Maximum overlap method (MOM) | Follow a configuration without symmetry, or through crossings within one symmetry | later | recorded by the author (2026-12-21), not scheduled |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
@@ -656,3 +667,7 @@ Notes on the less obvious ones:
   is compiled into the loop; the cost is a second integral algorithm with delicate roots and weights.
   Worth it for derivatives, not for plain `1/r12`, where the current kernel is fast. The same
   quadrature makes `1/|r − C|` a local rule, for derivatives around a potential.
+- **F36** Instead of the lowest orbitals (per symmetry), occupy those with the largest overlap
+  `Cᵀ_old S C_new` with the previously occupied ones (Gilbert, Besley, Gill,
+  <https://doi.org/10.1021/jp801738f>). Keeps a configuration where symmetry can't tell states
+  apart; also the usual route to excited SCF states.

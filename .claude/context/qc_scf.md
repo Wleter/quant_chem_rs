@@ -1,4 +1,4 @@
-<!-- synced: fa24711 -->
+<!-- synced: e75372c -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -21,10 +21,14 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `density` — `Density` (D8), closed shells only so far.
 - `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
-  (number per symmetry + `SymmetryLabel`, `1σg`); `lowest(n)` is the aufbau occupation (R4).
+  (number per symmetry + `SymmetryLabel`, `1σg`); `occupied(&Occupation, n)` = indices (validates
+  per-symmetry counts each call), `occupation(indices)` = counts back (a half-filled pair counts as
+  full), `coefficients_of(indices)`.
 - `convergence` — `Convergence` (no `Default`, author's choice).
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
-  `Acceleration::{None, Diis}`.
+  `Acceleration::{None, Diis}`, field `occupation` (default aufbau).
+- `occupation` — `Occupation::{Aufbau, PerSymmetry(BTreeMap<species, count>)}` (M5.4), counts of
+  occupied orbitals of one spin per species, a pair counted once; `OccupationError`.
 - `sap` — crate-private `screening_potential(atoms)`, parses the bundled HelFEM data once.
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON (HelFEM non-relativistic, GRASP
   relativistic) and their licence, written by `reference_scripts/bse_data.py`. Only HelFEM is
@@ -46,6 +50,8 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - Orthogonalisation: 2 × 2 closed forms for both forms of `X` and both sides of the threshold;
   H2O cc-pVDZ `XᵀSX = 1` (1e-13) and `X = Xᵀ`; with a duplicated p shell and a nearly equal pair
   of s shells exactly 4 functions are dropped and `S X Xᵀ S = S` within the threshold.
+- Occupations: N2 SAP orbitals in cc-pVDZ, ground and πu→πg configurations select the expected
+  labels, round trip through `occupation()`, zero counts, `A` without symmetry, every error.
 - `Orbitals`: H2 STO-3G core Hamiltonian vs. the 2 × 2 closed form `(h₁₁ ± h₁₂)/(1 ± S₁₂)`
   (1e-14, labels `1σg`, `1σu`); `CᵀSC = 1`, `FC = SCε` (1e-12) for core and SAP Hamiltonians of
   H2O (Cs: 6 a′, 1 a″), also with 3 dropped functions; tilted N2 cc-pVDZ with D∞h: same energies as without

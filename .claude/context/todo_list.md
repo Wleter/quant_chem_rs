@@ -23,6 +23,11 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   PySCF's screening integrals (large `Σ|c_k|`); confirm the same for C and N with mpmath
   three-centre integrals. Test `test_linear_sap_vs_pyscf` is `#[ignore]`d until then.
   (found: 27f2c54)
+- [ ] **qc_scf** `orbitals.rs` (`lowest`, aufbau occupation) — with symmetry, an odd number of
+  occupied orbitals can end inside a degenerate Λ > 0 pair, so only `πux` (not `πuy`) is occupied
+  and the closed-shell result silently breaks the cylindrical symmetry. Possible fix: an error
+  when the last occupied and first virtual orbital are the two components of one pair. Per-symmetry
+  occupations (M5.4) can't do this. (found: 16bbe1a)
 
 ## Style / structure
 

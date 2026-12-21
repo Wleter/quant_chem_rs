@@ -1,4 +1,4 @@
-<!-- synced: fa24711 -->
+<!-- synced: e75372c -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -17,6 +17,8 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 - `label` — `SymmetryLabel::{A, Linear(LinearLabel), Planar(Reflection)}`, `Parity`, `Component`,
   `Reflection::{Even, Odd}`; `Ord` = block order (Λ, then g/u, then x/y; a′ before a″); `Display`
   as `σg`, `πux`, `a`, `a′` (U+2032), `a″` (U+2033).
+  `species()` drops the component (`πu`, the key of occupations), `components()` lists the labels
+  of a species (`[πux, πuy]`).
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
   (columns = adapted functions), sorted blocks; `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.
