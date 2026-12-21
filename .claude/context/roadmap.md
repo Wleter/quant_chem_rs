@@ -57,8 +57,8 @@ changes are noted as `Deviation: <what and why>`.
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
-| D19 | Output formats | M6 | open |
-| D20 | User interface (CLI, library, Python) | M6 | open |
+| D19 | Output formats | M6 | decided for single points: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans with D24 |
+| D20 | User interface (CLI, library, Python) | M6 | decided: CLI (`clap`) main for now, Python later; `qc_calculation` + `qc_cli` (2026-12-21) |
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
 | D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
@@ -75,7 +75,7 @@ changes are noted as `Deviation: <what and why>`.
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
-| M6 Input, output, CLI | proposed |
+| M6 Input, output, CLI | agreed (2026-12-21), 4 increments |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
@@ -300,12 +300,61 @@ latter.
    `Orbitals::remove_level_shift`. Verification in `qc_hartree_fock.md`. Finding: they don't rescue
    N2 at 4.0 bohr from the core guess with aufbau (todo: half-filled π pair). (done: 36f0f5d)
 
-### M6 Input, output, CLI — needs D18, D19, D20
-1. Input schema (serde + schemars), validation with clear errors, resolved-input echo.
-   Includes a `memory` entry (author, 2026-12-15): the limit of the calculation's
-   `qc_utils::memory::MemoryBudget`, from which every large allocation reserves (unit and
-   default to be decided with the input design).
-2. Structured output and CLI binary for single-point calculations.
+### M6 Input, output, CLI — agreed (2026-12-21)
+Scope: `qc_cli run <input> [-o <output>] [--force]` (RHF single point), `check` (validate, print
+resolved input and basis summary), `schema --out <dir>` (input and output schemas). Not in M6:
+scans and density guesses from files (M7), UHF/ROHF (M8), coefficients/Molden (F25), explicit
+symmetry planes in the input (M7).
+
+Decided (author, 2026-12-21):
+- Input sections `molecule` (with `charge`, `multiplicity`), `basis`, `symmetry` (`"detect"` |
+  `"none"`), `memory`, `integrals` (`schwarz_threshold`), `method` (a string in the input, an enum
+  tagged by `method` in Rust, flattened into the top level), per-method sections (`scf`, holding
+  also `overlap_threshold`), `output`.
+- The input has sensible defaults, convergence thresholds included (1e-10, 1e-7, 100); the
+  resolved input in the output records them. Overlap-drop (1e-8) and Schwarz (1e-12) thresholds
+  are optional entries with these defaults.
+- Enums with data get flat input forms: occupation a map of counts per species (absent =
+  aufbau); damping/level-shift `active` as optional `until_iteration` / `while_commutator_above`,
+  at most one given (checked when resolving), none = always.
+- `memory` (the limit of the calculation's `qc_utils::memory::MemoryBudget`, author 2026-12-15) as
+  `[8, "GiB"]`, binary units only (`B`, `KiB`, `MiB`, `GiB`, `TiB`; `GB` is an error suggesting
+  `GiB`); default half of total physical memory, `sysinfo` agreed for it.
+- Progress through the `log` facade in library crates (`rhf` logs iterations at debug level), a
+  small own stderr logger in `qc_cli` with `-v`/`-q`. Start time as ISO 8601 with `jiff`. An
+  existing output file is not overwritten without `--force`. Git hash from a `build.rs`.
+- Dependencies agreed: `clap`, `sysinfo`, `toml` (D18), `anyhow` (`qc_cli`), `log`, `jiff`.
+- The method and its section are tied in the schema as in `coupled_chan_rs`
+  (`cc_calculations/src/problem.rs`: `allOf` of `if {tag: const} then {section: schema}`, the
+  chosen section validated on its own so errors keep their path), so editors know the valid
+  combinations.
+- Output and CLI: D19, D20. Output content: a struct of switches with defaults (`output: {
+  history: true }`), no flags crate. On by default: `system`, `orbitals`,
+  `occupation_per_symmetry`, `timings`; off: `energy_components`, `history`. Always: `status`,
+  `program`, `run`, `units`, resolved `input`, total/electronic energy, convergence diagnostics,
+  `warnings`. No `basis list` subcommand; `check` prints the basis summary. `status`:
+  `converged` | `not_converged` | `failed` (with diagnostics or the error; input null when it
+  couldn't be parsed).
+- Claude's choices: input types behind each crate's `input` feature (`ScfInput` in `qc_scf`,
+  `SymmetryInput` in `qc_symmetry`, `MemoryInput` in `qc_utils`); the `if/then` transform as a
+  `#[schemars(transform = …)]` helper in `qc_utils::input`; top level with
+  `unevaluatedProperties: false` (flatten rules out `deny_unknown_fields`); `RhfResult` records
+  the iteration history; energy components computed in `qc_calculation`.
+
+Verification: H2O and N2 cc-pVDZ from input files vs. the PySCF references (1e-9 Eₕ); the
+resolved input re-run gives a bit-identical energy; error paths (`scf.convergence.energy`, unknown
+keys, method/section mismatch, every memory error); output validates against its schema with
+switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
+`CARGO_BIN_EXE_qc_cli`.
+
+1. [ ] Library input sections: `ScfInput` (defaults, flat occupation/damping/level shift),
+   `SymmetryInput`, `MemoryInput`, `if/then` schema helper in `qc_utils::input`.
+2. [ ] `qc_calculation` input: `CalculationInput`, `resolve()` → `ResolvedInput` (memory default
+   from `sysinfo`), check with the basis summary.
+3. [ ] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
+   components, status on failure, output schema.
+4. [ ] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,
+   `--force`, logging, metadata (`build.rs` git hash, `jiff` start time).
 
 ### M7 PES scans — needs D24
 1. Scan specification: coordinates, grids, per-point geometry construction.
@@ -535,23 +584,26 @@ validation and completion. Physical values with explicit `unit_systems` units (`
 "unit"]`, one `unit` field for a geometry). Examples in `coupled_chan_rs/inputs/`, parsing in
 `coupled_chan_rs/crates/coupled_chan_cli/src/problem.rs`.
 
-### D19 Output formats
-- **JSON** for single-point results (energies, orbital energies, properties, resolved input,
-  version, timing).
-- **JSON Lines** for scans: one line per point, appended as computed. Robust to crashes,
+### D19 Output formats — decided for single points (2026-12-21)
+Single points: one JSON file at a path given on the command line (default next to the input),
+with a generated JSON Schema. Values in atomic units, declared once in a top-level `units` entry.
+Written also when the run fails (`status`, diagnostics), as PES scans need it. Content selected
+by flags with defaults, overridable in the input. Large arrays (coefficients, densities) and
+Molden export (F25) later. Human-readable log on stderr only, `-v`/`-q` levels.
+
+Still open, for scans (M7, with D24):
+- **JSON Lines**: one line per point, appended as computed. Robust to crashes,
   allows restart, same as `coupled_chan_rs`'s `DataSaver` (easy to feed PES into it).
 - **Arrow/Parquet** (pure-Rust crates). Pro: efficient for large grids, read directly by
   pandas/polars. Con: binary, extra dependency.
 - **HDF5.** Common in science, but the Rust crate binds the C library (conflicts with
   Principle 1 in spirit).
-- **Molden/cube files** for orbital visualisation in existing viewers. Old format, but the
-  de-facto exchange standard for viewers.
-- Plus a human-readable log (progress, convergence) to stderr, not mixed into data output.
 
-### D20 User interface
-Library-first (every feature usable from Rust), a CLI binary (`clap`, subcommands such as
-`run`, `schema`, `basis list`), optional Python bindings via PyO3 later (scripting, Jupyter).
-Decide whether the CLI is the main interface and whether Python is a goal.
+### D20 User interface — decided (2026-12-21)
+Library-first; the CLI is the main interface for now, Python bindings (PyO3, F29) at some point.
+`clap` agreed. Subcommands `run`, `check` (validate, print the resolved input), `schema` (write
+input and output schemas). Crates `qc_calculation` (validated input → calculation → structured
+result, usable from Rust) and `qc_cli` (the binary `qc_cli`).
 
 ### D21 Error-handling policy — decided (2026-12-14)
 The policy in `workspace.md`: panic on broken invariants, `Result` for external input and

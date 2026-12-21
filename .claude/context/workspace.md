@@ -106,6 +106,15 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
   ["resolve-file"]` (no web stack, author 2026-12-14). New dependencies only after agreement.
 - Build (D25): `-C target-cpu=native`; profile `release-lto` beside `release`, benefit to be
   measured. Benchmarks with `criterion`.
+- Output (D19, 2026-12-21): single points as one JSON file with a generated schema, atomic units
+  declared once (`units`), written also on failure (`status`); content selected by flags with
+  defaults, overridable in the input; log on stderr only (`-v`/`-q`).
+- Interface (D20, 2026-12-21): library-first, CLI (`clap`) main for now, Python later; crates
+  `qc_calculation` (input → calculation → result) and `qc_cli`. Input has sensible defaults
+  (thresholds included) recorded in the resolved input; `charge`/`multiplicity` in `molecule`;
+  `memory` as `[8, "GiB"]` (binary units only), default half of total physical memory (`sysinfo`).
+  Progress via the `log` facade in libraries, own stderr logger in `qc_cli`; existing output
+  needs `--force`.
 - Parallelism (D15 open): shared-memory and distributed CPU plus GPU wanted eventually.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
