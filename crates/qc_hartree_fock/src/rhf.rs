@@ -9,6 +9,7 @@ use qc_jk::{
 use qc_matrix::Matrix;
 use qc_scf::{
     Acceleration,
+    Active,
     Density,
     Guess,
     Occupation,
@@ -29,9 +30,10 @@ pub struct RhfResult {
     /// The orbitals.
     ///
     /// The orbitals [`occupied`](Self::occupied) are doubly occupied and give
-    /// [`density`](Self::density) exactly.
-    /// They are eigenfunctions of the Fock matrix that the iterations before the last gave, which
-    /// agrees with the Fock matrix of `density` to the precision of the convergence.
+    /// [`density`](Self::density) exactly. They are eigenfunctions of the Fock matrix that the
+    /// iterations before the last gave, which agrees with the Fock matrix of `density` to the
+    /// precision of the convergence. A level shift is removed from their energies (see
+    /// [`Orbitals::remove_level_shift`]).
     pub orbitals: Orbitals,
     /// The indices of the doubly occupied orbitals in [`orbitals`](Self::orbitals), in ascending
     /// energy.
@@ -59,7 +61,9 @@ impl RhfResult {
 /// Quantum Chemistry*, section 3.4.6). [`ScfSettings::guess`] determines the first orbitals. Every
 /// iteration fills the orbitals chosen by [`ScfSettings::occupation`] and builds their Fock matrix
 /// `F = h + J[P] − K[P^α]`. The next orbitals are those of `F`, or of its combination with earlier
-/// Fock matrices if [`ScfSettings::acceleration`] asks for it.
+/// Fock matrices if [`ScfSettings::acceleration`] asks for it, mixed with the previous such matrix
+/// if [`ScfSettings::damping`] is active, and with a level shift if [`ScfSettings::level_shift`]
+/// is.
 ///
 /// `jk` supplies the electron repulsion and must use the same basis as `system`.
 ///
@@ -157,7 +161,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         Acceleration::None => None,
         Acceleration::Diis { history } => Some(Diis::new(history)),
     };
-    // The matrix whose orbitals are filled next.
+    // The matrix whose orbitals are filled next, without the level shift.
     let mut effective_fock = match &settings.guess {
         Guess::Core => system.core_hamiltonian().clone(),
         Guess::Sap => system.sap_hamiltonian(),
@@ -170,11 +174,16 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
             fock_matrix(system, jk, density)
         }
     };
+    // The level shift added to `effective_fock`, if any, and its size.
+    let mut level_shift: Option<(Matrix, f64)> = None;
     let mut previous_energy = f64::INFINITY;
     let mut energy_change = f64::INFINITY;
     let mut largest_commutator = f64::INFINITY;
     for iteration in 1..=convergence.max_iterations {
-        let orbitals = Orbitals::of(system, &effective_fock)?;
+        let orbitals = match &level_shift {
+            Some((shift, _)) => Orbitals::of(system, &(effective_fock.clone() + shift))?,
+            None => Orbitals::of(system, &effective_fock)?,
+        };
         let occupied = orbitals.occupied(&settings.occupation, n_occupied)?;
         let density = Density::closed_shell(orbitals.coefficients_of(&occupied).as_ref());
         let fock = fock_matrix(system, jk, &density);
@@ -185,6 +194,10 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         let commutator = commutator(system, &fock, &density);
         largest_commutator = commutator.max_abs();
         if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
+            let (orbitals, occupied) = match level_shift {
+                Some((_, size)) => orbitals.remove_level_shift(&occupied, size),
+                None => (orbitals, occupied),
+            };
             return Ok(RhfResult {
                 energy: electronic_energy + system.nuclear_repulsion(),
                 electronic_energy,
@@ -195,10 +208,19 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
                 n_dropped: system.orthogonalization().n_dropped(),
             });
         }
-        effective_fock = match &mut diis {
+        let extrapolated = match &mut diis {
             Some(diis) => diis.extrapolate(fock, commutator)?,
             None => fock,
         };
+        let is_active = |active: Active| active.is_active(iteration, largest_commutator);
+        effective_fock = match settings.damping {
+            Some(damping) if is_active(damping.active) => damping.mix(&extrapolated, &effective_fock),
+            _ => extrapolated,
+        };
+        level_shift = settings
+            .level_shift
+            .filter(|level_shift| is_active(level_shift.active))
+            .map(|level_shift| (level_shift.matrix(system, &density), level_shift.shift));
     }
     Err(HartreeFockError::NotConverged {
         iterations: convergence.max_iterations,
@@ -246,6 +268,8 @@ mod tests {
     };
     use qc_scf::{
         Convergence,
+        Damping,
+        LevelShift,
         OccupationError,
         OrbitalLabel,
     };
@@ -339,8 +363,12 @@ mod tests {
         }
 
         fn check_rhf(&self, name: &str, basis: &AoBasis) {
+            self.check_rhf_with(name, basis, &ScfSettings::new(TIGHT));
+        }
+
+        fn check_rhf_with(&self, name: &str, basis: &AoBasis, settings: &ScfSettings) {
             let (system, mut jk) = setup(&self.molecule(), basis);
-            let result = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
+            let result = rhf(&system, &mut jk, settings).unwrap();
             assert_approx_eq!(abs => result.energy, self.energy, PYSCF_TOLERANCE, "{name} total energy");
             assert_approx_eq!(
                 abs iter => result.orbitals.energies(), self.orbital_energies, PYSCF_TOLERANCE, "{name} orbital energies"
@@ -605,6 +633,8 @@ mod tests {
                 guess: Guess::Core,
                 occupation: Occupation::Aufbau,
                 acceleration,
+                damping: None,
+                level_shift: None,
                 convergence: TIGHT,
             };
             rhf(&system, &mut jk, &settings)
@@ -871,5 +901,62 @@ mod tests {
         assert_eq!(shifted.n_functions(), basis.n_functions());
         let (_, mut jk) = setup(&water, &shifted);
         let _ = rhf(&system, &mut jk, &ScfSettings::new(TIGHT));
+    }
+
+    const LEVEL_SHIFT: LevelShift = LevelShift {
+        shift: 0.5,
+        active: Active::Always,
+    };
+
+    const DAMPING: Damping = Damping {
+        factor: 0.5,
+        active: Active::CommutatorAbove(1e-2),
+    };
+
+    #[test]
+    fn test_aids_vs_pyscf() {
+        // The aids change the path, not the solution: energies and orbital energies without shift.
+        let water = ao_basis(&H2O_CC_PVDZ.molecule(), CC_PVDZ, ShellKind::Spherical);
+        let nitrogen = ao_basis(&N2_CC_PVDZ.molecule(), CC_PVDZ_HCNO, ShellKind::Spherical);
+        for (damping, level_shift) in [
+            (Some(DAMPING), None),
+            (None, Some(LEVEL_SHIFT)),
+            (Some(DAMPING), Some(LEVEL_SHIFT)),
+        ] {
+            let settings = ScfSettings {
+                damping,
+                level_shift,
+                ..ScfSettings::new(TIGHT)
+            };
+            let label = format!("{damping:?}, {level_shift:?}");
+            H2O_CC_PVDZ.check_rhf_with(&format!("H2O, {label}"), &water, &settings);
+            N2_CC_PVDZ.check_rhf_with(&format!("N2, {label}"), &nitrogen, &settings);
+        }
+    }
+
+    #[test]
+    fn test_damping_converges_plain_iterations() {
+        // Plain iterations on stretched water oscillate; damped in every iteration they converge
+        // (measured: 98 iterations; 90 with a level shift of 0.5 Eₕ in addition).
+        let reference = &H2O_STRETCHED_STO_3G;
+        let molecule = reference.molecule();
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let (system, mut jk) = setup(&molecule, &basis);
+        let plain = ScfSettings {
+            guess: Guess::Core,
+            acceleration: Acceleration::None,
+            ..ScfSettings::new(SUGGESTED)
+        };
+        let error = rhf(&system, &mut jk, &plain).unwrap_err();
+        assert!(matches!(error, HartreeFockError::NotConverged { .. }), "{error}");
+        let damped = ScfSettings {
+            damping: Some(Damping {
+                factor: 0.5,
+                active: Active::Always,
+            }),
+            ..plain
+        };
+        let result = rhf(&system, &mut jk, &damped).unwrap();
+        assert_approx_eq!(abs => result.energy, reference.energy, PYSCF_TOLERANCE);
     }
 }

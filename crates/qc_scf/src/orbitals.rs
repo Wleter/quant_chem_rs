@@ -98,24 +98,53 @@ impl Orbitals {
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let mut coefficients = Matrix::zeros(n, found.len());
-        let mut counts: HashMap<SymmetryLabel, usize> = HashMap::new();
-        let mut labels = Vec::with_capacity(found.len());
-        for (column, &(_, symmetry, index, k)) in found.iter().enumerate() {
+        for (column, &(_, _, index, k)) in found.iter().enumerate() {
             for mu in 0..n {
                 coefficients[(mu, column)] = block_coefficients[index][(mu, k)];
             }
-            let count = counts.entry(symmetry).or_default();
-            *count += 1;
-            labels.push(OrbitalLabel {
-                number: *count,
-                symmetry,
-            });
         }
         Ok(Self {
             energies: found.iter().map(|&(energy, ..)| energy).collect(),
             coefficients,
-            labels,
+            labels: numbered(found.iter().map(|&(_, symmetry, ..)| symmetry)),
         })
+    }
+
+    /// Returns these orbitals without a [level shift](crate::LevelShift) `shift`, given that they
+    /// are the orbitals of a level-shifted matrix `F + shift (S − S P^α S)` and `P^α` belongs to
+    /// the orbitals `occupied`. Also returns the indices of the same orbitals in the result.
+    ///
+    /// The orbitals are the same and so is the energy of the occupied ones; the energies of the
+    /// others are lowered by `shift`, which can change the order and the numbers of the labels.
+    /// If `P^α` is not exactly that of `occupied`, as in a converging SCF, the result is the
+    /// orbitals of `F` only to that precision.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is out of range.
+    pub fn remove_level_shift(&self, occupied: &[usize], shift: f64) -> (Self, Vec<usize>) {
+        let mut energies = vec![-shift; self.len()];
+        for &i in occupied {
+            energies[i] = 0.0;
+        }
+        for (energy, &shifted) in energies.iter_mut().zip(&self.energies) {
+            *energy += shifted;
+        }
+        // Stable, so equal energies keep their order.
+        let mut order: Vec<usize> = (0..self.len()).collect();
+        order.sort_by(|&a, &b| energies[a].total_cmp(&energies[b]));
+        let mut position = vec![0; self.len()];
+        for (new, &old) in order.iter().enumerate() {
+            position[old] = new;
+        }
+        let mut moved: Vec<usize> = occupied.iter().map(|&i| position[i]).collect();
+        moved.sort_unstable();
+        let orbitals = Self {
+            energies: order.iter().map(|&i| energies[i]).collect(),
+            coefficients: self.coefficients_of(&order),
+            labels: numbered(order.iter().map(|&i| self.labels[i].symmetry)),
+        };
+        (orbitals, moved)
     }
 
     /// Returns the number of orbitals.
@@ -235,6 +264,22 @@ impl Orbitals {
     }
 }
 
+/// Returns the labels of orbitals of the given symmetries in ascending energy, numbered from 1
+/// per symmetry.
+fn numbered(symmetries: impl Iterator<Item = SymmetryLabel>) -> Vec<OrbitalLabel> {
+    let mut counts: HashMap<SymmetryLabel, usize> = HashMap::new();
+    symmetries
+        .map(|symmetry| {
+            let count = counts.entry(symmetry).or_default();
+            *count += 1;
+            OrbitalLabel {
+                number: *count,
+                symmetry,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use qc_molecule::Molecule;
@@ -250,6 +295,11 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::{
+        Active,
+        Density,
+        LevelShift,
+    };
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         STO_3G,
@@ -319,6 +369,39 @@ mod tests {
             assert_eq!((occupied.nrows(), occupied.ncols()), (7, 5));
             assert_eq!(occupied[(3, 4)], orbitals.coefficients()[(3, 4)]);
         }
+    }
+
+    #[test]
+    fn test_level_shift() {
+        // Water's SAP orbitals with the fifth one empty and the sixth occupied: a shift of 2 Eₕ
+        // raises the empty ones above all occupied ones, and removing it restores the orbitals.
+        let water = molecule(&H2O, 0, 1);
+        let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
+        let system = detected(&water, &basis);
+        let fock = system.sap_hamiltonian();
+        let orbitals = Orbitals::of(&system, &fock).unwrap();
+        let occupied = [0, 1, 2, 3, 5];
+        let density = Density::closed_shell(orbitals.coefficients_of(&occupied).as_ref());
+        let level_shift = LevelShift {
+            shift: 2.0,
+            active: Active::Always,
+        };
+        let shifted_fock = fock.clone() + &level_shift.matrix(&system, &density);
+        let shifted = Orbitals::of(&system, &shifted_fock).unwrap();
+        let expected: Vec<f64> = (0..orbitals.len())
+            .map(|i| orbitals.energies()[i] + if occupied.contains(&i) { 0.0 } else { 2.0 })
+            .collect();
+        let mut expected_sorted = expected.clone();
+        expected_sorted.sort_by(f64::total_cmp);
+        assert_approx_eq!(abs iter => shifted.energies(), expected_sorted, 1e-12, "shifted energies");
+
+        let (restored, moved) = shifted.remove_level_shift(&[0, 1, 2, 3, 4], 2.0);
+        assert_eq!(moved, occupied);
+        assert_approx_eq!(abs iter => restored.energies(), orbitals.energies(), 1e-12, "restored energies");
+        assert_eq!(restored.labels(), orbitals.labels());
+        let restored_density = Density::closed_shell(restored.coefficients_of(&moved).as_ref());
+        assert_approx_eq!(abs mat => restored_density.alpha(), density.alpha(), 1e-12, "density");
+        assert_eigenfunctions(&system, &fock, &restored);
     }
 
     #[test]

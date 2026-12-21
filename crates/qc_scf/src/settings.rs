@@ -1,9 +1,12 @@
 //! How an SCF calculation is carried out.
 
+use qc_matrix::Matrix;
+
 use crate::{
     Convergence,
     Density,
     Occupation,
+    ScfSystem,
 };
 
 /// How an SCF calculation is carried out: where it starts, which orbitals are occupied, when it
@@ -32,6 +35,7 @@ use crate::{
 /// assert_eq!(settings.guess, Guess::Sap);
 /// assert_eq!(settings.occupation, Occupation::Aufbau);
 /// assert_eq!(settings.acceleration, Acceleration::Diis { history: 8 });
+/// assert_eq!((settings.damping, settings.level_shift), (None, None));
 ///
 /// let plain = ScfSettings {
 ///     acceleration: Acceleration::None,
@@ -49,17 +53,23 @@ pub struct ScfSettings {
     pub convergence: Convergence,
     /// How the Fock matrices of earlier iterations are used to converge faster.
     pub acceleration: Acceleration,
+    /// Mixing of each Fock matrix with the previous one, off if `None`.
+    pub damping: Option<Damping>,
+    /// Raising the energies of the unoccupied orbitals, off if `None`.
+    pub level_shift: Option<LevelShift>,
 }
 
 impl ScfSettings {
-    /// Returns settings with the given thresholds and the default [`Guess`], [`Occupation`] and
-    /// [`Acceleration`].
+    /// Returns settings with the given thresholds, the default [`Guess`], [`Occupation`] and
+    /// [`Acceleration`], and neither damping nor level shift.
     pub fn new(convergence: Convergence) -> Self {
         Self {
             guess: Guess::default(),
             occupation: Occupation::default(),
             convergence,
             acceleration: Acceleration::default(),
+            damping: None,
+            level_shift: None,
         }
     }
 }
@@ -115,5 +125,142 @@ impl Default for Acceleration {
     /// Returns DIIS with a history of 8 Fock matrices.
     fn default() -> Self {
         Self::Diis { history: 8 }
+    }
+}
+
+/// Damping: the matrix whose orbitals are filled next is `(1 − factor) F + factor F_prev`, with
+/// `F` the new Fock matrix (after [`Acceleration`]) and `F_prev` the previous such matrix.
+///
+/// Damping calms oscillations between iterations, typically in the first ones, and slows the
+/// convergence near the solution, so it is usually limited by [`Damping::active`]. It doesn't
+/// change the solution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damping {
+    /// The weight of the previous matrix, in `[0, 1)`; 0 is no damping.
+    pub factor: f64,
+    /// When the damping is used.
+    pub active: Active,
+}
+
+impl Damping {
+    /// Returns `(1 − factor) new + factor previous`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the factor is not in `[0, 1)`, or the matrices have different shapes.
+    pub fn mix(&self, new: &Matrix, previous: &Matrix) -> Matrix {
+        assert!(
+            (0.0..1.0).contains(&self.factor),
+            "the damping factor {} is not in [0, 1)",
+            self.factor
+        );
+        assert_eq!(
+            (new.nrows(), new.ncols()),
+            (previous.nrows(), previous.ncols()),
+            "matrices of different shapes"
+        );
+        Matrix::from_fn(new.nrows(), new.ncols(), |i, j| {
+            (1.0 - self.factor) * new[(i, j)] + self.factor * previous[(i, j)]
+        })
+    }
+}
+
+/// Level shifting (Saunders and Hillier, <https://doi.org/10.1002/qua.560070407>): the matrix
+/// whose orbitals are filled next is `F + shift (S − S P^α S)`, which raises the energies of the
+/// orbitals not occupied in `P^α` by `shift` and leaves the occupied ones.
+///
+/// The larger gap between occupied and unoccupied orbitals keeps them from swapping between
+/// iterations, and a large enough shift makes the energy fall in every iteration, at the price of
+/// slower convergence. It doesn't change the solution, and the orbital energies of the result
+/// are those without the shift.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LevelShift {
+    /// The shift in Eₕ, at least 0.
+    pub shift: f64,
+    /// When the shift is used.
+    pub active: Active,
+}
+
+impl LevelShift {
+    /// Returns `shift (S − S P^α S)` for the system and the density of a Fock matrix.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the shift is negative or not finite, or the density is not over the basis
+    /// functions of `system`.
+    pub fn matrix(&self, system: &ScfSystem<'_>, density: &Density) -> Matrix {
+        assert!(
+            self.shift.is_finite() && self.shift >= 0.0,
+            "the level shift {} is not finite and at least 0",
+            self.shift
+        );
+        let s = system.overlap();
+        let mut shift = Matrix::zeros(s.nrows(), s.ncols());
+        shift.add_scaled(self.shift, s);
+        shift.add_scaled(-self.shift, &(s * density.alpha() * s));
+        shift
+    }
+}
+
+/// When a convergence aid ([`Damping`], [`LevelShift`]) is used. It is decided anew in each
+/// iteration, from the iteration's number (from 1) and the largest element of its commutator.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Active {
+    /// In every iteration.
+    Always,
+    /// In the first iterations, up to and including the given one.
+    Iterations(usize),
+    /// While the largest commutator element (see [`Convergence::commutator`]) is above the
+    /// threshold, in Eₕ.
+    CommutatorAbove(f64),
+}
+
+impl Active {
+    /// Returns whether the aid is used after iteration `iteration` with the largest commutator
+    /// element `commutator`.
+    pub fn is_active(self, iteration: usize, commutator: f64) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Iterations(last) => iteration <= last,
+            Self::CommutatorAbove(threshold) => commutator > threshold,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qc_utils::assert_approx_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_damping_mix() {
+        let damping = Damping {
+            factor: 0.25,
+            active: Active::Always,
+        };
+        let new = Matrix::from_fn(2, 2, |i, j| (i + 2 * j) as f64);
+        let previous = Matrix::from_fn(2, 2, |i, j| 4.0 - (i * j) as f64);
+        let expected = Matrix::from_fn(2, 2, |i, j| 0.75 * new[(i, j)] + 0.25 * previous[(i, j)]);
+        assert_approx_eq!(abs mat => damping.mix(&new, &previous), expected, 1e-15);
+    }
+
+    #[test]
+    #[should_panic(expected = "the damping factor 1 is not in [0, 1)")]
+    fn test_full_damping_panics() {
+        let damping = Damping {
+            factor: 1.0,
+            active: Active::Always,
+        };
+        let _ = damping.mix(&Matrix::zeros(1, 1), &Matrix::zeros(1, 1));
+    }
+
+    #[test]
+    fn test_active() {
+        assert!(Active::Always.is_active(1000, 0.0));
+        assert!(Active::Iterations(3).is_active(3, 1.0));
+        assert!(!Active::Iterations(3).is_active(4, 1.0));
+        assert!(Active::CommutatorAbove(1e-3).is_active(50, 2e-3));
+        assert!(!Active::CommutatorAbove(1e-3).is_active(1, 1e-3));
     }
 }

@@ -35,7 +35,10 @@ pub use orbitals::{
 pub use orthogonalization::Orthogonalization;
 pub use settings::{
     Acceleration,
+    Active,
+    Damping,
     Guess,
+    LevelShift,
     ScfSettings,
 };
 pub use system::ScfSystem;
