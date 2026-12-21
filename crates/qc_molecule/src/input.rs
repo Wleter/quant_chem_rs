@@ -16,6 +16,9 @@
 //! }
 //! ```
 //!
+//! With `xyz_file`, an optional `xyz_file_sha256` (the SHA-256 of the file in hexadecimal) makes
+//! sure the file hasn't changed; resolved inputs record it.
+//!
 //! Deserialise it with `qc_utils::input::deserialize_validated` to get every schema violation
 //! with its location (e.g. `atoms.1.element`), then call [`MoleculeInput::to_molecule`].
 
@@ -24,6 +27,11 @@ use std::path::{
     PathBuf,
 };
 
+use qc_utils::file_hash::{
+    FileHashError,
+    SHA256_PATTERN,
+    check_file_sha256,
+};
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
@@ -68,6 +76,11 @@ pub struct MoleculeInput {
     /// `xyz_file`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xyz_file: Option<PathBuf>,
+    /// SHA-256 of `xyz_file` (64 hexadecimal digits). When given, the file must have this hash,
+    /// so that a recorded input can't silently run with a changed file. Only with `xyz_file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", extend("pattern" = SHA256_PATTERN))]
+    pub xyz_file_sha256: Option<String>,
 }
 
 /// One atom in [`MoleculeInput::atoms`].
@@ -101,6 +114,12 @@ pub enum MoleculeInputError {
     /// The `unit` is not a known length unit.
     #[error("invalid `unit`: {0}")]
     Unit(#[from] UnitError),
+    /// `xyz_file_sha256` is given without `xyz_file`.
+    #[error("`xyz_file_sha256` needs an `xyz_file`")]
+    Sha256WithoutFile,
+    /// The `xyz_file` can't be read, or doesn't have the hash `xyz_file_sha256`.
+    #[error(transparent)]
+    FileHash(#[from] FileHashError),
     /// The `xyz_file` couldn't be read or parsed.
     #[error(transparent)]
     Xyz(#[from] XyzError),
@@ -114,13 +133,17 @@ impl MoleculeInput {
     /// Builds the molecule, converting positions to bohr.
     ///
     /// A relative `xyz_file` is resolved against `base_dir`, normally the directory of the input
-    /// file.
+    /// file. If `xyz_file_sha256` is given, the file must have this hash.
     ///
     /// # Errors
     ///
     /// Returns a [`MoleculeInputError`] if the geometry fields are combined incorrectly, the unit
-    /// is unknown, the `xyz_file` can't be read, or the molecule is inconsistent.
+    /// is unknown, the `xyz_file` can't be read or has another hash, or the molecule is
+    /// inconsistent.
     pub fn to_molecule(&self, base_dir: &Path) -> Result<Molecule, MoleculeInputError> {
+        if self.xyz_file_sha256.is_some() && self.xyz_file.is_none() {
+            return Err(MoleculeInputError::Sha256WithoutFile);
+        }
         let atoms = match (&self.atoms, &self.xyz_file) {
             (None, None) => return Err(MoleculeInputError::NoGeometry),
             (Some(_), Some(_)) => return Err(MoleculeInputError::AtomsAndXyzFile),
@@ -133,7 +156,11 @@ impl MoleculeInput {
                 if self.unit.is_some() {
                     return Err(MoleculeInputError::UnitWithXyzFile);
                 }
-                read_xyz(&base_dir.join(path))?
+                let path = base_dir.join(path);
+                if let Some(hash) = &self.xyz_file_sha256 {
+                    check_file_sha256(&path, hash)?;
+                }
+                read_xyz(&path)?
             }
         };
 
@@ -246,6 +273,10 @@ mod tests {
         let from_xyz = from_xyz.to_molecule(&test_data()).unwrap();
 
         assert_eq!(from_xyz, explicit);
+
+        let hash = "593a2158206f3ec1df0c254a3c5f0fdf68cb46d52df52b478f33df2b2f1323ad";
+        let text = format!("{{ charge: 0, multiplicity: 1, xyz_file: 'h2o.xyz', xyz_file_sha256: '{hash}' }}");
+        assert_eq!(parse(&text).unwrap().to_molecule(&test_data()).unwrap(), explicit);
     }
 
     #[test]
@@ -255,10 +286,11 @@ mod tests {
         );
         assert_eq!(paths, ["atoms.1.element", "atoms.1.position"]);
 
-        let paths = violation_paths("{ charge: 0, multiplicity: 0, unit: 'angstroem', colour: 'red' }");
+        let paths =
+            violation_paths("{ charge: 0, multiplicity: 0, unit: 'angstroem', colour: 'red', xyz_file_sha256: 'ABC' }");
         let mut paths: Vec<_> = paths.iter().map(String::as_str).collect();
         paths.sort_unstable();
-        assert_eq!(paths, ["(root)", "multiplicity", "unit"]);
+        assert_eq!(paths, ["(root)", "multiplicity", "unit", "xyz_file_sha256"]);
     }
 
     #[test]
@@ -288,6 +320,19 @@ mod tests {
             to_molecule("{ charge: 0, multiplicity: 1, xyz_file: 'missing.xyz' }"),
             MoleculeInputError::Xyz(XyzError::Io { .. })
         ));
+        let wrong_hash = "0".repeat(64);
+        assert!(matches!(
+            to_molecule(&format!(
+                "{{ charge: 0, multiplicity: 1, xyz_file: 'h2o.xyz', xyz_file_sha256: '{wrong_hash}' }}"
+            )),
+            MoleculeInputError::FileHash(FileHashError::Mismatch { .. })
+        ));
+        assert!(matches!(
+            to_molecule(&format!(
+                "{{ charge: 0, multiplicity: 2, unit: 'bohr', {atoms}, xyz_file_sha256: '{wrong_hash}' }}"
+            )),
+            MoleculeInputError::Sha256WithoutFile
+        ));
 
         let error = to_molecule(&format!("{{ charge: 0, multiplicity: 1, unit: 'bohr', {atoms} }}"));
         assert_eq!(
@@ -308,6 +353,7 @@ mod tests {
                 ghost: false,
             }]),
             xyz_file: None,
+            xyz_file_sha256: None,
         };
         assert!(matches!(input.to_molecule(Path::new("")), Err(MoleculeInputError::Unit(_))));
     }

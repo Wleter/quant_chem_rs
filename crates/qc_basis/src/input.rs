@@ -19,6 +19,9 @@
 //! }
 //! ```
 //!
+//! With `file`, an optional `file_sha256` (the SHA-256 of the file in hexadecimal) makes sure the
+//! file hasn't changed; resolved inputs record it.
+//!
 //! Inline elements follow the BSE `elements` layout, so an element block copied from a BSE file
 //! (atomic-number key, numbers as strings, `references` and `region` included) works unchanged.
 //! Keys can also be element symbols and numbers can also be JSON numbers.
@@ -35,6 +38,11 @@ use std::path::{
 
 use qc_molecule::Element;
 use qc_shell::ShellKind;
+use qc_utils::file_hash::{
+    FileHashError,
+    SHA256_PATTERN,
+    check_file_sha256,
+};
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
@@ -63,6 +71,11 @@ pub struct BasisInput {
     /// Path of a Basis Set Exchange "complete" JSON file, relative to the input file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
+    /// SHA-256 of `file` (64 hexadecimal digits). When given, the file must have this hash, so
+    /// that a recorded input can't silently run with a changed file. Only with `file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String", extend("pattern" = SHA256_PATTERN))]
+    pub file_sha256: Option<String>,
     /// Makes all shells Cartesian or spherical, whatever the file or the inline shells declare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ShellKindInput")]
@@ -164,6 +177,12 @@ pub enum BasisInputError {
     /// Neither `file` nor `elements` is given.
     #[error("the basis has no functions: give a `file`, inline `elements`, or both")]
     NoBasis,
+    /// `file_sha256` is given without `file`.
+    #[error("`file_sha256` needs a `file`")]
+    Sha256WithoutFile,
+    /// The `file` can't be read, or doesn't have the hash `file_sha256`.
+    #[error(transparent)]
+    FileHash(#[from] FileHashError),
     /// The `file` couldn't be read or parsed.
     #[error(transparent)]
     File(#[from] BasisFileError),
@@ -192,16 +211,25 @@ impl BasisInput {
     /// A relative `file` is resolved against `base_dir`, normally the directory of the input
     /// file. The basis set takes the name and version of the file, or the name `inline` and an
     /// empty version without a file.
+    /// If `file_sha256` is given, the file must have this hash.
     ///
     /// # Errors
     ///
     /// Returns a [`BasisInputError`] if neither `file` nor `elements` is given, the file can't
-    /// be read or parsed, an element key is invalid or repeated, or an inline shell entry is
-    /// inconsistent (see [`ShellDataError`]).
+    /// be read or parsed or has another hash, `file_sha256` is given without `file`, an element key
+    /// is invalid or repeated, or an inline shell entry is inconsistent (see
+    /// [`ShellDataError`]).
     pub fn to_basis_set(&self, base_dir: &Path) -> Result<BasisSet, BasisInputError> {
         let mut basis = match (&self.file, &self.elements) {
             (None, None) => return Err(BasisInputError::NoBasis),
-            (Some(path), _) => BasisSet::read_bse_json(&base_dir.join(path))?,
+            (None, Some(_)) if self.file_sha256.is_some() => return Err(BasisInputError::Sha256WithoutFile),
+            (Some(path), _) => {
+                let path = base_dir.join(path);
+                if let Some(hash) = &self.file_sha256 {
+                    check_file_sha256(&path, hash)?;
+                }
+                BasisSet::read_bse_json(&path)?
+            }
             (None, Some(_)) => BasisSet::empty("inline".to_owned(), String::new()),
         };
 
@@ -336,6 +364,21 @@ mod tests {
             Err(BasisInputError::File(BasisFileError::Io { .. }))
         ));
 
+        let hash = "68172d5bf4d4839b93c18792868be67b2c38ede0ce702150868ae9134957bb3b";
+        let with_hash = to_basis_set(&format!("{{ file: 'cc-pvdz_h_o.json', file_sha256: '{hash}' }}")).unwrap();
+        assert_eq!(with_hash, to_basis_set("{ file: 'cc-pvdz_h_o.json' }").unwrap());
+        let wrong_hash = "0".repeat(64);
+        assert!(matches!(
+            to_basis_set(&format!("{{ file: 'cc-pvdz_h_o.json', file_sha256: '{wrong_hash}' }}")),
+            Err(BasisInputError::FileHash(FileHashError::Mismatch { .. }))
+        ));
+        let inline_h =
+            "{ electron_shells: [{ function_type: 'gto', angular_momentum: [0], exponents: [1], coefficients: [[1]] }] }";
+        assert!(matches!(
+            to_basis_set(&format!("{{ elements: {{ H: {inline_h} }}, file_sha256: '{wrong_hash}' }}")),
+            Err(BasisInputError::Sha256WithoutFile)
+        ));
+
         let shells =
             "{ electron_shells: [{ function_type: 'gto', angular_momentum: [0], exponents: [1], coefficients: [[1]] }] }";
         for key in ["Xx", "0", "119"] {
@@ -396,21 +439,26 @@ mod tests {
         );
         assert_eq!(found[1].message, r#"true is not of types "number", "string""#);
 
-        let text = "{ function_type: 'pure', colour: 'red', elements: { H: { electron_shells: [
+        let text = "{ function_type: 'pure', colour: 'red', file_sha256: '12ab', elements: { H: { electron_shells: [
             { function_type: 'gaussian', angular_momentum: [0], exponents: [1], coefficients: [[1]] }] } } }";
         let mut found = violations(text);
         found.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         let paths: Vec<_> = found.iter().map(|v| v.path.as_str()).collect();
         assert_eq!(
             paths,
-            ["(root)", "elements.H.electron_shells.0.function_type", "function_type"]
+            [
+                "(root)",
+                "elements.H.electron_shells.0.function_type",
+                "file_sha256",
+                "function_type"
+            ]
         );
         assert_eq!(
             found[1].message,
             r#""gaussian" is not one of the allowed values: "gto", "gto_spherical", "gto_cartesian", "sto""#
         );
         assert_eq!(
-            found[2].message,
+            found[3].message,
             r#""pure" is not one of the allowed values: "cartesian", "spherical""#
         );
     }

@@ -1,0 +1,22 @@
+[package]
+name = "qc_calculation"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_basis.workspace = true
+qc_matrix.workspace = true
+qc_molecule.workspace = true
+qc_operator.workspace = true
+qc_scf.workspace = true
+qc_shell.workspace = true
+qc_symmetry.workspace = true
+qc_utils = { workspace = true, features = ["input", "memory", "file-hash"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+json5.workspace = true

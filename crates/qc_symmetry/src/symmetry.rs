@@ -52,6 +52,17 @@ pub struct LinearSymmetry {
 }
 
 impl Symmetry {
+    /// Returns the Schoenflies symbol of the point group: `D∞h` or `C∞v` for a linear symmetry with
+    /// or without inversion, `Cs` for a planar one, `C1` for none.
+    pub fn point_group(&self) -> &'static str {
+        match self {
+            Self::None => "C1",
+            Self::Linear(linear) if linear.inversion_center().is_some() => "D∞h",
+            Self::Linear(_) => "C∞v",
+            Self::Planar(_) => "Cs",
+        }
+    }
+
     /// Returns the symmetry of `molecule` in `basis`, in the coordinates they are given in.
     ///
     /// The molecule is linear if all atoms and basis-function centres lie on one line within
@@ -367,6 +378,16 @@ mod tests {
         );
         let co2 = linear(detect(&[("O", [0.0, 0.0, -2.2]), ("C", [0.0; 3]), ("O", [0.0, 0.0, 2.2])]));
         assert_vector(co2.inversion_center().unwrap(), [0.0; 3]);
+    }
+
+    #[test]
+    fn test_point_group() {
+        let n2 = detect(&[("N", [0.0, 0.0, -1.0]), ("N", [0.0, 0.0, 1.07])]);
+        assert_eq!(n2.point_group(), "D∞h");
+        assert_eq!(detect(&[("C", [0.0; 3]), ("O", [0.0, 0.0, 2.13])]).point_group(), "C∞v");
+        let water = detect(&[("O", [0.0; 3]), ("H", [0.0, 1.4, 1.1]), ("H", [0.0, -1.4, 1.1])]);
+        assert_eq!(water.point_group(), "Cs");
+        assert_eq!(Symmetry::None.point_group(), "C1");
     }
 
     #[test]

@@ -6,7 +6,11 @@
 //!   their generated JSON Schema before deserialising them.
 //! - With feature `memory`: `memory::MemoryBudget`, which tracks and limits the total size of the
 //!   large allocations of a calculation.
+//! - With feature `file-hash`: `file_hash::file_sha256`, the hashes that resolved inputs record for
+//!   the files they read.
 
+#[cfg(feature = "file-hash")]
+pub mod file_hash;
 #[cfg(feature = "input")]
 pub mod input;
 #[cfg(feature = "memory")]
