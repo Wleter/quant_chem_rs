@@ -1,5 +1,6 @@
 //! Whether Hartree–Fock solutions are minima of the energy.
 
+mod follow;
 mod rotations;
 
 use qc_iteration::{
@@ -22,6 +23,11 @@ use crate::{
     UhfResult,
 };
 
+pub use follow::{
+    FollowedRotation,
+    FollowedUhf,
+    uhf_follow,
+};
 pub use rotations::RotationSymmetry;
 
 use rotations::{
@@ -130,7 +136,8 @@ pub fn rhf_stability(
     solution: &RhfResult,
 ) -> Result<Stability, DavidsonError> {
     let sets = [OrbitalSet::new(&solution.orbitals, &solution.occupied)];
-    stability(system, jk, &sets, &[RotationSpin::Singlet, RotationSpin::Triplet])
+    let (stability, _) = stability(system, jk, &sets, &[RotationSpin::Singlet, RotationSpin::Triplet])?;
+    Ok(stability)
 }
 
 /// Finds out whether `solution`, the result of [`uhf`](crate::uhf) for `system`, is a minimum of the
@@ -154,16 +161,23 @@ pub fn uhf_stability(
     jk: &mut dyn JkBuilder,
     solution: &UhfResult,
 ) -> Result<Stability, DavidsonError> {
-    let sets = [&solution.alpha, &solution.beta].map(|set| OrbitalSet::new(&set.orbitals, &set.occupied));
-    stability(system, jk, &sets, &[RotationSpin::Unrestricted])
+    let (stability, _) = stability(system, jk, &spin_sets(solution), &[RotationSpin::Unrestricted])?;
+    Ok(stability)
 }
 
+/// Returns the orbitals of spin up and of spin down.
+fn spin_sets(solution: &UhfResult) -> [OrbitalSet<'_>; 2] {
+    [&solution.alpha, &solution.beta].map(|set| OrbitalSet::new(&set.orbitals, &set.occupied))
+}
+
+/// Returns the stability of the solution with the orbitals `sets`, and the eigenvector of each of
+/// its rotations as the [`amplitudes`] of every set.
 fn stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     sets: &[OrbitalSet<'_>],
     spins: &[RotationSpin],
-) -> Result<Stability, DavidsonError> {
+) -> Result<(Stability, Vec<Vec<Matrix>>), DavidsonError> {
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"
@@ -186,18 +200,35 @@ fn stability(
             let apply = |vectors: MatrixRef<'_>| hessian_product(jk, sets, spin, &rotations, vectors);
             let lowest = lowest_eigenpairs(&differences, apply, &settings)?;
             n_iterations += lowest.n_iterations;
-            lowest_rotations.push(LowestRotation {
+            let rotation = LowestRotation {
                 symmetry,
                 spin,
                 eigenvalue: lowest.values[0],
-            });
+            };
+            let eigenvector = sets
+                .iter()
+                .enumerate()
+                .map(|(index, set)| amplitudes(set, index, &rotations, lowest.vectors.as_ref(), 0))
+                .collect();
+            lowest_rotations.push((rotation, eigenvector));
         }
     }
-    lowest_rotations.sort_by(|a, b| a.eigenvalue.total_cmp(&b.eigenvalue));
-    Ok(Stability {
-        rotations: lowest_rotations,
-        n_iterations,
-    })
+    lowest_rotations.sort_by(|(a, _), (b, _)| a.eigenvalue.total_cmp(&b.eigenvalue));
+    let (rotations, eigenvectors) = lowest_rotations.into_iter().unzip();
+    Ok((Stability { rotations, n_iterations }, eigenvectors))
+}
+
+/// Returns the part of the column `column` of `vectors`, whose rows belong to `rotations`, that
+/// acts on `set`, the one with the given index: element `(a, i)` belongs to the rotation of the
+/// occupied orbital `i` into the empty orbital `a`.
+fn amplitudes(set: &OrbitalSet<'_>, index: usize, rotations: &[Rotation], vectors: MatrixRef<'_>, column: usize) -> Matrix {
+    let mut x = Matrix::zeros(set.empty_coefficients.ncols(), set.occupied_coefficients.ncols());
+    for (row, rotation) in rotations.iter().enumerate().filter(|(_, rotation)| rotation.set == index) {
+        for term in &rotation.terms {
+            x[(term.empty, term.occupied)] += term.coefficient * vectors[(row, column)];
+        }
+    }
+    x
 }
 
 /// Returns the product of the orbital Hessian with each column of `vectors`, whose rows belong to
@@ -211,12 +242,7 @@ fn hessian_product(
 ) -> Matrix {
     // The change of each set's density to first order, C_a x C_iᵀ and its transpose.
     let density = |column: usize, index: usize, set: &OrbitalSet<'_>| {
-        let mut x = Matrix::zeros(set.empty_coefficients.ncols(), set.occupied_coefficients.ncols());
-        for (row, rotation) in rotations.iter().enumerate().filter(|(_, rotation)| rotation.set == index) {
-            for term in &rotation.terms {
-                x[(term.empty, term.occupied)] += term.coefficient * vectors[(row, column)];
-            }
-        }
+        let x = amplitudes(set, index, rotations, vectors, column);
         let half = &set.empty_coefficients * &x * set.occupied_coefficients.transpose();
         Matrix::from_fn(half.nrows(), half.nrows(), |mu, nu| half[(mu, nu)] + half[(nu, mu)])
     };

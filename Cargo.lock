@@ -1672,6 +1672,7 @@ dependencies = [
 name = "qc_hartree_fock"
 version = "0.1.0"
 dependencies = [
+ "log",
  "qc_basis",
  "qc_integral",
  "qc_iteration",

@@ -204,6 +204,17 @@ pub fn uhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &UhfSetting
     })
 }
 
+/// Returns the energy of the electrons in the determinant with `density`, in Eₕ.
+pub(crate) fn electronic_energy(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, density: &Density) -> f64 {
+    let mut method = Unrestricted {
+        system,
+        jk,
+        // Only used to fill orbitals.
+        occupation: &SpinOccupation::default(),
+    };
+    method.evaluate(density).electronic_energy
+}
+
 /// Unrestricted Hartree–Fock as an [`ScfMethod`]: the orbitals of spin up and of spin down, each
 /// holding one electron.
 struct Unrestricted<'a> {

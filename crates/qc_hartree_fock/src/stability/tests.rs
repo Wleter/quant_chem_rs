@@ -7,7 +7,10 @@ use qc_basis::test_utils::{
 use qc_molecule::Molecule;
 use qc_scf::{
     Convergence,
+    Density,
+    ScfError,
     ScfSettings,
+    SpinOccupation,
 };
 use qc_shell::{
     AoBasis,
@@ -21,12 +24,17 @@ use qc_symmetry::{
 };
 use qc_utils::assert_approx_eq;
 
+use super::follow::PrincipalTurns;
 use super::reference_values::{
     H2_STABLE,
     H2_STRETCHED,
+    H2_STRETCHED_FOLLOWED,
     H2_UNSTABLE,
+    H2_UNSTABLE_FOLLOWED,
     N2,
     N2_STRETCHED,
+    N2_STRETCHED_FOLLOWED,
+    O2_SINGLET_FOLLOWED,
     O2_TRIPLET,
     OH_DOUBLET,
     WATER,
@@ -36,9 +44,12 @@ use crate::test_utils::{
     PYSCF_TOLERANCE,
     SUGGESTED,
     TIGHT,
+    per_symmetry,
     setup_with,
 };
+use crate::uhf::electronic_energy;
 use crate::{
+    HartreeFockError,
     UhfSettings,
     rhf,
     uhf,
@@ -58,6 +69,14 @@ pub(super) struct StabilityReference {
     /// The number of all eigenvalues, for rotations of both spins.
     pub(super) n_rotations: usize,
     pub(super) lowest: &'static [f64],
+}
+
+/// A singlet with the UHF solution that following the instabilities of the RHF solution leads to.
+pub(super) struct FollowedReference {
+    /// Symbols and positions in bohr.
+    pub(super) atoms: &'static [(&'static str, [f64; 3])],
+    pub(super) energy: f64,
+    pub(super) s_squared: f64,
 }
 
 /// The eigenvalues of the rotations of one symmetry.
@@ -295,4 +314,151 @@ fn test_other_basis_panics() {
     let (stretched, other_basis) = H2_STRETCHED.system();
     let (_, mut other_jk) = setup_with(&stretched, &other_basis, &Symmetry::None);
     let _ = rhf_stability(&system, &mut other_jk, &solution);
+}
+
+/// Solves `molecule` by UHF and follows its instabilities.
+fn follow(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, settings: &UhfSettings) -> (UhfResult, FollowedUhf) {
+    let (system, mut jk) = setup_with(molecule, basis, symmetry);
+    let start = uhf(&system, &mut jk, settings).unwrap();
+    let followed = uhf_follow(&system, &mut jk, start.clone(), settings).unwrap();
+    (start, followed)
+}
+
+#[test]
+fn test_followed_vs_pyscf() {
+    let both = [Symmetry::None, plane()];
+    for (name, reference, symmetries) in [
+        ("H2, 2.4", &H2_UNSTABLE_FOLLOWED, &both[..]),
+        ("H2, 5.0", &H2_STRETCHED_FOLLOWED, &both),
+        ("N2, 3.0", &N2_STRETCHED_FOLLOWED, &both),
+        // The solution doesn't have the symmetry of the plane.
+        ("O2", &O2_SINGLET_FOLLOWED, &both[..1]),
+    ] {
+        let molecule = molecule(reference.atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+        for symmetry in symmetries {
+            let name = format!("{name}, {symmetry:?}");
+            let (start, followed) = follow(&molecule, &basis, symmetry, &UhfSettings::new(TIGHT));
+            assert_approx_eq!(abs => start.s_squared, 0.0, 1e-8, "{name}");
+            let solution = &followed.solution;
+            assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
+            assert_approx_eq!(abs => solution.s_squared, reference.s_squared, 1e-7, "{name}");
+            assert!(followed.stability.is_stable(), "{name}");
+            // Every step starts from an unstable solution and goes down.
+            assert_eq!(followed.steps[0].energy, start.energy, "{name}");
+            assert!(followed.steps.iter().all(|step| !step.rotation.is_stable()), "{name}");
+            let mut energies: Vec<f64> = followed.steps.iter().map(|step| step.energy).collect();
+            energies.push(solution.energy);
+            assert!(energies.is_sorted_by(|a, b| a > b), "{name}: {energies:?}");
+        }
+    }
+}
+
+#[test]
+fn test_follow_keeps_symmetry() {
+    // The rotation that separates the spins mixes σg and σu.
+    let (h2, basis) = H2_STRETCHED.system();
+    let symmetry = Symmetry::detect(&h2, &basis);
+    let (start, followed) = follow(&h2, &basis, &symmetry, &UhfSettings::new(TIGHT));
+    assert!(followed.steps.is_empty());
+    assert_eq!(followed.solution.energy, start.energy);
+    assert_approx_eq!(abs => followed.solution.energy, H2_STRETCHED.energy, PYSCF_TOLERANCE);
+    assert_eq!(
+        unstable(&followed.stability),
+        [("Σu⁺".to_owned(), RotationSpin::Unrestricted)]
+    );
+}
+
+#[test]
+fn test_follow_until_symmetry_breaks() {
+    // Singlet O2 needs two rotations, of which only the first keeps the plane.
+    let o2 = molecule(O2_SINGLET_FOLLOWED.atoms, 0, 1);
+    let basis = ao_basis(&o2, CC_PVDZ_HCNO, ShellKind::Spherical);
+    let settings = UhfSettings::new(TIGHT);
+    let (_, with_plane) = follow(&o2, &basis, &plane(), &settings);
+    let (_, without) = follow(&o2, &basis, &Symmetry::None, &settings);
+    assert_eq!((with_plane.steps.len(), without.steps.len()), (1, 2));
+    assert_approx_eq!(abs => with_plane.solution.energy, without.steps[1].energy, PYSCF_TOLERANCE);
+    assert_eq!(
+        unstable(&with_plane.stability),
+        [("A″".to_owned(), RotationSpin::Unrestricted)]
+    );
+    let left = with_plane.stability.lowest().unwrap().eigenvalue;
+    assert_approx_eq!(abs => left, without.steps[1].rotation.eigenvalue, EIGENVALUE_TOLERANCE);
+}
+
+#[test]
+fn test_follow_stable_solution() {
+    let (o2, basis) = O2_TRIPLET.system();
+    let symmetry = Symmetry::detect(&o2, &basis);
+    let (start, followed) = follow(&o2, &basis, &symmetry, &UhfSettings::new(TIGHT));
+    assert!(followed.steps.is_empty());
+    assert!(followed.stability.is_stable());
+    assert_eq!(followed.solution.density, start.density);
+}
+
+#[test]
+fn test_follow_with_fixed_occupation() {
+    let (n2, basis) = N2_STRETCHED.system();
+    let (system, mut jk) = setup_with(&n2, &basis, &plane());
+    // The ground configuration, with one orbital of the π pair in each species.
+    let counts = per_symmetry(&system, &[("a′", 6), ("a″", 1)]);
+    let settings = UhfSettings {
+        occupation: SpinOccupation {
+            alpha: counts.clone(),
+            beta: counts,
+        },
+        ..UhfSettings::new(TIGHT)
+    };
+    let start = uhf(&system, &mut jk, &settings).unwrap();
+    let followed = uhf_follow(&system, &mut jk, start, &settings).unwrap();
+    assert!(!followed.steps.is_empty());
+    assert_eq!(followed.solution.occupation(), settings.occupation);
+    assert_approx_eq!(abs => followed.solution.energy, N2_STRETCHED_FOLLOWED.energy, PYSCF_TOLERANCE);
+}
+
+#[test]
+fn test_follow_error() {
+    let (h2, basis) = H2_STRETCHED.system();
+    let (system, mut jk) = setup_with(&h2, &basis, &Symmetry::None);
+    let start = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+    let settings = UhfSettings::new(Convergence {
+        max_iterations: 1,
+        ..TIGHT
+    });
+    let error = uhf_follow(&system, &mut jk, start, &settings).unwrap_err();
+    assert!(
+        matches!(error, HartreeFockError::Scf(ScfError::NotConverged { .. })),
+        "{error}"
+    );
+}
+
+#[test]
+fn test_rotated_density() {
+    // The energy along each lowest rotation has the curvature of its eigenvalue, and the rotated
+    // orbitals stay orthonormal for any angle.
+    for (reference, symmetry) in [(&N2_STRETCHED, plane()), (&OH_DOUBLET, Symmetry::None)] {
+        let (molecule, basis) = reference.system();
+        let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
+        let solution = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+        let sets = spin_sets(&solution);
+        let (stability, eigenvectors) = stability(&system, &mut jk, &sets, &[RotationSpin::Unrestricted]).unwrap();
+        for (rotation, eigenvector) in stability.rotations.iter().zip(&eigenvectors) {
+            let turns = [0, 1].map(|spin| PrincipalTurns::new(&sets[spin], &eigenvector[spin]).unwrap());
+            let mut energy = |theta: f64| {
+                let [alpha, beta] = [&turns[0], &turns[1]].map(|turns| turns.occupied_after(theta));
+                for orbitals in [&alpha, &beta] {
+                    let overlap = orbitals.transpose() * system.overlap() * orbitals;
+                    assert_approx_eq!(abs mat => overlap, Matrix::identity(orbitals.ncols()), 1e-12);
+                }
+                electronic_energy(&system, &mut jk, &Density::open_shell(alpha.as_ref(), beta.as_ref()))
+            };
+            assert_approx_eq!(abs => energy(0.0), solution.electronic_energy, 1e-10);
+            let theta = 1e-2;
+            let curvature = (energy(theta) + energy(-theta) - 2.0 * energy(0.0)) / (2.0 * theta * theta);
+            // The next term of the expansion is of the order of θ².
+            assert_approx_eq!(abs => curvature, rotation.eigenvalue, 1e-3, "{}", rotation.symmetry);
+            energy(1.0);
+        }
+    }
 }
