@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), increments 1-3 done |
+| M7 PES scans | agreed (2026-12-23), increments 1-4 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -400,12 +400,19 @@ counterpoise (M13).
    Added on request (author, 2026-12-23): `symmetry: { plane: "xz" }` (`xy`, `xz`, `yz`), so that formula and
    geometry-list scans keep their labels; also for single points (done: 7434864). For increment 4: with
    `detect`, a Jacobi scan uses its own plane; keeping the previous occupation needs equal labels.
-4. [ ] Running consecutive points with density continuation. Verification: H2, He–H2 vs. PySCF, `θ`
-   vs. `180° − θ` for H2.
+4. [x] Running consecutive points with density continuation: `ResolvedCalculation::{SinglePoint, Scan}`,
+   `ResolvedScan::run(points, …, finished)`. Verified: H2, He–H2 vs. PySCF, `θ` vs. `180° − θ`. (done: d337fbf)
+   For increment 5: `qc_cli run` refuses scans until then (`check` accepts them); a restart needs the densities,
+   atoms and occupations of `ConvergedPoints` (private in `qc_calculation::scan`); weights of quadrature
+   nodes are not in the output of a point.
 5. [ ] Results directory, `-i` index ranges, claiming of points, restart, `collect` to CSV.
    Verification: two processes compute every point once, a killed run continues.
    To settle in its design: what is claimed and stored (with array jobs of one point per process a
    file per point fits better than a file per line).
+   Proposed 2026-12-23, waiting for the author: directory `<stem>.scan/` with `input.json`, one output and one
+   density file per point; a claim is a lock (`File::try_lock`, released by the kernel when a process dies) on a
+   file per point, outputs written to a temporary file and renamed, so a lock that doesn't work between nodes only
+   costs double work; a process without a point of its own starts from the closest saved one; 5a run, 5b `collect`.
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 
@@ -690,6 +697,14 @@ start, longer compile times later).
 - **Failed points** are recorded and the scan goes on.
 - **Output:** JSON per point, `qc_cli collect` writes one CSV table.
 - `coupled_chan_rs` is not consulted for M7 (author).
+- **What a point starts from (author, 2026-12-23: this or the closest of all computed points, both fine):** the
+  previous converged point, or the first point of the current line if the atoms moved less from there. Two
+  densities are kept (a restart must save both). Reason, measured at 7434864: O + H2 singlet cc-pVDZ, `r` = 2, `θ` = 90°, `R` = 4 bohr:
+  SAP, previous `R` or same `R` at the previous `θ` give −75.7608 Eₕ, the density from `R` = 10 gives −75.7340 (a
+  higher solution). No start always finds the lowest (`r` = 1.4, `θ` = 0, `R` = 6: SAP −75.7946, previous `R` −75.7935);
+  trying both and keeping the lower one is a possible later option. N2 (1.6–8 bohr) doesn't depend on the start.
+- **Input (author, 2026-12-23):** `scan: { coordinates, …, start: "previous_point" | "independent", occupation: "lowest" |
+  "previous_point" }`; `molecule` then has only `charge` and `multiplicity`.
 
 ### D25 Build profile and CPU targeting — decided (2026-12-15)
 `-C target-cpu=native` for all builds (`.cargo/config.toml`), so binaries may not run on other

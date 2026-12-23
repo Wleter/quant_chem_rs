@@ -1,11 +1,11 @@
-<!-- synced: 7434864 -->
+<!-- synced: d337fbf -->
 # qc_scan
 
 Which geometries a potential energy scan computes (D24, M7): grids of named variables, and coordinates
 that place the atoms by them (`diatomic`, `jacobi`, `formula`) or a file of geometries (`geometries`). Entry
-points: `input::ScanInput::to_scan`, `Scan::geometry`.
+points: `input::ScanInput::to_scan`, `fill_defaults` (file hash, `diatom_masses` of unequal atoms), `Scan::geometry`.
 
-**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlanarSymmetry`), `qc_utils` (`input`, `file-hash`); `gauss-quad` · **Used by:** none
+**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlaneInput`), `qc_utils` (`input`, `file-hash`); `gauss-quad` · **Used by:** `qc_calculation`
 
 ## Modules
 

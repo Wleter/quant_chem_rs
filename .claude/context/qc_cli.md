@@ -1,4 +1,4 @@
-<!-- synced: afc5c44 -->
+<!-- synced: d337fbf -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -23,7 +23,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   is never overwritten, not even with `--force`.
 - An input that can't be read, or has an unknown extension, gives no output file; one that doesn't
   parse does (`input: null`).
-- `run` prints nothing on stdout; `check` prints `{ input, system }` as JSON there.
+- `run` prints nothing on stdout; `check` prints `{ input, n_points (scans), system }` as JSON there.
+- `run` of an input with a `scan` fails until M7.5.
 - Levels: `-q` warnings, default start of each part and result, `-v` SCF iterations and part times.
 
 ## Verification
