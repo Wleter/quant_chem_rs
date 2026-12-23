@@ -1,15 +1,17 @@
-<!-- synced: 75b06f9 -->
+<!-- synced: ad0396c -->
 # qc_scan
 
 Which geometries a potential energy scan computes (D24, M7): grids of named variables, and coordinates
 that place the atoms by them (`diatomic`, `jacobi`, `formula`) or a file of geometries (`geometries`). Entry
 points: `input::ScanInput::to_scan`, `fill_defaults` (file hash, `diatom_masses` of unequal atoms), `Scan::geometry`.
 
-**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlaneInput`), `qc_utils` (`input`, `file-hash`); `gauss-quad` · **Used by:** `qc_calculation`
+**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlaneInput`), `qc_utils` (`input`, `file-hash`); `gauss-quad` · **Used by:** `qc_calculation`, `qc_cli`
 
 ## Modules
 
 - `grid` — `Grid` (variables, points), `Variable`, `Quantity::{Length, Angle, Number}`, `GridValue`.
+- `Grid::to_product` → `GridProduct { axes, positions }`, `None` unless all combinations are there; `Grid` is
+  serialisable (`grid.json` of a scan directory, in bohr and radians).
 - `formula` — crate-private `Formula`: recursive-descent parser to a list of stack operations (no
   recursion in `evaluate`, nesting limited to 100), public `FormulaError` with the character position.
 - `scan` — `Scan` (grid + private `Coordinates`), `Geometry { atoms, plane }`.

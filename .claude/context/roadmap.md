@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), increments 1-4 and 5a done |
+| M7 PES scans | agreed (2026-12-23), all increments done (2026-12-23), to be condensed and closed by the author |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -412,9 +412,11 @@ counterpoise (M13).
    recomputes. The input must agree except for `memory`, `output` and SCF settings that only help convergence.
    A process without a converged point starts from the closest saved one. Added to the agreed design: points
    finished elsewhere are passed to the runner in order, so a continued scan starts its points as an uninterrupted one.
-   b. [ ] `qc_cli collect`. Agreed: units in the column names, bohr, hartree, degrees; weights; status `missing`.
-   Open (author, 2026-12-23): a flat CSV is awkward for atom + diatom; wanted is a representation as a 2D (product)
-   grid, convenient for Legendre decomposition and for other programs. Proposal asked.
+   b. [x] `qc_cli collect <dir>` (author agreed 2026-12-23). (done: ad0396c) On a grid that is a full product:
+   `surface.json` (axes with weights, energies as an array, null and a `missing` list for gaps) and `surface.csv` (one
+   variable, by default `theta`, across the columns). Flat `points.csv` only for grids that aren't a product, a
+   single variable, no `theta`, or `--flat`. A failed point leaves a gap; nothing is interpolated. Total energies
+   only; interaction energies are M13. Possible later: a smoothness check for points in another state.
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 

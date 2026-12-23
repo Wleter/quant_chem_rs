@@ -1,14 +1,14 @@
-<!-- synced: 75b06f9 -->
+<!-- synced: ad0396c -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
 the output. Holds only what belongs to a program: file formats, paths, clock, git commit, logger.
 
-**Depends on (internal):** `qc_calculation`, `qc_utils` (`input`); `clap`, `anyhow`, `jiff` 1, `toml`, `json5`, `log` · **Used by:** none
+**Depends on (internal):** `qc_calculation`, `qc_scan` (`Grid`), `qc_utils` (`input`); `clap`, `anyhow`, `jiff` 1, `toml`, `json5`, `log` · **Used by:** none
 
 ## Modules
 
-- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `schema --out <dir>`; global `-v`/`-q`.
+- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
 - `input_file` — `InputFile::read` (format from the extension: `.json5`, `.jsonc`, `.json`, `.toml`), `parse`.
 - `output_file` — `OutputFile::create`/`write`, `write_json`.
 - `scan` — the loop over the points of a scan: claim, check for a result, run or pass on to the runner. Results to be
@@ -16,6 +16,9 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   written later by another process counts as done.
 - `scan_directory` — `ScanDirectory`: `open` (input must agree), `claim`, `record`, `write` (temporary file, sync, rename;
   density before output), `read_density`. File systems without locks: a warning, no claims.
+- `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
+  `surface.csv`, `points.csv`. Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
 - `build.rs` — `QC_GIT_COMMIT`: full hash, `-modified` when `crates/` or the cargo files differ from it.
@@ -42,3 +45,5 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   the written schemas.
 - Scans (M7.5a): H2 point by point in any order vs. PySCF (1e-9); 3 processes compute 18 He–H2 points once each; a scan killed
   after 8 or more points continues with identical energies and start points; a locked point is left out; retry, force, other input.
+- `collect` (M7.5b): He–H2 3 × 3 grid, array and CSV vs. PySCF (1e-9); a missing and an unconverged point leave a gap that
+  `--retry-failed` fills; axis order, weights (`∫cos²θ dcosθ`, 1e-14), non-product grid; files against the schema.
