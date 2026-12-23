@@ -536,6 +536,36 @@ mod tests {
     }
 
     #[test]
+    fn test_follow_instabilities() {
+        // The restricted solution of H2 is stable at 2.2 bohr and unstable beyond about 2.3.
+        // Energies from PySCF as in `qc_hartree_fock/src/stability/reference_values.rs`.
+        let points = [
+            (2.2, -1.0683470724390562),
+            (2.4, -1.0480542269114754),
+            (5.0, -0.9990589140885882),
+        ];
+        let extra = "symmetry: { plane: 'xz' }, scf: { stability: 'follow' }";
+        for (order, start, n_followed) in [
+            ([0, 1, 2], "previous_point", [0, 1, 0]),
+            ([2, 1, 0], "previous_point", [1, 0, 0]),
+            ([0, 1, 2], "independent", [0, 1, 1]),
+        ] {
+            let points = order.map(|index| points[index]);
+            let distances = format!("{:?}", points.map(|(r, _)| r));
+            let scan = format!("{}, start: '{start}'", diatomic("H", &distances));
+            let outputs = run(&uhf_input(&scan, 1, "cc-pvdz_h_he", extra));
+            for ((output, (r, reference)), n_followed) in outputs.iter().zip(points).zip(n_followed) {
+                let name = format!("{start} {order:?}, R = {r}");
+                assert_approx_eq!(abs => energy(output), reference, 1e-9, "{name}");
+                assert_eq!(output.warnings, [""; 0], "{name}");
+                let stability = output.stability.as_ref().unwrap();
+                assert!(stability.stable, "{name}");
+                assert_eq!(stability.followed.as_ref().unwrap().len(), n_followed, "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn test_point() {
         let scan = resolve(&input(&diatomic("H", "[1.4, 2.0]"), "cc-pvdz_h_he", "")).unwrap();
         let point = scan.point(1).unwrap();

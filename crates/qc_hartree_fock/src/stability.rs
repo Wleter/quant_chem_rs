@@ -17,6 +17,11 @@ use qc_matrix::{
     MatrixRef,
 };
 use qc_scf::ScfSystem;
+use schemars::JsonSchema;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::{
     RhfResult,
@@ -70,7 +75,8 @@ pub struct LowestRotation {
 }
 
 /// How a rotation of the orbitals acts on the electrons of the two spins.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum RotationSpin {
     /// The same rotation for both spins of a closed shell. A lower solution in this direction is
     /// one of restricted Hartree–Fock too.

@@ -24,6 +24,7 @@ use qc_scf::input::{
     ScfInput,
     ScfInputError,
     SpinOccupationInput,
+    StabilityInput,
 };
 use qc_scf::{
     Density,
@@ -268,6 +269,8 @@ pub enum Method {
         /// The overlap eigenvalues below which combinations of basis functions are dropped, see
         /// `qc_scf::ScfSystem::new`.
         overlap_threshold: f64,
+        /// What is done about the stability of the solution, never [`StabilityInput::Follow`].
+        stability: StabilityInput,
     },
     /// Unrestricted Hartree–Fock.
     Uhf {
@@ -275,6 +278,8 @@ pub enum Method {
         settings: UhfSettings,
         /// As for restricted Hartree–Fock.
         overlap_threshold: f64,
+        /// What is done about the stability of the solution.
+        stability: StabilityInput,
     },
 }
 
@@ -311,6 +316,10 @@ pub enum CalculationInputError {
         /// The multiplicity of the molecule.
         multiplicity: u32,
     },
+    /// Restricted Hartree–Fock is asked to follow instabilities, which lead to solutions with
+    /// different orbitals for the two spins.
+    #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\"; \"rhf\" can only \"check\"")]
+    FollowNeedsUhf,
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -373,7 +382,8 @@ impl CalculationInput {
     ///
     /// Settings that decide only whether and how fast a calculation gets to its result are not
     /// compared: `memory`, `output`, and in `scf` the guess, the acceleration, the damping, the
-    /// level shift and the number of iterations. Compare resolved inputs, in which the hashes
+    /// level shift, the number of iterations, and whether the stability is checked (but following
+    /// instabilities changes the result). Compare resolved inputs, in which the hashes
     /// stand for the content of the files.
     pub fn difference(&self, other: &Self) -> Option<&'static str> {
         let (is_same_method, is_same_scf) = match (&self.method, &other.method) {
@@ -409,9 +419,9 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity, invalid SCF settings or memory size, or, without `memory`, an unknown
-    /// physical memory size. In a scan, what is wrong with a geometry is an error only if no point
-    /// can be computed; otherwise the output of that point says it.
+    /// the multiplicity or can't follow instabilities, invalid SCF settings or memory size, or,
+    /// without `memory`, an unknown physical memory size. In a scan, what is wrong with a geometry
+    /// is an error only if no point can be computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -469,6 +479,9 @@ fn has_same_results<O: Clone + PartialEq>(scf: &ScfInput<O>, other: &ScfInput<O>
     aligned.damping = scf.damping.clone();
     aligned.level_shift = scf.level_shift.clone();
     aligned.convergence.max_iterations = scf.convergence.max_iterations;
+    if ![scf.stability, other.stability].contains(&StabilityInput::Follow) {
+        aligned.stability = scf.stability;
+    }
     *scf == aligned
 }
 
@@ -495,16 +508,23 @@ impl ResolvedInput {
         if let (MethodInput::Rhf { .. }, multiplicity @ 2..) = (&input.method, molecule.multiplicity()) {
             return Err(CalculationInputError::NotSinglet { multiplicity });
         }
+        if let MethodInput::Rhf { scf } = &input.method
+            && scf.stability == StabilityInput::Follow
+        {
+            return Err(CalculationInputError::FollowNeedsUhf);
+        }
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
         let method = match &input.method {
             MethodInput::Rhf { scf } => Method::Rhf {
                 settings: scf.to_settings()?,
                 overlap_threshold: scf.overlap_threshold,
+                stability: scf.stability,
             },
             MethodInput::Uhf { scf } => Method::Uhf {
                 settings: scf.to_settings()?,
                 overlap_threshold: scf.overlap_threshold,
+                stability: scf.stability,
             },
         };
 
@@ -660,6 +680,7 @@ pub(crate) mod tests {
             &Method::Rhf {
                 settings: <ScfInput>::default().to_settings().unwrap(),
                 overlap_threshold: 1e-8,
+                stability: StabilityInput::None,
             }
         );
     }
@@ -774,6 +795,11 @@ pub(crate) mod tests {
             "{error:?}"
         );
 
+        let follow = water_input("scf: { stability: 'follow' }");
+        let error = resolve(&follow).unwrap_err();
+        assert!(matches!(error, CalculationInputError::FollowNeedsUhf), "{error:?}");
+        assert!(resolve(&follow.replace("'rhf'", "'uhf'")).is_ok());
+
         let mut input = parse(&water_input("")).unwrap();
         input.memory = Some(MemoryInput(0.0, MemoryUnit::GiB));
         assert!(matches!(
@@ -790,6 +816,7 @@ pub(crate) mod tests {
             "scf: { guess: 'core', diis_history: 5, damping: { factor: 0.5 }, level_shift: { shift: [0.3, 'Hartree'] },
                 convergence: { max_iterations: 7 } }",
             "scf: { acceleration: 'none' }",
+            "scf: { stability: 'check' }",
         ] {
             assert_eq!(water.difference(&parse(&water_input(extra)).unwrap()), None, "{extra}");
         }
@@ -807,6 +834,9 @@ pub(crate) mod tests {
         let uhf = unrestricted("");
         assert_eq!(water.difference(&uhf), Some("method"));
         assert_eq!(uhf.difference(&unrestricted("scf: { guess: 'core' }")), None);
+        let follow = unrestricted("scf: { stability: 'follow' }");
+        assert_eq!(uhf.difference(&follow), Some("scf"));
+        assert_eq!(follow.difference(&unrestricted("scf: { stability: 'check' }")), Some("scf"));
         let occupied = unrestricted("scf: { occupation: { alpha: { a: 5 }, beta: { a: 5 } } }");
         assert_eq!(uhf.difference(&occupied), Some("scf"));
         let charged = parse(&water_input("").replace("charge: 0", "charge: 2")).unwrap();

@@ -10,6 +10,8 @@ qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_scf.workspace = true
 qc_symmetry.workspace = true
+schemars.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

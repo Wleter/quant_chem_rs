@@ -1632,6 +1632,7 @@ dependencies = [
  "qc_basis",
  "qc_hartree_fock",
  "qc_integral",
+ "qc_iteration",
  "qc_jk",
  "qc_matrix",
  "qc_molecule",
@@ -1683,6 +1684,8 @@ dependencies = [
  "qc_shell",
  "qc_symmetry",
  "qc_utils",
+ "schemars",
+ "serde",
  "thiserror 2.0.21",
 ]
 

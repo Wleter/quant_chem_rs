@@ -320,7 +320,7 @@ fn test_other_basis_panics() {
 fn follow(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, settings: &UhfSettings) -> (UhfResult, FollowedUhf) {
     let (system, mut jk) = setup_with(molecule, basis, symmetry);
     let start = uhf(&system, &mut jk, settings).unwrap();
-    let followed = uhf_follow(&system, &mut jk, start.clone(), settings).unwrap();
+    let followed = uhf_follow(&system, &mut jk, start.clone(), settings);
     (start, followed)
 }
 
@@ -343,7 +343,7 @@ fn test_followed_vs_pyscf() {
             let solution = &followed.solution;
             assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
             assert_approx_eq!(abs => solution.s_squared, reference.s_squared, 1e-7, "{name}");
-            assert!(followed.stability.is_stable(), "{name}");
+            assert!(followed.stability.unwrap().is_stable(), "{name}");
             // Every step starts from an unstable solution and goes down.
             assert_eq!(followed.steps[0].energy, start.energy, "{name}");
             assert!(followed.steps.iter().all(|step| !step.rotation.is_stable()), "{name}");
@@ -364,7 +364,7 @@ fn test_follow_keeps_symmetry() {
     assert_eq!(followed.solution.energy, start.energy);
     assert_approx_eq!(abs => followed.solution.energy, H2_STRETCHED.energy, PYSCF_TOLERANCE);
     assert_eq!(
-        unstable(&followed.stability),
+        unstable(followed.stability.as_ref().unwrap()),
         [("Σu⁺".to_owned(), RotationSpin::Unrestricted)]
     );
 }
@@ -378,12 +378,10 @@ fn test_follow_until_symmetry_breaks() {
     let (_, with_plane) = follow(&o2, &basis, &plane(), &settings);
     let (_, without) = follow(&o2, &basis, &Symmetry::None, &settings);
     assert_eq!((with_plane.steps.len(), without.steps.len()), (1, 2));
+    let left = with_plane.stability.unwrap();
     assert_approx_eq!(abs => with_plane.solution.energy, without.steps[1].energy, PYSCF_TOLERANCE);
-    assert_eq!(
-        unstable(&with_plane.stability),
-        [("A″".to_owned(), RotationSpin::Unrestricted)]
-    );
-    let left = with_plane.stability.lowest().unwrap().eigenvalue;
+    assert_eq!(unstable(&left), [("A″".to_owned(), RotationSpin::Unrestricted)]);
+    let left = left.lowest().unwrap().eigenvalue;
     assert_approx_eq!(abs => left, without.steps[1].rotation.eigenvalue, EIGENVALUE_TOLERANCE);
 }
 
@@ -393,7 +391,7 @@ fn test_follow_stable_solution() {
     let symmetry = Symmetry::detect(&o2, &basis);
     let (start, followed) = follow(&o2, &basis, &symmetry, &UhfSettings::new(TIGHT));
     assert!(followed.steps.is_empty());
-    assert!(followed.stability.is_stable());
+    assert!(followed.stability.unwrap().is_stable());
     assert_eq!(followed.solution.density, start.density);
 }
 
@@ -411,14 +409,14 @@ fn test_follow_with_fixed_occupation() {
         ..UhfSettings::new(TIGHT)
     };
     let start = uhf(&system, &mut jk, &settings).unwrap();
-    let followed = uhf_follow(&system, &mut jk, start, &settings).unwrap();
+    let followed = uhf_follow(&system, &mut jk, start, &settings);
     assert!(!followed.steps.is_empty());
     assert_eq!(followed.solution.occupation(), settings.occupation);
     assert_approx_eq!(abs => followed.solution.energy, N2_STRETCHED_FOLLOWED.energy, PYSCF_TOLERANCE);
 }
 
 #[test]
-fn test_follow_error() {
+fn test_follow_keeps_solution_after_failure() {
     let (h2, basis) = H2_STRETCHED.system();
     let (system, mut jk) = setup_with(&h2, &basis, &Symmetry::None);
     let start = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
@@ -426,11 +424,15 @@ fn test_follow_error() {
         max_iterations: 1,
         ..TIGHT
     });
-    let error = uhf_follow(&system, &mut jk, start, &settings).unwrap_err();
+    let followed = uhf_follow(&system, &mut jk, start.clone(), &settings);
+    let failure = followed.failure.unwrap();
     assert!(
-        matches!(error, HartreeFockError::Scf(ScfError::NotConverged { .. })),
-        "{error}"
+        matches!(failure, HartreeFockError::Scf(ScfError::NotConverged { .. })),
+        "{failure}"
     );
+    // The solution before the failure is kept.
+    assert_eq!(followed.solution.density, start.density);
+    assert!(followed.steps.is_empty() && !followed.stability.unwrap().is_stable());
 }
 
 #[test]

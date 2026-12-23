@@ -1,5 +1,7 @@
 //! Running a calculation from its resolved input.
 
+mod stability;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Instant;
@@ -13,8 +15,12 @@ use qc_hartree_fock::{
     RhfResult,
     SpinOrbitals,
     UhfResult,
+    UhfSettings,
     rhf,
+    rhf_stability,
     uhf,
+    uhf_follow,
+    uhf_stability,
 };
 use qc_integral::EriTensor;
 use qc_jk::{
@@ -38,17 +44,22 @@ use qc_properties::{
     lowdin_charges,
     mulliken_charges,
 };
-use qc_scf::input::SpinOccupationInput;
+use qc_scf::input::{
+    SpinOccupationInput,
+    StabilityInput,
+};
 use qc_scf::{
     Density,
     Occupation,
     Orbitals,
     ScfError,
     ScfIteration,
+    ScfSettings,
     ScfSystem,
     Spin,
 };
 
+use self::stability::StabilityReport;
 use crate::output::error_text;
 use crate::{
     AtomicCharges,
@@ -85,6 +96,8 @@ struct HartreeFockSolution {
     s_squared: Option<f64>,
     orbitals: Vec<OrbitalSummary>,
     occupation: OccupationPerSymmetry,
+    /// The stability analysis, if there was one.
+    stability: Option<StabilityReport>,
 }
 
 impl From<RhfResult> for HartreeFockSolution {
@@ -97,6 +110,7 @@ impl From<RhfResult> for HartreeFockSolution {
             s_squared: None,
             orbitals: orbital_summaries(&result.orbitals, &result.occupied, None),
             occupation: OccupationPerSymmetry::Restricted(counts_per_symmetry(result.occupation())),
+            stability: None,
             density: result.density,
             history: result.history,
         }
@@ -122,6 +136,7 @@ impl From<UhfResult> for HartreeFockSolution {
                 alpha: counts_per_symmetry(occupation.alpha),
                 beta: counts_per_symmetry(occupation.beta),
             }),
+            stability: None,
             density: result.density,
             history: result.history,
         }
@@ -170,26 +185,28 @@ impl ResolvedInput {
             Method::Rhf {
                 settings,
                 overlap_threshold,
-            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk| {
-                rhf(system, jk, settings).map(Into::into)
+                stability,
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
+                solve_rhf(system, jk, settings, *stability, timings)
             }),
             Method::Uhf {
                 settings,
                 overlap_threshold,
-            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk| {
-                uhf(system, jk, settings).map(Into::into)
+                stability,
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
+                solve_uhf(system, jk, settings, *stability, timings)
             }),
         }
     }
 
-    /// Computes the integrals, runs the iterations of the method with `solve`, and adds the
-    /// results.
+    /// Computes the integrals, runs the iterations of the method and its stability analysis with
+    /// `solve`, which adds their times, and adds the results.
     fn run_hartree_fock(
         &self,
         overlap_threshold: f64,
         output: &mut CalculationOutput,
         timings: &mut Timings,
-        solve: impl FnOnce(&ScfSystem<'_>, &mut dyn JkBuilder) -> Result<HartreeFockSolution, HartreeFockError>,
+        solve: impl FnOnce(&ScfSystem<'_>, &mut dyn JkBuilder, &mut Timings) -> Result<HartreeFockSolution, HartreeFockError>,
     ) -> Result<Solution, Box<dyn Error>> {
         let switches = &self.input().output;
 
@@ -209,7 +226,7 @@ impl ResolvedInput {
         })?;
         let mut jk = InCoreJk::new(eri);
 
-        let result = timed("SCF iterations", &mut timings.scf, || solve(&system, &mut jk));
+        let result = solve(&system, &mut jk, timings);
         let history = match &result {
             Ok(result) => result.history.as_slice(),
             Err(HartreeFockError::Scf(
@@ -236,6 +253,10 @@ impl ResolvedInput {
                 exact: s * (s + 1.0),
             }
         });
+        if let Some(StabilityReport { summary, warnings }) = result.stability {
+            output.stability = summary;
+            output.warnings.extend(warnings);
+        }
         if switches.energy_components {
             output.energy_components = Some(energy_components(self.molecule(), &mut jk, &result.density));
         }
@@ -254,6 +275,63 @@ impl ResolvedInput {
             density: result.density,
         })
     }
+}
+
+/// Returns the solution of restricted Hartree–Fock with the analysis that `stability` asks for.
+fn solve_rhf(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    settings: &ScfSettings,
+    stability: StabilityInput,
+    timings: &mut Timings,
+) -> Result<HartreeFockSolution, HartreeFockError> {
+    let result = timed("SCF iterations", &mut timings.scf, || rhf(system, jk, settings))?;
+    let report = match stability {
+        StabilityInput::None => None,
+        StabilityInput::Check => {
+            let found = timed("stability analysis", &mut timings.stability, || {
+                rhf_stability(system, jk, &result)
+            });
+            Some(StabilityReport::of_rhf(&found))
+        }
+        StabilityInput::Follow => unreachable!("an input that follows from restricted Hartree–Fock isn't resolved"),
+    };
+    Ok(HartreeFockSolution {
+        stability: report,
+        ..result.into()
+    })
+}
+
+/// Returns the solution of unrestricted Hartree–Fock with the analysis that `stability` asks for,
+/// after following instabilities if it does.
+fn solve_uhf(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    settings: &UhfSettings,
+    stability: StabilityInput,
+    timings: &mut Timings,
+) -> Result<HartreeFockSolution, HartreeFockError> {
+    let result = timed("SCF iterations", &mut timings.scf, || uhf(system, jk, settings))?;
+    let (result, report) = match stability {
+        StabilityInput::None => (result, None),
+        StabilityInput::Check => {
+            let found = timed("stability analysis", &mut timings.stability, || {
+                uhf_stability(system, jk, &result)
+            });
+            (result, Some(StabilityReport::of_uhf(&found)))
+        }
+        StabilityInput::Follow => {
+            let followed = timed("stability analysis", &mut timings.stability, || {
+                uhf_follow(system, jk, result, settings)
+            });
+            let report = StabilityReport::of_followed(&followed);
+            (followed.solution, Some(report))
+        }
+    };
+    Ok(HartreeFockSolution {
+        stability: report,
+        ..result.into()
+    })
 }
 
 /// Returns the result of `part`, and writes the time it took in seconds to `time`. Logs `name` when
@@ -352,6 +430,7 @@ mod reference_values;
 pub(crate) mod tests {
     use std::path::Path;
 
+    use qc_hartree_fock::RotationSpin;
     use qc_utils::assert_approx_eq;
     use qc_utils::input::deserialize_validated;
     use serde_json::Value;
@@ -802,5 +881,99 @@ pub(crate) mod tests {
         // The error names the way out.
         let output = run(&input(o2, "sto-3g_h_o", "symmetry: { plane: 'xz' }"));
         assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+    }
+
+    /// H2 at 5 bohr, where the restricted solution is unstable.
+    const H2_STRETCHED: &str = "{ element: 'H', position: [0, 0, -2.5] }, { element: 'H', position: [0, 0, 2.5] }";
+    /// The energies of its restricted and its lowest unrestricted solution, from PySCF as
+    /// `H2_STRETCHED` and `H2_STRETCHED_FOLLOWED` in
+    /// `qc_hartree_fock/src/stability/reference_values.rs`.
+    const H2_STRETCHED_ENERGIES: (f64, f64) = (-0.8524243656065387, -0.9990589140885882);
+    /// The lowest eigenvalue at the restricted solution, from there too.
+    const H2_STRETCHED_EIGENVALUE: f64 = -0.32348042854740267;
+
+    #[test]
+    fn test_stability_check() {
+        let check = "scf: { stability: 'check' }";
+        let output = run(&input(H2_STRETCHED, "cc-pvdz_h_c_n_o", check));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_approx_eq!(abs => output.energy.unwrap().total, H2_STRETCHED_ENERGIES.0, 1e-9);
+        let stability = output.stability.unwrap();
+        assert_eq!((stability.stable, stability.followed), (false, None));
+        let lowest = stability.lowest.unwrap();
+        assert_approx_eq!(abs => lowest.eigenvalue, H2_STRETCHED_EIGENVALUE, 1e-6);
+        assert_eq!((lowest.symmetry.as_str(), lowest.spin), ("Σu⁺", RotationSpin::Triplet));
+        assert!(output.timings.unwrap().stability.is_some());
+        // The warning names all that is needed to reach the lower solution.
+        assert_eq!(output.warnings.len(), 1);
+        for part in [
+            "triplet",
+            "Σu⁺",
+            "`method: \"uhf\"`",
+            "`scf.stability: \"follow\"`",
+            "plane: \"xz\"",
+        ] {
+            assert!(output.warnings[0].contains(part), "{part}: {}", output.warnings[0]);
+        }
+
+        let output = run(&uhf_input(O2, 3, check));
+        assert_eq!(output.warnings, [""; 0]);
+        let stability = output.stability.unwrap();
+        assert!(stability.stable);
+        assert_approx_eq!(abs => stability.lowest.unwrap().eigenvalue, 0.02278740363793939, 1e-6);
+
+        let output = run(&uhf_input(O2, 3, ""));
+        assert_eq!((output.stability, output.timings.unwrap().stability), (None, None));
+    }
+
+    #[test]
+    fn test_stability_follow() {
+        let follow = "scf: { stability: 'follow' }, output: { history: true, energy_components: true }";
+        let output = run(&uhf_input(H2_STRETCHED, 1, &format!("symmetry: {{ plane: 'xz' }}, {follow}")));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_eq!(output.warnings, [""; 0]);
+        let energy = output.energy.unwrap().total;
+        assert_approx_eq!(abs => energy, H2_STRETCHED_ENERGIES.1, 1e-9);
+        assert_approx_eq!(abs => output.spin_squared.unwrap().expectation, 0.9854448495591752, 1e-5);
+        let stability = output.stability.unwrap();
+        assert!(stability.stable);
+        let followed = stability.followed.unwrap();
+        assert_eq!(followed.len(), 1);
+        assert_approx_eq!(abs => followed[0].energy, H2_STRETCHED_ENERGIES.0, 1e-9);
+        assert_approx_eq!(abs => followed[0].rotation.eigenvalue, H2_STRETCHED_EIGENVALUE, 1e-6);
+        assert_eq!(followed[0].rotation.symmetry, "A′");
+        // Everything else belongs to the last solution.
+        assert_eq!(output.history.unwrap().last().unwrap().energy, energy);
+        let parts = output.energy_components.unwrap();
+        let sum = parts.kinetic + parts.nuclear_attraction + parts.coulomb + parts.exchange + parts.nuclear_repulsion;
+        assert_approx_eq!(abs => sum, energy, 1e-11);
+
+        // With the full symmetry the lower solution can't be reached.
+        let output = run(&uhf_input(H2_STRETCHED, 1, follow));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_approx_eq!(abs => output.energy.unwrap().total, H2_STRETCHED_ENERGIES.0, 1e-9);
+        let stability = output.stability.unwrap();
+        assert_eq!((stability.stable, stability.followed), (false, Some(Vec::new())));
+        assert_eq!(output.warnings.len(), 1);
+        assert!(output.warnings[0].contains("plane: \"xz\"") && !output.warnings[0].contains("follow\""));
+    }
+
+    #[test]
+    fn test_failure_after_rotation() {
+        // As many iterations as the first solution needs are too few after the rotation.
+        let start = run(&uhf_input(H2_STRETCHED, 1, "symmetry: 'none'"));
+        let n = start.convergence.as_ref().unwrap().n_iterations;
+        let extra = format!(
+            "symmetry: 'none', output: {{ history: true }},
+             scf: {{ stability: 'follow', convergence: {{ max_iterations: {n} }} }}"
+        );
+        let output = run(&uhf_input(H2_STRETCHED, 1, &extra));
+        assert_eq!((output.status, &output.error), (Status::Converged, &None));
+        assert_eq!((&output.energy, &output.orbitals), (&start.energy, &start.orbitals));
+        assert_eq!(output.convergence, start.convergence);
+        assert!(!output.stability.unwrap().stable);
+        assert_eq!(output.warnings.len(), 2, "{:?}", output.warnings);
+        assert!(output.warnings[0].contains("not a minimum"));
+        assert!(output.warnings[1].contains("SCF not converged"));
     }
 }

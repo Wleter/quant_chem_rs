@@ -15,6 +15,7 @@
 //!   guess: "sap",          // or "core"
 //!   acceleration: "diis",  // or "none"
 //!   diis_history: 8,
+//!   stability: "none",     // or "check", or "follow" with orbitals per spin
 //!   // Optional, without defaults:
 //!   occupation: { "σg": 3, "σu": 2, "πu": 1 },   // or "sigma_g", "pi_u", …
 //!   // With orbitals per spin: occupation: { alpha: { "σg": 3, "πu": 1 }, beta: { "σg": 3 } },
@@ -82,6 +83,9 @@ pub struct ScfInput<O = BTreeMap<String, usize>> {
     pub acceleration: AccelerationInput,
     /// The largest number of Fock matrices DIIS combines; used with `acceleration: "diis"`.
     pub diis_history: usize,
+    /// Whether to find out if the converged solution is a minimum of the energy, and to go on to a
+    /// lower one if not.
+    pub stability: StabilityInput,
     /// The number of occupied orbitals of each symmetry species, written as in the output (`"σg"`,
     /// `"πu"`, `"a′"`) or in ASCII (`"sigma_g"`, `"pi_u"`, `"a'"`); a `π` or `δ` species counts
     /// both orbitals of a pair as one. Restricted methods take one map, whose counts must add up to
@@ -103,7 +107,8 @@ pub struct ScfInput<O = BTreeMap<String, usize>> {
 
 impl<O> Default for ScfInput<O> {
     /// Returns the suggested settings: SAP guess, DIIS with 8 Fock matrices, aufbau, no damping or
-    /// level shift, overlap threshold `1e-8`, and the default [`ConvergenceInput`].
+    /// level shift, no stability analysis, overlap threshold `1e-8`, and the default
+    /// [`ConvergenceInput`].
     fn default() -> Self {
         Self {
             convergence: ConvergenceInput::default(),
@@ -111,6 +116,7 @@ impl<O> Default for ScfInput<O> {
             guess: GuessInput::Sap,
             acceleration: AccelerationInput::Diis,
             diis_history: 8,
+            stability: StabilityInput::None,
             occupation: None,
             damping: None,
             level_shift: None,
@@ -178,6 +184,26 @@ pub enum AccelerationInput {
     None,
 }
 
+/// The stability analysis in the `scf` section: what is done to make sure that the converged
+/// solution is a minimum of the energy.
+///
+/// SCF iterations can also end in a saddle point, from which the energy decreases when the orbitals
+/// change in the right way. Examples are restricted solutions of stretched bonds. The analysis can
+/// take several times as long as the iterations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StabilityInput {
+    /// No analysis.
+    #[default]
+    None,
+    /// Analyse the solution, and warn if it is not a minimum.
+    Check,
+    /// Analyse the solution, and if it is not a minimum, go on to a lower one, until a minimum is
+    /// reached. Only solutions with the symmetry of the calculation are found; if a lower one has
+    /// less symmetry, a warning says so. Only for methods with separate orbitals for both spins.
+    Follow,
+}
+
 /// The `damping` entry of the `scf` section, see [`Damping`]. Without `until_iteration` or
 /// `while_commutator_above` it is used in every iteration.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -236,8 +262,9 @@ pub enum ScfInputError {
 
 impl ScfInput {
     /// Returns the settings of the SCF iterations of a method with the same orbitals for both
-    /// spins, with energies in Eₕ. The overlap threshold is
-    /// not part of them; it goes to [`ScfSystem::new`](crate::ScfSystem::new).
+    /// spins, with energies in Eₕ. The overlap threshold and
+    /// the stability analysis are not part of them; the former goes to
+    /// [`ScfSystem::new`](crate::ScfSystem::new), the latter follows the iterations.
     ///
     /// Whether the occupation fits the molecule (species and electron count) is checked by the
     /// SCF method, which knows the orbitals. Values outside their ranges (a negative threshold)
@@ -425,6 +452,7 @@ mod tests {
         };
         assert_eq!(settings, ScfSettings::new(convergence));
         assert_eq!(input.overlap_threshold, 1e-8);
+        assert_eq!(input.stability, StabilityInput::None);
     }
 
     #[test]
@@ -445,12 +473,14 @@ mod tests {
             "guess": "core",
             "acceleration": "none",
             "diis_history": 5,
+            "stability": "check",
             "occupation": { "σg": 3, "pi_u": 1, "a′": 2 },
             "damping": { "factor": 0.5, "until_iteration": 10 },
             "level_shift": { "shift": [0.3, "Hartree"], "while_commutator_above": [1e-2, "Hartree"] },
         });
         let input = parse(value.clone()).unwrap();
         assert_eq!(input.overlap_threshold, 1e-7);
+        assert_eq!(input.stability, StabilityInput::Check);
         let settings = input.to_settings().unwrap();
 
         let sigma_g = SymmetryLabel::Linear(LinearLabel {

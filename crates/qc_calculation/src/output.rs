@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
+use qc_hartree_fock::RotationSpin;
 use qc_scf::input::SpinOccupationInput;
 use qc_scf::{
     ScfIteration,
@@ -60,11 +61,12 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "EnergyComponents")]
     pub energy_components: Option<EnergyComponents>,
-    /// The state of the last SCF iteration, if there was one.
+    /// The state of the last SCF iteration, if there was one. If instabilities were followed, that
+    /// of the iterations which gave the result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ConvergenceSummary")]
     pub convergence: Option<ConvergenceSummary>,
-    /// Every SCF iteration, in order.
+    /// Every SCF iteration, in order. If instabilities were followed, those which gave the result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<IterationSummary>")]
     pub history: Option<Vec<IterationSummary>>,
@@ -72,6 +74,11 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SpinSquared")]
     pub spin_squared: Option<SpinSquared>,
+    /// Whether the solution is a minimum of the energy, if `scf.stability` in the input asks for it
+    /// and the analysis succeeded; otherwise a warning says why it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StabilitySummary")]
+    pub stability: Option<StabilitySummary>,
     /// The orbitals in ascending energy, those of both spins together, if the calculation
     /// converged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,6 +260,48 @@ pub struct SpinSquared {
     pub exact: f64,
 }
 
+/// Whether a converged solution is a minimum of the energy among those with other orbitals.
+///
+/// Solutions of restricted methods are compared with those that have different orbitals for the
+/// two spins too.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StabilitySummary {
+    /// Whether no rotation of the orbitals lowers the energy.
+    pub stable: bool,
+    /// The rotation of the orbitals with the lowest eigenvalue; absent if there are no empty
+    /// orbitals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "RotationSummary")]
+    pub lowest: Option<RotationSummary>,
+    /// The rotations that were followed from one solution to the next, in order; absent unless
+    /// `scf.stability` is `follow`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<FollowedSummary>")]
+    pub followed: Option<Vec<FollowedSummary>>,
+}
+
+/// A rotation of occupied orbitals into empty ones.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct RotationSummary {
+    /// The curvature of the energy along the rotation, an eigenvalue of the orbital Hessian.
+    /// Negative if the rotation lowers the energy; above `−1e-5` hartree it counts as zero.
+    pub eigenvalue: f64,
+    /// The symmetry of the rotation, such as `Σu⁺`, `Πg`, `A″`, or `A` without symmetry. Only
+    /// `Σ⁺`, `Σg⁺`, `A′` and `A` keep the symmetry of the calculation.
+    pub symmetry: String,
+    /// How the rotation acts on the electrons of the two spins.
+    pub spin: RotationSpin,
+}
+
+/// A rotation that led from one solution to a lower one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FollowedSummary {
+    /// The total energy of the solution that was left.
+    pub energy: f64,
+    /// The rotation.
+    pub rotation: RotationSummary,
+}
+
 /// The numbers of occupied orbitals per symmetry species, in the form of `scf.occupation` for the
 /// method.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -308,6 +357,10 @@ pub struct Timings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub scf: Option<f64>,
+    /// The stability analysis, with the SCF iterations after the rotations that were followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub stability: Option<f64>,
     /// The whole calculation after the input was resolved.
     pub total: f64,
 }
@@ -340,6 +393,7 @@ impl CalculationOutput {
             convergence: None,
             history: None,
             spin_squared: None,
+            stability: None,
             orbitals: None,
             occupation_per_symmetry: None,
             dipole: None,

@@ -7,6 +7,7 @@ edition.workspace = true
 qc_basis.workspace = true
 qc_hartree_fock.workspace = true
 qc_integral.workspace = true
+qc_iteration.workspace = true
 qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true

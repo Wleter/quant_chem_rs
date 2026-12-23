@@ -12,6 +12,7 @@ use qc_matrix::{
 use qc_scf::{
     Density,
     Guess,
+    ScfError,
     ScfSystem,
 };
 
@@ -43,11 +44,14 @@ const MAX_HALVINGS: usize = 8;
 pub struct FollowedUhf {
     /// The last solution, the lowest in energy.
     pub solution: UhfResult,
-    /// The stability of `solution`. It can have negative eigenvalues, see [`uhf_follow`].
-    pub stability: Stability,
+    /// The stability of `solution`, or why it is not known. It can have negative eigenvalues, see
+    /// [`uhf_follow`].
+    pub stability: Result<Stability, DavidsonError>,
     /// The rotations that led to `solution`, in order. It is empty if `solution` is the one the
     /// search started from.
     pub steps: Vec<FollowedRotation>,
+    /// Why [`uhf`] failed after a further rotation from `solution`, or `None` if it didn't.
+    pub failure: Option<HartreeFockError>,
 }
 
 /// A rotation that led from one solution to a lower one.
@@ -84,10 +88,9 @@ pub struct FollowedRotation {
 ///
 /// The solution found is a minimum, but not necessarily the lowest one.
 ///
-/// # Errors
-///
-/// - [`HartreeFockError::Stability`] if the iterations for an eigenvalue don't converge.
-/// - Those of [`uhf`], if it fails after a rotation.
+/// A failure on the way doesn't lose the solution reached before it: that solution is returned,
+/// with the reason in [`FollowedUhf::failure`] if [`uhf`] fails after a rotation, or in
+/// [`FollowedUhf::stability`] if the iterations for an eigenvalue don't converge.
 ///
 /// # Panics
 ///
@@ -98,53 +101,87 @@ pub fn uhf_follow(
     jk: &mut dyn JkBuilder,
     mut solution: UhfResult,
     settings: &UhfSettings,
-) -> Result<FollowedUhf, HartreeFockError> {
+) -> FollowedUhf {
     let mut steps = Vec::new();
     loop {
         let sets = spin_sets(&solution);
-        let (stability, eigenvectors) = stability(system, jk, &sets, &[RotationSpin::Unrestricted])?;
+        let (stability, eigenvectors) = match stability(system, jk, &sets, &[RotationSpin::Unrestricted]) {
+            Ok(found) => found,
+            Err(error) => {
+                return FollowedUhf {
+                    solution,
+                    stability: Err(error),
+                    steps,
+                    failure: None,
+                };
+            }
+        };
         let followed = stability
             .rotations
             .iter()
             .zip(&eigenvectors)
             .find(|(rotation, _)| !rotation.is_stable() && rotation.symmetry.is_totally_symmetric())
             .filter(|_| steps.len() < MAX_STEPS);
-        let lower = match followed {
+        let next = match followed {
             Some((rotation, eigenvector)) => {
                 debug!(
                     "following the {} rotation with the eigenvalue {:.3e} Hartree",
                     rotation.symmetry, rotation.eigenvalue
                 );
-                let density = lower_density(system, jk, &sets, eigenvector, solution.electronic_energy)
-                    .map_err(DavidsonError::from)?;
-                match density {
-                    Some(density) => {
-                        let settings = UhfSettings {
-                            guess: Guess::Density(density),
-                            ..settings.clone()
-                        };
-                        let next = uhf(system, jk, &settings)?;
-                        // Differences below the threshold of the convergence are not significant.
-                        (next.energy < solution.energy - settings.convergence.energy).then(|| (next, rotation.clone()))
-                    }
-                    None => None,
-                }
+                lower_solution(system, jk, &solution, &sets, eigenvector, settings)
+                    .map(|next| next.map(|next| (next, rotation.clone())))
             }
-            None => None,
+            None => Ok(None),
         };
-        let Some((next, rotation)) = lower else {
-            return Ok(FollowedUhf {
-                solution,
-                stability,
-                steps,
-            });
-        };
-        steps.push(FollowedRotation {
-            energy: solution.energy,
-            rotation,
-        });
-        solution = next;
+        match next {
+            Ok(Some((next, rotation))) => {
+                steps.push(FollowedRotation {
+                    energy: solution.energy,
+                    rotation,
+                });
+                solution = next;
+            }
+            Ok(None) => {
+                return FollowedUhf {
+                    solution,
+                    stability: Ok(stability),
+                    steps,
+                    failure: None,
+                };
+            }
+            Err(error) => {
+                return FollowedUhf {
+                    solution,
+                    stability: Ok(stability),
+                    steps,
+                    failure: Some(error),
+                };
+            }
+        }
     }
+}
+
+/// Returns the solution that [`uhf`] finds after a rotation of the orbitals `sets` of `solution`
+/// along `eigenvector`, or `None` if it is not lower than `solution`.
+fn lower_solution(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    solution: &UhfResult,
+    sets: &[OrbitalSet<'_>; 2],
+    eigenvector: &[Matrix],
+    settings: &UhfSettings,
+) -> Result<Option<UhfResult>, HartreeFockError> {
+    let density = lower_density(system, jk, sets, eigenvector, solution.electronic_energy).map_err(ScfError::from)?;
+    let Some(density) = density else {
+        return Ok(None);
+    };
+    let settings = UhfSettings {
+        guess: Guess::Density(density),
+        ..settings.clone()
+    };
+    let next = uhf(system, jk, &settings)?;
+    // Differences below the threshold of the convergence are not significant.
+    Ok((next.energy < solution.energy - settings.convergence.energy).then_some(next))
 }
 
 /// Returns the density after a rotation of the orbitals of both spins along `eigenvector` that
