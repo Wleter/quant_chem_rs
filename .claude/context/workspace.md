@@ -1,4 +1,4 @@
-<!-- synced: 86e36bd -->
+<!-- synced: 9746cbe -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -75,6 +75,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - Data computed for a basis (`EriTensor`, J/K builders, `ScfSystem`) borrows its `AoBasis` and
   exposes it (author, R3), so consumers check they use the same basis, not only the same size.
 - HF variants (D9): RHF → UHF → ROHF, all through the loop `qc_scf::iterate` and its trait `ScfMethod`.
+- ROHF (author, 2026-12-23, roadmap M8): high spin; `(F^α + F^β)/2` in all diagonal blocks of the effective Fock matrix (as PySCF);
+  `occupation: { alpha, beta }` as UHF; stability analysis later.
 - UHF (author, 2026-12-23, roadmap M8): Π states of linear molecules use only a plane as symmetry, a half-filled pair with
   full linear symmetry is an error; `occupation: { alpha, beta }`; one orbital list with `spin`.
 - Stability analysis (author, 2026-12-23, roadmap M8): Davidson on the real orbital Hessian; `scf.stability: "none" | "check" |

@@ -1,4 +1,4 @@
-<!-- synced: 86e36bd -->
+<!-- synced: 9746cbe -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -21,21 +21,23 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `density` — `Density` (D8): `alpha()`, `beta()`, `total()`, `spin()`, `s_squared(S)`; a closed shell stores one matrix. Equality compares
   both spins, not the storage.
 - `iterate` — the loop of all SCF methods: `iterate(system, &mut dyn ScfMethod, settings)` → `ScfSolution`, `ScfError`. A
-  method has one or two sets of orbitals and supplies `occupy` and `evaluate`. `ScfError::HalfFilledPair` whenever the
-  iterations end (converged or not) with one orbital of a `Λ > 0` pair occupied, for every method (author, M8).
+  method has one or two sets of orbitals and supplies `occupy` and `evaluate`. The occupied orbitals of a set are `FilledOrbitals { full, half }`:
+  `half` holds one electron of two (the open shell of ROHF), empty for RHF and UHF. `ScfError::HalfFilledPair` whenever the
+  iterations end (converged or not) with one orbital of a `Λ > 0` pair occupied by the electrons of one spin (`full`, or `full` + `half`),
+  for every method (author, M8).
 - `ScfSettings<O = Occupation>`: `O` = `SpinOccupation` for methods with orbitals per spin.
 - `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
   (number per symmetry + `SymmetryLabel`, `1σg`); the two orbitals of a pair have matching signs; `occupied(&Occupation, n)` = indices (validates
   per-symmetry counts each call), `occupation(indices)` = counts back (a half-filled pair counts as
-  full), `coefficients_of(indices)`, `remove_level_shift(occupied, b)` (unoccupied energies − b,
+  full), `coefficients_of(indices)`, `remove_level_shift(occupied, b)` (empty orbitals − b, half-filled − b/2,
   re-sorted and renumbered, indices mapped).
 - `convergence` — `Convergence` (no `Default`, author's choice); `ScfIteration` (total energy, change,
   commutator), the record of one iteration for every SCF method.
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
   `Acceleration::{None, Diis}`, field `occupation` (default aufbau).
   `Damping { factor, active }` (`mix` of Fock matrices), `LevelShift { shift, active }` (`matrix` =
-  `b(S − S P^α S)`), `Active::{Always, Iterations(n), CommutatorAbove(x)}`, decided per iteration;
+  `b(S − S Q S)`, `Q` = `P^σ`, or `P/2` for shared orbitals, so half-filled ones are raised by `b/2`), `Active::{Always, Iterations(n), CommutatorAbove(x)}`, decided per iteration;
   fields `damping`, `level_shift`, `None` by default (M5.5). Invalid factors/shifts panic.
 - `occupation` — `Occupation::{Aufbau, PerSymmetry(BTreeMap<species, count>)}` (M5.4), counts of
   occupied orbitals of one spin per species, a pair counted once; `OccupationError`.
@@ -71,6 +73,9 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 - `iterate` with two sets: coupled one-electron model over H2, orbital energies vs. newly built Fock matrices (1e-8), equal
   energy with and without DIIS, damping, shift (1e-10). One set: by the RHF tests.
+- Half-filled orbitals: one-set model over H2O with 2 full and 2 half-filled orbitals, with and without DIIS and shift (energy
+  1e-10, orbital energies vs. the unshifted Fock matrix 1e-8); shift and its removal for a mixed filling (1e-12); pairs filled by
+  one or both spins in N2. RHF and UHF runs bit-identical to 86e36bd (H2O, O2, OH, following singlet O2; with and without aids).
 - Input (M6.1): empty section = `ScfSettings::new(suggested)`, partial convergence, full section
   (Hartree and au), eV converted vs. CODATA 2022 `Eₕ = 27.211386245981 eV` (1e-11), wrong or
   non-energy units at `….1`, non-positive values at `….0`,

@@ -63,3 +63,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   point (stable or not, lowest eigenvalue) in `points.csv` and `surface.json`, absent without UHF or `scf.stability`, like the
   dipole moment. A jump along a curve shows spin contamination or a change of solution; an unstable
   point is one where a lower solution exists. Now both are only in the output of each point (`spin_squared`, `stability`). (added: 0dd3834)
+- [ ] **qc_hartree_fock** (ROHF, roadmap M8) — possible (author, 2026-12-23): orbital energies with a physical meaning. The energies of
+  open orbitals are those of `(F^α + F^β)/2`, no ionisation energies (OH: −0.229, with `F^α` −0.630 Eₕ). Possible: also give the
+  expectation values of `F^α` and `F^β` for each orbital (PySCF's `mo_ea`, `mo_eb`). (added: 86e36bd)
