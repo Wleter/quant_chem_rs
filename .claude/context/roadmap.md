@@ -62,7 +62,7 @@ changes are noted as `Deviation: <what and why>`.
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
 | D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
-| D24 | PES scan specification and coordinates | M7 | open |
+| D24 | PES scan specification and coordinates | M7 | decided: grid tree with quadrature; diatomic, Jacobi, formulas, geometry lists; shared input, index ranges `-i`; CSV via `collect` (2026-12-23) |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
 | D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | proposed |
+| M7 PES scans | agreed (2026-12-23), increment 1 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -385,11 +385,20 @@ switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
    `qc_calculation`; parts of a run logged at info level there. The sibling's CLI wasn't consulted
    (access was blocked). (done: afc5c44)
 
-### M7 PES scans — needs D24
-1. Scan specification: coordinates, grids, per-point geometry construction.
-2. Scan driver: guess from neighbouring point, failure of one point recorded and skipped,
-   parallel over points, streamed output, restart from partial output.
-   Verification: smooth H2 RHF curve, symmetric coordinates give symmetric energies.
+### M7 PES scans — agreed (2026-12-23), decisions in D24
+Goal: `qc_cli run` on an input with a `scan` section (instead of the atoms in `molecule`) computes RHF
+energies on a grid of geometries, restartable, shared by several processes. Not in M7: UHF (M8),
+counterpoise (M13).
+1. [x] Crate `qc_scan`: `Grid`, `GridInput` (`cartesian`, `line`, `sum`, `linear`, `log`, `points`,
+   `gauss_legendre`, `gauss_legendre_cos`). (done: 1b18dc7)
+2. [ ] Diatomic and Jacobi geometries, isotope masses (centre of mass), the plane passed explicitly.
+3. [ ] Formulas of named variables (own small parser) and geometry lists (multi-frame `.xyz`).
+4. [ ] Running consecutive points with density continuation. Verification: H2, He–H2 vs. PySCF, `θ`
+   vs. `180° − θ` for H2.
+5. [ ] Results directory, `-i` index ranges, claiming of points, restart, `collect` to CSV.
+   Verification: two processes compute every point once, a killed run continues.
+   To settle in its design: what is claimed and stored (with array jobs of one point per process a
+   file per point fits better than a file per line).
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 
@@ -657,14 +666,23 @@ Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf
 (scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
 start, longer compile times later).
 
-### D24 PES scan specification
-*What it is:* how the user describes which geometries to compute.
-- Coordinates: Cartesian with a displaced fragment, internal coordinates / Z-matrix, Jacobi
-  coordinates `(R, r, θ)` for atom–diatom systems (the natural input for `coupled_chan_rs`
-  potentials).
-- Grids: explicit lists, ranges (linear/log), tensor products of several coordinates.
-- Per-point policy: guess propagation along the scan, failure handling, restart from partial
-  output, which energies to store (HF, MP2, CCSD, (T) separately, all components).
+### D24 PES scan specification — decided (2026-12-23)
+- **Grid:** a tree of combinations as in the author's `coupled_chan_rs` (`cartesian`, `line` = advance
+  together, `sum` = one after the other; `linear`, `log`, `points`), extended by quadrature with the
+  crate `gauss-quad` (agreed). Each variable keeps its own weight.
+- **Coordinates:** `diatomic` (`R`); `jacobi`: `r` between the atoms of the diatom (first → second),
+  `R` from its centre of mass to the atom, `θ = 0` with the atom on the second one's side, masses of
+  the most abundant isotopes unless given; the convention must be written in the schema. General
+  systems: positions as formulas of named variables, and lists of geometries. No Z-matrix.
+- **Several processes:** they share one input; also array jobs with one point per process, so points
+  are selected by 1-based index: `-i 1-5`, `-i 1`.
+- **Start:** `start: "previous_point"` (default, D11) or `"independent"` (SAP at every point). The last
+  density is saved, so that a restart continues from it.
+- **Occupation:** the lowest orbitals at every point by default, keeping the previous point's
+  occupation per symmetry as an option.
+- **Failed points** are recorded and the scan goes on.
+- **Output:** JSON per point, `qc_cli collect` writes one CSV table.
+- `coupled_chan_rs` is not consulted for M7 (author).
 
 ### D25 Build profile and CPU targeting — decided (2026-12-15)
 `-C target-cpu=native` for all builds (`.cargo/config.toml`), so binaries may not run on other
