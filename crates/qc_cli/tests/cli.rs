@@ -8,7 +8,9 @@ use std::path::{
 use std::process::{
     Command,
     Output,
+    Stdio,
 };
+use std::time::Duration;
 
 use qc_calculation::{
     CalculationOutput,
@@ -205,29 +207,244 @@ fn test_check() {
     assert!(stderr(&process).contains("at `method`"), "{}", stderr(&process));
 }
 
+/// H2 in cc-pVDZ at the distances of the PySCF reference in
+/// `qc_calculation/src/scan/reference_values.rs`.
+const H2_SCAN: &str = r#"{
+    molecule: { charge: 0, multiplicity: 1 },
+    scan: {
+        coordinates: "diatomic", atoms: ["H", "H"],
+        grid: { type: "points", name: "R", values: [1.0, 1.4, 2.0, 3.0], unit: "bohr" },
+    },
+    basis: { file: "basis.json" },
+    method: "rhf",
+}"#;
+const H2_ENERGIES: [f64; 4] = [
+    -1.0713554664789,
+    -1.1287094489798934,
+    -1.0892825747310493,
+    -0.9862998431546404,
+];
+
+/// He + H2 at 3 angles and 6 distances.
+const HE_H2_SCAN: &str = r#"{
+    molecule: { charge: 0, multiplicity: 1 },
+    scan: {
+        coordinates: "jacobi", atom: "He", diatom: ["H", "H"],
+        grid: { type: "cartesian", components: [
+            { type: "points", name: "r", values: [1.4], unit: "bohr" },
+            { type: "linear", name: "theta", start: 0, end: 90, n: 3, unit: "deg" },
+            { type: "linear", name: "R", start: 3, end: 8, n: 6, unit: "bohr" },
+        ] },
+    },
+    basis: { file: "basis.json" },
+    method: "rhf",
+}"#;
+
+/// The numbers of the points in the scan directory at `path`, by the names of their files.
+fn finished_points(path: &Path) -> Vec<usize> {
+    let mut numbers: Vec<usize> = fs::read_dir(path.join("points"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_str()
+                .unwrap()
+                .strip_suffix(".json")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    numbers
+}
+
+fn read_points(path: &Path) -> Vec<CalculationOutput> {
+    finished_points(path)
+        .iter()
+        .map(|number| read_output(&path.join(format!("points/{number:04}.json"))))
+        .collect()
+}
+
+fn energies(outputs: &[CalculationOutput]) -> Vec<f64> {
+    outputs.iter().map(|output| output.energy.as_ref().unwrap().total).collect()
+}
+
+fn start_points(outputs: &[CalculationOutput]) -> Vec<Option<usize>> {
+    outputs
+        .iter()
+        .map(|output| output.point.as_ref().unwrap().start_point)
+        .collect()
+}
+
 #[test]
-fn test_scan_is_checked_but_not_run() {
-    let directory = directory("scan", "sto-3g_h_o.json");
-    let scan = r#"{
-        molecule: { charge: 0, multiplicity: 1 },
-        scan: {
-            coordinates: "diatomic", atoms: ["H", "H"],
-            grid: { type: "linear", name: "R", start: 1, end: 2, n: 5, unit: "bohr" },
-        },
-        basis: { file: "basis.json" },
-        method: "rhf",
-    }"#;
-    fs::write(directory.join("h2.json5"), scan).unwrap();
+fn test_scan_vs_pyscf() {
+    let directory = directory("scan", "cc-pvdz_h_he.json");
+    fs::write(directory.join("h2.json5"), H2_SCAN).unwrap();
+    let run = |arguments: &[&str], code: i32| {
+        let process = qc_cli(&directory, &[&["run", "h2.json5"], arguments].concat());
+        assert_eq!(process.status.code(), Some(code), "{arguments:?}: {}", stderr(&process));
+        stderr(&process)
+    };
+    let scan = directory.join("h2.scan");
+
+    // One process per point, in any order: each starts from the closest point there is.
+    run(&["-i", "4"], 0);
+    run(&["-i", "1"], 0);
+    assert_eq!(finished_points(&scan), [1, 4]);
+    run(&["-i", "2-3"], 0);
+    let outputs = read_points(&scan);
+    assert_eq!(start_points(&outputs), [Some(4), Some(1), Some(2), None]);
+    for (energy, reference) in energies(&outputs).into_iter().zip(H2_ENERGIES) {
+        assert_approx_eq!(abs => energy, reference, 1e-9);
+    }
+
+    // Nothing is left to do, and nothing is changed, until it is forced.
+    assert!(run(&[], 0).contains("0 of 4 points computed, 4 had a result"));
+    assert_eq!(read_points(&scan), outputs);
+    assert!(run(&["--force"], 0).contains("4 of 4 points computed"));
+    assert_eq!(start_points(&read_points(&scan)), [None, Some(1), Some(2), Some(3)]);
+
+    // Another directory, and points that don't exist.
+    run(&["-o", "other", "-i", "1"], 0);
+    assert_eq!(finished_points(&directory.join("other")), [1]);
+    assert!(run(&["-i", "3-5"], 1).contains("no point 5"));
+
+    // An input with other results needs another directory; the memory limit doesn't change them.
+    let changed = H2_SCAN.replace("3.0]", "3.5]");
+    fs::write(directory.join("h2.json5"), changed).unwrap();
+    assert!(run(&[], 1).contains("`scan` is different"));
+    let limited = H2_SCAN.replace("method:", "memory: [1, \"GiB\"], method:");
+    fs::write(directory.join("h2.json5"), limited).unwrap();
+    run(&[], 0);
+
     let process = qc_cli(&directory, &["check", "h2.json5"]);
     assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
     let report: Value = serde_json::from_slice(&process.stdout).unwrap();
-    assert_eq!(report["n_points"], 5);
-    assert_eq!(report["input"]["scan"]["start"], "previous_point");
-    assert_eq!(report["system"]["n_functions"], 2);
+    assert_eq!(report["n_points"], 4);
+    assert_eq!(report["system"]["n_functions"], 10);
+}
 
-    let process = qc_cli(&directory, &["run", "h2.json5"]);
+#[test]
+fn test_retry_failed() {
+    let directory = directory("retry_failed", "cc-pvdz_h_he.json");
+    let limited = |n: usize| {
+        H2_SCAN.replace(
+            "method:",
+            &format!("scf: {{ convergence: {{ max_iterations: {n} }} }}, method:"),
+        )
+    };
+    fs::write(directory.join("h2.json5"), limited(1)).unwrap();
+    let scan = directory.join("h2.scan");
+    let run = |arguments: &[&str]| qc_cli(&directory, &[&["run", "h2.json5"], arguments].concat());
+
+    let process = run(&["-i", "1-3"]);
     assert_eq!(process.status.code(), Some(1));
-    assert!(stderr(&process).contains("`scan`"), "{}", stderr(&process));
+    assert!(stderr(&process).contains("--retry-failed"), "{}", stderr(&process));
+    assert!(read_points(&scan).iter().all(|output| output.status == Status::NotConverged));
+
+    // Failed points stay as they are unless they are to be computed again.
+    fs::write(directory.join("h2.json5"), limited(100)).unwrap();
+    let process = run(&[]);
+    assert_eq!(process.status.code(), Some(1));
+    assert!(
+        stderr(&process).contains("1 of 4 points computed, 3 had"),
+        "{}",
+        stderr(&process)
+    );
+    let process = run(&["--retry-failed"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    assert!(
+        stderr(&process).contains("3 of 4 points computed, 1 had"),
+        "{}",
+        stderr(&process)
+    );
+    for (energy, reference) in energies(&read_points(&scan)).into_iter().zip(H2_ENERGIES) {
+        assert_approx_eq!(abs => energy, reference, 1e-9);
+    }
+
+    // A single calculation has no points.
+    fs::write(directory.join("h2.toml"), H2).unwrap();
+    for arguments in [["--retry-failed", "-q"], ["-i", "1"]] {
+        let process = qc_cli(&directory, &[&["run", "h2.toml"], arguments.as_slice()].concat());
+        assert_eq!(process.status.code(), Some(1));
+        assert!(!directory.join("h2.out.json").exists());
+    }
+}
+
+#[test]
+fn test_point_of_another_process_is_left_out() {
+    let directory = directory("claimed", "cc-pvdz_h_he.json");
+    fs::write(directory.join("h2.json5"), H2_SCAN).unwrap();
+    let scan = directory.join("h2.scan");
+    fs::create_dir_all(scan.join("locks")).unwrap();
+    let lock = fs::File::create(scan.join("locks/0002")).unwrap();
+    lock.lock().unwrap();
+    let process = qc_cli(&directory, &["run", "h2.json5"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    assert!(stderr(&process).contains("1 are being computed"), "{}", stderr(&process));
+    assert_eq!(finished_points(&scan), [1, 3, 4]);
+
+    drop(lock);
+    assert_eq!(qc_cli(&directory, &["run", "h2.json5"]).status.code(), Some(0));
+    assert_eq!(finished_points(&scan), [1, 2, 3, 4]);
+}
+
+#[test]
+fn test_processes_share_points() {
+    let directory = directory("shared_points", "cc-pvdz_h_he.json");
+    fs::write(directory.join("he_h2.json5"), HE_H2_SCAN).unwrap();
+    let processes: Vec<_> = (0..3)
+        .map(|_| {
+            Command::new(env!("CARGO_BIN_EXE_qc_cli"))
+                .args(["run", "he_h2.json5"])
+                .current_dir(&directory)
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    // Every point is computed exactly once.
+    let mut n_computed = 0;
+    for process in processes {
+        let process = process.wait_with_output().unwrap();
+        assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+        n_computed += stderr(&process).matches("total energy").count();
+    }
+    assert_eq!(n_computed, 18);
+    assert_eq!(finished_points(&directory.join("he_h2.scan")), (1..=18).collect::<Vec<_>>());
+}
+
+#[test]
+fn test_killed_scan_continues() {
+    let directory = directory("killed_scan", "cc-pvdz_h_he.json");
+    fs::write(directory.join("he_h2.json5"), HE_H2_SCAN).unwrap();
+    let run = |output: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_qc_cli"));
+        command
+            .args(["run", "he_h2.json5", "-q", "-o", output])
+            .current_dir(&directory);
+        command
+    };
+    let mut process = run("killed").spawn().unwrap();
+    let killed = directory.join("killed");
+    while finished_points(&killed).len() < 8 {
+        assert!(process.try_wait().unwrap().is_none(), "the scan ended before it was killed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    process.kill().unwrap();
+    process.wait().unwrap();
+    let n_finished = finished_points(&killed).len();
+    assert!(n_finished < 18);
+
+    assert!(run("killed").status().unwrap().success());
+    assert!(run("whole").status().unwrap().success());
+    let (killed, whole) = (read_points(&killed), read_points(&directory.join("whole")));
+    assert_eq!(killed.len(), 18);
+    // The rest of the points start from the same ones as without the interruption.
+    assert_eq!(start_points(&killed), start_points(&whole));
+    assert_eq!(energies(&killed), energies(&whole));
 }
 
 #[test]

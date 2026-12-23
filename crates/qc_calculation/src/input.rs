@@ -337,6 +337,34 @@ pub struct ResolvedInput {
 }
 
 impl CalculationInput {
+    /// Returns the name of the first section in which `self` and `other` describe different
+    /// results, or `None` if they give the same ones.
+    ///
+    /// Settings that decide only whether and how fast a calculation gets to its result are not
+    /// compared: `memory`, `output`, and in `scf` the guess, the acceleration, the damping, the
+    /// level shift and the number of iterations. Compare resolved inputs, in which the hashes
+    /// stand for the content of the files.
+    pub fn difference(&self, other: &Self) -> Option<&'static str> {
+        let (MethodInput::Rhf { scf }, MethodInput::Rhf { scf: other_scf }) = (&self.method, &other.method);
+        let mut aligned = other_scf.clone();
+        aligned.guess = scf.guess;
+        aligned.acceleration = scf.acceleration;
+        aligned.diis_history = scf.diis_history;
+        aligned.damping = scf.damping.clone();
+        aligned.level_shift = scf.level_shift.clone();
+        aligned.convergence.max_iterations = scf.convergence.max_iterations;
+        [
+            ("molecule", self.molecule == other.molecule),
+            ("scan", self.scan == other.scan),
+            ("basis", self.basis == other.basis),
+            ("symmetry", self.symmetry == other.symmetry),
+            ("integrals", self.integrals == other.integrals),
+            ("scf", *scf == aligned),
+        ]
+        .into_iter()
+        .find_map(|(section, is_equal)| (!is_equal).then_some(section))
+    }
+
     /// Reads the files the input names, fills in every default and builds the molecule, its
     /// basis, the symmetry, the memory budget and the method's settings.
     ///
@@ -678,6 +706,33 @@ pub(crate) mod tests {
             input.resolve(&crates_dir()).unwrap_err(),
             CalculationInputError::Memory(MemoryInputError::NotPositive(_))
         ));
+    }
+
+    #[test]
+    fn test_difference() {
+        let water = parse(&water_input("")).unwrap();
+        for extra in [
+            "memory: [1, 'GiB'], output: { history: true }",
+            "scf: { guess: 'core', diis_history: 5, damping: { factor: 0.5 }, level_shift: { shift: [0.3, 'Hartree'] },
+                convergence: { max_iterations: 7 } }",
+            "scf: { acceleration: 'none' }",
+        ] {
+            assert_eq!(water.difference(&parse(&water_input(extra)).unwrap()), None, "{extra}");
+        }
+        for (extra, section) in [
+            ("symmetry: 'none'", "symmetry"),
+            ("integrals: { schwarz_threshold: 0 }", "integrals"),
+            ("scf: { overlap_threshold: 1e-6 }", "scf"),
+            ("scf: { occupation: { a: 5 } }", "scf"),
+            ("scf: { convergence: { energy: [1e-8, 'Hartree'] } }", "scf"),
+        ] {
+            let other = parse(&water_input(extra)).unwrap();
+            assert_eq!(water.difference(&other), Some(section), "{extra}");
+        }
+        let charged = parse(&water_input("").replace("charge: 0", "charge: 2")).unwrap();
+        assert_eq!(water.difference(&charged), Some("molecule"));
+        let other_basis = parse(&water_input("").replace("cc-pvdz_h_o", "sto-3g_h_o")).unwrap();
+        assert_eq!(water.difference(&other_basis), Some("basis"));
     }
 
     #[test]

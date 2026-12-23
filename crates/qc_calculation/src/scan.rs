@@ -1,25 +1,22 @@
-//! Running the points of a scan.
+//! The calculations at the points of a scan.
+
+mod runner;
+mod saved_point;
 
 use std::path::Path;
 
-use log::info;
 use qc_basis::BasisSet;
-use qc_molecule::Atom;
 use qc_molecule::input::AtomInput;
 use qc_scan::{
     Geometry,
     Scan,
 };
-use qc_scf::Occupation;
 use qc_symmetry::input::SymmetryInput;
 use qc_utils::memory::MemoryBudget;
 
-use crate::run::Solution;
 use crate::{
     CalculationInput,
     CalculationInputError,
-    CalculationOutput,
-    MethodInput,
     PointSummary,
     ProgramInfo,
     ResolvedInput,
@@ -27,6 +24,14 @@ use crate::{
     ScanOccupation,
     ScanStart,
 };
+
+pub use runner::ScanRunner;
+pub use saved_point::{
+    SavedPoint,
+    SavedPointError,
+};
+
+use runner::squared_distance;
 
 /// The input of a scan with every default filled in, and the geometries it computes.
 ///
@@ -63,9 +68,8 @@ impl ResolvedScan {
         };
         // An error at every point, such as an element without basis functions, is in the input
         // rather than in a geometry.
-        let n_points = resolved.scan.grid().points().len();
         if let Err(error) = resolved.point(0)
-            && (1..n_points).all(|index| resolved.point(index).is_err())
+            && (1..resolved.n_points()).all(|index| resolved.point(index).is_err())
         {
             return Err(error);
         }
@@ -100,77 +104,30 @@ impl ResolvedScan {
         self.resolve_point(self.point_input(self.scan.geometry(index)))
     }
 
-    /// Runs the calculations at `points` in the given order, and passes the index and the output
-    /// of each to `finished` as soon as it ends.
-    ///
-    /// What a point starts from is chosen by [`ScanStart`] among the `points` before it, and which
-    /// orbitals it occupies by [`ScanOccupation`]. The occupation taken over is part of the input
-    /// recorded in the output, and the number of the point it started from is in
-    /// [`CalculationOutput::point`]. A point that fails doesn't end the scan: the failure is in its
-    /// output, and later points start from converged ones.
+    /// Returns the number of points.
+    pub fn n_points(&self) -> usize {
+        self.scan.grid().points().len()
+    }
+
+    /// Returns the point among `others` whose geometry is closest to that of the point `index`, by
+    /// the sum of the squared distances the atoms move.
     ///
     /// # Panics
     ///
-    /// Panics if the grid has no point of an index in `points`.
-    pub fn run(
-        &self,
-        points: &[usize],
-        program: ProgramInfo,
-        run: RunInfo,
-        mut finished: impl FnMut(usize, CalculationOutput),
-    ) {
-        let mut converged: Option<ConvergedPoints> = None;
-        for &index in points {
-            let geometry = self.scan.geometry(index);
-            let atoms = geometry.atoms.clone();
-            let mut input = self.point_input(geometry);
+    /// Panics if the grid has no point of one of the indices.
+    pub fn closest_point(&self, index: usize, others: impl IntoIterator<Item = usize>) -> Option<usize> {
+        let atoms = self.scan.geometry(index).atoms;
+        others
+            .into_iter()
+            .map(|other| (squared_distance(&self.scan.geometry(other).atoms, &atoms), other))
+            .min_by(|(a, _), (b, _)| a.total_cmp(b))
+            .map(|(_, other)| other)
+    }
 
-            let (start, starts_line) = match (self.start, &converged) {
-                (ScanStart::PreviousPoint, Some(converged)) => {
-                    let (start, starts_line) = converged.start_for(&atoms);
-                    (Some(start), starts_line)
-                }
-                (ScanStart::PreviousPoint, None) | (ScanStart::Independent, _) => (None, true),
-            };
-            if let (ScanOccupation::PreviousPoint, Some(start)) = (self.occupation, start) {
-                set_occupation(&mut input, &start.solution.occupation);
-            }
-
-            let number = index + 1;
-            let start_point = start.map(|start| start.index + 1);
-            match start_point {
-                Some(start_point) => info!("point {number}, starting from point {start_point}"),
-                None => info!("point {number}"),
-            }
-            let (mut output, solution) = match self.resolve_point(input.clone()) {
-                Ok(mut calculation) => {
-                    if let Some(start) = start {
-                        calculation.start_from(start.solution.density.clone());
-                    }
-                    calculation.run_to_solution(program.clone(), run.clone())
-                }
-                Err(error) => {
-                    let output = CalculationOutput::failed(program.clone(), run.clone(), Some(input), &error);
-                    (output, None)
-                }
-            };
-            output.point = Some(self.point_summary(index, start_point));
-
-            if let Some(solution) = solution {
-                let point = ConvergedPoint { index, atoms, solution };
-                converged = Some(match converged {
-                    Some(converged) if !starts_line => ConvergedPoints {
-                        previous: point,
-                        ..converged
-                    },
-                    _ => ConvergedPoints {
-                        line_start: point.clone(),
-                        previous: point,
-                    },
-                });
-            }
-            finished(index, output);
-        }
+    /// Returns a runner of the points, which knows no converged point yet. `program` and `run` are
+    /// recorded in every output.
+    pub fn runner(&self, program: ProgramInfo, run: RunInfo) -> ScanRunner<'_> {
+        ScanRunner::new(self, program, run)
     }
 
     /// Returns the input of a single calculation of `geometry`.
@@ -206,60 +163,6 @@ impl ResolvedScan {
     }
 }
 
-/// Writes `occupation` into the settings of the method.
-fn set_occupation(input: &mut CalculationInput, occupation: &Occupation) {
-    let counts = match occupation {
-        Occupation::Aufbau => None,
-        Occupation::PerSymmetry(counts) => {
-            Some(counts.iter().map(|(species, &count)| (species.to_string(), count)).collect())
-        }
-    };
-    match &mut input.method {
-        MethodInput::Rhf { scf } => scf.occupation = counts,
-    }
-}
-
-/// A point whose calculation converged.
-#[derive(Clone, Debug)]
-struct ConvergedPoint {
-    index: usize,
-    atoms: Vec<Atom>,
-    solution: Solution,
-}
-
-/// The converged points that the next one can start from.
-///
-/// A scan of several variables consists of lines, along which one variable changes in small steps.
-/// From the end of a line to the start of the next one the atoms can move far, and a density from
-/// far away can lead to another solution than the lowest. The start of the line before is close
-/// then, so it is kept along with the previous point.
-#[derive(Debug)]
-struct ConvergedPoints {
-    /// The first point of the current line.
-    line_start: ConvergedPoint,
-    /// The last point.
-    previous: ConvergedPoint,
-}
-
-impl ConvergedPoints {
-    /// Returns the point that a calculation of `atoms` starts from, and whether it is the first of
-    /// a new line.
-    fn start_for(&self, atoms: &[Atom]) -> (&ConvergedPoint, bool) {
-        let distance = |point: &ConvergedPoint| squared_distance(&point.atoms, atoms);
-        if distance(&self.line_start) < distance(&self.previous) {
-            (&self.line_start, true)
-        } else {
-            (&self.previous, false)
-        }
-    }
-}
-
-/// Returns the sum of the squared distances between the atoms of two geometries, in bohr².
-fn squared_distance(a: &[Atom], b: &[Atom]) -> f64 {
-    let positions = |atoms: &[Atom]| atoms.iter().flat_map(|atom| atom.position).collect::<Vec<_>>();
-    positions(a).iter().zip(positions(b)).map(|(x, y)| (x - y).powi(2)).sum()
-}
-
 #[cfg(test)]
 // Generated file, kept as written so that regeneration gives no diff.
 #[rustfmt::skip]
@@ -293,6 +196,8 @@ mod tests {
         run_info,
     };
     use crate::{
+        CalculationOutput,
+        MethodInput,
         ResolvedCalculation,
         Status,
     };
@@ -333,21 +238,22 @@ mod tests {
     }
 
     fn run_points(scan: &ResolvedScan, points: &[usize]) -> Vec<CalculationOutput> {
-        let mut outputs = Vec::new();
-        scan.run(points, program(), run_info(), |index, output| {
+        let mut runner = scan.runner(program(), run_info());
+        let run_point = |&index: &usize| {
+            let (output, saved) = runner.run_point(index);
             check_schema(&output);
-            assert_eq!(index, points[outputs.len()]);
             assert_eq!(output.point.as_ref().unwrap().number, index + 1);
-            outputs.push(output);
-        });
-        assert_eq!(outputs.len(), points.len());
-        outputs
+            let is_start = output.status == Status::Converged && scan.start == ScanStart::PreviousPoint;
+            assert_eq!(saved.map(|saved| saved.index()), is_start.then_some(index));
+            output
+        };
+        points.iter().map(run_point).collect()
     }
 
     /// The outputs of all points.
     fn run(json5_text: &str) -> Vec<CalculationOutput> {
         let scan = resolve(json5_text).unwrap();
-        let points: Vec<usize> = (0..scan.scan().grid().points().len()).collect();
+        let points: Vec<usize> = (0..scan.n_points()).collect();
         run_points(&scan, &points)
     }
 
@@ -418,6 +324,58 @@ mod tests {
         // Only the given points are computed, in their order.
         let scan = resolve(&input(&scan, "cc-pvdz_h_he", "")).unwrap();
         assert_eq!(start_points(&run_points(&scan, &[4, 5, 3])), [None, Some(5), Some(5)]);
+    }
+
+    #[test]
+    fn test_continued_from_saved_points() {
+        let scan = resolve(&input(&atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]"), "cc-pvdz_h_he", "")).unwrap();
+        let mut runner = scan.runner(program(), run_info());
+        let mut files = Vec::new();
+        let mut outputs = Vec::new();
+        for index in 0..6 {
+            let (output, saved) = runner.run_point(index);
+            let mut file = Vec::new();
+            saved.unwrap().write(&mut file).unwrap();
+            files.push(file);
+            outputs.push(output);
+        }
+
+        // With any number of points read from files, the others start and end as before.
+        for n_saved in [1, 2, 4] {
+            let mut runner = scan.runner(program(), run_info());
+            assert!(!runner.has_start());
+            for file in &files[..n_saved] {
+                runner.start_from(SavedPoint::read(file).unwrap()).unwrap();
+            }
+            assert!(runner.has_start());
+            for (index, expected) in outputs.iter().enumerate().skip(n_saved) {
+                let (output, _) = runner.run_point(index);
+                assert_eq!(output.point, expected.point, "{n_saved} saved");
+                assert_eq!(output.energy, expected.energy, "{n_saved} saved, point {index}");
+            }
+        }
+
+        // The first scan has fewer basis functions, the second fewer points.
+        for other in [
+            input(&diatomic("H", "[1, 2, 3, 4, 5, 6]"), "cc-pvdz_h_he", ""),
+            input(&atom_h2("He", 1.4, "[0]", "[4]"), "cc-pvdz_h_he", ""),
+        ] {
+            let other = resolve(&other).unwrap();
+            let saved = SavedPoint::read(&files[5]).unwrap();
+            let error = other.runner(program(), run_info()).start_from(saved).unwrap_err();
+            assert!(matches!(error, SavedPointError::OtherScan), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn test_closest_point() {
+        // Points 0 to 2 have θ = 0, 3 to 5 θ = 30°.
+        let scan = atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]");
+        let scan = resolve(&input(&scan, "cc-pvdz_h_he", "")).unwrap();
+        assert_eq!(scan.closest_point(3, [0, 1, 2]), Some(0));
+        assert_eq!(scan.closest_point(4, [0, 2, 3, 5, 1]), Some(1));
+        assert_eq!(scan.closest_point(5, [0, 3, 4]), Some(4));
+        assert_eq!(scan.closest_point(5, []), None);
     }
 
     #[test]

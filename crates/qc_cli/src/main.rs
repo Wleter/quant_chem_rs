@@ -1,7 +1,8 @@
 //! The command line program for quantum-chemistry calculations.
 //!
 //! - `qc_cli run <input>` runs the calculation of an input file and writes its output file, also
-//!   when the calculation fails.
+//!   when the calculation fails. The results of a scan are written to a directory, and several
+//!   processes started with the same input share its points.
 //! - `qc_cli check <input>` checks an input file and prints it with every default filled in,
 //!   together with a summary of the molecule in its basis.
 //! - `qc_cli schema --out <dir>` writes the JSON Schemas of the input and output files.
@@ -13,6 +14,9 @@
 mod input_file;
 mod logger;
 mod output_file;
+mod scan;
+mod scan_directory;
+mod selection;
 
 use std::fs::File;
 use std::path::{
@@ -23,7 +27,7 @@ use std::process::ExitCode;
 
 use anyhow::{
     Context,
-    anyhow,
+    ensure,
 };
 use clap::{
     ArgAction,
@@ -56,6 +60,8 @@ use crate::output_file::{
     OutputFile,
     write_json,
 };
+use crate::scan::ScanOptions;
+use crate::selection::PointSelection;
 
 /// Quantum-chemistry electronic-structure calculations.
 #[derive(Debug, Parser)]
@@ -69,16 +75,27 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Run a calculation and write its output file.
+    /// Run a calculation and write its output file, or a scan and write a directory of outputs.
+    ///
+    /// The points of a scan that have a result already are skipped, so that the same command
+    /// continues an interrupted scan. Several processes can run the same scan at the same time.
     Run {
         /// The input file (.json5, .jsonc, .json or .toml).
         input: PathBuf,
-        /// The output file [default: the input file with the extension .out.json].
+        /// The output file, or the directory of a scan [default: the input file with the extension
+        /// .out.json, or .scan].
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// Overwrite an existing output file.
+        /// Overwrite an existing output file; compute the points of a scan again that have a
+        /// result.
         #[arg(long)]
         force: bool,
+        /// Only these points of a scan, numbered from 1, for example 1-5,8.
+        #[arg(short = 'i', long)]
+        points: Option<PointSelection>,
+        /// Compute the points of a scan again that failed or did not converge.
+        #[arg(long)]
+        retry_failed: bool,
     },
     /// Check an input file; print it with all defaults and a summary of the system as JSON.
     Check {
@@ -131,7 +148,20 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     logger::init(cli.verbosity.level());
     let result = match cli.command {
-        Command::Run { input, output, force } => run(&input, output, force),
+        Command::Run {
+            input,
+            output,
+            force,
+            points,
+            retry_failed,
+        } => {
+            let options = ScanOptions {
+                points,
+                retry_failed,
+                force,
+            };
+            run(&input, output, &options)
+        }
         Command::Check { input } => check(&input).map(|()| ExitCode::SUCCESS),
         Command::Schema { out } => write_schemas(&out).map(|()| ExitCode::SUCCESS),
     };
@@ -141,34 +171,38 @@ fn main() -> ExitCode {
     })
 }
 
-/// Runs the calculation of the file `input` and writes its output file. The exit code says whether
-/// it converged.
+/// Runs the calculation or the scan of the file `input` and writes its results. The exit code says
+/// whether it converged, at all points of a scan.
 ///
 /// # Errors
 ///
-/// Returns an error if the input file can't be read or the output file can't be created or written.
-/// Every other failure is recorded in the output file.
-fn run(input: &Path, output: Option<PathBuf>, force: bool) -> anyhow::Result<ExitCode> {
+/// Returns an error if the input file can't be read, if the output can't be created or written, or
+/// if the input of a scan is invalid. Every other failure is recorded in the output.
+fn run(input: &Path, output: Option<PathBuf>, options: &ScanOptions) -> anyhow::Result<ExitCode> {
     let run = RunInfo {
         started: ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
     };
     let input_file = InputFile::read(input)?;
-    let output = output.unwrap_or_else(|| input.with_extension("out.json"));
-    let output_file = OutputFile::create(&output, input, force)?;
+    let parsed = input_file.parse();
 
-    let result = calculate(&input_file, run);
-    for warning in &result.warnings {
-        warn!("{warning}");
+    if let Ok(calculation) = &parsed
+        && calculation.scan.is_some()
+    {
+        let ResolvedCalculation::Scan(resolved) = calculation.clone().resolve(input_file.directory())? else {
+            unreachable!("an input with a scan resolves to a scan");
+        };
+        let directory = output.unwrap_or_else(|| input.with_extension("scan"));
+        return scan::run(&resolved, &directory, options, program(), run);
     }
-    if let Some(error) = &result.error {
-        error!("{error}");
-    }
-    if let (Some(energy), Some(convergence)) = (&result.energy, &result.convergence) {
-        info!(
-            "converged in {} iterations, total energy {:.10} {}",
-            convergence.n_iterations, energy.total, result.units.energy
-        );
-    }
+
+    ensure!(
+        parsed.is_err() || (options.points.is_none() && !options.retry_failed),
+        "`--points` and `--retry-failed` need an input with a `scan`"
+    );
+    let output = output.unwrap_or_else(|| input.with_extension("out.json"));
+    let output_file = OutputFile::create(&output, input, options.force)?;
+    let result = calculate(parsed, input_file.directory(), run);
+    report(&result);
     output_file.write(&result)?;
     info!("output written to `{}`", output.display());
     Ok(match result.status {
@@ -177,24 +211,41 @@ fn run(input: &Path, output: Option<PathBuf>, force: bool) -> anyhow::Result<Exi
     })
 }
 
-/// Returns the output of the calculation in `input_file`, whether or not it succeeds.
-fn calculate(input_file: &InputFile, run: RunInfo) -> CalculationOutput {
-    let program = ProgramInfo {
+fn program() -> ProgramInfo {
+    ProgramInfo {
         name: env!("CARGO_PKG_NAME").to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         git_commit: option_env!("QC_GIT_COMMIT").map(str::to_owned),
-    };
-    let input = match input_file.parse() {
+    }
+}
+
+/// Returns the output of the calculation of one geometry with the input `parsed` from a file in
+/// `directory`, whether or not it succeeds.
+fn calculate(parsed: anyhow::Result<CalculationInput>, directory: &Path, run: RunInfo) -> CalculationOutput {
+    let input = match parsed {
         Ok(input) => input,
-        Err(error) => return CalculationOutput::failed(program, run, None, error.as_ref()),
+        Err(error) => return CalculationOutput::failed(program(), run, None, error.as_ref()),
     };
-    match input.clone().resolve(input_file.directory()) {
-        Ok(ResolvedCalculation::SinglePoint(resolved)) => resolved.run(program, run),
-        Ok(ResolvedCalculation::Scan(_)) => {
-            let error = anyhow!("`run` can't compute an input with a `scan` yet, only `check` it");
-            CalculationOutput::failed(program, run, Some(input), error.as_ref())
-        }
-        Err(error) => CalculationOutput::failed(program, run, Some(input), &error),
+    match input.clone().resolve(directory) {
+        Ok(ResolvedCalculation::SinglePoint(resolved)) => resolved.run(program(), run),
+        Ok(ResolvedCalculation::Scan(_)) => unreachable!("the input has no scan"),
+        Err(error) => CalculationOutput::failed(program(), run, Some(input), &error),
+    }
+}
+
+/// Logs how a calculation ended.
+fn report(output: &CalculationOutput) {
+    for warning in &output.warnings {
+        warn!("{warning}");
+    }
+    if let Some(error) = &output.error {
+        error!("{error}");
+    }
+    if let (Some(energy), Some(convergence)) = (&output.energy, &output.convergence) {
+        info!(
+            "converged in {} iterations, total energy {:.10} {}",
+            convergence.n_iterations, energy.total, output.units.energy
+        );
     }
 }
 
@@ -209,7 +260,7 @@ fn check(input: &Path) -> anyhow::Result<()> {
     let (n_points, system) = match &resolved {
         ResolvedCalculation::SinglePoint(resolved) => (None, resolved.summary()?),
         ResolvedCalculation::Scan(scan) => {
-            let n_points = scan.scan().grid().points().len();
+            let n_points = scan.n_points();
             let point = (0..n_points)
                 .find_map(|index| scan.point(index).ok())
                 .context("no point of the scan can be computed")?;

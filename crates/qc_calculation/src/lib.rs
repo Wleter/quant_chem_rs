@@ -41,10 +41,11 @@
 //!         println!("{}", serde_json::to_string_pretty(&output)?);
 //!     }
 //!     ResolvedCalculation::Scan(scan) => {
-//!         let points: Vec<usize> = (0..scan.scan().grid().points().len()).collect();
-//!         scan.run(&points, program, run, |index, output| {
+//!         let mut runner = scan.runner(program, run);
+//!         for index in 0..scan.n_points() {
+//!             let (output, _) = runner.run_point(index);
 //!             println!("{index}: {:?}", output.energy);
-//!         });
+//!         }
 //!     }
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -84,7 +85,12 @@ pub use output::{
     Units,
     error_text,
 };
-pub use scan::ResolvedScan;
+pub use scan::{
+    ResolvedScan,
+    SavedPoint,
+    SavedPointError,
+    ScanRunner,
+};
 pub use summary::{
     AtomSummary,
     BlockSummary,

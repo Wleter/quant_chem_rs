@@ -56,7 +56,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub(crate) struct Solution {
     pub(crate) density: Density,
-    pub(crate) occupation: Occupation,
+    /// The occupied orbitals per symmetry species, in the form of `scf.occupation` in the input.
+    pub(crate) occupation: BTreeMap<String, usize>,
 }
 
 impl ResolvedInput {
@@ -162,7 +163,7 @@ impl ResolvedInput {
             )
         }));
         Ok(Solution {
-            occupation: result.occupation(),
+            occupation: occupation_per_symmetry(&result),
             density: result.density,
         })
     }

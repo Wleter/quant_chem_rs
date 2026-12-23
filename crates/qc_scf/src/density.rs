@@ -30,6 +30,16 @@ impl Density {
         }
     }
 
+    /// Creates the density of a closed shell from its symmetric spin-up part `P^α`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alpha` is not square.
+    pub fn from_closed_shell_alpha(alpha: Matrix) -> Self {
+        assert_eq!(alpha.nrows(), alpha.ncols(), "a density matrix is square");
+        Self { alpha }
+    }
+
     /// Returns the density `P^α` of the spin-up electrons.
     pub fn alpha(&self) -> &Matrix {
         &self.alpha
@@ -55,5 +65,6 @@ mod tests {
         assert!((trace(&density.total()) - 4.0).abs() < 1e-15);
         assert!((density.alpha()[(0, 2)] - 0.48).abs() < 1e-15);
         assert!((density.total()[(2, 0)] - 0.96).abs() < 1e-15);
+        assert_eq!(Density::from_closed_shell_alpha(density.alpha().clone()), density);
     }
 }
