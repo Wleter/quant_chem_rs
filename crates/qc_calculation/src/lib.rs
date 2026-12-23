@@ -61,6 +61,7 @@ pub use output::{
     Status,
     Timings,
     Units,
+    error_text,
 };
 pub use summary::{
     AtomSummary,

@@ -254,7 +254,7 @@ impl CalculationOutput {
 /// Returns the message of `error` followed by those of its sources, separated by colons.
 ///
 /// Some errors include the message of their source in their own; it is not repeated then.
-pub(crate) fn error_text(error: &dyn Error) -> String {
+pub fn error_text(error: &dyn Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(error) = source {

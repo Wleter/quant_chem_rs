@@ -47,6 +47,7 @@ use thiserror::Error;
 ///
 /// ```json5
 /// {
+///   $schema: "input.schema.json",  // optional, for editors
 ///   molecule: { charge: 0, multiplicity: 1, xyz_file: "water.xyz" },
 ///   basis: { file: "cc-pvdz.json" },
 ///   symmetry: "detect",          // or "none"
@@ -66,6 +67,11 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(extend("unevaluatedProperties" = false))]
 pub struct CalculationInput {
+    /// The path or URL of the JSON Schema of this file, from which editors offer completion and
+    /// checks. It doesn't affect the calculation.
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub schema: Option<String>,
     /// The molecule: atoms, charge and spin multiplicity.
     pub molecule: MoleculeInput,
     /// The basis set.

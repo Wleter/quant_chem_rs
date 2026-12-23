@@ -1,0 +1,228 @@
+//! Runs the program on input files, as a user does.
+
+use std::fs;
+use std::path::{
+    Path,
+    PathBuf,
+};
+use std::process::{
+    Command,
+    Output,
+};
+
+use qc_calculation::{
+    CalculationOutput,
+    Status,
+};
+use qc_utils::assert_approx_eq;
+use serde_json::Value;
+
+/// Water in cc-pVDZ at the geometry of the PySCF reference in
+/// `qc_calculation/src/run/reference_values.rs`.
+const WATER: &str = r#"{
+    $schema: "schemas/input.schema.json",
+    molecule: { charge: 0, multiplicity: 1, unit: "bohr", atoms: [
+        { element: "O", position: [0, -0.143225816552, 0] },
+        { element: "H", position: [1.638036840407, 1.136548822547, 0] },
+        { element: "H", position: [-1.638036840407, 1.136548822547, 0] },
+    ] },
+    basis: { file: "basis.json" },
+    method: "rhf",
+}"#;
+
+/// H2 in STO-3G at 1.4 bohr.
+const H2: &str = r#"
+method = "rhf"
+
+[molecule]
+charge = 0
+multiplicity = 1
+unit = "bohr"
+atoms = [{ element = "H", position = [0, 0, 0] }, { element = "H", position = [0, 0, 1.4] }]
+
+[basis]
+file = "basis.json"
+"#;
+
+/// Creates an empty directory for one test, with the basis file `basis` as `basis.json`.
+fn directory(test: &str, basis: &str) -> PathBuf {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    if directory.exists() {
+        fs::remove_dir_all(&directory).unwrap();
+    }
+    fs::create_dir_all(&directory).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../qc_basis/test_data")
+        .join(basis);
+    fs::copy(source, directory.join("basis.json")).unwrap();
+    directory
+}
+
+/// Runs the program with `arguments` in `directory`.
+fn qc_cli(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_qc_cli"))
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .unwrap()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+fn read_output(path: &Path) -> CalculationOutput {
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn test_run_vs_pyscf() {
+    let directory = directory("run_vs_pyscf", "cc-pvdz_h_o.json");
+    fs::write(directory.join("water.json5"), WATER).unwrap();
+    let process = qc_cli(&directory, &["run", "water.json5"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    assert!(process.stdout.is_empty());
+
+    let output = read_output(&directory.join("water.out.json"));
+    assert_eq!(output.status, Status::Converged);
+    assert_approx_eq!(abs => output.energy.as_ref().unwrap().total, -75.98979581991837, 1e-9);
+    assert_eq!(output.program.name, "qc_cli");
+    // The date and time have the form 2026-12-23T12:00:00+01:00.
+    assert_eq!(output.run.started.len(), 25, "{}", output.run.started);
+    assert!(output.run.started.parse::<jiff::Timestamp>().is_ok());
+
+    // The recorded input is itself an input file with the same energy.
+    let input = serde_json::to_string(&output.input).unwrap();
+    fs::write(directory.join("again.json"), input).unwrap();
+    let process = qc_cli(&directory, &["run", "again.json", "-o", "second.json"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    let second = read_output(&directory.join("second.json"));
+    assert_eq!(second.energy, output.energy);
+    assert_eq!(second.input, output.input);
+}
+
+#[test]
+fn test_paths_are_relative_to_input() {
+    let directory = directory("relative_paths", "sto-3g_h_o.json");
+    fs::write(directory.join("h2.toml"), H2).unwrap();
+    let parent = directory.parent().unwrap();
+    let process = qc_cli(parent, &["run", "relative_paths/h2.toml"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    // Szabo and Ostlund, Modern Quantum Chemistry, section 3.5.2: −1.1167 Eₕ.
+    let energy = read_output(&directory.join("h2.out.json")).energy.unwrap().total;
+    assert_approx_eq!(abs => energy, -1.1167, 5e-5);
+}
+
+#[test]
+fn test_existing_output() {
+    let directory = directory("existing_output", "sto-3g_h_o.json");
+    fs::write(directory.join("h2.toml"), H2).unwrap();
+    fs::write(directory.join("h2.out.json"), "kept").unwrap();
+
+    let process = qc_cli(&directory, &["run", "h2.toml"]);
+    assert_eq!(process.status.code(), Some(1));
+    assert!(stderr(&process).contains("--force"), "{}", stderr(&process));
+    assert_eq!(fs::read_to_string(directory.join("h2.out.json")).unwrap(), "kept");
+
+    let process = qc_cli(&directory, &["run", "h2.toml", "--force"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    assert_eq!(read_output(&directory.join("h2.out.json")).status, Status::Converged);
+
+    // The input file is never overwritten.
+    let process = qc_cli(&directory, &["run", "h2.toml", "-o", "./h2.toml", "--force"]);
+    assert_eq!(process.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(directory.join("h2.toml")).unwrap(), H2);
+}
+
+#[test]
+fn test_failures_are_written() {
+    let directory = directory("failures", "sto-3g_h_o.json");
+    let limited = format!("{H2}\n[scf.convergence]\nmax_iterations = 1\n");
+    let missing = H2.replace("basis.json", "missing.json");
+    let misspelt = H2.replace("multiplicity", "multiplicty");
+    let malformed = H2.replace("method =", "method");
+    for (name, text, status, has_input, message) in [
+        ("limited", &limited, Status::NotConverged, true, "not converged after 1"),
+        ("missing", &missing, Status::Failed, true, "missing.json"),
+        ("misspelt", &misspelt, Status::Failed, false, "multiplicty"),
+        ("malformed", &malformed, Status::Failed, false, "malformed.toml"),
+    ] {
+        let input = format!("{name}.toml");
+        fs::write(directory.join(&input), text).unwrap();
+        let process = qc_cli(&directory, &["run", &input]);
+        assert_eq!(process.status.code(), Some(1), "{name}");
+        assert!(stderr(&process).contains("error: "), "{name}");
+        assert!(stderr(&process).contains(message), "{name}: {}", stderr(&process));
+
+        let output = read_output(&directory.join(format!("{name}.out.json")));
+        assert_eq!(output.status, status, "{name}");
+        assert_eq!(output.input.is_some(), has_input, "{name}");
+        assert!(output.error.unwrap().contains(message), "{name}");
+    }
+
+    // Without an input there is no output either.
+    for input in ["absent.toml", "basis.yaml"] {
+        let process = qc_cli(&directory, &["run", input, "-o", "none.json"]);
+        assert_eq!(process.status.code(), Some(1), "{input}");
+        assert!(stderr(&process).contains(input), "{}", stderr(&process));
+        assert!(!directory.join("none.json").exists(), "{input}");
+    }
+}
+
+#[test]
+fn test_verbosity() {
+    let directory = directory("verbosity", "sto-3g_h_o.json");
+    fs::write(directory.join("h2.toml"), H2).unwrap();
+    let messages = |flag: &[&str]| {
+        let process = qc_cli(&directory, &[&["run", "h2.toml", "--force"], flag].concat());
+        assert_eq!(process.status.code(), Some(0), "{flag:?}");
+        stderr(&process)
+    };
+    assert_eq!(messages(&["-q"]), "");
+    let default = messages(&[]);
+    assert!(default.contains("total energy -1.11"), "{default}");
+    assert!(!default.contains("SCF iteration   1"), "{default}");
+    assert!(messages(&["-v"]).contains("SCF iteration   1"));
+    assert_eq!(qc_cli(&directory, &["run", "h2.toml", "-q", "-v"]).status.code(), Some(2));
+}
+
+#[test]
+fn test_check() {
+    let directory = directory("check", "cc-pvdz_h_o.json");
+    fs::write(directory.join("water.json5"), WATER).unwrap();
+    let process = qc_cli(&directory, &["check", "water.json5"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    let report: Value = serde_json::from_slice(&process.stdout).unwrap();
+    assert_eq!(report["input"]["scf"]["convergence"]["max_iterations"], 100);
+    assert_eq!(report["system"]["n_functions"], 24);
+    assert_eq!(report["system"]["point_group"], "Cs");
+    assert!(!directory.join("water.out.json").exists());
+
+    fs::write(directory.join("bad.json5"), WATER.replace("\"rhf\"", "\"rhv\"")).unwrap();
+    let process = qc_cli(&directory, &["check", "bad.json5"]);
+    assert_eq!(process.status.code(), Some(1));
+    assert!(process.stdout.is_empty());
+    assert!(stderr(&process).contains("at `method`"), "{}", stderr(&process));
+}
+
+#[test]
+fn test_schemas_match_files() {
+    let directory = directory("schemas", "sto-3g_h_o.json");
+    fs::write(directory.join("h2.toml"), H2).unwrap();
+    assert_eq!(qc_cli(&directory, &["run", "h2.toml"]).status.code(), Some(0));
+    let process = qc_cli(&directory, &["schema", "--out", "new/schemas"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+
+    let read = |path: &str| -> Value { serde_json::from_str(&fs::read_to_string(directory.join(path)).unwrap()).unwrap() };
+    let mut output = read("h2.out.json");
+    let validate = |schema: &str, value: &Value| {
+        let validator = jsonschema::validator_for(&read(schema)).unwrap();
+        let errors: Vec<String> = validator.iter_errors(value).map(|error| error.to_string()).collect();
+        assert!(errors.is_empty(), "{schema}: {errors:#?}");
+    };
+    validate("new/schemas/output.schema.json", &output);
+    // Editors check the reference to the schema as well.
+    let input = &mut output["input"];
+    input["$schema"] = "new/schemas/input.schema.json".into();
+    validate("new/schemas/input.schema.json", input);
+}

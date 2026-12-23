@@ -1,5 +1,6 @@
 //! Restricted Hartree–Fock for closed shells.
 
+use log::debug;
 use qc_iteration::Diis;
 use qc_jk::{
     Jk,
@@ -68,7 +69,8 @@ impl RhfResult {
 /// if [`ScfSettings::damping`] is active, and with a level shift if [`ScfSettings::level_shift`]
 /// is.
 ///
-/// `jk` supplies the electron repulsion and must use the same basis as `system`.
+/// `jk` supplies the electron repulsion and must use the same basis as `system`. Every iteration is
+/// logged at debug level.
 ///
 /// # Errors
 ///
@@ -202,6 +204,10 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
             energy_change: (iteration > 1).then_some(energy_change),
             commutator: largest_commutator,
         });
+        debug!(
+            "SCF iteration {iteration:3}: energy {:.10} Hartree, commutator {largest_commutator:.2e}",
+            electronic_energy + system.nuclear_repulsion()
+        );
         if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
             let (orbitals, occupied) = match level_shift {
                 Some((_, size)) => orbitals.remove_level_shift(&occupied, size),

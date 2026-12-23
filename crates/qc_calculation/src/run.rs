@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::time::Instant;
 
+use log::{
+    debug,
+    info,
+};
 use qc_hartree_fock::{
     HartreeFockError,
     RhfResult,
@@ -53,7 +57,8 @@ impl ResolvedInput {
     ///
     /// Failures are part of the output, as its [`status`](CalculationOutput::status) and
     /// [`error`](CalculationOutput::error), together with everything found before them.
-    /// `program` and `run` are recorded in the output as they are.
+    /// `program` and `run` are recorded in the output as they are. The start of each part is logged
+    /// at info level.
     pub fn run(&self, program: ProgramInfo, run: RunInfo) -> CalculationOutput {
         let start = Instant::now();
         let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
@@ -93,7 +98,7 @@ impl ResolvedInput {
     ) -> Result<(), Box<dyn Error>> {
         let switches = &self.input().output;
 
-        let system = timed(&mut timings.one_electron, || {
+        let system = timed("one-electron integrals", &mut timings.one_electron, || {
             ScfSystem::new(self.molecule(), self.ao_basis(), self.symmetry(), overlap_threshold)
         })?;
         let n_dropped = system.orthogonalization().n_dropped();
@@ -104,12 +109,12 @@ impl ResolvedInput {
             ));
         }
 
-        let eri = timed(&mut timings.electron_repulsion, || {
+        let eri = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
             EriTensor::compute(self.ao_basis(), self.input().integrals.schwarz_threshold, self.memory())
         })?;
         let mut jk = InCoreJk::new(eri);
 
-        let result = timed(&mut timings.scf, || rhf(&system, &mut jk, settings));
+        let result = timed("SCF iterations", &mut timings.scf, || rhf(&system, &mut jk, settings));
         let history = match &result {
             Ok(result) => result.history.as_slice(),
             Err(HartreeFockError::NotConverged { history, .. }) => history,
@@ -144,11 +149,15 @@ impl ResolvedInput {
     }
 }
 
-/// Returns the result of `part`, and writes the time it took in seconds to `time`.
-fn timed<T>(time: &mut Option<f64>, part: impl FnOnce() -> T) -> T {
+/// Returns the result of `part`, and writes the time it took in seconds to `time`. Logs `name` when
+/// the part starts and its time when it ends.
+fn timed<T>(name: &str, time: &mut Option<f64>, part: impl FnOnce() -> T) -> T {
+    info!("{name}");
     let start = Instant::now();
     let result = part();
-    *time = Some(start.elapsed().as_secs_f64());
+    let elapsed = start.elapsed().as_secs_f64();
+    debug!("{name}: {elapsed:.3} s");
+    *time = Some(elapsed);
     result
 }
 
