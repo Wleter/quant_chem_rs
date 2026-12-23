@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), increments 1-2 done |
+| M7 PES scans | agreed (2026-12-23), increments 1-3 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -394,7 +394,12 @@ counterpoise (M13).
 2. [x] Diatomic and Jacobi geometries, isotope masses (centre of mass), the plane passed explicitly.
    (done: d34c373) For increment 4: the resolved input should record the default
    `diatom_masses`.
-3. [ ] Formulas of named variables (own small parser) and geometry lists (multi-frame `.xyz`).
+3. [x] Formulas of named variables (own small parser) and geometry lists (multi-frame `.xyz`).
+   (done: a37bcf6) For increment 4: fill in `xyz_file_sha256` when resolving. For
+   increment 5: a point of a geometry list is identified by its number, so the file hash must match.
+   Added on request (author, 2026-12-23): `symmetry: { plane: "xz" }` (`xy`, `xz`, `yz`), so that formula and
+   geometry-list scans keep their labels; also for single points (done: 7434864). For increment 4: with
+   `detect`, a Jacobi scan uses its own plane; keeping the previous occupation needs equal labels.
 4. [ ] Running consecutive points with density continuation. Verification: H2, He–H2 vs. PySCF, `θ`
    vs. `180° − θ` for H2.
 5. [ ] Results directory, `-i` index ranges, claiming of points, restart, `collect` to CSV.

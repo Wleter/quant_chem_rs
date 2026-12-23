@@ -1,19 +1,21 @@
-<!-- synced: d34c373 -->
+<!-- synced: 7434864 -->
 # qc_scan
 
 Which geometries a potential energy scan computes (D24, M7): grids of named variables, and coordinates
-that place the atoms by them (`diatomic`, `jacobi`; formulas and geometry lists follow in M7.3). Entry
+that place the atoms by them (`diatomic`, `jacobi`, `formula`) or a file of geometries (`geometries`). Entry
 points: `input::ScanInput::to_scan`, `Scan::geometry`.
 
-**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlanarSymmetry`), `qc_utils` (`input`); `gauss-quad` · **Used by:** none
+**Depends on (internal):** `qc_molecule`, `qc_symmetry` (`PlanarSymmetry`), `qc_utils` (`input`, `file-hash`); `gauss-quad` · **Used by:** none
 
 ## Modules
 
 - `grid` — `Grid` (variables, points), `Variable`, `Quantity::{Length, Angle, Number}`, `GridValue`.
+- `formula` — crate-private `Formula`: recursive-descent parser to a list of stack operations (no
+  recursion in `evaluate`, nesting limited to 100), public `FormulaError` with the character position.
 - `scan` — `Scan` (grid + private `Coordinates`), `Geometry { atoms, plane }`.
 - `input` — `input::grid`: `GridInput`, a recursive enum tagged by `type`; `GridInputError` with the
-  path of the invalid component. `input::scan`: `ScanInput` (`grid` + flattened `CoordinatesInput`,
-  tag `coordinates`), `ScanInputError`. The Jacobi convention is in the doc comment of its variant,
+  path of the invalid component. `input::scan`: `ScanInput` (flattened `CoordinatesInput`,
+  tag `coordinates`; the `grid` is in the variants, as `geometries` has none), `ScanInputError`. The Jacobi convention is in the doc comment of its variant,
   so in the schema (author's request).
 
 ## Conventions and invariants
@@ -29,6 +31,10 @@ points: `input::ScanInput::to_scan`, `Scan::geometry`.
 - Diatomic: z axis, atoms at ∓R/2, `plane: None` (symmetry is detected). Jacobi: centre of mass at the
   origin, atom on +z, diatom in the xz plane, atom order atom, first, second; the plane is given at
   every point (collinear too).
+- Formulas: lengths are in the `unit` of the section, whatever unit the grid has, angles in radians, plain
+  numbers as they are; the result is in `unit`. Every variable must be used, `pi` is reserved, every
+  point is checked for finite positions. No common plane: symmetry is detected at each point.
+- Geometry lists have the grid variable `geometry` = 1, 2, …; all frames need the same atoms in order.
 - Equal atoms in the diatom need no known mass; others without one need `diatom_masses` (u).
 
 ## Verification
@@ -38,3 +44,6 @@ points: `input::ScanInput::to_scan`, `Scan::geometry`.
   error and the paths of schema violations two levels down.
 - Jacobi: `r`, `R`, `θ` and the centre of mass recomputed from the positions (HD-like masses, 1e-14),
   hand-computed distances at 0 and 180°, all atoms exactly in the plane.
+- Formulas: precedence, grouping and functions against hand values, error positions, deep nesting;
+  a Jacobi scan written as formulas (in bohr and Å) equals `jacobi` to 1e-14 bohr.
+- Geometry list: `test_data/h2.xyz`, bond lengths 1, 2, 3 bohr (1e-12).

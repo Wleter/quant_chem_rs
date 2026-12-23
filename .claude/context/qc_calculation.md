@@ -1,4 +1,4 @@
-<!-- synced: afc5c44 -->
+<!-- synced: 7434864 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -68,3 +68,4 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   input through JSON text gives identical energy and history. Every test output is validated against
   the schema and read back. Switches on/off, `max_iterations: 2`, memory limit, triplet, bad
   occupation, unresolved and unparsed input, both warnings (singlet O2 STO-3G half-fills πg).
+- N2 with `symmetry: { plane: 'xz' }`: the PySCF energy (1e-9), Cs, 6 a′ and 1 a″ occupied.

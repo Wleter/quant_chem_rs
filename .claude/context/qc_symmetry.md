@@ -1,4 +1,4 @@
-<!-- synced: ee84fda -->
+<!-- synced: 7434864 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -21,7 +21,9 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   of a species (`[πux, πuy]`). `FromStr` inverts `Display` (Greek letters, `a′`/`a″` as U+2032/U+2033, `Λ7` from 7 on) and
   accepts ASCII aliases (`a'`, `a''`, `sigma_g`, `pi_ux`, `lambda7`; name, then `_` and the rest), `ParseSymmetryLabelError`; used for the
   occupation keys of the input.
-- `input` — `SymmetryInput::{Detect (default), None}`, `to_symmetry(molecule, basis)` (M6.1).
+- `input` — `SymmetryInput::{Detect (default), None, Plane(PlaneInput)}`; `{ plane: "xz" }` is the plane
+  through atom 1 parallel to a coordinate plane, an error (`NotInPlane`) if another atom is off it.
+  `choice_by_type` keeps the paths of schema violations (text or object).
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
   (columns = adapted functions), sorted blocks; `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.
