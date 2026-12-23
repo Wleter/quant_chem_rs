@@ -9,6 +9,9 @@
 //! molecule in its basis before anything expensive is computed, and [`ResolvedInput::run`] computes
 //! the [`CalculationOutput`], which is written to a file whether or not the calculation succeeded.
 //!
+//! An input with a `scan` section resolves to a [`ResolvedScan`] instead, whose points are
+//! calculations of their own: each has a [`ResolvedInput`] and gives a [`CalculationOutput`].
+//!
 //! # Examples
 //!
 //! ```no_run
@@ -17,6 +20,7 @@
 //! use qc_calculation::{
 //!     CalculationInput,
 //!     ProgramInfo,
+//!     ResolvedCalculation,
 //!     RunInfo,
 //! };
 //! use qc_utils::input::deserialize_validated;
@@ -30,14 +34,26 @@
 //!     git_commit: None,
 //! };
 //! let started = "2026-12-23T12:00:00+01:00".to_owned();
-//! let output = resolved.run(program, RunInfo { started });
-//! println!("{}", serde_json::to_string_pretty(&output)?);
+//! let run = RunInfo { started };
+//! match resolved {
+//!     ResolvedCalculation::SinglePoint(calculation) => {
+//!         let output = calculation.run(program, run);
+//!         println!("{}", serde_json::to_string_pretty(&output)?);
+//!     }
+//!     ResolvedCalculation::Scan(scan) => {
+//!         let points: Vec<usize> = (0..scan.scan().grid().points().len()).collect();
+//!         scan.run(&points, program, run, |index, output| {
+//!             println!("{index}: {:?}", output.energy);
+//!         });
+//!     }
+//! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 mod input;
 mod output;
 mod run;
+mod scan;
 mod summary;
 
 pub use input::{
@@ -47,7 +63,11 @@ pub use input::{
     Method,
     MethodInput,
     OutputInput,
+    ResolvedCalculation,
     ResolvedInput,
+    ScanOccupation,
+    ScanSection,
+    ScanStart,
 };
 pub use output::{
     CalculationOutput,
@@ -56,6 +76,7 @@ pub use output::{
     EnergyComponents,
     IterationSummary,
     OrbitalSummary,
+    PointSummary,
     ProgramInfo,
     RunInfo,
     Status,
@@ -63,6 +84,7 @@ pub use output::{
     Units,
     error_text,
 };
+pub use scan::ResolvedScan;
 pub use summary::{
     AtomSummary,
     BlockSummary,

@@ -21,7 +21,10 @@ use std::path::{
 };
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{
+    Context,
+    anyhow,
+};
 use clap::{
     ArgAction,
     Args,
@@ -39,6 +42,7 @@ use qc_calculation::{
     CalculationInput,
     CalculationOutput,
     ProgramInfo,
+    ResolvedCalculation,
     RunInfo,
     Status,
     SystemSummary,
@@ -116,7 +120,10 @@ impl Verbosity {
 struct CheckReport<'a> {
     /// The input with every default filled in.
     input: &'a CalculationInput,
-    /// The molecule in its basis.
+    /// The number of points of a scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    n_points: Option<usize>,
+    /// The molecule in its basis, in a scan at the first point that can be computed.
     system: SystemSummary,
 }
 
@@ -182,7 +189,11 @@ fn calculate(input_file: &InputFile, run: RunInfo) -> CalculationOutput {
         Err(error) => return CalculationOutput::failed(program, run, None, error.as_ref()),
     };
     match input.clone().resolve(input_file.directory()) {
-        Ok(resolved) => resolved.run(program, run),
+        Ok(ResolvedCalculation::SinglePoint(resolved)) => resolved.run(program, run),
+        Ok(ResolvedCalculation::Scan(_)) => {
+            let error = anyhow!("`run` can't compute an input with a `scan` yet, only `check` it");
+            CalculationOutput::failed(program, run, Some(input), error.as_ref())
+        }
         Err(error) => CalculationOutput::failed(program, run, Some(input), &error),
     }
 }
@@ -195,9 +206,20 @@ fn calculate(input_file: &InputFile, run: RunInfo) -> CalculationOutput {
 fn check(input: &Path) -> anyhow::Result<()> {
     let input_file = InputFile::read(input)?;
     let resolved = input_file.parse()?.resolve(input_file.directory())?;
+    let (n_points, system) = match &resolved {
+        ResolvedCalculation::SinglePoint(resolved) => (None, resolved.summary()?),
+        ResolvedCalculation::Scan(scan) => {
+            let n_points = scan.scan().grid().points().len();
+            let point = (0..n_points)
+                .find_map(|index| scan.point(index).ok())
+                .context("no point of the scan can be computed")?;
+            (Some(n_points), point.summary()?)
+        }
+    };
     let report = CheckReport {
         input: resolved.input(),
-        system: resolved.summary()?,
+        n_points,
+        system,
     };
     write_json(std::io::stdout().lock(), &report).context("cannot write to stdout")
 }

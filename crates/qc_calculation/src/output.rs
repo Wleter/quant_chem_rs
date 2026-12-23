@@ -40,6 +40,10 @@ pub struct CalculationOutput {
     /// The input with every default filled in, which gives the same calculation when run again;
     /// the input as written if it could not be resolved, and null if it could not be parsed.
     pub input: Option<CalculationInput>,
+    /// Which point of a scan this is; absent for a single calculation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "PointSummary")]
+    pub point: Option<PointSummary>,
     /// The size and symmetry of the calculation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SystemSummary")]
@@ -73,6 +77,20 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Timings")]
     pub timings: Option<Timings>,
+}
+
+/// One point of a scan.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PointSummary {
+    /// The number of the point, from 1.
+    pub number: usize,
+    /// The values of the variables of the grid.
+    pub variables: BTreeMap<String, f64>,
+    /// The number of the point whose density the iterations started from; absent if they started
+    /// from the `scf.guess` of the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
+    pub start_point: Option<usize>,
 }
 
 /// How a calculation ended.
@@ -113,15 +131,21 @@ pub struct RunInfo {
 pub struct Units {
     /// The unit of energies, commutators included.
     pub energy: String,
+    /// The unit of lengths.
+    pub length: String,
+    /// The unit of angles.
+    pub angle: String,
     /// The unit of times.
     pub time: String,
 }
 
 impl Default for Units {
-    /// Returns hartree and seconds, the units every output is written in.
+    /// Returns hartree, bohr, radians and seconds, the units every output is written in.
     fn default() -> Self {
         Self {
             energy: "Hartree".to_owned(),
+            length: "bohr".to_owned(),
+            angle: "rad".to_owned(),
             time: "s".to_owned(),
         }
     }
@@ -239,6 +263,7 @@ impl CalculationOutput {
             run,
             units: Units::default(),
             input,
+            point: None,
             system: None,
             energy: None,
             energy_components: None,

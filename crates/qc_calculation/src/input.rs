@@ -15,10 +15,18 @@ use qc_molecule::input::{
     MoleculeInput,
     MoleculeInputError,
 };
-use qc_scf::ScfSettings;
+use qc_scan::input::{
+    ScanInput,
+    ScanInputError,
+};
 use qc_scf::input::{
     ScfInput,
     ScfInputError,
+};
+use qc_scf::{
+    Density,
+    Guess,
+    ScfSettings,
 };
 use qc_shell::AoBasis;
 use qc_symmetry::Symmetry;
@@ -44,6 +52,8 @@ use sysinfo::{
 };
 use thiserror::Error;
 
+use crate::ResolvedScan;
+
 /// The input file of a calculation.
 ///
 /// Written out with every default (JSON5, entries as in the sections' own documentation):
@@ -67,6 +77,24 @@ use thiserror::Error;
 ///
 /// Deserialise it with `qc_utils::input::deserialize_validated` to get every schema violation
 /// with its location (e.g. `scf.convergence.energy`), then call [`resolve`](Self::resolve).
+///
+/// An input with a `scan` computes many geometries. The scan places the atoms, so that `molecule`
+/// has only `charge` and `multiplicity`:
+///
+/// ```json5
+/// {
+///   molecule: { charge: 0, multiplicity: 1 },
+///   scan: {
+///     coordinates: "diatomic",   // the entries of qc_scan::input
+///     atoms: ["H", "H"],
+///     grid: { type: "linear", name: "R", start: 1, end: 5, n: 9, unit: "bohr" },
+///     start: "previous_point",   // or "independent"
+///     occupation: "lowest",      // or "previous_point"
+///   },
+///   basis: { file: "cc-pvdz.json" },
+///   method: "rhf",
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[schemars(extend("unevaluatedProperties" = false))]
 pub struct CalculationInput {
@@ -75,8 +103,14 @@ pub struct CalculationInput {
     #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub schema: Option<String>,
-    /// The molecule: atoms, charge and spin multiplicity.
+    /// The molecule: atoms, charge and spin multiplicity. With a `scan`, only the charge and the
+    /// multiplicity.
     pub molecule: MoleculeInput,
+    /// The geometries of a potential energy scan. Without it, only the geometry of `molecule` is
+    /// computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ScanSection")]
+    pub scan: Option<ScanSection>,
     /// The basis set.
     pub basis: BasisInput,
     /// Which symmetry of the molecule the calculation uses.
@@ -96,6 +130,52 @@ pub struct CalculationInput {
     /// The method and its settings.
     #[serde(flatten)]
     pub method: MethodInput,
+}
+
+/// The `scan` section of an input file: the geometries, and what a calculation takes over from the
+/// points before it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(extend("unevaluatedProperties" = false))]
+pub struct ScanSection {
+    /// The coordinates and the grid of their variables.
+    #[serde(flatten)]
+    pub geometries: ScanInput,
+    /// What the SCF iterations at each point start from.
+    #[serde(default)]
+    pub start: ScanStart,
+    /// Which orbitals are occupied at each point.
+    #[serde(default)]
+    pub occupation: ScanOccupation,
+}
+
+/// The `start` entry of a scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanStart {
+    /// The converged density of the previous point, which takes fewer iterations and tends to stay
+    /// in the same electronic state. Where the scan jumps back to the start of a line, for example
+    /// to the first distance at the next angle, it is the density of the first point of the
+    /// previous line, if the atoms are closer to their positions there. Points that did not
+    /// converge are passed over. The first point starts from `scf.guess`.
+    #[default]
+    PreviousPoint,
+    /// The guess in `scf.guess` at every point, so that no point depends on another.
+    Independent,
+}
+
+/// The `occupation` entry of a scan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanOccupation {
+    /// The orbitals of lowest energy at every point, or those given in `scf.occupation`.
+    #[default]
+    Lowest,
+    /// As many orbitals per symmetry species as at the point whose density is the start, so that
+    /// the scan stays in one electronic configuration. It needs the same symmetry at every point,
+    /// see `symmetry`, and `start: "previous_point"`. The first point has the orbitals of lowest
+    /// energy, or those given in `scf.occupation`. Where these fill only one orbital of a
+    /// degenerate pair, no count per species describes them, and the later points fail.
+    PreviousPoint,
 }
 
 /// The `integrals` section of an input file.
@@ -191,6 +271,15 @@ pub enum CalculationInputError {
     /// The `molecule` section is invalid or its file can't be read.
     #[error("`molecule`: {0}")]
     Molecule(#[from] MoleculeInputError),
+    /// The `scan` section is invalid or its file can't be read.
+    #[error("`scan`: {0}")]
+    Scan(#[from] ScanInputError),
+    /// Both `molecule` and `scan` place the atoms.
+    #[error("`molecule`: with a `scan`, which places the atoms, only `charge` and `multiplicity` can be given")]
+    GeometryWithScan,
+    /// The scan is to keep the occupation of the previous point but not to start from it.
+    #[error("`scan`: `occupation: \"previous_point\"` needs `start: \"previous_point\"`")]
+    OccupationWithoutStart,
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -211,7 +300,31 @@ pub enum CalculationInputError {
     UnknownPhysicalMemory,
 }
 
-/// A [`CalculationInput`] with every default filled in, and the data built from it.
+/// What [`CalculationInput::resolve`] makes of an input.
+#[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a program holds one of these, so its size doesn't matter"
+)]
+pub enum ResolvedCalculation {
+    /// The calculation of one geometry, from an input without `scan`.
+    SinglePoint(ResolvedInput),
+    /// The calculations of all geometries of a `scan`.
+    Scan(ResolvedScan),
+}
+
+impl ResolvedCalculation {
+    /// Returns the input with every default filled in, see [`ResolvedInput::input`].
+    pub fn input(&self) -> &CalculationInput {
+        match self {
+            Self::SinglePoint(resolved) => resolved.input(),
+            Self::Scan(resolved) => resolved.input(),
+        }
+    }
+}
+
+/// The [`CalculationInput`] of one geometry with every default filled in, and the data built from
+/// it.
 #[derive(Debug)]
 pub struct ResolvedInput {
     input: CalculationInput,
@@ -237,8 +350,10 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, invalid SCF settings or
-    /// memory size, or, without `memory`, an unknown physical memory size.
-    pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedInput, CalculationInputError> {
+    /// memory size, or, without `memory`, an unknown physical memory size. In a scan, what is
+    /// wrong with a geometry is an error only if no point can be computed; otherwise the output of
+    /// that point says it.
+    pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
             let hash = file_sha256(&base_dir.join(path)).map_err(MoleculeInputError::from)?;
@@ -248,32 +363,39 @@ impl CalculationInput {
             let hash = file_sha256(&base_dir.join(path)).map_err(BasisInputError::from)?;
             self.basis.file_sha256 = Some(hash);
         }
-        let molecule = self.molecule.to_molecule(base_dir)?;
+        let scan = match &mut self.scan {
+            None => None,
+            Some(section) => {
+                let MoleculeInput {
+                    charge: _,
+                    multiplicity: _,
+                    unit: None,
+                    atoms: None,
+                    xyz_file: None,
+                    xyz_file_sha256: None,
+                } = self.molecule
+                else {
+                    return Err(CalculationInputError::GeometryWithScan);
+                };
+                if (section.start, section.occupation) == (ScanStart::Independent, ScanOccupation::PreviousPoint) {
+                    return Err(CalculationInputError::OccupationWithoutStart);
+                }
+                section.geometries.fill_defaults(base_dir)?;
+                Some((section.geometries.to_scan(base_dir)?, section.start, section.occupation))
+            }
+        };
         let basis_set = self.basis.to_basis_set(base_dir)?;
-        let ao_basis = basis_set.ao_basis(&molecule)?;
-        let symmetry = self.symmetry.to_symmetry(&molecule, &ao_basis)?;
-
         let memory = match self.memory {
             Some(memory) => memory,
             None => *self.memory.insert(default_memory()?),
         };
         let memory = MemoryBudget::new(memory.bytes()?);
 
-        let method = match &self.method {
-            MethodInput::Rhf { scf } => Method::Rhf {
-                settings: scf.to_settings()?,
-                overlap_threshold: scf.overlap_threshold,
-            },
-        };
-
-        Ok(ResolvedInput {
-            input: self,
-            molecule,
-            basis_set,
-            ao_basis,
-            symmetry,
-            memory,
-            method,
+        Ok(match scan {
+            None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, memory)?),
+            Some((scan, start, occupation)) => {
+                ResolvedCalculation::Scan(ResolvedScan::new(self, scan, start, occupation, basis_set, memory)?)
+            }
         })
     }
 }
@@ -289,6 +411,43 @@ fn default_memory() -> Result<MemoryInput, CalculationInputError> {
 }
 
 impl ResolvedInput {
+    /// Builds the molecule of `input`, an input without `scan` whose defaults are filled in, its
+    /// basis functions, its symmetry and the settings of the method.
+    pub(crate) fn new(
+        input: CalculationInput,
+        base_dir: &Path,
+        basis_set: BasisSet,
+        memory: MemoryBudget,
+    ) -> Result<Self, CalculationInputError> {
+        let molecule = input.molecule.to_molecule(base_dir)?;
+        let ao_basis = basis_set.ao_basis(&molecule)?;
+        let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
+        let method = match &input.method {
+            MethodInput::Rhf { scf } => Method::Rhf {
+                settings: scf.to_settings()?,
+                overlap_threshold: scf.overlap_threshold,
+            },
+        };
+
+        Ok(Self {
+            input,
+            molecule,
+            basis_set,
+            ao_basis,
+            symmetry,
+            memory,
+            method,
+        })
+    }
+
+    /// Makes the SCF iterations start from `density`, one in the same basis functions at other
+    /// positions, whatever guess the input has.
+    pub(crate) fn start_from(&mut self, density: Density) {
+        match &mut self.method {
+            Method::Rhf { settings, .. } => settings.guess = Guess::Density(density),
+        }
+    }
+
     /// Returns the input with every default filled in: the memory limit, the settings of the
     /// method and the hash of every file. Run again from the same directory, it gives the same
     /// calculation.
@@ -363,12 +522,23 @@ pub(crate) mod tests {
         deserialize_validated(json5::from_str(json5_text).unwrap())
     }
 
+    /// Resolves an input without a scan.
+    pub(crate) fn resolve_single_point(
+        input: CalculationInput,
+        base_dir: &Path,
+    ) -> Result<ResolvedInput, CalculationInputError> {
+        match input.resolve(base_dir)? {
+            ResolvedCalculation::SinglePoint(resolved) => Ok(resolved),
+            ResolvedCalculation::Scan(_) => panic!("the input has a scan"),
+        }
+    }
+
     fn resolve(json5_text: &str) -> Result<ResolvedInput, CalculationInputError> {
-        parse(json5_text).unwrap().resolve(&crates_dir())
+        resolve_single_point(parse(json5_text).unwrap(), &crates_dir())
     }
 
     /// Sorted paths of all schema violations of `json5_text`.
-    fn violation_paths(json5_text: &str) -> Vec<String> {
+    pub(crate) fn violation_paths(json5_text: &str) -> Vec<String> {
         match parse(json5_text) {
             Err(InputError::Schema(violations)) => {
                 let mut paths: Vec<String> = violations.into_iter().map(|v| v.path).collect();
@@ -422,7 +592,7 @@ pub(crate) mod tests {
 
         let value = serde_json::to_value(first.input()).unwrap();
         let second: CalculationInput = deserialize_validated(value).unwrap();
-        let second = second.resolve(&crates_dir()).unwrap();
+        let second = resolve_single_point(second, &crates_dir()).unwrap();
 
         assert_eq!(second.input(), first.input());
         assert_eq!(second.molecule(), first.molecule());

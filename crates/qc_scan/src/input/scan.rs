@@ -22,6 +22,7 @@ use qc_utils::file_hash::{
     FileHashError,
     SHA256_PATTERN,
     check_file_sha256,
+    file_sha256,
 };
 use qc_utils::input::sections_by_tag;
 use schemars::{
@@ -255,6 +256,32 @@ pub enum ScanInputError {
 }
 
 impl ScanInput {
+    /// Writes the values that are found from the files and elements into the input: the SHA-256 of
+    /// `xyz_file`, and the `diatom_masses` of different atoms. Entries that are given stay as they
+    /// are. The masses of two equal atoms are left out, as they don't affect the geometry.
+    ///
+    /// The input then describes the same scan as before, independently of the default masses.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ScanInputError`] if the file can't be read or an element has no most abundant
+    /// isotope.
+    pub fn fill_defaults(&mut self, base_dir: &Path) -> Result<(), ScanInputError> {
+        match &mut self.coordinates {
+            CoordinatesInput::Jacobi {
+                diatom,
+                diatom_masses: masses @ None,
+                ..
+            } if diatom[0] != diatom[1] => *masses = Some(default_masses(*diatom)?),
+            CoordinatesInput::Geometries {
+                xyz_file,
+                xyz_file_sha256: hash @ None,
+            } => *hash = Some(file_sha256(&base_dir.join(xyz_file))?),
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Builds the scan and checks its variables at every point.
     ///
     /// A relative `xyz_file` is resolved against `base_dir`, normally the directory of the input
@@ -479,6 +506,7 @@ fn default_masses(diatom: [Element; 2]) -> Result<[f64; 2], ScanInputError> {
 
 #[cfg(test)]
 mod tests {
+    use qc_symmetry::input::PlaneInput;
     use qc_utils::assert_approx_eq;
     use qc_utils::input::{
         InputError,
@@ -562,10 +590,8 @@ mod tests {
             assert_approx_eq!(abs => dot(to_atom, along) / (5.0 * 1.4), theta.to_radians().cos(), 1e-14);
 
             // All atoms are exactly in the common plane, also at collinear points.
-            let plane = geometry.plane.as_ref().unwrap();
-            for atom in &geometry.atoms {
-                assert_eq!(dot(sub(atom.position, plane.origin()), plane.normal()), 0.0);
-            }
+            assert_eq!(geometry.plane, Some(PlaneInput::Xz));
+            assert!(geometry.atoms.iter().all(|atom| atom.position[1] == 0.0));
         }
     }
 
@@ -810,5 +836,44 @@ mod tests {
             let value = serde_json::to_value(&input).unwrap();
             assert_eq!(deserialize_validated::<ScanInput>(value).unwrap(), input);
         }
+    }
+
+    #[test]
+    fn test_fill_defaults() {
+        let filled = |json5_text: &str| {
+            let mut input = parse(json5_text).unwrap();
+            input.fill_defaults(&test_data()).unwrap();
+            // The filled input is valid and gives the same scan.
+            let value = serde_json::to_value(&input).unwrap();
+            let again: ScanInput = deserialize_validated(value).unwrap();
+            assert_eq!(again.to_scan(&test_data()).unwrap(), scan(json5_text).unwrap());
+            input.coordinates
+        };
+        let jacobi = |diatom: &str, more: &str| {
+            let coordinates = filled(&format!(
+                "{{ coordinates: 'jacobi', atom: 'He', diatom: {diatom}, {more} grid: {{ type: 'line', components: [
+                    {{ type: 'points', name: 'r', values: [2], unit: 'bohr' }},
+                    {{ type: 'points', name: 'R', values: [5], unit: 'bohr' }},
+                    {{ type: 'points', name: 'theta', values: [30], unit: 'deg' }},
+                ] }} }}"
+            ));
+            match coordinates {
+                CoordinatesInput::Jacobi { diatom_masses, .. } => diatom_masses,
+                other => panic!("expected Jacobi coordinates, got {other:?}"),
+            }
+        };
+        // Masses of ⁷Li and ¹H from the atomic mass evaluation AME2020.
+        let masses = jacobi("['Li', 'H']", "").unwrap();
+        assert_approx_eq!(abs => masses[0], 7.016003, 1e-6);
+        assert_approx_eq!(abs => masses[1], 1.007825, 1e-6);
+        assert_eq!(jacobi("['Li', 'H']", "diatom_masses: [6, 1],"), Some([6.0, 1.0]));
+        assert_eq!(jacobi("['H', 'H']", ""), None);
+
+        let CoordinatesInput::Geometries { xyz_file_sha256, .. } =
+            filled("{ coordinates: 'geometries', xyz_file: 'h2.xyz' }")
+        else {
+            panic!("expected a list of geometries");
+        };
+        assert_eq!(xyz_file_sha256, Some(file_sha256(&test_data().join("h2.xyz")).unwrap()));
     }
 }

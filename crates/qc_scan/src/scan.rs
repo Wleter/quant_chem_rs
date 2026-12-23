@@ -4,7 +4,7 @@ use qc_molecule::{
     Atom,
     Element,
 };
-use qc_symmetry::PlanarSymmetry;
+use qc_symmetry::input::PlaneInput;
 
 use crate::formula::Formula;
 use crate::{
@@ -64,8 +64,8 @@ pub struct Geometry {
     pub atoms: Vec<Atom>,
     /// The symmetry plane all points of the scan have in common, if there is one that not every
     /// point would be found to have on its own: at the collinear points of an atom and a diatom, a
-    /// higher symmetry has other labels than at the points beside them.
-    pub plane: Option<PlanarSymmetry>,
+    /// higher symmetry has other labels than at the points beside them. It contains the atoms.
+    pub plane: Option<PlaneInput>,
 }
 
 impl Scan {
@@ -117,7 +117,7 @@ impl Coordinates {
                         Atom::new(first, on_diatom(-r * (m2 / (m1 + m2)))),
                         Atom::new(second, on_diatom(r * (m1 / (m1 + m2)))),
                     ],
-                    plane: Some(PlanarSymmetry::new([0.0; 3], [0.0, 1.0, 0.0])),
+                    plane: Some(PlaneInput::Xz),
                 }
             }
             Self::Formula {

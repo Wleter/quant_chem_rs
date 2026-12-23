@@ -249,11 +249,15 @@ mod tests {
     use crate::input::tests::{
         crates_dir,
         parse,
+        resolve_single_point,
         water_input,
     };
 
     fn summarise(json5_text: &str) -> SystemSummary {
-        parse(json5_text).unwrap().resolve(&crates_dir()).unwrap().summary().unwrap()
+        resolve_single_point(parse(json5_text).unwrap(), &crates_dir())
+            .unwrap()
+            .summary()
+            .unwrap()
     }
 
     fn element(symbol: &str) -> Element {

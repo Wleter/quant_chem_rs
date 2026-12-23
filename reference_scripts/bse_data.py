@@ -8,6 +8,7 @@ Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc
 - `sto-3g_h_o.json`: STO-3G for H and O (O has a fused sp shell, `angular_momentum: [0, 1]`).
 - `cc-pvdz_h_o.json`: cc-pVDZ for H and O (general contractions, `gto_spherical` d).
 - `cc-pvdz_h_c_n_o.json`: cc-pVDZ for H, C, N and O (linear molecules such as N2, CO, HCN).
+- `cc-pvdz_h_he.json`: cc-pVDZ for H and He (scans of H2 and He-H2).
 - `def2-svp_h_i.json`: def2-SVP for H and I (I carries an effective core potential).
 
 Atomic potentials for the superposition-of-atomic-potentials (SAP) initial guess, for the elements
@@ -39,6 +40,7 @@ FIXTURES = {
     "sto-3g_h_o.json": ("sto-3g", [1, 8]),
     "cc-pvdz_h_o.json": ("cc-pvdz", [1, 8]),
     "cc-pvdz_h_c_n_o.json": ("cc-pvdz", [1, 6, 7, 8]),
+    "cc-pvdz_h_he.json": ("cc-pvdz", [1, 2]),
     "def2-svp_h_i.json": ("def2-svp", [1, 53]),
 }
 

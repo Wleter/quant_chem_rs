@@ -11,6 +11,7 @@ qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true
 qc_operator.workspace = true
+qc_scan.workspace = true
 qc_scf.workspace = true
 qc_shell.workspace = true
 qc_symmetry.workspace = true

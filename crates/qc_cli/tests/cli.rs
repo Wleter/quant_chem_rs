@@ -206,6 +206,31 @@ fn test_check() {
 }
 
 #[test]
+fn test_scan_is_checked_but_not_run() {
+    let directory = directory("scan", "sto-3g_h_o.json");
+    let scan = r#"{
+        molecule: { charge: 0, multiplicity: 1 },
+        scan: {
+            coordinates: "diatomic", atoms: ["H", "H"],
+            grid: { type: "linear", name: "R", start: 1, end: 2, n: 5, unit: "bohr" },
+        },
+        basis: { file: "basis.json" },
+        method: "rhf",
+    }"#;
+    fs::write(directory.join("h2.json5"), scan).unwrap();
+    let process = qc_cli(&directory, &["check", "h2.json5"]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    let report: Value = serde_json::from_slice(&process.stdout).unwrap();
+    assert_eq!(report["n_points"], 5);
+    assert_eq!(report["input"]["scan"]["start"], "previous_point");
+    assert_eq!(report["system"]["n_functions"], 2);
+
+    let process = qc_cli(&directory, &["run", "h2.json5"]);
+    assert_eq!(process.status.code(), Some(1));
+    assert!(stderr(&process).contains("`scan`"), "{}", stderr(&process));
+}
+
+#[test]
 fn test_schemas_match_files() {
     let directory = directory("schemas", "sto-3g_h_o.json");
     fs::write(directory.join("h2.toml"), H2).unwrap();

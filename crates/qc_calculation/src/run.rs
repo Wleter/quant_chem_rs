@@ -52,6 +52,13 @@ use crate::{
     Timings,
 };
 
+/// The converged state of a calculation, from which one at another geometry can start.
+#[derive(Clone, Debug)]
+pub(crate) struct Solution {
+    pub(crate) density: Density,
+    pub(crate) occupation: Occupation,
+}
+
 impl ResolvedInput {
     /// Runs the calculation and returns its output.
     ///
@@ -60,24 +67,33 @@ impl ResolvedInput {
     /// `program` and `run` are recorded in the output as they are. The start of each part is logged
     /// at info level.
     pub fn run(&self, program: ProgramInfo, run: RunInfo) -> CalculationOutput {
+        self.run_to_solution(program, run).0
+    }
+
+    /// Runs the calculation and returns its output, and the solution if it converged.
+    pub(crate) fn run_to_solution(&self, program: ProgramInfo, run: RunInfo) -> (CalculationOutput, Option<Solution>) {
         let start = Instant::now();
         let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
         let mut timings = Timings::default();
-        if let Err(error) = self.run_method(&mut output, &mut timings) {
-            output.status = match error.downcast_ref() {
-                Some(HartreeFockError::NotConverged { .. }) => Status::NotConverged,
-                _ => Status::Failed,
-            };
-            output.error = Some(error_text(&*error));
-        }
+        let solution = match self.run_method(&mut output, &mut timings) {
+            Ok(solution) => Some(solution),
+            Err(error) => {
+                output.status = match error.downcast_ref() {
+                    Some(HartreeFockError::NotConverged { .. }) => Status::NotConverged,
+                    _ => Status::Failed,
+                };
+                output.error = Some(error_text(&*error));
+                None
+            }
+        };
         timings.total = start.elapsed().as_secs_f64();
         output.timings = self.input().output.timings.then_some(timings);
-        output
+        (output, solution)
     }
 
     /// Adds the results of the method to `output` and the times of its parts to `timings`. After an
     /// error they hold what was found before it.
-    fn run_method(&self, output: &mut CalculationOutput, timings: &mut Timings) -> Result<(), Box<dyn Error>> {
+    fn run_method(&self, output: &mut CalculationOutput, timings: &mut Timings) -> Result<Solution, Box<dyn Error>> {
         if self.input().output.system {
             output.system = Some(self.summary()?);
         }
@@ -95,7 +111,7 @@ impl ResolvedInput {
         overlap_threshold: f64,
         output: &mut CalculationOutput,
         timings: &mut Timings,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<Solution, Box<dyn Error>> {
         let switches = &self.input().output;
 
         let system = timed("one-electron integrals", &mut timings.one_electron, || {
@@ -145,7 +161,10 @@ impl ResolvedInput {
                  symmetry of the molecule, and `occupation_per_symmetry` counts the pair as full"
             )
         }));
-        Ok(())
+        Ok(Solution {
+            occupation: result.occupation(),
+            density: result.density,
+        })
     }
 }
 
@@ -244,7 +263,7 @@ fn half_filled_pairs(result: &RhfResult) -> Vec<SymmetryLabel> {
 mod reference_values;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use qc_utils::assert_approx_eq;
@@ -260,6 +279,7 @@ mod tests {
     use crate::input::tests::{
         crates_dir,
         parse,
+        resolve_single_point,
     };
 
     /// The total energy of a system and its parts, in Eₕ.
@@ -286,7 +306,7 @@ mod tests {
         )
     }
 
-    fn program() -> ProgramInfo {
+    pub(crate) fn program() -> ProgramInfo {
         ProgramInfo {
             name: "test".to_owned(),
             version: "1.2.3".to_owned(),
@@ -294,14 +314,14 @@ mod tests {
         }
     }
 
-    fn run_info() -> RunInfo {
+    pub(crate) fn run_info() -> RunInfo {
         RunInfo {
             started: "2026-12-23T12:00:00+01:00".to_owned(),
         }
     }
 
     fn run_input(input: CalculationInput) -> CalculationOutput {
-        let output = input.resolve(&crates_dir()).unwrap().run(program(), run_info());
+        let output = resolve_single_point(input, &crates_dir()).unwrap().run(program(), run_info());
         check_schema(&output);
         output
     }
@@ -311,7 +331,7 @@ mod tests {
     }
 
     /// Checks that `output`, written to a file, matches its schema and reads back equal.
-    fn check_schema(output: &CalculationOutput) {
+    pub(crate) fn check_schema(output: &CalculationOutput) {
         let schema = serde_json::to_value(schemars::schema_for!(CalculationOutput)).unwrap();
         let written: Value = serde_json::from_str(&serde_json::to_string_pretty(output).unwrap()).unwrap();
         let validator = jsonschema::validator_for(&schema).unwrap();
