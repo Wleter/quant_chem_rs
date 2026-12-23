@@ -22,7 +22,10 @@ use qc_scf::input::{
 };
 use qc_shell::AoBasis;
 use qc_symmetry::Symmetry;
-use qc_symmetry::input::SymmetryInput;
+use qc_symmetry::input::{
+    SymmetryInput,
+    SymmetryInputError,
+};
 use qc_utils::file_hash::file_sha256;
 use qc_utils::input::sections_by_tag;
 use qc_utils::memory::{
@@ -50,7 +53,7 @@ use thiserror::Error;
 ///   $schema: "input.schema.json",  // optional, for editors
 ///   molecule: { charge: 0, multiplicity: 1, xyz_file: "water.xyz" },
 ///   basis: { file: "cc-pvdz.json" },
-///   symmetry: "detect",          // or "none"
+///   symmetry: "detect",          // or "none", or { plane: "xz" }
 ///   memory: [8, "GiB"],          // default: half of the physical memory
 ///   integrals: { schwarz_threshold: 1e-12 },
 ///   output: {
@@ -76,7 +79,7 @@ pub struct CalculationInput {
     pub molecule: MoleculeInput,
     /// The basis set.
     pub basis: BasisInput,
-    /// Whether the calculation uses the symmetry of the molecule.
+    /// Which symmetry of the molecule the calculation uses.
     #[serde(default)]
     pub symmetry: SymmetryInput,
     /// The most memory the large arrays of the calculation may take together, such as
@@ -194,6 +197,9 @@ pub enum CalculationInputError {
     /// The basis set doesn't fit the molecule, e.g. it has no functions for one of its elements.
     #[error("`basis`: {0}")]
     AoBasis(#[from] AoBasisError),
+    /// The molecule doesn't have the given symmetry.
+    #[error("`symmetry`: {0}")]
+    Symmetry(#[from] SymmetryInputError),
     /// The `scf` section is invalid.
     #[error("`scf`: {0}")]
     Scf(#[from] ScfInputError),
@@ -230,8 +236,8 @@ impl CalculationInput {
     ///
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
-    /// the molecule's elements, invalid SCF settings or memory size, or, without `memory`, an
-    /// unknown physical memory size.
+    /// the molecule's elements, a symmetry plane the atoms don't lie in, invalid SCF settings or
+    /// memory size, or, without `memory`, an unknown physical memory size.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedInput, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -245,7 +251,7 @@ impl CalculationInput {
         let molecule = self.molecule.to_molecule(base_dir)?;
         let basis_set = self.basis.to_basis_set(base_dir)?;
         let ao_basis = basis_set.ao_basis(&molecule)?;
-        let symmetry = self.symmetry.to_symmetry(&molecule, &ao_basis);
+        let symmetry = self.symmetry.to_symmetry(&molecule, &ao_basis)?;
 
         let memory = match self.memory {
             Some(memory) => memory,
@@ -454,6 +460,12 @@ pub(crate) mod tests {
 
     #[test]
     fn test_resolve_errors() {
+        // The atoms of `h2o.xyz` are in the yz plane.
+        assert!(resolve(&water_input("symmetry: { plane: 'yz' }")).is_ok());
+        let error = resolve(&water_input("symmetry: { plane: 'xy' }")).unwrap_err();
+        assert!(matches!(error, CalculationInputError::Symmetry(_)), "{error:?}");
+        assert_eq!(violation_paths(&water_input("symmetry: { plane: 'z' }")), ["symmetry.plane"]);
+
         let wrong_hash = "0".repeat(64);
         let error = resolve(&water_input("").replace("h2o.xyz'", &format!("h2o.xyz', xyz_file_sha256: '{wrong_hash}'")))
             .unwrap_err();

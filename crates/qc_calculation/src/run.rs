@@ -350,6 +350,16 @@ mod tests {
     }
 
     #[test]
+    fn test_symmetry_plane_of_linear_molecule() {
+        let output = run(&input(N2, "cc-pvdz_h_c_n_o", "symmetry: { plane: 'xz' }"));
+        assert_approx_eq!(abs => output.energy.unwrap().total, N2_CC_PVDZ.total, 1e-9);
+        assert_eq!(output.system.unwrap().point_group, "Cs");
+        // The five occupied σ orbitals and the π orbital in the plane are a′, the other π is a″.
+        let occupation = [("a′".to_owned(), 6), ("a″".to_owned(), 1)];
+        assert_eq!(output.occupation_per_symmetry, Some(BTreeMap::from(occupation)));
+    }
+
+    #[test]
     fn test_energy_components_vs_pyscf() {
         // The errors of the components are linear in the commutator.
         let tight = "output: { energy_components: true },
