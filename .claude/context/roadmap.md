@@ -242,8 +242,8 @@ References, PySCF cc-pVDZ (own basis copy, to be regenerated from our files), E�
 −7.4324205276, 0.750001; O2 triplet R = 2.282 −149.6277429699, 2.033056; CH2 triplet (C 0; H 0, ±1.8693, 0.8154)
 −38.9268076154, 2.015564; OH R = 1.8324 without symmetry −75.3938468673, 0.754599.
 1. [x] Shared loop `qc_scf::iterate`, `Density` with β. (done: 3ece3e1) RHF bit-identical to 45c5fc7.
-2. [ ] `uhf` in the library, `⟨S²⟩`, occupations per spin, the error for half-filled pairs. `ScfSettings::occupation` holds one
-   spin only, so the settings need a form for two.
+2. [x] `uhf` in the library, `⟨S²⟩`, occupations per spin (`ScfSettings<SpinOccupation>`), the error for half-filled pairs, also
+   for RHF and for converged iterations. (done: 0ef4fc7)
 3. [ ] Input and output: `method: "uhf"`, schemas, energy components, multiplicity check before the integrals (todo).
 4. [ ] Scans: β density in the saved points, occupations per spin carried over.
 

@@ -1,4 +1,4 @@
-<!-- synced: 45c5fc7 -->
+<!-- synced: 0ef4fc7 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -51,11 +51,11 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   `history`), so that its last energy can't be taken for a result.
 - Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
-- `occupation_per_symmetry` has the form of `scf.occupation`, except with a half-filled pair (warning).
+- `occupation_per_symmetry` has the form of `scf.occupation`.
 - Scans: an occupation taken over is written into `scf.occupation` of the point's recorded input; the start
   density is only named (`point.start_point`), so a rerun of that input starts from `scf.guess`.
   `resolve` fails for what is wrong at every point; else the failure is in the point's output.
-- Warnings: dropped linear dependencies, half-filled degenerate pair.
+- Warnings: dropped linear dependencies. A half-filled degenerate pair is an error of the SCF (`failed`, with `history`).
 - `serde_json` has `float_roundtrip` (workspace), so that a recorded input re-reads bit-identically.
 
 - Paths in the resolved input stay as written (relative to the input's directory), with SHA-256
@@ -81,7 +81,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   3e-13 Eₕ (tested 1e-9), energy components at commutator 1e-10 within 6.4e-10 (tested 1e-8). Resolved
   input through JSON text gives identical energy and history. Every test output is validated against
   the schema and read back. Switches on/off, `max_iterations: 2`, memory limit, triplet, bad
-  occupation, unresolved and unparsed input, both warnings (singlet O2 STO-3G half-fills πg).
+  occupation, unresolved and unparsed input, the warning, singlet O2 STO-3G (half-fills πg: fails, converges with a plane).
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (tested 1e-8, commutator 1e-10).
 - N2 with `symmetry: { plane: 'xz' }`: the PySCF energy (1e-9), Cs, 6 a′ and 1 a″ occupied.
 - Scans (M7.4), cc-pVDZ: H2 (4 distances) and He–H2 (3 angles × 3 distances) vs. PySCF (1e-9) with both starts; `θ` vs.

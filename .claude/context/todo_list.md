@@ -23,17 +23,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   PySCF's screening integrals (large `Σ|c_k|`); confirm the same for C and N with mpmath
   three-centre integrals. Test `test_linear_sap_vs_pyscf` is `#[ignore]`d until then.
   (found: 27f2c54)
-- [ ] **qc_scf** `orbitals.rs` (`lowest`, aufbau occupation) — with symmetry, an odd number of
-  occupied orbitals can end inside a degenerate Λ > 0 pair, so only `πux` (not `πuy`) is occupied
-  and the closed-shell result silently breaks the cylindrical symmetry. Probably seen (M5.5): N2
-  cc-pVDZ at 4.0 bohr from the core guess with aufbau stalls at commutator 6e-3 with constant energy,
-  with or without DIIS, damping, level shift (a πux-only density couples σ and δx blocks, which the
-  per-block diagonalisation ignores); confirm by printing the occupation. Possible fix: an error
-  when the last occupied and first virtual orbital are the two components of one pair (converged runs
-  get a warning in the output since M6.3). Per-symmetry
-  occupations (M5.4) can't do this. The coupling is confirmed with PySCF for open-shell Π states (roadmap M8); the
-  error is agreed for UHF (M8.2), apply it to RHF there too. (found: 16bbe1a)
-
 - [ ] **qc_calculation** `src/input.rs` (`default_memory`) — the default memory limit is half of the
   host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible

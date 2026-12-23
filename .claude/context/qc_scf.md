@@ -1,4 +1,4 @@
-<!-- synced: 3ece3e1 -->
+<!-- synced: 0ef4fc7 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -18,10 +18,12 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `system` — `ScfSystem<'a>`: `new(molecule, basis, &Symmetry, threshold)`; S, h = T + V, `X`,
   nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent. Panics if
   `UᵀhU` couples blocks above 1e-8 relative (symmetry of another molecule).
-- `density` — `Density` (D8): `alpha()`, `beta()`, `total()`, `spin()`; a closed shell stores one matrix. Equality compares
+- `density` — `Density` (D8): `alpha()`, `beta()`, `total()`, `spin()`, `s_squared(S)`; a closed shell stores one matrix. Equality compares
   both spins, not the storage.
 - `iterate` — the loop of all SCF methods: `iterate(system, &mut dyn ScfMethod, settings)` → `ScfSolution`, `ScfError`. A
-  method has one or two sets of orbitals and supplies `occupy` and `evaluate`.
+  method has one or two sets of orbitals and supplies `occupy` and `evaluate`. `ScfError::HalfFilledPair` whenever the
+  iterations end (converged or not) with one orbital of a `Λ > 0` pair occupied, for every method (author, M8).
+- `ScfSettings<O = Occupation>`: `O` = `SpinOccupation` for methods with orbitals per spin.
 - `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
   (number per symmetry + `SymmetryLabel`, `1σg`); `occupied(&Occupation, n)` = indices (validates
