@@ -28,7 +28,8 @@ use crate::{
 /// orthogonalisation, so each has the symmetry of its block, and `F` must have that symmetry.
 /// Each orbital is determined up to its sign, and orbitals of equal energy and symmetry up to a
 /// rotation among them. Orbitals of equal energy but different symmetry, such as the two of a π
-/// pair, come in either order.
+/// pair, come in either order. The signs of the two orbitals of a `Λ > 0` pair match: they go as
+/// `f cos(Λφ)` and `f sin(Λφ)` with the same `f`.
 #[derive(Clone, Debug)]
 pub struct Orbitals {
     energies: Vec<f64>,
@@ -81,12 +82,18 @@ impl Orbitals {
         let mut block_coefficients = Vec::with_capacity(orthogonalization.blocks().len());
         // Energy, symmetry, block and column within the block of every orbital.
         let mut found = Vec::with_capacity(x.ncols());
+        let mut previous: Option<(SymmetryLabel, Matrix)> = None;
         for (index, block) in orthogonalization.blocks().iter().enumerate() {
             let range = block.functions();
             let block_fock = Matrix::from_fn(range.len(), range.len(), |i, j| {
                 transformed[(range.start + i, range.start + j)]
             });
-            let SymmetricEigen { values, vectors } = block_fock.as_ref().symmetric_eigen()?;
+            let SymmetricEigen { values, mut vectors } = block_fock.as_ref().symmetric_eigen()?;
+            // The blocks of a pair follow each other, and their functions correspond.
+            let species = block.label().species();
+            if let Some((_, partner)) = previous.take().filter(|(label, _)| *label == species) {
+                match_signs(&mut vectors, &partner);
+            }
             found.extend(
                 values
                     .into_iter()
@@ -94,6 +101,7 @@ impl Orbitals {
                     .map(|(k, energy)| (energy, block.label(), index, k)),
             );
             block_coefficients.push(x.columns(range) * &vectors);
+            previous = Some((species, vectors));
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -271,6 +279,18 @@ impl Orbitals {
         Matrix::from_fn(self.coefficients.nrows(), indices.len(), |mu, column| {
             self.coefficients[(mu, indices[column])]
         })
+    }
+}
+
+/// Changes the signs of the columns of `vectors` that point away from the same column of `partner`.
+fn match_signs(vectors: &mut Matrix, partner: &Matrix) {
+    for k in 0..vectors.ncols() {
+        let overlap: f64 = (0..vectors.nrows()).map(|i| vectors[(i, k)] * partner[(i, k)]).sum();
+        if overlap < 0.0 {
+            for i in 0..vectors.nrows() {
+                vectors[(i, k)] *= -1.0;
+            }
+        }
     }
 }
 
@@ -470,6 +490,32 @@ mod tests {
                     block.label()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_match_signs() {
+        // The second and third column point away from the partner's, the third not exactly.
+        let partner = Matrix::from_column_major(2, 3, vec![0.6, -0.8, 0.8, 0.6, 0.0, 1.0]);
+        let mut vectors = Matrix::from_column_major(2, 3, vec![0.6, -0.8, -0.8, -0.6, 0.6, -0.8]);
+        match_signs(&mut vectors, &partner);
+        let expected = Matrix::from_column_major(2, 3, vec![0.6, -0.8, 0.8, 0.6, -0.6, 0.8]);
+        assert_eq!(vectors, expected);
+    }
+
+    #[test]
+    fn test_signs_of_pairs() {
+        // The axis of N2 is z, so the coefficients of px in πx are those of py in πy. The p shells
+        // have the order x, y, z.
+        let orbitals = n2_sap_orbitals();
+        let c = orbitals.coefficients();
+        let find = |label: &str| label_names(&orbitals).iter().position(|name| name == label).unwrap();
+        // The first p shell of the first atom follows its three s functions.
+        let (px, py) = (3, 4);
+        for species in ["1πu", "2πu", "1πg", "2πg"] {
+            let (x, y) = (find(&format!("{species}x")), find(&format!("{species}y")));
+            assert_approx_eq!(abs => c[(px, x)].abs(), c[(py, y)].abs(), 1e-10, "{species}");
+            assert!(c[(px, x)] * c[(py, y)] > 0.0, "{species}");
         }
     }
 

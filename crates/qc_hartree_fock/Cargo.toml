@@ -4,9 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+qc_iteration.workspace = true
 qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_scf.workspace = true
+qc_symmetry.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
@@ -14,5 +16,4 @@ qc_basis = { workspace = true, features = ["test-utils"] }
 qc_integral.workspace = true
 qc_molecule.workspace = true
 qc_shell.workspace = true
-qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }

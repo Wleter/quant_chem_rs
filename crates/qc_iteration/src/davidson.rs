@@ -74,6 +74,9 @@ pub enum DavidsonError {
 /// (<https://doi.org/10.1016/0009-2614(90)85633-N>). The corrections take `A` as nearly diagonal,
 /// so the method converges the faster the smaller the other elements are.
 ///
+/// `diagonal` serves only for the start vectors and the corrections, so an approximation of the
+/// diagonal elements suffices. It affects the number of iterations, not the result.
+///
 /// The start vectors are the unit vectors of the smallest diagonal elements, to which small
 /// irregular numbers are added. Exact unit vectors could have a symmetry of `A`, which the
 /// iterations would keep, and eigenvectors of other symmetry would never be found. The numbers are

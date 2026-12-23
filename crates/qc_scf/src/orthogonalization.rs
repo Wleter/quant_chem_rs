@@ -9,6 +9,7 @@ use qc_matrix::{
 use qc_symmetry::{
     Block,
     SymmetryAdaptedBasis,
+    SymmetryLabel,
 };
 
 /// A matrix `X` with `Xᵀ S X = 1` for the overlap matrix `S` of a basis, whose columns are grouped
@@ -33,6 +34,9 @@ use qc_symmetry::{
 /// out, are those of `S` itself whatever the symmetry. Cartesian shells enter as their
 /// normalised `r^{2k} S_{l−2k,m}` functions, which are orthonormal within a shell, so the same
 /// holds there (roadmap D10).
+///
+/// The blocks of the two functions of a `Λ > 0` pair have the same `X_b`, so that their orthonormal
+/// functions correspond to each other in order and sign.
 ///
 /// # Examples
 ///
@@ -105,13 +109,22 @@ impl Orthogonalization {
         let adapted_overlap = u.transpose() * overlap * u;
 
         let mut block_matrices = Vec::with_capacity(adapted.blocks().len());
+        let mut previous: Option<(SymmetryLabel, Matrix)> = None;
         for block in adapted.blocks() {
             let range = block.functions();
-            let block_overlap = Matrix::from_fn(range.len(), range.len(), |i, j| {
-                adapted_overlap[(range.start + i, range.start + j)]
-            });
-            let x_block = orthonormal_combinations(block_overlap.as_ref(), threshold)?;
+            let species = block.label().species();
+            // The blocks of a pair follow each other and have equal overlap matrices.
+            let x_block = match previous.take() {
+                Some((previous_species, x_block)) if previous_species == species => x_block,
+                _ => {
+                    let block_overlap = Matrix::from_fn(range.len(), range.len(), |i, j| {
+                        adapted_overlap[(range.start + i, range.start + j)]
+                    });
+                    orthonormal_combinations(block_overlap.as_ref(), threshold)?
+                }
+            };
             block_matrices.push(u.columns(range) * &x_block);
+            previous = Some((species, x_block));
         }
 
         let n_orbitals = block_matrices.iter().map(Matrix::ncols).sum();
