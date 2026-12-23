@@ -5,7 +5,7 @@
 //! added to each other:
 //!
 //! - [`LocalRule`]: a closure that combines the one-dimensional integrals of the three directions.
-//!   [`overlap`] and [`kinetic`] are made this way.
+//!   [`overlap`], [`kinetic`] and [`position`] are made this way.
 //! - [`Potential`]: a sum of terms [`inverse_distance`], which don't factorise into the three
 //!   directions, such as the attraction to the nuclei.
 //!
@@ -66,6 +66,7 @@ pub use local_rule::{
     LocalRule,
     kinetic,
     overlap,
+    position,
 };
 pub use potential::{
     Potential,

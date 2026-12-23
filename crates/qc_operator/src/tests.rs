@@ -149,6 +149,9 @@ fn test_rules_equal_formulas() {
     let order = |position, derivative| Order { position, derivative };
     check_rule("overlap", &overlap(), &identity());
     check_rule("kinetic energy", &kinetic(), &differential::kinetic());
+    for (k, formula) in position().iter().enumerate() {
+        check_rule(&format!("position, component {k}"), &crate::position(k), formula);
+    }
     let rule = LocalRule::new(order(1, 1), PairSymmetry::General, |[x, y, z]| {
         x.element(1, 1) * y.overlap() * z.overlap()
     });
@@ -246,6 +249,12 @@ fn test_rule_beyond_its_order_panics() {
         derivative: 1,
     };
     spherical().matrix(&LocalRule::new(order, PairSymmetry::General, |[x, ..]| x.element(0, 2)));
+}
+
+#[test]
+#[should_panic(expected = "a position has the components 0, 1 and 2, got 3")]
+fn test_position_component_panics() {
+    let _ = crate::position(3);
 }
 
 #[test]

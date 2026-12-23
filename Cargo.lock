@@ -1751,6 +1751,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_properties"
+version = "0.1.0"
+dependencies = [
+ "qc_basis",
+ "qc_hartree_fock",
+ "qc_integral",
+ "qc_jk",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_operator",
+ "qc_scf",
+ "qc_shell",
+ "qc_symmetry",
+ "qc_utils",
+]
+
+[[package]]
 name = "qc_scan"
 version = "0.1.0"
 dependencies = [

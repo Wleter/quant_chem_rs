@@ -85,6 +85,24 @@ pub fn kinetic() -> LocalRule<impl Fn([Axis<'_>; 3]) -> f64> {
     })
 }
 
+/// Returns the coordinate `x`, `y` or `z` (`component` 0, 1 or 2) of the electron, in bohr from the
+/// origin.
+///
+/// # Panics
+///
+/// Panics if `component` is greater than 2.
+pub fn position(component: usize) -> LocalRule<impl Fn([Axis<'_>; 3]) -> f64> {
+    assert!(component < 3, "a position has the components 0, 1 and 2, got {component}");
+    let order = Order {
+        position: 1,
+        derivative: 0,
+    };
+    LocalRule::new(order, PairSymmetry::Symmetric, move |axes| {
+        let power = |k| usize::from(k == component);
+        axes[0].element(power(0), 0) * axes[1].element(power(1), 0) * axes[2].element(power(2), 0)
+    })
+}
+
 impl<F: Fn([Axis<'_>; 3]) -> f64> LocalRule<F> {
     /// Creates the operator with the integral `element` between two primitives.
     ///

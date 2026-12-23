@@ -12,6 +12,7 @@ members = [
     "crates/qc_iteration",
     "crates/qc_scf",
     "crates/qc_hartree_fock",
+    "crates/qc_properties",
     "crates/qc_scan",
     "crates/qc_calculation",
     "crates/qc_cli",
@@ -59,6 +60,7 @@ qc_jk = { path = "crates/qc_jk" }
 qc_iteration = { path = "crates/qc_iteration" }
 qc_scf = { path = "crates/qc_scf" }
 qc_hartree_fock = { path = "crates/qc_hartree_fock" }
+qc_properties = { path = "crates/qc_properties" }
 qc_scan = { path = "crates/qc_scan" }
 qc_calculation = { path = "crates/qc_calculation" }
 
