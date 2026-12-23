@@ -85,70 +85,33 @@ pub fn dipole_moment(molecule: &Molecule, basis: &AoBasis, density: &Density, or
 }
 
 #[cfg(test)]
-// Generated file, kept as written so that regeneration gives no diff.
-#[rustfmt::skip]
-mod reference_values;
-
-#[cfg(test)]
 mod tests {
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         ao_basis,
         molecule,
     };
-    use qc_hartree_fock::rhf;
-    use qc_integral::EriTensor;
-    use qc_jk::InCoreJk;
     use qc_matrix::Matrix;
     use qc_molecule::{
         Atom,
         Element,
     };
-    use qc_scf::{
-        Convergence,
-        ScfSettings,
-        ScfSystem,
-    };
     use qc_shell::ShellKind;
-    use qc_symmetry::Symmetry;
     use qc_utils::assert_approx_eq;
-    use qc_utils::memory::MemoryBudget;
 
-    use super::reference_values::{
+    use super::*;
+    use crate::reference_values::{
         CO,
         H2O,
         H2O_CARTESIAN,
+        H2O_GHOST,
         HNO,
         OH_MINUS,
     };
-    use super::*;
-
-    /// Absolute tolerance against PySCF, in e a₀. Both densities are converged to a commutator of
-    /// about 1e-10.
-    const PYSCF_TOLERANCE: f64 = 1e-8;
-
-    /// A molecule with its dipole moment about the origin of the coordinates.
-    pub(super) struct DipoleReference {
-        /// Symbols and positions in bohr.
-        pub(super) atoms: &'static [(&'static str, [f64; 3])],
-        pub(super) charge: i32,
-        pub(super) dipole: [f64; 3],
-    }
-
-    /// Returns the basis of `molecule` in cc-pVDZ and its tightly converged RHF density.
-    fn solve(molecule: &Molecule, kind: ShellKind) -> (AoBasis, Density) {
-        let basis = ao_basis(molecule, CC_PVDZ_HCNO, kind);
-        let symmetry = Symmetry::detect(molecule, &basis);
-        let system = ScfSystem::new(molecule, &basis, &symmetry, 1e-8).unwrap();
-        let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
-        let settings = ScfSettings::new(Convergence {
-            energy: 1e-11,
-            commutator: 1e-10,
-            max_iterations: 100,
-        });
-        let density = rhf(&system, &mut InCoreJk::new(eri), &settings).unwrap().density;
-        (basis, density)
-    }
+    use crate::test_utils::{
+        PYSCF_TOLERANCE,
+        solve,
+    };
 
     /// Returns the RHF dipole moment of `molecule` in cc-pVDZ about the origin.
     fn rhf_dipole(molecule: &Molecule, kind: ShellKind) -> [f64; 3] {
@@ -161,11 +124,12 @@ mod tests {
         for (name, reference, kind) in [
             ("H2O", &H2O, ShellKind::Spherical),
             ("Cartesian H2O", &H2O_CARTESIAN, ShellKind::Cartesian),
+            ("H2O with a ghost", &H2O_GHOST, ShellKind::Spherical),
             ("CO", &CO, ShellKind::Spherical),
             ("HNO", &HNO, ShellKind::Spherical),
             ("OH-", &OH_MINUS, ShellKind::Spherical),
         ] {
-            let dipole = rhf_dipole(&molecule(reference.atoms, reference.charge, 1), kind);
+            let dipole = rhf_dipole(&reference.molecule(), kind);
             assert_approx_eq!(abs iter => dipole, reference.dipole, PYSCF_TOLERANCE, "{name}");
         }
     }
@@ -181,8 +145,7 @@ mod tests {
     fn test_rotation() {
         // Turning HNO by the cyclic exchange x → y → z → x turns its dipole moment likewise.
         let turn = |[x, y, z]: [f64; 3]| [z, x, y];
-        let turned: Vec<_> = HNO.atoms.iter().map(|&(symbol, r)| (symbol, turn(r))).collect();
-        let dipole = rhf_dipole(&molecule(&turned, 0, 1), ShellKind::Spherical);
+        let dipole = rhf_dipole(&HNO.molecule_at(turn), ShellKind::Spherical);
         assert_approx_eq!(abs iter => dipole, turn(HNO.dipole), PYSCF_TOLERANCE);
     }
 
@@ -192,16 +155,12 @@ mod tests {
         // moment of the ion changes.
         let origin = [0.5, -1.0, 2.0];
         for (name, reference) in [("H2O", &H2O), ("OH-", &OH_MINUS)] {
-            let original = molecule(reference.atoms, reference.charge, 1);
+            let original = reference.molecule();
             let (basis, density) = solve(&original, ShellKind::Spherical);
             let about_origin = dipole_moment(&original, &basis, &density, origin);
 
-            let moved: Vec<_> = reference
-                .atoms
-                .iter()
-                .map(|&(symbol, r)| (symbol, array::from_fn(|k| r[k] - origin[k])))
-                .collect();
-            let of_moved = rhf_dipole(&molecule(&moved, reference.charge, 1), ShellKind::Spherical);
+            let moved = reference.molecule_at(|r| array::from_fn(|k| r[k] - origin[k]));
+            let of_moved = rhf_dipole(&moved, ShellKind::Spherical);
             assert_approx_eq!(abs iter => about_origin, of_moved, 1e-9, "{name}");
 
             let charge = f64::from(reference.charge);
