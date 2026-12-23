@@ -17,8 +17,9 @@ use common::{
 use qc_utils::assert_approx_eq;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-/// Energies from PySCF, written by `reference_scripts/test_inputs.py`.
+/// Energies and dipole moments from PySCF, written by `reference_scripts/test_inputs.py`.
 #[derive(Deserialize)]
 struct Reference {
     points: Vec<ReferencePoint>,
@@ -30,13 +31,23 @@ struct ReferencePoint {
     variables: BTreeMap<String, f64>,
     /// Total energy in hartree.
     energy: f64,
+    /// Dipole moment about the origin in e bohr.
+    dipole: [f64; 3],
 }
 
 /// The parts of `surface.json` that are compared.
 #[derive(Deserialize)]
 struct Surface {
     axes: Vec<Axis>,
-    energy: serde_json::Value,
+    energy: Value,
+    dipole: Dipole,
+}
+
+#[derive(Deserialize)]
+struct Dipole {
+    x: Value,
+    y: Value,
+    z: Value,
 }
 
 #[derive(Deserialize)]
@@ -46,10 +57,10 @@ struct Axis {
 }
 
 impl Surface {
-    /// Returns the energy at the grid point closest to `variables`, which must agree to 1e-10.
-    fn energy_at(&self, variables: &BTreeMap<String, f64>) -> f64 {
+    /// Returns the element of `array` at the grid point `variables`, which must agree to 1e-10.
+    fn value_at(&self, array: &Value, variables: &BTreeMap<String, f64>) -> f64 {
         assert_eq!(self.axes.len(), variables.len());
-        let mut energy = &self.energy;
+        let mut value = array;
         for axis in &self.axes {
             let wanted = variables[&axis.name];
             let index = axis
@@ -57,9 +68,9 @@ impl Surface {
                 .iter()
                 .position(|value| (value - wanted).abs() < 1e-10)
                 .unwrap_or_else(|| panic!("no {} = {wanted} in {:?}", axis.name, axis.values));
-            energy = &energy[index];
+            value = &value[index];
         }
-        energy.as_f64().unwrap()
+        value.as_f64().unwrap()
     }
 }
 
@@ -72,7 +83,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> T {
     serde_json::from_str(&text).unwrap()
 }
 
-/// Runs the scan `test_inputs/<name>.json5`, collects its energies and compares all of them with
+/// Runs the scan `test_inputs/<name>.json5`, collects its results and compares all of them with
 /// `test_inputs/reference_output/<name>.json`.
 fn compare_scan_with_pyscf(name: &str) {
     let root = repository_root();
@@ -89,8 +100,12 @@ fn compare_scan_with_pyscf(name: &str) {
     let n_points: usize = surface.axes.iter().map(|axis| axis.values.len()).product();
     assert_eq!(n_points, reference.points.len());
     for point in &reference.points {
-        let energy = surface.energy_at(&point.variables);
+        let energy = surface.value_at(&surface.energy, &point.variables);
         assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
+        let Dipole { x, y, z } = &surface.dipole;
+        let dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
+        // The errors are linear in the commutator, which has the default threshold 1e-7 here.
+        assert_approx_eq!(abs iter => dipole, point.dipole, 1e-6, "{:?}", point.variables);
     }
 }
 

@@ -1,4 +1,4 @@
-//! The `collect` command: tables of the energies of a scan.
+//! The `collect` command: tables of the energies and dipole moments of a scan.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -52,8 +52,8 @@ pub(crate) struct CollectOptions {
     pub(crate) flat: bool,
 }
 
-/// The file `surface.json`: the energies of a scan on a grid that has every combination of the
-/// values of its variables.
+/// The file `surface.json`: the energies and dipole moments of a scan on a grid that has every
+/// combination of the values of its variables.
 ///
 /// Lengths are in bohr and angles in degrees.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -67,8 +67,31 @@ pub(crate) struct Surface {
     /// where there is no energy.
     #[schemars(with = "Vec<Value>")]
     energy: Value,
+    /// The dipole moments; absent if no point has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "DipoleSurface")]
+    dipole: Option<DipoleSurface>,
     /// The points without an energy.
     missing: Vec<MissingPoint>,
+}
+
+/// The components of the dipole moment on the grid of a [`Surface`], each an array like `energy`.
+///
+/// They are along the axes of the atom positions of the scan, and about their origin. The moment
+/// points from the negative to the positive charge.
+#[derive(Debug, Serialize, JsonSchema)]
+struct DipoleSurface {
+    /// The unit of the components.
+    unit: String,
+    /// The component along x.
+    #[schemars(with = "Vec<Value>")]
+    x: Value,
+    /// The component along y.
+    #[schemars(with = "Vec<Value>")]
+    y: Value,
+    /// The component along z.
+    #[schemars(with = "Vec<Value>")]
+    z: Value,
 }
 
 /// One variable of a [`Surface`].
@@ -120,14 +143,16 @@ enum PointStatus {
 struct PointResult {
     status: PointStatus,
     energy: Option<f64>,
+    dipole: Option<[f64; 3]>,
     n_iterations: Option<usize>,
 }
 
 /// Writes the tables of the scan in the directory `path`, replacing earlier ones.
 ///
 /// If the grid has every combination of the values of its variables, `surface.json` has the
-/// energies as an array. The table for other programs is `surface.csv`, with one variable across
-/// the columns, or `points.csv`, with one point per row. The first is written if a variable for the
+/// energies and dipole moments as arrays. The table for other programs is `surface.csv`, the
+/// energies with one variable across the columns, or `points.csv`, with one point per row and the
+/// dipole moments as well. The first is written if a variable for the
 /// columns is chosen or the grid has several with `theta` among them, unless a flat table is asked
 /// for or the grid lacks combinations.
 ///
@@ -196,6 +221,7 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
         return Ok(PointResult {
             status: PointStatus::Missing,
             energy: None,
+            dipole: None,
             n_iterations: None,
         });
     };
@@ -206,6 +232,7 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
             Status::Failed => PointStatus::Failed,
         },
         energy: output.energy.map(|energy| energy.total),
+        dipole: output.dipole,
         n_iterations: output.convergence.map(|convergence| convergence.n_iterations),
     })
 }
@@ -236,22 +263,26 @@ impl PointStatus {
     }
 }
 
-/// Returns the energies as an array whose last axis is the variable `columns`, or `None` if the
-/// grid lacks combinations of its values. The other axes keep the order of the grid.
+/// Returns the results as arrays whose last axis is the variable `columns`, or `None` if the grid
+/// lacks combinations of its values. The other axes keep the order of the grid.
 fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Option<Surface> {
     let product = grid.to_product()?;
     let mut order: Vec<usize> = (0..grid.variables().len()).collect();
     order.sort_by_key(|&variable| Some(variable) == columns);
 
     let lengths: Vec<usize> = order.iter().map(|&variable| product.axes[variable].len()).collect();
-    let mut energies = vec![None; results.len()];
-    for (position, result) in product.positions.iter().zip(results) {
-        let place = order
-            .iter()
-            .zip(&lengths)
-            .fold(0, |place, (&variable, length)| place * length + position[variable]);
-        energies[place] = result.energy;
-    }
+    let array = |quantity: &dyn Fn(&PointResult) -> Option<f64>| {
+        let mut values = vec![None; results.len()];
+        for (position, result) in product.positions.iter().zip(results) {
+            let place = order
+                .iter()
+                .zip(&lengths)
+                .fold(0, |place, (&variable, length)| place * length + position[variable]);
+            values[place] = quantity(result);
+        }
+        nested(&values, &lengths)
+    };
+    let component = |k: usize| array(&|result| result.dipole.map(|dipole| dipole[k]));
 
     let axes = order.iter().map(|&variable| {
         let quantity = grid.variables()[variable].quantity;
@@ -270,7 +301,13 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
     Some(Surface {
         energy_unit: ENERGY_UNIT.to_owned(),
         axes: axes.collect(),
-        energy: nested(&energies, &lengths),
+        energy: array(&|result| result.energy),
+        dipole: has_dipoles(results).then(|| DipoleSurface {
+            unit: DIPOLE_UNIT.to_owned(),
+            x: component(0),
+            y: component(1),
+            z: component(2),
+        }),
         missing: missing
             .map(|(index, result)| MissingPoint {
                 point: index + 1,
@@ -287,6 +324,11 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
 }
 
 const ENERGY_UNIT: &str = "Hartree";
+const DIPOLE_UNIT: &str = "e bohr";
+
+fn has_dipoles(results: &[PointResult]) -> bool {
+    results.iter().any(|result| result.dipole.is_some())
+}
 
 /// Returns `values`, whose last index varies fastest, as arrays nested by `lengths`.
 fn nested(values: &[Option<f64>], lengths: &[usize]) -> Value {
@@ -300,9 +342,9 @@ fn nested(values: &[Option<f64>], lengths: &[usize]) -> Value {
 }
 
 impl Surface {
-    /// Returns the table with the last axis across the columns. The other axes have a column each
-    /// at the left. The first line has their names and the values of the last axis. Cells without
-    /// an energy are empty.
+    /// Returns the table of the energies with the last axis across the columns. The other axes have
+    /// a column each at the left. The first line has their names and the values of the last axis.
+    /// Cells without an energy are empty.
     fn csv(&self) -> String {
         let Some((columns, rows)) = self.axes.split_last() else {
             return String::new();
@@ -334,8 +376,8 @@ impl Surface {
     }
 }
 
-/// Returns the table with one row per point: number, status, variables, weights, energy and
-/// iterations.
+/// Returns the table with one row per point: number, status, variables, weights, energy, iterations
+/// and, if any point has one, the dipole moment.
 fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     let variables = grid.variables();
     let weighted: Vec<usize> = (0..variables.len())
@@ -349,7 +391,14 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     for &variable in &weighted {
         let _ = write!(text, ",weight {}", variables[variable].name);
     }
-    let _ = writeln!(text, ",{},iterations", with_unit("energy", Some(ENERGY_UNIT)));
+    let _ = write!(text, ",{},iterations", with_unit("energy", Some(ENERGY_UNIT)));
+    let has_dipoles = has_dipoles(results);
+    if has_dipoles {
+        for component in ["x", "y", "z"] {
+            let _ = write!(text, ",{}", with_unit(&format!("dipole {component}"), Some(DIPOLE_UNIT)));
+        }
+    }
+    text.push('\n');
 
     let cell = |value: Option<f64>| value.map_or(String::new(), |value| value.to_string());
     for (index, (point, result)) in grid.points().iter().zip(results).enumerate() {
@@ -361,7 +410,13 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
             let _ = write!(text, ",{}", cell(point[variable].weight));
         }
         let n_iterations = result.n_iterations.map_or(String::new(), |n| n.to_string());
-        let _ = writeln!(text, ",{},{n_iterations}", cell(result.energy));
+        let _ = write!(text, ",{},{n_iterations}", cell(result.energy));
+        if has_dipoles {
+            for k in 0..3 {
+                let _ = write!(text, ",{}", cell(result.dipole.map(|dipole| dipole[k])));
+            }
+        }
+        text.push('\n');
     }
     text
 }
@@ -413,7 +468,8 @@ mod tests {
             .unwrap()
     }
 
-    /// Results with the energies −1, −2, … in the order of the points, but none at `missing`.
+    /// Results with the energies −1, −2, … in the order of the points, but none at `missing`, and
+    /// without dipole moments.
     fn results(grid: &Grid, missing: usize) -> Vec<PointResult> {
         (0..grid.points().len())
             .map(|index| PointResult {
@@ -423,6 +479,7 @@ mod tests {
                     PointStatus::Converged
                 },
                 energy: (index != missing).then_some(-(index as f64) - 1.0),
+                dipole: None,
                 n_iterations: Some(7),
             })
             .collect()
@@ -461,6 +518,37 @@ mod tests {
             })
         );
         assert_eq!(surface.csv(), "x,R [bohr],0,45,90\n0.5,3,-2,,-6\n0.5,4,-1,-3,-5\n");
+    }
+
+    #[test]
+    fn test_dipoles() {
+        // The dipole moment (n, 10 n, 100 n) at point n; point 4 has no result.
+        let grid = three_variables();
+        let mut results = results(&grid, 3);
+        for (index, result) in results.iter_mut().enumerate() {
+            let n = index as f64 + 1.0;
+            result.dipole = result.energy.map(|_| [n, 10.0 * n, 100.0 * n]);
+        }
+        let surface = serde_json::to_value(surface(&grid, &results, Some(0)).unwrap()).unwrap();
+        assert_eq!(
+            surface["dipole"],
+            json!({
+                "unit": "e bohr",
+                "x": [[[2.0, null, 6.0], [1.0, 3.0, 5.0]]],
+                "y": [[[20.0, null, 60.0], [10.0, 30.0, 50.0]]],
+                "z": [[[200.0, null, 600.0], [100.0, 300.0, 500.0]]],
+            })
+        );
+
+        let flat = flat_csv(&grid, &results);
+        let lines: Vec<&str> = flat.lines().collect();
+        assert_eq!(
+            lines[0],
+            "point,status,theta [deg],x,R [bohr],energy [Hartree],iterations,\
+             dipole x [e bohr],dipole y [e bohr],dipole z [e bohr]"
+        );
+        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,3,30,300");
+        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,,,");
     }
 
     #[test]

@@ -20,12 +20,20 @@ use qc_jk::{
     JkBuilder,
     JkRequest,
 };
-use qc_matrix::Matrix;
+use qc_matrix::{
+    EigenError,
+    Matrix,
+};
 use qc_molecule::Molecule;
 use qc_operator::{
     OperatorMatrix,
     Potential,
     kinetic,
+};
+use qc_properties::{
+    dipole_moment,
+    lowdin_charges,
+    mulliken_charges,
 };
 use qc_scf::{
     Density,
@@ -38,6 +46,7 @@ use qc_symmetry::SymmetryLabel;
 
 use crate::output::error_text;
 use crate::{
+    AtomicCharges,
     CalculationOutput,
     ConvergenceSummary,
     Energies,
@@ -142,6 +151,11 @@ impl ResolvedInput {
             output.history = Some(history.iter().map(IterationSummary::from).collect());
         }
         let result = result?;
+        // Computed before any result is written, because an output with an error has no energy.
+        let charges = switches
+            .charges
+            .then(|| atomic_charges(&system, self.molecule(), &result.density))
+            .transpose()?;
 
         output.energy = Some(Energies {
             total: result.energy,
@@ -156,6 +170,10 @@ impl ResolvedInput {
         if switches.occupation_per_symmetry {
             output.occupation_per_symmetry = Some(occupation_per_symmetry(&result));
         }
+        if switches.dipole {
+            output.dipole = Some(dipole_moment(self.molecule(), self.ao_basis(), &result.density, [0.0; 3]));
+        }
+        output.charges = charges;
         output.warnings.extend(half_filled_pairs(&result).into_iter().map(|species| {
             format!(
                 "only one orbital of a degenerate {species} pair is occupied, so the solution doesn't have the \
@@ -209,6 +227,16 @@ fn energy_components(molecule: &Molecule, jk: &mut dyn JkBuilder, density: &Dens
         exchange: -alpha.elementwise_dot(&k),
         nuclear_repulsion: molecule.nuclear_repulsion(),
     }
+}
+
+/// Returns the charges of the atoms of `molecule`, whose electrons have the density matrix
+/// `density`.
+fn atomic_charges(system: &ScfSystem, molecule: &Molecule, density: &Density) -> Result<AtomicCharges, EigenError> {
+    let (basis, overlap) = (system.basis(), system.overlap());
+    Ok(AtomicCharges {
+        mulliken: mulliken_charges(molecule, basis, overlap, density),
+        lowdin: lowdin_charges(molecule, basis, overlap, density)?,
+    })
 }
 
 /// Returns all orbitals with their labels, energies and electrons.
@@ -276,11 +304,14 @@ pub(crate) mod tests {
         N2_CC_PVDZ,
     };
     use super::*;
-    use crate::CalculationInput;
     use crate::input::tests::{
         crates_dir,
         parse,
         resolve_single_point,
+    };
+    use crate::{
+        CalculationInput,
+        Units,
     };
 
     /// The total energy of a system and its parts, in Eₕ.
@@ -402,6 +433,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_dipole_and_charges_vs_pyscf() {
+        // OH⁻ away from the origin, on which its dipole moment depends. PySCF values as `OH_MINUS`
+        // in `qc_properties/src/reference_values.rs`. The errors are linear in the commutator.
+        let atoms = "{ element: 'O', position: [0.5, -0.4, 0.3] }, { element: 'H', position: [0.5, 0.7, 1.7] }";
+        let tight = "scf: { convergence: { energy: [1e-11, 'Hartree'], commutator: [1e-10, 'Hartree'] } }";
+        let output = run(&input(atoms, "cc-pvdz_h_o", tight).replace("charge: 0", "charge: -1"));
+        let dipole = [-0.49999999999999734, 0.6163911341300654, -0.024593102016266855];
+        assert_approx_eq!(abs iter => output.dipole.unwrap(), dipole, 1e-8);
+        let charges = output.charges.unwrap();
+        assert_approx_eq!(abs iter => charges.mulliken, [-0.991472091405809, -0.00852790859418251], 1e-8);
+        assert_approx_eq!(abs iter => charges.lowdin, [-1.0646272710568123, 0.06462727105684452], 1e-8);
+    }
+
+    #[test]
+    fn test_units_missing_in_file() {
+        let units: Units = serde_json::from_str(r#"{ "energy": "Hartree", "length": "bohr" }"#).unwrap();
+        assert_eq!(units, Units::default());
+    }
+
+    #[test]
     fn test_orbitals_and_occupation() {
         let output = run(&input(N2, "cc-pvdz_h_c_n_o", ""));
         let orbitals = output.orbitals.unwrap();
@@ -456,13 +507,23 @@ pub(crate) mod tests {
         let default = output("");
         assert_eq!(
             keys(&default),
-            sorted(&["system", "orbitals", "occupation_per_symmetry", "timings"])
+            sorted(&[
+                "system",
+                "orbitals",
+                "occupation_per_symmetry",
+                "dipole",
+                "charges",
+                "timings"
+            ])
         );
         let timings = default.timings.unwrap();
         let parts = [timings.one_electron, timings.electron_repulsion, timings.scf].map(Option::unwrap);
         assert!(parts.iter().sum::<f64>() <= timings.total, "{timings:?}");
 
-        let off = output("output: { system: false, orbitals: false, occupation_per_symmetry: false, timings: false }");
+        let off = output(
+            "output: { system: false, orbitals: false, occupation_per_symmetry: false, dipole: false, charges: false,
+                timings: false }",
+        );
         assert_eq!(keys(&off), sorted(&[]));
 
         let on = output("output: { energy_components: true, history: true }");
@@ -472,6 +533,8 @@ pub(crate) mod tests {
                 "system",
                 "orbitals",
                 "occupation_per_symmetry",
+                "dipole",
+                "charges",
                 "timings",
                 "energy_components",
                 "history"

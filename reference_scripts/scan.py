@@ -33,16 +33,21 @@ def he_h2(distance: float, theta: float) -> Atoms:
     return [("He", (0.0, 0.0, distance)), ("H", (-x, 0.0, -z)), ("H", (x, 0.0, z))]
 
 
-def total_energy(atoms: Atoms, basis_file: Path = CC_PVDZ_H_HE) -> float:
-    """Returns the restricted Hartree-Fock energy of `atoms` in the basis of a BSE JSON file."""
+def solve(atoms: Atoms, basis_file: Path) -> scf.hf.RHF:
+    """Returns the converged restricted Hartree-Fock solution in the basis of a BSE JSON file."""
     symbols = {symbol for symbol, _ in atoms}
     basis = {symbol: shells for symbol, shells in read_basis(basis_file).items() if symbol in symbols}
     mf = scf.RHF(gto.M(atom=atoms, unit="Bohr", basis=basis, verbose=0))
     mf.conv_tol = 1e-12
     mf.conv_tol_grad = 1e-8
-    energy = mf.kernel()
-    assert mf.converged and isinstance(energy, float)
-    return float(energy)
+    mf.kernel()
+    assert mf.converged
+    return mf
+
+
+def total_energy(atoms: Atoms, basis_file: Path = CC_PVDZ_H_HE) -> float:
+    """Returns the restricted Hartree-Fock energy of `atoms` in the basis of a BSE JSON file."""
+    return float(solve(atoms, basis_file).e_tot)
 
 
 def main() -> None:

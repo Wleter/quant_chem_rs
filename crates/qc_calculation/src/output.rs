@@ -73,6 +73,18 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "BTreeMap<String, usize>")]
     pub occupation_per_symmetry: Option<BTreeMap<String, usize>>,
+    /// The components `x`, `y`, `z` of the electric dipole moment, if the calculation converged.
+    ///
+    /// It points from the negative to the positive charge. The components are along the axes of the
+    /// atom positions. That of an ion depends on the reference point, which is the origin of these
+    /// positions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "[f64; 3]")]
+    pub dipole: Option<[f64; 3]>,
+    /// The charges of the atoms, if the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "AtomicCharges")]
+    pub charges: Option<AtomicCharges>,
     /// The time the parts of the calculation took.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Timings")]
@@ -127,7 +139,10 @@ pub struct RunInfo {
 }
 
 /// The units of the numbers in a [`CalculationOutput`].
+///
+/// An entry that a file lacks has its [`default`](Self::default) value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct Units {
     /// The unit of energies, commutators included.
     pub energy: String,
@@ -135,17 +150,24 @@ pub struct Units {
     pub length: String,
     /// The unit of angles.
     pub angle: String,
+    /// The unit of charges, the elementary charge.
+    pub charge: String,
+    /// The unit of dipole moments.
+    pub dipole: String,
     /// The unit of times.
     pub time: String,
 }
 
 impl Default for Units {
-    /// Returns hartree, bohr, radians and seconds, the units every output is written in.
+    /// Returns hartree, bohr, radians, the elementary charge `e`, `e bohr` and seconds, the units
+    /// every output is written in.
     fn default() -> Self {
         Self {
             energy: "Hartree".to_owned(),
             length: "bohr".to_owned(),
             angle: "rad".to_owned(),
+            charge: "e".to_owned(),
+            dipole: "e bohr".to_owned(),
             time: "s".to_owned(),
         }
     }
@@ -223,6 +245,20 @@ pub struct OrbitalSummary {
     pub occupation: u8,
 }
 
+/// The charges of the atoms from two ways to share the electrons among them, each in the order of
+/// the atoms and with the charge of the molecule as its sum.
+///
+/// They depend strongly on the basis set, so compare them only within one. The charge of a ghost
+/// atom is minus the number of electrons in its basis functions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AtomicCharges {
+    /// The Mulliken charges: electrons in the overlap of two functions are shared equally.
+    pub mulliken: Vec<f64>,
+    /// The Löwdin charges: electrons are counted in the orthonormal functions closest to the basis
+    /// functions.
+    pub lowdin: Vec<f64>,
+}
+
 /// The wall-clock time the parts of a calculation took. Parts that were not reached are absent.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Timings {
@@ -271,6 +307,8 @@ impl CalculationOutput {
             history: None,
             orbitals: None,
             occupation_per_symmetry: None,
+            dipole: None,
+            charges: None,
             timings: None,
         }
     }

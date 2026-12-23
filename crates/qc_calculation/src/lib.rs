@@ -71,6 +71,7 @@ pub use input::{
     ScanStart,
 };
 pub use output::{
+    AtomicCharges,
     CalculationOutput,
     ConvergenceSummary,
     Energies,

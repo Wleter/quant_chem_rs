@@ -3,7 +3,7 @@
 //! - `qc_cli run <input>` runs the calculation of an input file and writes its output file, also
 //!   when the calculation fails. The results of a scan are written to a directory, and several
 //!   processes started with the same input share its points.
-//! - `qc_cli collect <directory>` writes the energies of a scan as tables.
+//! - `qc_cli collect <directory>` writes the energies and dipole moments of a scan as tables.
 //! - `qc_cli check <input>` checks an input file and prints it with every default filled in,
 //!   together with a summary of the molecule in its basis.
 //! - `qc_cli schema --out <dir>` writes the JSON Schemas of the input and output files.
@@ -103,12 +103,12 @@ enum Command {
         #[arg(long)]
         retry_failed: bool,
     },
-    /// Write the total energies of a scan as tables.
+    /// Write the total energies and dipole moments of a scan as tables.
     ///
-    /// On a grid with every combination of its values, surface.json has the energies as an array
-    /// with one dimension per variable, and surface.csv has one variable across the columns.
-    /// Otherwise, and for a single variable, points.csv has one row per point. Tables that exist
-    /// are replaced.
+    /// On a grid with every combination of its values, surface.json has the energies and the
+    /// components of the dipole moments as arrays with one dimension per variable, and surface.csv
+    /// has the energies with one variable across the columns. Otherwise, and for a single variable,
+    /// points.csv has one row per point, with both. Tables that exist are replaced.
     Collect {
         /// The directory of the scan.
         directory: PathBuf,
@@ -119,7 +119,7 @@ enum Command {
         /// others].
         #[arg(long)]
         columns: Option<String>,
-        /// Write points.csv, with status and iterations, in place of surface.csv.
+        /// Write points.csv, with dipole moments, status and iterations, in place of surface.csv.
         #[arg(long, conflicts_with = "columns")]
         flat: bool,
     },

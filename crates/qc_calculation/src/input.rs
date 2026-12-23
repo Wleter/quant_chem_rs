@@ -67,8 +67,8 @@ use crate::ResolvedScan;
 ///   memory: [8, "GiB"],          // default: half of the physical memory
 ///   integrals: { schwarz_threshold: 1e-12 },
 ///   output: {
-///     system: true, orbitals: true, occupation_per_symmetry: true, timings: true,
-///     energy_components: false, history: false,
+///     system: true, orbitals: true, occupation_per_symmetry: true, dipole: true, charges: true,
+///     timings: true, energy_components: false, history: false,
 ///   },
 ///   method: "rhf",
 ///   scf: { /* see qc_scf::input */ },
@@ -208,6 +208,11 @@ pub struct OutputInput {
     pub orbitals: bool,
     /// The number of occupied orbitals per symmetry species.
     pub occupation_per_symmetry: bool,
+    /// The electric dipole moment about the origin of the coordinates. Its error is proportional to
+    /// the commutator that is left, so small moments need a tight `scf.convergence.commutator`.
+    pub dipole: bool,
+    /// The Mulliken and Löwdin charges of the atoms.
+    pub charges: bool,
     /// The time each part of the calculation took.
     pub timings: bool,
     /// The kinetic, nuclear-attraction, Coulomb, exchange and nuclear-repulsion energies.
@@ -223,6 +228,8 @@ impl Default for OutputInput {
             system: true,
             orbitals: true,
             occupation_per_symmetry: true,
+            dipole: true,
+            charges: true,
             timings: true,
             energy_components: false,
             history: false,

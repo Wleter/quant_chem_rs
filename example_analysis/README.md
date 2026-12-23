@@ -35,7 +35,8 @@ target/release/qc_cli collect example_analysis/outputs/he_h2
 
 `run` writes one file per point and skips the points that have a result, so the same command
 continues an interrupted scan. Started in several terminals at once, it shares the points between
-them. `collect` writes the energies as tables: `surface.json`, read by the scripts, and a CSV file.
+them. `collect` writes the energies and dipole moments as tables: `surface.json`, read by the
+scripts, and a CSV file (with `--flat` it always has the dipole moments too).
 
 ## 3. Plot
 
