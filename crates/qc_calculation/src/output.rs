@@ -1,0 +1,269 @@
+//! The output file of a calculation.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+
+use qc_scf::ScfIteration;
+use schemars::JsonSchema;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::{
+    CalculationInput,
+    SystemSummary,
+};
+
+/// The output file of a calculation, written whether or not it succeeded.
+///
+/// [`status`](Self::status) says which of the results to expect: a calculation that is not
+/// `converged` has no `energy`, so that an energy that isn't a solution can't be taken for one.
+/// Numbers are in the units of [`units`](Self::units). The parts that
+/// [`OutputInput`](crate::OutputInput) switches are absent when switched off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CalculationOutput {
+    /// How the calculation ended.
+    pub status: Status,
+    /// Why there is no result; present exactly when `status` is not `converged`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub error: Option<String>,
+    /// What to keep in mind about the results.
+    pub warnings: Vec<String>,
+    /// The program that ran the calculation.
+    pub program: ProgramInfo,
+    /// This run of the program.
+    pub run: RunInfo,
+    /// The units of all numbers outside `input`.
+    pub units: Units,
+    /// The input with every default filled in, which gives the same calculation when run again;
+    /// the input as written if it could not be resolved, and null if it could not be parsed.
+    pub input: Option<CalculationInput>,
+    /// The size and symmetry of the calculation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SystemSummary")]
+    pub system: Option<SystemSummary>,
+    /// The energy, if the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Energies")]
+    pub energy: Option<Energies>,
+    /// The parts of the total energy, if the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "EnergyComponents")]
+    pub energy_components: Option<EnergyComponents>,
+    /// The state of the last SCF iteration, if there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ConvergenceSummary")]
+    pub convergence: Option<ConvergenceSummary>,
+    /// Every SCF iteration, in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<IterationSummary>")]
+    pub history: Option<Vec<IterationSummary>>,
+    /// The orbitals in ascending energy, if the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<OrbitalSummary>")]
+    pub orbitals: Option<Vec<OrbitalSummary>>,
+    /// The number of doubly occupied orbitals of each symmetry species, a degenerate pair counted
+    /// once, if the calculation converged. It has the form of `scf.occupation` in the input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "BTreeMap<String, usize>")]
+    pub occupation_per_symmetry: Option<BTreeMap<String, usize>>,
+    /// The time the parts of the calculation took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Timings")]
+    pub timings: Option<Timings>,
+}
+
+/// How a calculation ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The result meets the convergence thresholds.
+    Converged,
+    /// The iterations ended before they met the convergence thresholds.
+    NotConverged,
+    /// The calculation could not be carried out, for example because its input is invalid or it
+    /// needs more memory than allowed.
+    Failed,
+}
+
+/// The program that ran a calculation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProgramInfo {
+    /// The name of the program.
+    pub name: String,
+    /// The version of the program.
+    pub version: String,
+    /// The git commit the program was built from, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub git_commit: Option<String>,
+}
+
+/// One run of a program.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunInfo {
+    /// When the run started, as an ISO 8601 date and time with its offset from UTC.
+    pub started: String,
+}
+
+/// The units of the numbers in a [`CalculationOutput`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Units {
+    /// The unit of energies, commutators included.
+    pub energy: String,
+    /// The unit of times.
+    pub time: String,
+}
+
+impl Default for Units {
+    /// Returns hartree and seconds, the units every output is written in.
+    fn default() -> Self {
+        Self {
+            energy: "Hartree".to_owned(),
+            time: "s".to_owned(),
+        }
+    }
+}
+
+/// The energy of a converged calculation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Energies {
+    /// The total energy, including the repulsion of the nuclei.
+    pub total: f64,
+    /// The energy of the electrons, without the repulsion of the nuclei.
+    pub electronic: f64,
+}
+
+/// The parts of a Hartree–Fock energy, which add up to the total energy.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EnergyComponents {
+    /// The kinetic energy of the electrons.
+    pub kinetic: f64,
+    /// The attraction of the electrons to the nuclei.
+    pub nuclear_attraction: f64,
+    /// The Coulomb repulsion of the electron density with itself.
+    pub coulomb: f64,
+    /// The exchange energy.
+    pub exchange: f64,
+    /// The repulsion of the nuclei.
+    pub nuclear_repulsion: f64,
+}
+
+/// The state of the last SCF iteration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ConvergenceSummary {
+    /// The number of iterations.
+    pub n_iterations: usize,
+    /// The energy of the last iteration minus that of the one before; absent after a single
+    /// iteration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub energy_change: Option<f64>,
+    /// The largest element of the commutator in absolute value, see `scf.convergence`.
+    pub commutator: f64,
+}
+
+/// One SCF iteration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct IterationSummary {
+    /// The total energy.
+    pub energy: f64,
+    /// The energy minus that of the iteration before; absent in the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub energy_change: Option<f64>,
+    /// The largest element of the commutator in absolute value.
+    pub commutator: f64,
+}
+
+impl From<&ScfIteration> for IterationSummary {
+    fn from(iteration: &ScfIteration) -> Self {
+        Self {
+            energy: iteration.energy,
+            energy_change: iteration.energy_change,
+            commutator: iteration.commutator,
+        }
+    }
+}
+
+/// One orbital.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct OrbitalSummary {
+    /// The number among the orbitals of its symmetry and the symmetry, such as `2σg` or `1πux`.
+    pub label: String,
+    /// The orbital energy.
+    pub energy: f64,
+    /// The number of electrons in the orbital.
+    pub occupation: u8,
+}
+
+/// The wall-clock time the parts of a calculation took. Parts that were not reached are absent.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Timings {
+    /// The one-electron integrals and the orthogonalisation of the basis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub one_electron: Option<f64>,
+    /// The electron-repulsion integrals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub electron_repulsion: Option<f64>,
+    /// The SCF iterations, also when they did not converge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub scf: Option<f64>,
+    /// The whole calculation after the input was resolved.
+    pub total: f64,
+}
+
+impl CalculationOutput {
+    /// Returns the output of a calculation that could not start because of `error`.
+    ///
+    /// `input` is the input as written, or `None` if it could not be parsed.
+    pub fn failed(program: ProgramInfo, run: RunInfo, input: Option<CalculationInput>, error: &dyn Error) -> Self {
+        Self {
+            error: Some(error_text(error)),
+            ..Self::empty(Status::Failed, program, run, input)
+        }
+    }
+
+    /// Returns an output without results, error or warnings.
+    pub(crate) fn empty(status: Status, program: ProgramInfo, run: RunInfo, input: Option<CalculationInput>) -> Self {
+        Self {
+            status,
+            error: None,
+            warnings: Vec::new(),
+            program,
+            run,
+            units: Units::default(),
+            input,
+            system: None,
+            energy: None,
+            energy_components: None,
+            convergence: None,
+            history: None,
+            orbitals: None,
+            occupation_per_symmetry: None,
+            timings: None,
+        }
+    }
+}
+
+/// Returns the message of `error` followed by those of its sources, separated by colons.
+///
+/// Some errors include the message of their source in their own; it is not repeated then.
+pub(crate) fn error_text(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(error) = source {
+        let message = error.to_string();
+        if !text.contains(&message) {
+            text.push_str(": ");
+            text.push_str(&message);
+        }
+        source = error.source();
+    }
+    text
+}

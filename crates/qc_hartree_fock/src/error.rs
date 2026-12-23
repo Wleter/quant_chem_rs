@@ -1,7 +1,10 @@
 //! The ways a Hartree–Fock calculation fails.
 
 use qc_matrix::EigenError;
-use qc_scf::OccupationError;
+use qc_scf::{
+    OccupationError,
+    ScfIteration,
+};
 use thiserror::Error;
 
 /// Why a Hartree–Fock calculation gave no result.
@@ -29,6 +32,8 @@ pub enum HartreeFockError {
         /// The largest element of the commutator in the last iteration, in Eₕ; infinite if there
         /// was none.
         commutator: f64,
+        /// Every iteration, in order.
+        history: Vec<ScfIteration>,
     },
     /// A Fock matrix could not be extrapolated or diagonalised, e.g. because the iterations
     /// diverged.

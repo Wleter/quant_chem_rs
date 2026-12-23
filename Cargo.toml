@@ -25,7 +25,8 @@ faer = "0.24"
 thiserror = "2"
 
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Numbers read back exactly as written, so that a recorded input gives the identical calculation.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 schemars = "1.2"
 # Default features pull in HTTP schema resolution, which input validation doesn't need.
 jsonschema = { version = "0.66", default-features = false, features = ["resolve-file"] }
@@ -47,6 +48,7 @@ qc_symmetry = { path = "crates/qc_symmetry" }
 qc_jk = { path = "crates/qc_jk" }
 qc_iteration = { path = "crates/qc_iteration" }
 qc_scf = { path = "crates/qc_scf" }
+qc_hartree_fock = { path = "crates/qc_hartree_fock" }
 qc_calculation = { path = "crates/qc_calculation" }
 
 # Pinned to the head of the `experimental` branch on 2026-12-14. Bump `rev` deliberately.

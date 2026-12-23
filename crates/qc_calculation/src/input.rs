@@ -52,6 +52,10 @@ use thiserror::Error;
 ///   symmetry: "detect",          // or "none"
 ///   memory: [8, "GiB"],          // default: half of the physical memory
 ///   integrals: { schwarz_threshold: 1e-12 },
+///   output: {
+///     system: true, orbitals: true, occupation_per_symmetry: true, timings: true,
+///     energy_components: false, history: false,
+///   },
 ///   method: "rhf",
 ///   scf: { /* see qc_scf::input */ },
 /// }
@@ -77,6 +81,9 @@ pub struct CalculationInput {
     /// How the integrals are computed.
     #[serde(default)]
     pub integrals: IntegralsInput,
+    /// Which results are written to the output file.
+    #[serde(default)]
+    pub output: OutputInput,
     /// The method and its settings.
     #[serde(flatten)]
     pub method: MethodInput,
@@ -97,6 +104,39 @@ impl Default for IntegralsInput {
     fn default() -> Self {
         Self {
             schwarz_threshold: 1e-12,
+        }
+    }
+}
+
+/// The `output` section of an input file: the optional parts of a
+/// [`CalculationOutput`](crate::CalculationOutput).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputInput {
+    /// The basis set, basis functions, electrons and symmetry.
+    pub system: bool,
+    /// The label, energy and occupation of every orbital.
+    pub orbitals: bool,
+    /// The number of occupied orbitals per symmetry species.
+    pub occupation_per_symmetry: bool,
+    /// The time each part of the calculation took.
+    pub timings: bool,
+    /// The kinetic, nuclear-attraction, Coulomb, exchange and nuclear-repulsion energies.
+    pub energy_components: bool,
+    /// The energy and convergence of every SCF iteration.
+    pub history: bool,
+}
+
+impl Default for OutputInput {
+    /// Returns everything but the energy components and the history.
+    fn default() -> Self {
+        Self {
+            system: true,
+            orbitals: true,
+            occupation_per_symmetry: true,
+            timings: true,
+            energy_components: false,
+            history: false,
         }
     }
 }
@@ -336,6 +376,7 @@ pub(crate) mod tests {
         assert_eq!(input.basis.file_sha256.as_deref(), Some(CC_PVDZ_SHA256));
         assert_eq!(input.symmetry, SymmetryInput::Detect);
         assert_eq!(input.integrals.schwarz_threshold, 1e-12);
+        assert_eq!(input.output, OutputInput::default());
         assert_eq!(
             input.method,
             MethodInput::Rhf {
@@ -383,6 +424,7 @@ pub(crate) mod tests {
     fn test_schema_violations_keep_their_paths() {
         let paths = violation_paths(&water_input(
             "colour: 'red', memory: [8, 'GB'], integrals: { schwarz_threshold: -1 },
+             output: { history: 1 },
              scf: { convergence: { energy: [-1e-10, 'Hartree'] } }",
         ));
         assert_eq!(
@@ -391,6 +433,7 @@ pub(crate) mod tests {
                 "(root)",
                 "integrals.schwarz_threshold",
                 "memory.1",
+                "output.history",
                 "scf.convergence.energy.0"
             ]
         );

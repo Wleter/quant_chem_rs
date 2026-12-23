@@ -14,6 +14,7 @@ use qc_scf::{
     Guess,
     Occupation,
     Orbitals,
+    ScfIteration,
     ScfSettings,
     ScfSystem,
 };
@@ -42,6 +43,8 @@ pub struct RhfResult {
     pub density: Density,
     /// The number of iterations.
     pub n_iterations: usize,
+    /// Every iteration, in order. The last one has the energy of the result.
+    pub history: Vec<ScfIteration>,
     /// How many combinations of basis functions were left out as linearly dependent. A change of
     /// this number between neighbouring geometries makes a small jump in the energy.
     pub n_dropped: usize,
@@ -179,6 +182,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
     let mut previous_energy = f64::INFINITY;
     let mut energy_change = f64::INFINITY;
     let mut largest_commutator = f64::INFINITY;
+    let mut history = Vec::new();
     for iteration in 1..=convergence.max_iterations {
         let orbitals = match &level_shift {
             Some((shift, _)) => Orbitals::of(system, &(effective_fock.clone() + shift))?,
@@ -193,6 +197,11 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         previous_energy = electronic_energy;
         let commutator = commutator(system, &fock, &density);
         largest_commutator = commutator.max_abs();
+        history.push(ScfIteration {
+            energy: electronic_energy + system.nuclear_repulsion(),
+            energy_change: (iteration > 1).then_some(energy_change),
+            commutator: largest_commutator,
+        });
         if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
             let (orbitals, occupied) = match level_shift {
                 Some((_, size)) => orbitals.remove_level_shift(&occupied, size),
@@ -205,6 +214,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
                 occupied,
                 density,
                 n_iterations: iteration,
+                history,
                 n_dropped: system.orthogonalization().n_dropped(),
             });
         }
@@ -226,6 +236,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         iterations: convergence.max_iterations,
         energy_change: energy_change.abs(),
         commutator: largest_commutator,
+        history,
     })
 }
 
@@ -740,12 +751,16 @@ mod tests {
             iterations: 3,
             energy_change,
             commutator,
+            history,
         }) = limited(3)
         else {
             panic!("3 iterations are too few");
         };
         assert!(energy_change.is_finite() && energy_change > TIGHT.energy);
         assert!(commutator.is_finite() && commutator > TIGHT.commutator);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[2].energy_change.map(f64::abs), Some(energy_change));
+        assert_eq!(history[2].commutator, commutator);
 
         let Err(HartreeFockError::NotConverged { energy_change, .. }) = limited(1) else {
             panic!("a single iteration has no energy change");
@@ -753,7 +768,23 @@ mod tests {
         assert_eq!(energy_change, f64::INFINITY);
 
         // Exactly as many iterations as needed are enough, one less is not.
-        let needed = solve(&molecule, &basis, &TIGHT).unwrap().n_iterations;
+        let result = solve(&molecule, &basis, &TIGHT).unwrap();
+        let needed = result.n_iterations;
+        // The iterations don't depend on their limit, so the longer record starts with the shorter.
+        assert_eq!(result.history[..3], history);
+        assert_eq!(result.history.len(), needed);
+        assert_eq!(result.history[0].energy_change, None);
+        assert_eq!(result.history[needed - 1].energy, result.energy);
+        for pair in result.history.windows(2) {
+            let change = pair[1].energy_change.unwrap();
+            assert_approx_eq!(abs => change, pair[1].energy - pair[0].energy, 1e-12);
+        }
+        // Only the last iteration meets both thresholds.
+        let met = |step: &ScfIteration| {
+            step.energy_change.is_some_and(|change| change.abs() < TIGHT.energy) && step.commutator < TIGHT.commutator
+        };
+        assert_eq!(result.history.iter().position(met), Some(needed - 1));
+
         assert_eq!(limited(needed).unwrap().n_iterations, needed);
         assert!(matches!(limited(needed - 1), Err(HartreeFockError::NotConverged { .. })));
     }

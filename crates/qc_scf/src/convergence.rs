@@ -1,4 +1,4 @@
-//! When SCF iterations stop.
+//! When SCF iterations stop, and the record of how they went.
 
 /// When SCF iterations count as converged, and when they give up.
 ///
@@ -18,4 +18,15 @@ pub struct Convergence {
     pub commutator: f64,
     /// The largest number of iterations. One iteration is one build of the Fock matrix.
     pub max_iterations: usize,
+}
+
+/// One SCF iteration in the record of a calculation. Energies are in Eₕ.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScfIteration {
+    /// The total energy of the density of this iteration, including the nuclear repulsion.
+    pub energy: f64,
+    /// The energy of this iteration minus that of the one before; `None` in the first.
+    pub energy_change: Option<f64>,
+    /// The largest element of the commutator in absolute value, see [`Convergence::commutator`].
+    pub commutator: f64,
 }

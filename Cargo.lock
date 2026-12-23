@@ -1396,7 +1396,11 @@ name = "qc_calculation"
 version = "0.1.0"
 dependencies = [
  "json5",
+ "jsonschema",
  "qc_basis",
+ "qc_hartree_fock",
+ "qc_integral",
+ "qc_jk",
  "qc_matrix",
  "qc_molecule",
  "qc_operator",

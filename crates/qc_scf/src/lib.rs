@@ -9,7 +9,8 @@
 //!   found per symmetry block and labelled ([`OrbitalLabel`]); the occupied ones give a
 //!   [`Density`].
 //! - [`ScfSettings`] hold the initial [`Guess`], the [`Occupation`] of the orbitals, the
-//!   [`Convergence`] thresholds and the convergence [`Acceleration`].
+//!   [`Convergence`] thresholds and the convergence [`Acceleration`]. Each iteration is recorded as
+//!   an [`ScfIteration`].
 //!
 //! All quantities are in Hartree atomic units. Density matrices count electrons, see [`Density`].
 
@@ -23,7 +24,10 @@ mod sap;
 mod settings;
 mod system;
 
-pub use convergence::Convergence;
+pub use convergence::{
+    Convergence,
+    ScfIteration,
+};
 pub use density::Density;
 pub use occupation::{
     Occupation,

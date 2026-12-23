@@ -1,0 +1,555 @@
+//! Running a calculation from its resolved input.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::time::Instant;
+
+use qc_hartree_fock::{
+    HartreeFockError,
+    RhfResult,
+    rhf,
+};
+use qc_integral::EriTensor;
+use qc_jk::{
+    InCoreJk,
+    Jk,
+    JkBuilder,
+    JkRequest,
+};
+use qc_matrix::Matrix;
+use qc_molecule::Molecule;
+use qc_operator::{
+    OperatorMatrix,
+    Potential,
+    kinetic,
+};
+use qc_scf::{
+    Density,
+    Occupation,
+    ScfIteration,
+    ScfSettings,
+    ScfSystem,
+};
+use qc_symmetry::SymmetryLabel;
+
+use crate::output::error_text;
+use crate::{
+    CalculationOutput,
+    ConvergenceSummary,
+    Energies,
+    EnergyComponents,
+    IterationSummary,
+    Method,
+    OrbitalSummary,
+    ProgramInfo,
+    ResolvedInput,
+    RunInfo,
+    Status,
+    Timings,
+};
+
+impl ResolvedInput {
+    /// Runs the calculation and returns its output.
+    ///
+    /// Failures are part of the output, as its [`status`](CalculationOutput::status) and
+    /// [`error`](CalculationOutput::error), together with everything found before them.
+    /// `program` and `run` are recorded in the output as they are.
+    pub fn run(&self, program: ProgramInfo, run: RunInfo) -> CalculationOutput {
+        let start = Instant::now();
+        let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
+        let mut timings = Timings::default();
+        if let Err(error) = self.run_method(&mut output, &mut timings) {
+            output.status = match error.downcast_ref() {
+                Some(HartreeFockError::NotConverged { .. }) => Status::NotConverged,
+                _ => Status::Failed,
+            };
+            output.error = Some(error_text(&*error));
+        }
+        timings.total = start.elapsed().as_secs_f64();
+        output.timings = self.input().output.timings.then_some(timings);
+        output
+    }
+
+    /// Adds the results of the method to `output` and the times of its parts to `timings`. After an
+    /// error they hold what was found before it.
+    fn run_method(&self, output: &mut CalculationOutput, timings: &mut Timings) -> Result<(), Box<dyn Error>> {
+        if self.input().output.system {
+            output.system = Some(self.summary()?);
+        }
+        match self.method() {
+            Method::Rhf {
+                settings,
+                overlap_threshold,
+            } => self.run_rhf(settings, *overlap_threshold, output, timings),
+        }
+    }
+
+    fn run_rhf(
+        &self,
+        settings: &ScfSettings,
+        overlap_threshold: f64,
+        output: &mut CalculationOutput,
+        timings: &mut Timings,
+    ) -> Result<(), Box<dyn Error>> {
+        let switches = &self.input().output;
+
+        let system = timed(&mut timings.one_electron, || {
+            ScfSystem::new(self.molecule(), self.ao_basis(), self.symmetry(), overlap_threshold)
+        })?;
+        let n_dropped = system.orthogonalization().n_dropped();
+        if n_dropped > 0 {
+            output.warnings.push(format!(
+                "{n_dropped} combinations of basis functions were left out as linearly dependent; where this number \
+                 changes between geometries, the energy jumps"
+            ));
+        }
+
+        let eri = timed(&mut timings.electron_repulsion, || {
+            EriTensor::compute(self.ao_basis(), self.input().integrals.schwarz_threshold, self.memory())
+        })?;
+        let mut jk = InCoreJk::new(eri);
+
+        let result = timed(&mut timings.scf, || rhf(&system, &mut jk, settings));
+        let history = match &result {
+            Ok(result) => result.history.as_slice(),
+            Err(HartreeFockError::NotConverged { history, .. }) => history,
+            Err(_) => &[],
+        };
+        output.convergence = convergence_summary(history);
+        if switches.history {
+            output.history = Some(history.iter().map(IterationSummary::from).collect());
+        }
+        let result = result?;
+
+        output.energy = Some(Energies {
+            total: result.energy,
+            electronic: result.electronic_energy,
+        });
+        if switches.energy_components {
+            output.energy_components = Some(energy_components(self.molecule(), &mut jk, &result.density));
+        }
+        if switches.orbitals {
+            output.orbitals = Some(orbital_summaries(&result));
+        }
+        if switches.occupation_per_symmetry {
+            output.occupation_per_symmetry = Some(occupation_per_symmetry(&result));
+        }
+        output.warnings.extend(half_filled_pairs(&result).into_iter().map(|species| {
+            format!(
+                "only one orbital of a degenerate {species} pair is occupied, so the solution doesn't have the \
+                 symmetry of the molecule, and `occupation_per_symmetry` counts the pair as full"
+            )
+        }));
+        Ok(())
+    }
+}
+
+/// Returns the result of `part`, and writes the time it took in seconds to `time`.
+fn timed<T>(time: &mut Option<f64>, part: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let result = part();
+    *time = Some(start.elapsed().as_secs_f64());
+    result
+}
+
+/// Returns the state of the last iteration, or `None` if there were no iterations.
+fn convergence_summary(history: &[ScfIteration]) -> Option<ConvergenceSummary> {
+    history.last().map(|last| ConvergenceSummary {
+        n_iterations: history.len(),
+        energy_change: last.energy_change,
+        commutator: last.commutator,
+    })
+}
+
+/// Returns the parts of the restricted Hartree–Fock energy of the closed-shell `density`.
+fn energy_components(molecule: &Molecule, jk: &mut dyn JkBuilder, density: &Density) -> EnergyComponents {
+    let alpha = density.alpha();
+    let built = jk.build(&[alpha.as_ref()], JkRequest::JK).pop();
+    let Some(Jk { j: Some(j), k: Some(k) }) = built else {
+        panic!("a J/K builder returns both requested matrices for each density");
+    };
+    let basis = jk.basis();
+    // Both spins have the density matrix P^α, so P = 2 P^α.
+    let expectation = |operator: &Matrix| 2.0 * alpha.elementwise_dot(operator);
+    EnergyComponents {
+        kinetic: expectation(&basis.matrix(&kinetic())),
+        nuclear_attraction: expectation(&basis.matrix(&Potential::nuclei(molecule))),
+        // ½ tr(P J[P]) = 2 tr(P^α J[P^α]).
+        coulomb: 2.0 * alpha.elementwise_dot(&j),
+        // −½ Σ_σ tr(P^σ K[P^σ]) = −tr(P^α K[P^α]).
+        exchange: -alpha.elementwise_dot(&k),
+        nuclear_repulsion: molecule.nuclear_repulsion(),
+    }
+}
+
+/// Returns all orbitals with their labels, energies and electrons.
+fn orbital_summaries(result: &RhfResult) -> Vec<OrbitalSummary> {
+    let mut orbitals: Vec<OrbitalSummary> = result
+        .orbitals
+        .labels()
+        .iter()
+        .zip(result.orbitals.energies())
+        .map(|(label, &energy)| OrbitalSummary {
+            label: label.to_string(),
+            energy,
+            occupation: 0,
+        })
+        .collect();
+    for &i in &result.occupied {
+        orbitals[i].occupation = 2;
+    }
+    orbitals
+}
+
+/// Returns the number of doubly occupied orbitals per symmetry species.
+fn occupation_per_symmetry(result: &RhfResult) -> BTreeMap<String, usize> {
+    match result.occupation() {
+        Occupation::PerSymmetry(counts) => counts
+            .into_iter()
+            .map(|(species, count)| (species.to_string(), count))
+            .collect(),
+        Occupation::Aufbau => unreachable!("the occupation of given orbitals is counted per symmetry"),
+    }
+}
+
+/// Returns the species of the degenerate pairs of which only one orbital is occupied.
+fn half_filled_pairs(result: &RhfResult) -> Vec<SymmetryLabel> {
+    let mut counts: BTreeMap<SymmetryLabel, usize> = BTreeMap::new();
+    for &i in &result.occupied {
+        *counts.entry(result.orbitals.labels()[i].symmetry).or_default() += 1;
+    }
+    let count = |symmetry: &SymmetryLabel| counts.get(symmetry).copied().unwrap_or(0);
+    let mut species: Vec<SymmetryLabel> = counts.keys().map(|symmetry| symmetry.species()).collect();
+    species.sort_unstable();
+    species.dedup();
+    species.retain(|species| {
+        let components = species.components();
+        components.iter().any(|component| count(component) != count(&components[0]))
+    });
+    species
+}
+
+#[cfg(test)]
+// Generated file, kept as written so that regeneration gives no diff.
+#[rustfmt::skip]
+mod reference_values;
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use qc_utils::assert_approx_eq;
+    use qc_utils::input::deserialize_validated;
+    use serde_json::Value;
+
+    use super::reference_values::{
+        H2O_CC_PVDZ,
+        N2_CC_PVDZ,
+    };
+    use super::*;
+    use crate::CalculationInput;
+    use crate::input::tests::{
+        crates_dir,
+        parse,
+    };
+
+    /// The total energy of a system and its parts, in Eₕ.
+    pub(super) struct EnergyReference {
+        pub(super) total: f64,
+        pub(super) components: EnergyComponents,
+    }
+
+    /// Water at the geometry of `H2O_CC_PVDZ`.
+    const H2O: &str = "{ element: 'O', position: [0, -0.143225816552, 0] },
+        { element: 'H', position: [1.638036840407, 1.136548822547, 0] },
+        { element: 'H', position: [-1.638036840407, 1.136548822547, 0] }";
+    /// N2 at the geometry of `N2_CC_PVDZ`.
+    const N2: &str = "{ element: 'N', position: [0, 0, -1.037] }, { element: 'N', position: [0, 0, 1.037] }";
+    /// H2 at 1.4 bohr.
+    const H2: &str = "{ element: 'H', position: [0, 0, 0] }, { element: 'H', position: [0, 0, 1.4] }";
+
+    /// An RHF input for `atoms` in bohr with a basis file of `qc_basis`, and `extra` entries added
+    /// at the top level.
+    fn input(atoms: &str, basis: &str, extra: &str) -> String {
+        format!(
+            "{{ molecule: {{ charge: 0, multiplicity: 1, unit: 'bohr', atoms: [{atoms}] }},
+                basis: {{ file: 'qc_basis/test_data/{basis}.json' }}, method: 'rhf', {extra} }}"
+        )
+    }
+
+    fn program() -> ProgramInfo {
+        ProgramInfo {
+            name: "test".to_owned(),
+            version: "1.2.3".to_owned(),
+            git_commit: None,
+        }
+    }
+
+    fn run_info() -> RunInfo {
+        RunInfo {
+            started: "2026-12-23T12:00:00+01:00".to_owned(),
+        }
+    }
+
+    fn run_input(input: CalculationInput) -> CalculationOutput {
+        let output = input.resolve(&crates_dir()).unwrap().run(program(), run_info());
+        check_schema(&output);
+        output
+    }
+
+    fn run(json5_text: &str) -> CalculationOutput {
+        run_input(parse(json5_text).unwrap())
+    }
+
+    /// Checks that `output`, written to a file, matches its schema and reads back equal.
+    fn check_schema(output: &CalculationOutput) {
+        let schema = serde_json::to_value(schemars::schema_for!(CalculationOutput)).unwrap();
+        let written: Value = serde_json::from_str(&serde_json::to_string_pretty(output).unwrap()).unwrap();
+        let validator = jsonschema::validator_for(&schema).unwrap();
+        let errors: Vec<String> = validator
+            .iter_errors(&written)
+            .map(|e| format!("{}: {e}", e.instance_path()))
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert_eq!(&serde_json::from_value::<CalculationOutput>(written).unwrap(), output);
+    }
+
+    /// The entries of the written output.
+    fn keys(output: &CalculationOutput) -> Vec<String> {
+        let Value::Object(entries) = serde_json::to_value(output).unwrap() else {
+            panic!("the output is an object");
+        };
+        let mut keys: Vec<String> = entries.into_iter().map(|(key, _)| key).collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    #[test]
+    fn test_energies_vs_pyscf() {
+        for (name, atoms, basis, reference) in [
+            ("H2O", H2O, "cc-pvdz_h_o", H2O_CC_PVDZ),
+            ("N2", N2, "cc-pvdz_h_c_n_o", N2_CC_PVDZ),
+        ] {
+            let output = run(&input(atoms, basis, ""));
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            assert_eq!(output.warnings, [""; 0], "{name}");
+            let energy = output.energy.unwrap();
+            assert_approx_eq!(abs => energy.total, reference.total, 1e-9, "{name}");
+            let repulsion = reference.components.nuclear_repulsion;
+            assert_approx_eq!(abs => energy.electronic, reference.total - repulsion, 1e-9, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_energy_components_vs_pyscf() {
+        // The errors of the components are linear in the commutator.
+        let tight = "output: { energy_components: true },
+            scf: { convergence: { energy: [1e-11, 'Hartree'], commutator: [1e-10, 'Hartree'] } }";
+        for (name, atoms, basis, reference) in [
+            ("H2O", H2O, "cc-pvdz_h_o", H2O_CC_PVDZ.components),
+            ("N2", N2, "cc-pvdz_h_c_n_o", N2_CC_PVDZ.components),
+        ] {
+            let output = run(&input(atoms, basis, tight));
+            let parts = output.energy_components.unwrap();
+            assert_approx_eq!(abs => parts.kinetic, reference.kinetic, 1e-8, "{name} kinetic");
+            assert_approx_eq!(abs => parts.nuclear_attraction, reference.nuclear_attraction, 1e-8, "{name} attraction");
+            assert_approx_eq!(abs => parts.coulomb, reference.coulomb, 1e-8, "{name} coulomb");
+            assert_approx_eq!(abs => parts.exchange, reference.exchange, 1e-8, "{name} exchange");
+            assert_approx_eq!(abs => parts.nuclear_repulsion, reference.nuclear_repulsion, 1e-12, "{name} repulsion");
+            let sum = parts.kinetic + parts.nuclear_attraction + parts.coulomb + parts.exchange + parts.nuclear_repulsion;
+            assert_approx_eq!(abs => sum, output.energy.unwrap().total, 1e-11, "{name} sum");
+        }
+    }
+
+    #[test]
+    fn test_orbitals_and_occupation() {
+        let output = run(&input(N2, "cc-pvdz_h_c_n_o", ""));
+        let orbitals = output.orbitals.unwrap();
+        assert_eq!(orbitals.len(), 28);
+        assert_eq!(orbitals.iter().map(|orbital| u32::from(orbital.occupation)).sum::<u32>(), 14);
+        let mut occupied: Vec<&str> = orbitals[..7].iter().map(|orbital| orbital.label.as_str()).collect();
+        occupied.sort_unstable();
+        assert_eq!(occupied, ["1πux", "1πuy", "1σg", "1σu", "2σg", "2σu", "3σg"]);
+        assert!(orbitals.is_sorted_by_key(|orbital| orbital.energy));
+
+        // The occupation in the output is a valid `scf.occupation` for the same state.
+        let counts = output.occupation_per_symmetry.unwrap();
+        assert_eq!(
+            counts,
+            [("σg", 3), ("σu", 2), ("πu", 1)].map(|(s, n)| (s.to_owned(), n)).into()
+        );
+        let counts = serde_json::to_string(&counts).unwrap();
+        let fixed = run(&input(N2, "cc-pvdz_h_c_n_o", &format!("scf: {{ occupation: {counts} }}")));
+        assert_approx_eq!(abs => fixed.energy.unwrap().total, output.energy.unwrap().total, 1e-11);
+    }
+
+    #[test]
+    fn test_resolved_input_gives_same_energy() {
+        let first = run(&input(H2O, "sto-3g_h_o", "output: { history: true }"));
+        let text = serde_json::to_string(first.input.as_ref().unwrap()).unwrap();
+        let again: CalculationInput = deserialize_validated(serde_json::from_str(&text).unwrap()).unwrap();
+        let second = run_input(again);
+        assert_eq!(second.input, first.input);
+        assert_eq!(second.energy, first.energy);
+        assert_eq!(second.history, first.history);
+    }
+
+    #[test]
+    fn test_switches() {
+        let always = [
+            "convergence",
+            "energy",
+            "input",
+            "program",
+            "run",
+            "status",
+            "units",
+            "warnings",
+        ];
+        let sorted = |extra: &[&'static str]| {
+            let mut keys = [always.as_slice(), extra].concat();
+            keys.sort_unstable();
+            keys
+        };
+        let output = |switches: &str| run(&input(H2, "sto-3g_h_o", switches));
+
+        let default = output("");
+        assert_eq!(
+            keys(&default),
+            sorted(&["system", "orbitals", "occupation_per_symmetry", "timings"])
+        );
+        let timings = default.timings.unwrap();
+        let parts = [timings.one_electron, timings.electron_repulsion, timings.scf].map(Option::unwrap);
+        assert!(parts.iter().sum::<f64>() <= timings.total, "{timings:?}");
+
+        let off = output("output: { system: false, orbitals: false, occupation_per_symmetry: false, timings: false }");
+        assert_eq!(keys(&off), sorted(&[]));
+
+        let on = output("output: { energy_components: true, history: true }");
+        assert_eq!(
+            keys(&on),
+            sorted(&[
+                "system",
+                "orbitals",
+                "occupation_per_symmetry",
+                "timings",
+                "energy_components",
+                "history"
+            ])
+        );
+        let (history, convergence) = (on.history.unwrap(), on.convergence.unwrap());
+        assert_eq!(history.len(), convergence.n_iterations);
+        assert_eq!(history.last().unwrap().energy, on.energy.unwrap().total);
+        assert_eq!(history.last().unwrap().commutator, convergence.commutator);
+    }
+
+    #[test]
+    fn test_not_converged() {
+        let output = run(&input(
+            H2O,
+            "sto-3g_h_o",
+            "scf: { convergence: { max_iterations: 2 } }, output: { history: true, energy_components: true }",
+        ));
+        assert_eq!(output.status, Status::NotConverged);
+        assert!(
+            output
+                .error
+                .as_ref()
+                .unwrap()
+                .starts_with("SCF not converged after 2 iterations")
+        );
+        let convergence = output.convergence.as_ref().unwrap();
+        assert_eq!(convergence.n_iterations, 2);
+        assert!(convergence.commutator > 1e-7);
+        let history = output.history.as_ref().unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].energy_change, None);
+        assert_eq!(history[1].energy_change, convergence.energy_change);
+        assert!(output.timings.as_ref().unwrap().scf.is_some());
+        assert_eq!(
+            keys(&output),
+            [
+                "convergence",
+                "error",
+                "history",
+                "input",
+                "program",
+                "run",
+                "status",
+                "system",
+                "timings",
+                "units",
+                "warnings"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_failures() {
+        // 24 functions need far more than 1 KiB; the system is described all the same.
+        let output = run(&input(H2O, "cc-pvdz_h_o", "memory: [1, 'KiB']"));
+        assert_eq!(output.status, Status::Failed);
+        assert!(
+            output.error.as_ref().unwrap().contains("memory limit of 1.00 KiB"),
+            "{:?}",
+            output.error
+        );
+        assert_eq!(output.system.unwrap().n_functions, 24);
+        assert_eq!((output.energy, output.convergence), (None, None));
+
+        let triplet = input(H2, "sto-3g_h_o", "").replace("multiplicity: 1", "multiplicity: 3");
+        let output = run(&triplet);
+        assert_eq!(output.status, Status::Failed);
+        assert!(
+            output.error.as_ref().unwrap().contains("needs a singlet"),
+            "{:?}",
+            output.error
+        );
+
+        // The reason is in the source of the error.
+        let output = run(&input(H2, "sto-3g_h_o", "scf: { occupation: { sigma_g: 2 } }"));
+        assert_eq!(output.status, Status::Failed);
+        let error = output.error.unwrap();
+        assert!(
+            error.contains("doesn't fit the orbitals: 2 orbitals of symmetry σg"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn test_input_errors() {
+        // An input that can't be resolved is recorded as written.
+        let input = parse(&input(H2, "missing", "")).unwrap();
+        let error = input.clone().resolve(Path::new(".")).unwrap_err();
+        let output = CalculationOutput::failed(program(), run_info(), Some(input.clone()), &error);
+        check_schema(&output);
+        assert_eq!(output.status, Status::Failed);
+        assert_eq!(output.input, Some(input));
+        // Each part of the message once.
+        assert_eq!(output.error.unwrap().matches("missing.json").count(), 1);
+
+        let error = parse("{}").unwrap_err();
+        let output = CalculationOutput::failed(program(), run_info(), None, &error);
+        check_schema(&output);
+        assert_eq!(serde_json::to_value(&output).unwrap()["input"], Value::Null);
+    }
+
+    #[test]
+    fn test_warnings() {
+        // Every shell of H2 twice: one combination is dropped for each pair of equal functions.
+        let shell = "{ function_type: 'gto', angular_momentum: [0], exponents: [0.8, 0.2], coefficients: [[0.5, 0.6]] }";
+        let output = run(&input(H2, "", "").replace(
+            "file: 'qc_basis/test_data/.json'",
+            &format!("elements: {{ H: {{ electron_shells: [{shell}, {shell}] }} }}"),
+        ));
+        assert_eq!(output.warnings.len(), 1);
+        assert!(output.warnings[0].starts_with("2 combinations"), "{:?}", output.warnings);
+
+        // Eight electron pairs in singlet O2: aufbau fills one of the two πg orbitals.
+        let o2 = "{ element: 'O', position: [0, 0, 0] }, { element: 'O', position: [0, 0, 2.28] }";
+        let output = run(&input(o2, "sto-3g_h_o", ""));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_eq!(output.warnings.len(), 1);
+        assert!(output.warnings[0].contains("degenerate πg pair"), "{:?}", output.warnings);
+    }
+}
