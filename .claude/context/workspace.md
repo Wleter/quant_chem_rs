@@ -1,4 +1,4 @@
-<!-- synced: 0dd3834 -->
+<!-- synced: 31632fe -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -25,7 +25,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
-| `qc_iteration` | Convergence acceleration of iterations: `Diis` |
+| `qc_iteration` | Iterative numerical methods: `Diis`, Davidson's `lowest_eigenpairs` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf` (UHF, ROHF in M8) |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
@@ -77,6 +77,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - HF variants (D9): RHF → UHF → ROHF, all through the loop `qc_scf::iterate` and its trait `ScfMethod`.
 - UHF (author, 2026-12-23, roadmap M8): Π states of linear molecules use only a plane as symmetry, a half-filled pair with
   full linear symmetry is an error; `occupation: { alpha, beta }`; one orbital list with `spin`.
+- Stability analysis (author, 2026-12-23, roadmap M8): Davidson on the real orbital Hessian; `scf.stability: "none" | "check" |
+  "follow"`, default none; following keeps the given symmetry and fixed occupations, a warning otherwise.
 - Orthogonalisation (D10): canonical, dropping overlap eigenvalues below ~1e-8; symmetric
   (`S^{-1/2}`) when none is dropped. Cartesian shells are orthogonalised in their normalised
   `r^{2k}Y` functions, with or without symmetry (author, 2026-12-18).

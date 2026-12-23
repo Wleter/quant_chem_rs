@@ -1,9 +1,9 @@
-<!-- synced: 3ece3e1 -->
+<!-- synced: 31632fe -->
 # qc_iteration
 
-Methods that make iterations converge faster, independent of what is iterated (R5; name chosen
+Iterative numerical methods, independent of what is iterated (R5; name chosen
 over `qc_minimize` because DIIS extrapolates a fixed-point iteration, it minimises no objective).
-Entry point: `Diis`.
+Entry points: `Diis`, `lowest_eigenpairs`.
 
 **Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · **Used by:** `qc_scf`
 
@@ -13,7 +13,14 @@ Entry point: `Diis`.
   `Matrix` values of fixed shapes (they may differ from each other). Generalise to other vector
   types when CCSD amplitudes need it (M11).
 
+- `davidson` — `lowest_eigenpairs(diagonal, apply, &DavidsonSettings)`: block Davidson with Olsen's correction; `apply` multiplies
+  several columns at once (one J/K call).
+
 ## Conventions and invariants
+
+- Davidson's start vectors are unit vectors plus a fixed irregular part (length 0.1). With exact unit vectors a symmetry the
+  caller doesn't know of would hide the lowest eigenvalue (checked: the test fails without it). Still, search known
+  symmetry classes one by one.
 
 - Minimises over `e_last + Σ c_i (e_i − e_last)`, without a Lagrange multiplier, with the
   differences scaled to unit length (errors span many orders of magnitude) and eigenvalues of the
@@ -22,6 +29,9 @@ Entry point: `Diis`.
   unchanged.
 
 ## Verification
+
+- Davidson vs. complete diagonalisation (values 1e-12, residual 1e-8): n = 200, k = 1, 2, 5, negative and positive; hidden block;
+  degenerate pairs; diagonal matrices; second differences (closed form, needs the subspace reduction); n = 1–4; errors.
 
 - Linear 3-dimensional error solved exactly in four iterations with errors over six orders of
   magnitude (1e-9); closed forms for two orthogonal and two parallel errors; dependent iterations;
