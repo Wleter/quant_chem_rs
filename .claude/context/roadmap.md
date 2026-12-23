@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | UHF agreed (2026-12-23), increments 1–3 done; ROHF and stability analysis proposed |
+| M8 UHF / ROHF | UHF agreed (2026-12-23), increments 1–4 done; ROHF and stability analysis proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -245,9 +245,9 @@ References, PySCF cc-pVDZ (own basis copy, to be regenerated from our files), E�
 2. [x] `uhf` in the library, `⟨S²⟩`, occupations per spin (`ScfSettings<SpinOccupation>`), the error for half-filled pairs, also
    for RHF and for converged iterations. (done: 0ef4fc7)
 3. [x] Input and output: `method: "uhf"`, schemas, energy components, `spin_squared { expectation, exact }`, multiplicity
-   check in `resolve`. (done: a9d679c) A scan with `uhf` is an error (`UnrestrictedScan`) until increment 4.
-4. [ ] Scans: β density in the saved points (`SavedPoint` holds only `P^α` and a flat occupation), remove `UnrestrictedScan`.
-   `set_occupation` in `scan/runner.rs` already handles both forms.
+   check in `resolve`. (done: a9d679c)
+4. [x] Scans: β density in the saved points; the files of RHF scans are unchanged. (done: 0dd3834) `⟨S²⟩` in the tables of
+   `collect`: todo, possible.
 
 Then, each with its own design: ROHF (D9); stability analysis (F11; moved from M5, 2026-12-16).
 

@@ -59,3 +59,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `--release` once there are real calculations (e.g. RHF/CCSD benchmarks), and decide whether
   it becomes the default for production builds (author, 2026-12-15; roadmap D25). (added:
   0a70140)
+- [ ] **qc_cli** `src/collect.rs` — possible (author, 2026-12-23): `⟨S²⟩` of UHF scans in `points.csv` and `surface.json`,
+  absent without UHF, like the dipole moment. A jump along a curve shows spin contamination or a change of solution; now it is
+  only in the output of each point (`spin_squared`). (added: 0dd3834)
