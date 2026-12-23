@@ -75,7 +75,7 @@ changes are noted as `Deviation: <what and why>`.
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
-| M6 Input, output, CLI | agreed (2026-12-21), 4 increments |
+| M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
 | M7 PES scans | proposed |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
@@ -377,8 +377,13 @@ switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
    converged; `program`/`run` metadata passed in by the caller; `history` also in
    `HartreeFockError::NotConverged`; `serde_json` feature `float_roundtrip`; warnings for dropped
    functions and half-filled pairs. Logging of iterations stays in increment 4. (done: f4820d4)
-4. [ ] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,
+4. [x] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,
    `--force`, logging, metadata (`build.rs` git hash, `jiff` start time).
+   Claude's choices: default output `<stem>.out.json`; output file created before the run; exit status
+   1 also for `not_converged`; `check` prints JSON; commit marked `-modified`; optional `$schema` entry
+   in `CalculationInput` (D18 needs it, unknown keys are errors); `error_text` public in
+   `qc_calculation`; parts of a run logged at info level there. The sibling's CLI wasn't consulted
+   (access was blocked). (done: afc5c44)
 
 ### M7 PES scans — needs D24
 1. Scan specification: coordinates, grids, per-point geometry construction.

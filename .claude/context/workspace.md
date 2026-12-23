@@ -27,6 +27,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_iteration` | Convergence acceleration of iterations: `Diis` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf` (UHF, ROHF in M8) |
+| `qc_cli` | The command line program: `run`, `check`, `schema` |
 | `qc_calculation` | A calculation as a whole: `CalculationInput` → `ResolvedInput`, `SystemSummary`, `run` → `CalculationOutput` |
 
 All under `crates/<name>`, each with a context file `<name>.md` here.
@@ -38,9 +39,9 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
 and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
 `qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`;
-`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. `qc_calculation` on `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_utils`. Elsewhere `qc_utils` is a
+`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`. `qc_calculation` on `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_utils`; `qc_cli` on `qc_calculation` and `qc_utils`. Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
-`serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `sha2` 0.10 (`qc_utils` feature `file-hash`), `sysinfo` 0.39 (feature `system` only), `unit_systems`
+`serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `sha2` 0.10 (`qc_utils` feature `file-hash`), `sysinfo` 0.39 (feature `system` only), `log` 0.4, `clap` 4.6, `jiff` 1, `toml` 1.2 (parsing only) and `anyhow` (`qc_cli`), `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
 (`pyproject.toml`, `uv.lock`): `mpmath`, `pyscf`, `basis-set-exchange`.
 
@@ -92,8 +93,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - Memory (author, 2026-12-15): every allocation growing faster than `N²` (ERI tensor, later
   transformed integrals, amplitudes) reserves its bytes from the calculation's shared
   `qc_utils::memory::MemoryBudget` before allocating, returns `MemoryError` when it doesn't fit,
-  and holds the reservation while the data lives (such types are not `Clone`). The limit will
-  come from a `memory` input entry (M6). `N²` matrices and scratch are not tracked.
+  and holds the reservation while the data lives (such types are not `Clone`). The limit
+  comes from the `memory` input entry. `N²` matrices and scratch are not tracked.
 - Input (D18): JSON5 main, also TOML/JSON/JSONC; schemas generated with `schemars`, input
   sections validated with `qc_utils::input::deserialize_validated` before conversion (dotted
   error paths). Prefer flat structs with checked combinations over `anyOf`/`oneOf` shapes, whose
