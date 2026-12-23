@@ -73,6 +73,3 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `--release` once there are real calculations (e.g. RHF/CCSD benchmarks), and decide whether
   it becomes the default for production builds (author, 2026-12-15; roadmap D25). (added:
   0a70140)
-
-- [ ] **workspace** — integration tests and examples from input files (author, 2026-12-23): the next task, see
-  "Next: integration tests and examples" in the roadmap. (added: afc5c44)

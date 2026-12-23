@@ -63,7 +63,7 @@ changes are noted as `Deviation: <what and why>`.
 | D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
 | D24 | PES scan specification and coordinates | M7 | decided: grid tree with quadrature; diatomic, Jacobi, formulas, geometry lists; shared input, index ranges `-i`; CSV via `collect` (2026-12-23) |
-| D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15) |
+| D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15); dev profile at `opt-level = 3` (2026-12-23) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
 | D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
 
@@ -202,28 +202,14 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
 - Total energies only; interaction energies are M13. Possible later: a smoothness check for points in another state,
   trying two starts and keeping the lower energy.
 
-### Next: integration tests and examples — direction given (author, 2026-12-23), design not agreed
-State at f09cb32: nothing of this is built. The author's local problems exist and run, in the gitignored `inputs/` and
-`analysis/` (so a fresh clone lacks them; look at them first, don't overwrite or delete them):
-- `inputs/li2/li2_scan.json5`: Li2 RHF/cc-pVTZ, 31 distances 3.5–15 bohr. Result: minimum 5.2602 bohr, −14.87169690 Eₕ (spline,
-  not compared with PySCF). `inputs/li2/li2.json5` is a single point: −14.871340809201 Eₕ in PySCF at 5.051 bohr.
-- `inputs/he_h2/he_h2.json5`: He–H2 RHF/aug-cc-pVTZ, r = 1.4 bohr, 6 Gauss–Legendre angles 0–90° × 26 distances. Result: lowest
-  −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°, relative to R = 20 (not compared with PySCF).
-- Both scans, He–H2 with 4 processes, took 18 s in release. Tables by `qc_cli collect` are in `<stem>.scan/`.
-- `analysis/potentials.py` (jupytext percent cells): Li2 curve, He–H2 map, cuts, Legendre coefficients (up to l = 6 within
-  0.12 cm⁻¹). Dependencies: uv group `analysis` (matplotlib, scipy, ipykernel).
-
-Wanted by the author:
-1. **Tests:** small versions, a few points of each problem, in the default suite. Through `qc_cli run` and `collect`, energies
-   vs. stored PySCF values (1e-9 Eₕ; the He–H2 tail is only 1.5e-6 Eₕ deep). Earlier request: inputs in `test_inputs/`, expected
-   results in `reference_output/` inside it. References from a script in `reference_scripts/` (`scan.py` is similar).
-2. **Examples:** the full problems, for the author to look at, not run as tests: instructions to run the input, which
-   gives the data, then a Python script with the plots.
-
-To settle with the author before coding: where the examples live and that they are tracked (`inputs/` and `analysis/` are
-ignored); which points the small tests have; where basis files go (shared with `qc_basis/test_data`, or beside the
-inputs, with the BSE licence text); whether the plots also show PySCF points; pyright in `check.sh` covers only
-`reference_scripts/`.
+### Integration tests and examples — done 2b45082 (layout from the author, 2026-12-23)
+- `basis_files/`: basis sets of the input files with the BSE licence, written by `bse_data.py`.
+- `test_inputs/` with `reference_output/` (PySCF, `reference_scripts/test_inputs.py`): 3 points of Li2, 6 of He–H2, run and
+  collected by `qc_cli/tests/input_files.rs`, which also runs `check` on every example input.
+- `example_inputs/` (`li2`, `li2_scan`, `he_h2`), `example_analysis/` (`README.md`, `common.py`, `li2.py`, `he_h2.py`; data in
+  the ignored `outputs/`). The plots don't show PySCF (author). Both scans take about 25 s in release.
+- Results: Li2 minimum 5.2602 bohr, −14.87169690 Eₕ (spline); He–H2 lowest −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°.
+- The author's local, ignored `inputs/` and `analysis/` are the originals of these files; left untouched.
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 

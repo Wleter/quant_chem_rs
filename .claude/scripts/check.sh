@@ -7,7 +7,7 @@
 #   test    cargo test --all-features
 #   clippy  cargo clippy --all-targets --all-features -- -D warnings
 #   doc     cargo doc --no-deps --all-features with RUSTDOCFLAGS="-D warnings"
-#   py      uvx pyright on reference_scripts/
+#   py      uvx pyright on reference_scripts/ and example_analysis/ (needs `uv sync --group analysis`)
 #
 # Usage: .claude/scripts/check.sh [--repo PATH] [-p CRATE]... [--release] [--skip STEP]... [--only STEP]...
 #   --repo PATH  checkout to check (must come first; default: see common.sh)
@@ -130,7 +130,10 @@ fi
 if wanted py; then
     python=".venv/bin/python"
     [[ -x "$python" ]] || python="$main_root/.venv/bin/python"
-    if uvx pyright --pythonpath "$python" reference_scripts/ >"$log" 2>&1; then
+    python_dirs=(reference_scripts/)
+    # Older checkouts have no examples.
+    [[ -d example_analysis ]] && python_dirs+=(example_analysis/)
+    if uvx pyright --pythonpath "$python" "${python_dirs[@]}" >"$log" 2>&1; then
         echo "py      ok, $(tail -n 1 "$log")"
     else
         echo "py      FAILED"

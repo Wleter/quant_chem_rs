@@ -1,4 +1,4 @@
-<!-- synced: ad0396c -->
+<!-- synced: 2b45082 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -39,6 +39,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 ## Verification
 
+- `tests/input_files.rs`: `run` and `collect` on `test_inputs/` vs. PySCF (≤ 1.7e-13 Eₕ, tested 1e-9); `check` on every
+  file in `example_inputs/`. `tests/common/` has the helpers of both test files.
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against

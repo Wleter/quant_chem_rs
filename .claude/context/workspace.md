@@ -1,4 +1,4 @@
-<!-- synced: f09cb32 -->
+<!-- synced: 2b45082 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -7,7 +7,8 @@ built from single-point energies. M1–M7 are done: RHF single points
 and scans through `qc_cli`. Principles, decisions, features and milestones are in
 `roadmap.md`.
 
-Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile.
+Edition 2024, resolver 3. The whole dev profile has `opt-level = 3` (author, 2026-12-23): generic `faer` code is compiled
+in the crate that instantiates it, at that crate's level, so optimising only the package `faer` had little effect.
 `rustfmt.toml` needs nightly (`max_width = 125`, `comment_width = 100`, module-granularity
 vertical imports, wrapped comments), same as `coupled_chan_rs`.
 
@@ -153,6 +154,8 @@ See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each con
   clippy, rustdoc, pyright; `--help`) and `.claude/scripts/cargo.sh <args>` for anything else
   (single tests, `bench -p <crate> --bench <name>`). Profiling: `.claude/scripts/profile.sh`, see
   "Profiling" in the skill's `references/performance.md`.
+- Input files: small ones with PySCF references in `test_inputs/` (run by `qc_cli/tests/input_files.rs`), full
+  problems in `example_inputs/`, plotted by `example_analysis/` (uv group `analysis`), basis sets in `basis_files/`.
 - Python reference scripts in `reference_scripts/`, run with `uv run reference_scripts/<name>.py`;
   env in the gitignored `.venv`. Scripts import shared helpers from `one_electron_integrals.py`.
   Generated Rust files are included as `#[rustfmt::skip] mod reference_values;`.
