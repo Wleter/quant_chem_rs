@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | proposed |
+| M8 UHF / ROHF | UHF agreed (2026-12-23), increment 1 done; ROHF and stability analysis proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -223,10 +223,31 @@ Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈
    `surface.csv` keeps energies only; dipoles are in `surface.json` and `points.csv`.
 - Possible later (author): dipole about the centre of mass; needs masses in `qc_molecule`.
 
-### M8 UHF / ROHF
-1. UHF. Verification: H atom (exact −0.5 Eₕ basis limit), O2 triplet, CH2 vs. PySCF, `⟨S²⟩`.
-2. ROHF (D9).
-3. Stability analysis (F11; moved from M5, 2026-12-16).
+### M8 UHF / ROHF — UHF agreed 2026-12-23
+Pople–Nesbet equations (Szabo–Ostlund 3.8), `F^σ = h + J[P] − K[P^σ]` (D8), one J/K call for both densities. DIIS with
+common coefficients for both spins, threshold on the larger commutator, damping and level shift per spin. `⟨S²⟩` and
+`S(S+1)` in the output. Atomic spin populations left out. Decisions (author, 2026-12-23):
+- **Π states of linear molecules:** the true UHF solution, with only a plane as symmetry (`symmetry: { plane: "xz" }`, labels
+  `a′`/`a″`). A half-filled `Λ > 0` pair with full linear symmetry ends in an error that names this. Reason: its density
+  couples σ and δ, which the blocks ignore. PySCF cc-pVDZ `Coov` vs. no symmetry: CH 2.1 mEₕ too high (R = 2.116), OH and NO
+  (2.175) not converged; O2 triplet unaffected. Counts per species then suffice, components aren't needed. Rejected:
+  convergence only within blocks, averaging over the pair.
+- **Input:** `scf.occupation: { alpha: {…}, beta: {…} }` for UHF, RHF keeps the flat map; schema chosen by `method`.
+- **Broken-symmetry singlets:** with stability analysis (increment later), not by a mixing option. Until then a singlet
+  gives the RHF solution. H2 cc-pVDZ at 5 bohr: −0.8524 (RHF) vs. −0.9991 Eₕ; needs no g/u symmetry.
+- **Structure:** one loop in `qc_scf` behind the trait `ScfMethod`; RHF, UHF, ROHF supply what differs.
+- **Output:** one list of orbitals with a `spin` field; `occupation_per_symmetry` has the form of the input.
+
+References, PySCF cc-pVDZ (own basis copy, to be regenerated from our files), Eₕ and `⟨S²⟩`: H −0.4992784034, 0.75; Li
+−7.4324205276, 0.750001; O2 triplet R = 2.282 −149.6277429699, 2.033056; CH2 triplet (C 0; H 0, ±1.8693, 0.8154)
+−38.9268076154, 2.015564; OH R = 1.8324 without symmetry −75.3938468673, 0.754599.
+1. [x] Shared loop `qc_scf::iterate`, `Density` with β. (done: 3ece3e1) RHF bit-identical to 45c5fc7.
+2. [ ] `uhf` in the library, `⟨S²⟩`, occupations per spin, the error for half-filled pairs. `ScfSettings::occupation` holds one
+   spin only, so the settings need a form for two.
+3. [ ] Input and output: `method: "uhf"`, schemas, energy components, multiplicity check before the integrals (todo).
+4. [ ] Scans: β density in the saved points, occupations per spin carried over.
+
+Then, each with its own design: ROHF (D9); stability analysis (F11; moved from M5, 2026-12-16).
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -538,7 +559,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F4 | ERIs with screening | Hamiltonian, Fock build | core | done (M3) |
 | F5 | Multipole integrals | Dipole moments, properties | recommended | dipole agreed (2026-12-23) |
 | F6 | RHF | Closed-shell reference | core | done (M4), convergence aids in M5 |
-| F7 | UHF | Open-shell reference, bond breaking | recommended | open |
+| F7 | UHF | Open-shell reference, bond breaking | recommended | agreed (M8, 2026-12-23) |
 | F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | open |
 | F9 | DIIS, damping, level shift | SCF convergence | core | open |
 | F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | open |

@@ -1,12 +1,12 @@
-<!-- synced: 75b06f9 -->
+<!-- synced: 3ece3e1 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
 in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock lives in
 `qc_hartree_fock`, DIIS in `qc_iteration`. Entry points: `ScfSystem`, `Orthogonalization`,
-`Orbitals`, `Density`, `ScfSettings`, `Guess`, `Convergence`, `Acceleration`.
+`Orbitals`, `Density`, `ScfSettings`, `Guess`, `Convergence`, `Acceleration`, `iterate`, `ScfMethod`.
 
-**Depends on (internal):** `qc_basis` (parses the SAP data), `qc_operator`, `qc_matrix`,
+**Depends on (internal):** `qc_basis` (parses the SAP data), `qc_iteration`, `qc_operator`, `qc_matrix`,
 `qc_molecule`, `qc_shell`, `qc_symmetry` (dev: `qc_basis` with `test-utils`, `qc_utils`) ·
 **Used by:** `qc_hartree_fock`, `qc_calculation`
 
@@ -18,7 +18,10 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `system` — `ScfSystem<'a>`: `new(molecule, basis, &Symmetry, threshold)`; S, h = T + V, `X`,
   nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent. Panics if
   `UᵀhU` couples blocks above 1e-8 relative (symmetry of another molecule).
-- `density` — `Density` (D8), closed shells only so far.
+- `density` — `Density` (D8): `alpha()`, `beta()`, `total()`, `spin()`; a closed shell stores one matrix. Equality compares
+  both spins, not the storage.
+- `iterate` — the loop of all SCF methods: `iterate(system, &mut dyn ScfMethod, settings)` → `ScfSolution`, `ScfError`. A
+  method has one or two sets of orbitals and supplies `occupy` and `evaluate`.
 - `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
   (number per symmetry + `SymmetryLabel`, `1σg`); `occupied(&Occupation, n)` = indices (validates
@@ -56,11 +59,15 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   grows as 1/(smallest kept eigenvalue), up to about 1e-8 at the threshold 1e-8.
 - SAP: `ScfSystem::sap_hamiltonian` = core Hamiltonian + attraction to the screening charges
   `(c_k, α_k)`. Computed on demand, so `ScfSystem` keeps the atoms and the `AoBasis`. Ghosts have none.
-- The iteration loop itself is still in `qc_hartree_fock::rhf`; it moves here when it becomes
-  generic over spin (UHF, M8).
+- `iterate`: order per iteration is DIIS on the raw Fock matrices, damping with the previous unshifted ones, then level shift.
+  DIIS sees the matrices of all sets joined by columns, so with one set nothing changes. It ignores
+  `ScfSettings::occupation`; `ScfMethod::occupy` applies it.
+- `ScfMethod::evaluate` must accept a density of another method (`Guess::Density`).
 
 ## Verification
 
+- `iterate` with two sets: coupled one-electron model over H2, orbital energies vs. newly built Fock matrices (1e-8), equal
+  energy with and without DIIS, damping, shift (1e-10). One set: by the RHF tests.
 - Input (M6.1): empty section = `ScfSettings::new(suggested)`, partial convergence, full section
   (Hartree and au), eV converted vs. CODATA 2022 `Eₕ = 27.211386245981 eV` (1e-11), wrong or
   non-energy units at `….1`, non-positive values at `….0`,

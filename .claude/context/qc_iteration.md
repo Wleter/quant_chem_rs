@@ -1,11 +1,11 @@
-<!-- synced: c852df0 -->
+<!-- synced: 3ece3e1 -->
 # qc_iteration
 
 Methods that make iterations converge faster, independent of what is iterated (R5; name chosen
 over `qc_minimize` because DIIS extrapolates a fixed-point iteration, it minimises no objective).
 Entry point: `Diis`.
 
-**Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · **Used by:** `qc_hartree_fock`
+**Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · **Used by:** `qc_scf`
 
 ## Modules
 

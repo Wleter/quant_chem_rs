@@ -31,7 +31,8 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   per-block diagonalisation ignores); confirm by printing the occupation. Possible fix: an error
   when the last occupied and first virtual orbital are the two components of one pair (converged runs
   get a warning in the output since M6.3). Per-symmetry
-  occupations (M5.4) can't do this. (found: 16bbe1a)
+  occupations (M5.4) can't do this. The coupling is confirmed with PySCF for open-shell Π states (roadmap M8); the
+  error is agreed for UHF (M8.2), apply it to RHF there too. (found: 16bbe1a)
 
 - [ ] **qc_calculation** `src/input.rs` (`default_memory`) — the default memory limit is half of the
   host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
