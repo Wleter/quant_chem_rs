@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), increments 1–2 done; ROHF proposed |
+| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), increments 1–3 done; ROHF proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -261,6 +261,8 @@ Complex and GHF solutions left out. Module `stability` in `qc_hartree_fock`. Dec
 - **Fixed `occupation`:** only rotations that keep the counts are followed, a warning for the others.
 - **Output:** lowest eigenvalue, symmetry of its rotation, stable or not, steps followed. Eigenvalues that are zero count as
   stable (singlet O2, −3e-12). Still unstable at the end: `converged` with a warning.
+- **Failed SCF after a rotation:** the unstable solution is kept, `converged` with a warning, so that a scan has no gap (author,
+  2026-12-23). Rejected: the run counts as `failed`.
 
 The search must cover every symmetry class: PySCF 2.15.1 `stability()` calls stretched H2 stable, although its full Hessian has a
 negative eigenvalue. References from that Hessian (`newton_ah.gen_g_hop_uhf`, its normalisation), cc-pVDZ, R in bohr:
@@ -274,8 +276,11 @@ H2 2.2: −1.0683470724, 0.020763 (stable); 2.4: −1.0469593185, −0.025180 �
 2. [x] Hessian and stability check for RHF and UHF in the library: `rhf_stability`, `uhf_stability`, one Davidson run per symmetry
    of the rotation (`Σg⁺`, `Σu⁻`, `Πu`, …). The cost is above the estimate of the design: 40–83 J/K calls, about 2–7 times the SCF
    time (see `qc_hartree_fock.md`). (done: c4a2ea8)
-3. [ ] Following in the library.
-4. [ ] Input, output, scans and schemas.
+3. [x] Following in the library: `uhf_follow`, from a UHF solution (a singlet starts from the RHF one). Fixed occupations need no
+   separate rule: totally symmetric rotations, the only ones followed, keep the counts. Singlet O2 with a plane stops after the
+   first of its two steps (−149.5633, `A″` still unstable), the lower solution needs no symmetry. (done: f09f3e4)
+4. [ ] Input, output, scans and schemas. A failed SCF after a rotation keeps the unstable solution with a warning, see above;
+   `uhf_follow` returns only the error so far, so it must hand back the last solution, or the caller keep a clone.
 
 Then, with its own design: ROHF (D9).
 

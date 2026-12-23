@@ -1,9 +1,9 @@
-<!-- synced: c4a2ea8 -->
+<!-- synced: f09f3e4 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
 (M4, M5.1–2), unrestricted Hartree–Fock (M8.2). ROHF comes here later. Entry points: `rhf`, `uhf`,
-`rhf_stability`, `uhf_stability`, `HartreeFockError`.
+`rhf_stability`, `uhf_stability`, `uhf_follow`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_symmetry` (dev: `qc_basis`,
 `qc_integral`, `qc_molecule`, `qc_shell`, `qc_utils`) · **Used by:** `qc_calculation`
@@ -15,7 +15,8 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - `uhf` — UHF as a `ScfMethod` with two sets, one J/K call per iteration; `UhfSettings` = `ScfSettings<SpinOccupation>`,
   `UhfResult` with `SpinOrbitals` per spin and `s_squared`. `uhf/reference_values.rs` from `reference_scripts/uhf.py`.
 - `stability` — lowest eigenvalue of the real orbital Hessian (`A + B`) per symmetry and `RotationSpin`; `stability/rotations`
-  sorts the rotations by symmetry. `stability/reference_values.rs` from `reference_scripts/stability.py`.
+  sorts the rotations by symmetry; `stability/follow` (`uhf_follow` → `FollowedUhf`) rotates along the lowest totally symmetric
+  unstable eigenvector and calls `uhf` with that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
 - `common` — system checks and the J/K call of both methods; `test_utils` — fixtures of their tests.
 - `error` — `HartreeFockError`: unsuitable systems, and `Scf(ScfError)` for the iterations.
   `ScfError::Occupation` comes from `ScfSettings::occupation`, checked in the first
@@ -46,9 +47,14 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - Stability: in a linear molecule, rotations between two `Λ > 0` pairs are combined to definite `Λ` (Σ⁺, Σ⁻, |Λ − Λ'|, Λ + Λ'), which
   needs matching signs of the two orbitals of a pair (`Orbitals` guarantees them). Only the `cos` one of two degenerate
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
+- Following: the largest principal angle is 45° (full mixing of two orbitals, right for a dissociated bond), both directions tried,
+  halved until the energy decreases; at most 10 steps. An SCF that doesn't end lower is dropped and the solution before it returned.
 
 ## Verification
 
+- Following vs. PySCF (own loop in `stability.py`), cc-pVDZ, energy (tested 1e-9) and `⟨S²⟩` (1e-7): H2 2.4, 5.0 and N2 3.0 without
+  symmetry and with a plane, singlet O2 without. H2 with D∞h stays at RHF; energy curvature along the eigenvectors vs. eigenvalues
+  (1e-3). Not tested: the halving of the angle, the limit of 10 steps, an SCF that ends higher.
 - Stability vs. PySCF's complete Hessian, cc-pVDZ, ten lowest eigenvalues (tested 1e-8): H2O, N2 (2.074, 3.0), H2 (2.2, 2.4, 5.0), O2
   triplet, OH; with full symmetry (plane for OH) all symmetries together give the complete spectrum of the calculation without
   symmetry; Davidson vs. complete per symmetry; tilted N2; default thresholds within 3e-8. Inconsistent signs within pairs
