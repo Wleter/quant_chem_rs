@@ -1,4 +1,4 @@
-<!-- synced: d337fbf -->
+<!-- synced: 75b06f9 -->
 # qc_scan
 
 Which geometries a potential energy scan computes (D24, M7): grids of named variables, and coordinates

@@ -1,4 +1,4 @@
-<!-- synced: f4820d4 -->
+<!-- synced: 75b06f9 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule

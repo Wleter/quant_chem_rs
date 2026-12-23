@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), increments 1-4 done |
+| M7 PES scans | agreed (2026-12-23), increments 1-4 and 5a done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -405,14 +405,16 @@ counterpoise (M13).
    For increment 5: `qc_cli run` refuses scans until then (`check` accepts them); a restart needs the densities,
    atoms and occupations of `ConvergedPoints` (private in `qc_calculation::scan`); weights of quadrature
    nodes are not in the output of a point.
-5. [ ] Results directory, `-i` index ranges, claiming of points, restart, `collect` to CSV.
-   Verification: two processes compute every point once, a killed run continues.
-   To settle in its design: what is claimed and stored (with array jobs of one point per process a
-   file per point fits better than a file per line).
-   Proposed 2026-12-23, waiting for the author: directory `<stem>.scan/` with `input.json`, one output and one
-   density file per point; a claim is a lock (`File::try_lock`, released by the kernel when a process dies) on a
-   file per point, outputs written to a temporary file and renamed, so a lock that doesn't work between nodes only
-   costs double work; a process without a point of its own starts from the closest saved one; 5a run, 5b `collect`.
+5. a. [x] Results directory, `-i`, claiming of points, restart (author agreed 2026-12-23). (done: 75b06f9)
+   Directory `<stem>.scan/`: `input.json`, `points/0001.json`, `densities/0001.safetensors` (binary, the author asked for
+   a fitting type), `locks/`. A claim is a `File::try_lock` on a file per point (released when a process dies; without
+   working locks only double work). Finished points are skipped, failed ones too without `--retry-failed`; `--force`
+   recomputes. The input must agree except for `memory`, `output` and SCF settings that only help convergence.
+   A process without a converged point starts from the closest saved one. Added to the agreed design: points
+   finished elsewhere are passed to the runner in order, so a continued scan starts its points as an uninterrupted one.
+   b. [ ] `qc_cli collect`. Agreed: units in the column names, bohr, hartree, degrees; weights; status `missing`.
+   Open (author, 2026-12-23): a flat CSV is awkward for atom + diatom; wanted is a representation as a 2D (product)
+   grid, convenient for Legendre decomposition and for other programs. Proposal asked.
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 

@@ -1,4 +1,4 @@
-<!-- synced: d337fbf -->
+<!-- synced: 75b06f9 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -8,9 +8,15 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 ## Modules
 
-- `main` — `clap` types; `run <input> [-o] [--force]`, `check <input>`, `schema --out <dir>`; global `-v`/`-q`.
+- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `schema --out <dir>`; global `-v`/`-q`.
 - `input_file` — `InputFile::read` (format from the extension: `.json5`, `.jsonc`, `.json`, `.toml`), `parse`.
 - `output_file` — `OutputFile::create`/`write`, `write_json`.
+- `scan` — the loop over the points of a scan: claim, check for a result, run or pass on to the runner. Results to be
+  replaced (`--force`, `--retry-failed`) are noted at the start with their modification times, so that one
+  written later by another process counts as done.
+- `scan_directory` — `ScanDirectory`: `open` (input must agree), `claim`, `record`, `write` (temporary file, sync, rename;
+  density before output), `read_density`. File systems without locks: a warning, no claims.
+- `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
 - `build.rs` — `QC_GIT_COMMIT`: full hash, `-modified` when `crates/` or the cargo files differ from it.
 
@@ -24,7 +30,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - An input that can't be read, or has an unknown extension, gives no output file; one that doesn't
   parse does (`input: null`).
 - `run` prints nothing on stdout; `check` prints `{ input, n_points (scans), system }` as JSON there.
-- `run` of an input with a `scan` fails until M7.5.
+- Scans: exit status 1 if any chosen point with a result is not converged, also if it failed in an earlier run.
+  An invalid scan input gives only a message, no directory. Lock files are never removed (a removed one could be locked).
 - Levels: `-q` warnings, default start of each part and result, `-v` SCF iterations and part times.
 
 ## Verification
@@ -33,3 +40,5 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against
   the written schemas.
+- Scans (M7.5a): H2 point by point in any order vs. PySCF (1e-9); 3 processes compute 18 He–H2 points once each; a scan killed
+  after 8 or more points continues with identical energies and start points; a locked point is left out; retry, force, other input.

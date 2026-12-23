@@ -1,4 +1,4 @@
-<!-- synced: d337fbf -->
+<!-- synced: 75b06f9 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -127,7 +127,8 @@ dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2
 - Scans (D24, 2026-12-23): grids are trees of `cartesian`, `line`, `sum` over ranges, quadrature nodes and
   given values; points are named by 1-based index. Jacobi: `r` first → second diatom atom, `R` from its
   centre of mass to the atom, `θ = 0` on the second one's side. A point starts from the previous converged one, or
-  from the first of the current line if that is closer.
+  from the first of the current line if that is closer. Results: a directory per scan, shared by processes through
+  file locks; densities in `safetensors`, everything else in JSON.
 - Parallelism (D15 open): shared-memory and distributed CPU plus GPU wanted eventually.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
