@@ -202,6 +202,29 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
 - Total energies only; interaction energies are M13. Possible later: a smoothness check for points in another state,
   trying two starts and keeping the lower energy.
 
+### Next: integration tests and examples — direction given (author, 2026-12-23), design not agreed
+State at f09cb32: nothing of this is built. The author's local problems exist and run, in the gitignored `inputs/` and
+`analysis/` (so a fresh clone lacks them; look at them first, don't overwrite or delete them):
+- `inputs/li2/li2_scan.json5`: Li2 RHF/cc-pVTZ, 31 distances 3.5–15 bohr. Result: minimum 5.2602 bohr, −14.87169690 Eₕ (spline,
+  not compared with PySCF). `inputs/li2/li2.json5` is a single point: −14.871340809201 Eₕ in PySCF at 5.051 bohr.
+- `inputs/he_h2/he_h2.json5`: He–H2 RHF/aug-cc-pVTZ, r = 1.4 bohr, 6 Gauss–Legendre angles 0–90° × 26 distances. Result: lowest
+  −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°, relative to R = 20 (not compared with PySCF).
+- Both scans, He–H2 with 4 processes, took 18 s in release. Tables by `qc_cli collect` are in `<stem>.scan/`.
+- `analysis/potentials.py` (jupytext percent cells): Li2 curve, He–H2 map, cuts, Legendre coefficients (up to l = 6 within
+  0.12 cm⁻¹). Dependencies: uv group `analysis` (matplotlib, scipy, ipykernel).
+
+Wanted by the author:
+1. **Tests:** small versions, a few points of each problem, in the default suite. Through `qc_cli run` and `collect`, energies
+   vs. stored PySCF values (1e-9 Eₕ; the He–H2 tail is only 1.5e-6 Eₕ deep). Earlier request: inputs in `test_inputs/`, expected
+   results in `reference_output/` inside it. References from a script in `reference_scripts/` (`scan.py` is similar).
+2. **Examples:** the full problems, for the author to look at, not run as tests: instructions to run the input, which
+   gives the data, then a Python script with the plots.
+
+To settle with the author before coding: where the examples live and that they are tracked (`inputs/` and `analysis/` are
+ignored); which points the small tests have; where basis files go (shared with `qc_basis/test_data`, or beside the
+inputs, with the BSE licence text); whether the plots also show PySCF points; pyright in `check.sh` covers only
+`reference_scripts/`.
+
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 
 ### M8 UHF / ROHF

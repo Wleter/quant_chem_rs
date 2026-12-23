@@ -1,10 +1,10 @@
-<!-- synced: ad0396c -->
+<!-- synced: f09cb32 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1 (molecule, basis sets), M2 (one-electron integrals) and M3
-(ERIs) and M4 (minimal RHF) are done. Principles, decisions, features and milestones are in
+built from single-point energies. M1–M7 are done: RHF single points
+and scans through `qc_cli`. Principles, decisions, features and milestones are in
 `roadmap.md`.
 
 Edition 2024, resolver 3. `faer` 0.24 is built at `opt-level = 3` in the dev profile.
@@ -45,7 +45,8 @@ and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `sha2` 0.10 (`qc_utils` feature `file-hash`), `gauss-quad` 0.3 (`qc_scan`, pure Rust, brings in `nalgebra`; author, 2026-12-23), `sysinfo` 0.39 (feature `system` only), `log` 0.4, `clap` 4.6, `jiff` 1, `toml` 1.2 (parsing only) and `anyhow` (`qc_cli`), `unit_systems`
 (git, `coupled_chan_rs` rev `448834e`, feature `au`), the `qc_*` path crates. Python
-(`pyproject.toml`, `uv.lock`): `mpmath`, `pyscf`, `basis-set-exchange`.
+(`pyproject.toml`, `uv.lock`): `mpmath`, `pyscf`, `basis-set-exchange`; group `analysis` (not installed by default):
+`matplotlib`, `scipy`, `ipykernel`, for plots of results.
 
 ## Decided conventions
 
