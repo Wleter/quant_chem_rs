@@ -1,4 +1,4 @@
-<!-- synced: 0dd3834 -->
+<!-- synced: c4a2ea8 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -26,7 +26,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `ScfSettings<O = Occupation>`: `O` = `SpinOccupation` for methods with orbitals per spin.
 - `orbitals` — `Orbitals::of(system, fock)`: diagonalisation per block of `XᵀFX`, merged in
   ascending energy (stable), `N × n_orbitals` coefficients, `labels()` = `OrbitalLabel`
-  (number per symmetry + `SymmetryLabel`, `1σg`); `occupied(&Occupation, n)` = indices (validates
+  (number per symmetry + `SymmetryLabel`, `1σg`); the two orbitals of a pair have matching signs; `occupied(&Occupation, n)` = indices (validates
   per-symmetry counts each call), `occupation(indices)` = counts back (a half-filled pair counts as
   full), `coefficients_of(indices)`, `remove_level_shift(occupied, b)` (unoccupied energies − b,
   re-sorted and renumbered, indices mapped).

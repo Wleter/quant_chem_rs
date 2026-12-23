@@ -1,11 +1,11 @@
-<!-- synced: 31632fe -->
+<!-- synced: c4a2ea8 -->
 # qc_iteration
 
 Iterative numerical methods, independent of what is iterated (R5; name chosen
 over `qc_minimize` because DIIS extrapolates a fixed-point iteration, it minimises no objective).
 Entry points: `Diis`, `lowest_eigenpairs`.
 
-**Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · **Used by:** `qc_scf`
+**Depends on (internal):** `qc_matrix` (dev: `qc_utils`) · **Used by:** `qc_scf`, `qc_hartree_fock`
 
 ## Modules
 
