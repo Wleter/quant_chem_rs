@@ -27,10 +27,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
   fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
-- [ ] **qc_calculation** `src/run.rs` (`run_rhf`) — a molecule that isn't a singlet is rejected by `rhf`
-  only after all electron-repulsion integrals are computed, and `resolve` (so the later `check`) accepts
-  it. Correct but wasteful for large systems. Possible fix: check the multiplicity against the method
-  in `resolve`. (found: ee84fda)
 
 ## Style / structure
 

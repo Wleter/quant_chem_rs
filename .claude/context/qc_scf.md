@@ -1,4 +1,4 @@
-<!-- synced: 0ef4fc7 -->
+<!-- synced: a9d679c -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -43,7 +43,8 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON (HelFEM non-relativistic, GRASP
   relativistic) and their licence, written by `reference_scripts/bse_data.py`. Only HelFEM is
   compiled in; GRASP waits for D27.
-- `input` — the `scf` input section (M6.1): `ScfInput` (all entries defaulted, container
+- `input` — the `scf` input section (M6.1): `ScfInput<O>` (`O` = form of `occupation`: flat map by default, `SpinOccupationInput`
+  `{ alpha, beta }` for methods with orbitals per spin; `to_settings` for each; all entries defaulted, container
   `serde(default)`; `overlap_threshold` 1e-8 is read by the caller for `ScfSystem::new`),
   `ConvergenceInput` (defaults `[1e-10, "Hartree"]`, `[1e-7, "Hartree"]`, 100; partial overrides;
   energies are `unit_systems` `Scalar<Energy>`, converted to Eₕ in `to_settings`, `ScfInputError::Unit`
