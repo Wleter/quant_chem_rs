@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_matrix.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 qc_utils.workspace = true
