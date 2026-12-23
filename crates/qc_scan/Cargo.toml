@@ -7,11 +7,12 @@ edition.workspace = true
 gauss-quad.workspace = true
 qc_molecule.workspace = true
 qc_symmetry.workspace = true
-qc_utils = { workspace = true, features = ["input"] }
+qc_utils = { workspace = true, features = ["input", "file-hash"] }
 schemars.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+unit_systems.workspace = true
 
 [dev-dependencies]
 json5.workspace = true
-serde_json.workspace = true

@@ -6,6 +6,7 @@ use qc_molecule::{
 };
 use qc_symmetry::PlanarSymmetry;
 
+use crate::formula::Formula;
 use crate::{
     Grid,
     GridValue,
@@ -36,6 +37,24 @@ pub(crate) enum Coordinates {
         distance: usize,
         theta: usize,
     },
+    /// Positions as formulas of the variables.
+    Formula {
+        atoms: Vec<FormulaAtom>,
+        /// For each variable, the factor from its atomic unit to the unit it has in the formulas.
+        factors: Vec<f64>,
+        /// The unit of the formulas' results in bohr.
+        to_bohr: f64,
+    },
+    /// Given geometries, one for each point.
+    Geometries(Vec<Vec<Atom>>),
+}
+
+/// An atom at a position given by formulas.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FormulaAtom {
+    pub(crate) element: Element,
+    pub(crate) position: [Formula; 3],
+    pub(crate) ghost: bool,
 }
 
 /// The atoms at one point of a [`Scan`].
@@ -61,12 +80,13 @@ impl Scan {
     ///
     /// Panics if the grid has no point `index`.
     pub fn geometry(&self, index: usize) -> Geometry {
-        self.coordinates.geometry(&self.grid.points()[index])
+        self.coordinates.geometry(index, &self.grid.points()[index])
     }
 }
 
 impl Coordinates {
-    fn geometry(&self, point: &[GridValue]) -> Geometry {
+    /// Returns the geometry at `point`, the point `index` of the grid.
+    fn geometry(&self, index: usize, point: &[GridValue]) -> Geometry {
         match *self {
             Self::Diatomic {
                 atoms: [first, second],
@@ -100,6 +120,26 @@ impl Coordinates {
                     plane: Some(PlanarSymmetry::new([0.0; 3], [0.0, 1.0, 0.0])),
                 }
             }
+            Self::Formula {
+                ref atoms,
+                ref factors,
+                to_bohr,
+            } => {
+                let variables: Vec<f64> = point.iter().zip(factors).map(|(x, factor)| x.value * factor).collect();
+                let atom = |atom: &FormulaAtom| Atom {
+                    element: atom.element,
+                    position: atom.position.each_ref().map(|formula| formula.evaluate(&variables) * to_bohr),
+                    ghost: atom.ghost,
+                };
+                Geometry {
+                    atoms: atoms.iter().map(atom).collect(),
+                    plane: None,
+                }
+            }
+            Self::Geometries(ref geometries) => Geometry {
+                atoms: geometries[index].clone(),
+                plane: None,
+            },
         }
     }
 }

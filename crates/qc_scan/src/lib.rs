@@ -5,6 +5,7 @@
 //! according to these values. Both are described in input files by a
 //! [`ScanInput`](input::ScanInput), which builds the scan.
 
+mod formula;
 mod grid;
 pub mod input;
 mod scan;

@@ -2,14 +2,20 @@
 //!
 //! The format: the first line holds the number of atoms `N`, the second line is a free comment,
 //! and each of the next `N` lines is `symbol x y z` with coordinates in ångström. Fields are
-//! separated by whitespace. Symbols are matched ignoring ASCII case. Only blank lines may follow
-//! the atoms, so a multi-frame file (trajectory) is rejected rather than silently truncated.
+//! separated by whitespace. Symbols are matched ignoring ASCII case. A file may hold several
+//! geometries (frames) one after the other, with any number of blank lines between them. Where one
+//! geometry is expected, such a file is rejected rather than silently truncated.
 
 use std::io;
+use std::iter::{
+    Enumerate,
+    Peekable,
+};
 use std::path::{
     Path,
     PathBuf,
 };
+use std::str::Lines;
 
 use thiserror::Error;
 
@@ -29,7 +35,7 @@ pub struct XyzParseError {
     pub reason: String,
 }
 
-/// Error returned by [`read_xyz`].
+/// Error returned by [`read_xyz`] and [`read_xyz_frames`].
 #[derive(Debug, Error)]
 pub enum XyzError {
     /// The file couldn't be read.
@@ -48,12 +54,27 @@ pub enum XyzError {
 /// Returns [`XyzError::Io`] if the file can't be read and [`XyzError::Parse`] if it isn't valid
 /// `.xyz`.
 pub fn read_xyz(path: &Path) -> Result<Vec<Atom>, XyzError> {
+    read(path, parse_xyz)
+}
+
+/// Reads all geometries of an `.xyz` file, see [`parse_xyz_frames`].
+///
+/// # Errors
+///
+/// Returns [`XyzError::Io`] if the file can't be read and [`XyzError::Parse`] if it isn't valid
+/// `.xyz`.
+pub fn read_xyz_frames(path: &Path) -> Result<Vec<Vec<Atom>>, XyzError> {
+    read(path, parse_xyz_frames)
+}
+
+/// Reads the file at `path` with `parse`.
+fn read<T>(path: &Path, parse: impl Fn(&str) -> Result<T, XyzParseError>) -> Result<T, XyzError> {
     let text = std::fs::read_to_string(path).map_err(|source| XyzError::Io {
         path: path.to_owned(),
         source,
     })?;
 
-    parse_xyz(&text).map_err(|error| XyzError::Parse {
+    parse(&text).map_err(|error| XyzError::Parse {
         path: path.to_owned(),
         error,
     })
@@ -79,36 +100,100 @@ pub fn read_xyz(path: &Path) -> Result<Vec<Atom>, XyzError> {
 /// assert!((atoms[1].position[2] - 0.74 / 0.529_177_210_544).abs() < 1e-12);
 /// ```
 pub fn parse_xyz(text: &str) -> Result<Vec<Atom>, XyzParseError> {
-    let error = |line: usize, reason: String| XyzParseError { line, reason };
-    let mut lines = text.lines().enumerate().map(|(index, line)| (index + 1, line));
+    let mut lines = NumberedLines::new(text);
+    let atoms = parse_frame(&mut lines)?;
+    match lines.next_filled() {
+        None => Ok(atoms),
+        Some((line, _)) => Err(XyzParseError {
+            line,
+            reason: format!(
+                "unexpected content after the {} atoms (expected a single geometry)",
+                atoms.len()
+            ),
+        }),
+    }
+}
 
-    let count_line = lines.next().map_or("", |(_, line)| line);
-    let n_atoms: usize = count_line
-        .trim()
-        .parse()
-        .map_err(|_| error(1, format!("expected the number of atoms, found `{}`", count_line.trim())))?;
+/// Parses all geometries of `.xyz` text, at least one, each as [`parse_xyz`] does.
+///
+/// # Errors
+///
+/// Returns an [`XyzParseError`] as [`parse_xyz`] does, for the first geometry that is invalid.
+///
+/// # Examples
+///
+/// ```
+/// use qc_molecule::xyz::parse_xyz_frames;
+///
+/// let frames = parse_xyz_frames("1\n\nH 0 0 0\n1\n\nH 0 0 1\n").unwrap();
+/// assert_eq!(frames.len(), 2);
+/// ```
+pub fn parse_xyz_frames(text: &str) -> Result<Vec<Vec<Atom>>, XyzParseError> {
+    let mut lines = NumberedLines::new(text);
+    let mut frames = vec![parse_frame(&mut lines)?];
+    while lines.next_filled().is_some() {
+        frames.push(parse_frame(&mut lines)?);
+    }
+    Ok(frames)
+}
+
+/// The lines of a text with their numbers, counted from 1.
+struct NumberedLines<'a> {
+    lines: Peekable<Enumerate<Lines<'a>>>,
+    /// The number of the last line taken.
+    last: usize,
+}
+
+impl<'a> NumberedLines<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            lines: text.lines().enumerate().peekable(),
+            last: 0,
+        }
+    }
+
+    /// Skips blank lines and returns the first other one, which stays the next line.
+    fn next_filled(&mut self) -> Option<(usize, &'a str)> {
+        while self.lines.next_if(|(_, line)| line.trim().is_empty()).is_some() {}
+        self.lines.peek().map(|&(index, line)| (index + 1, line))
+    }
+}
+
+impl<'a> Iterator for NumberedLines<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (index, line) = self.lines.next()?;
+        self.last = index + 1;
+        Some((self.last, line))
+    }
+}
+
+/// Parses one geometry from its atom count to its last atom.
+fn parse_frame(lines: &mut NumberedLines<'_>) -> Result<Vec<Atom>, XyzParseError> {
+    let error = |line: usize, reason: String| XyzParseError { line, reason };
+
+    let (count_number, count_line) = lines.next().unwrap_or((1, ""));
+    let n_atoms: usize = count_line.trim().parse().map_err(|_| {
+        error(
+            count_number,
+            format!("expected the number of atoms, found `{}`", count_line.trim()),
+        )
+    })?;
     // The comment line is ignored.
     lines.next();
 
     let to_bohr = length_unit_to_bohr("Angstrom").expect("unit_systems defines Angstrom");
-    let mut atoms = Vec::with_capacity(n_atoms);
+    let mut atoms = Vec::new();
     for (number, line) in lines.by_ref().take(n_atoms) {
         atoms.push(parse_atom_line(line, to_bohr).map_err(|reason| error(number, reason))?);
     }
     if atoms.len() < n_atoms {
         return Err(error(
-            text.lines().count(),
+            lines.last,
             format!("expected {n_atoms} atom lines, but the file ends after {}", atoms.len()),
         ));
     }
-
-    if let Some((number, _)) = lines.find(|(_, line)| !line.trim().is_empty()) {
-        return Err(error(
-            number,
-            format!("unexpected content after the {n_atoms} atoms (multi-frame files are not supported)"),
-        ));
-    }
-
     Ok(atoms)
 }
 
@@ -166,7 +251,7 @@ mod tests {
             (
                 "1\n\nH 0 0 0\n\n1\n\nH 0 0 1\n",
                 5,
-                "unexpected content after the 1 atoms (multi-frame files are not supported)",
+                "unexpected content after the 1 atoms (expected a single geometry)",
             ),
         ];
         for (text, line, reason) in cases {
@@ -178,6 +263,31 @@ mod tests {
                 }),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn parses_several_frames() {
+        let text = "1\nfirst\nH 0 0 0\n2\n\nO 0 0 0\nH 0 0 1\n\n \n1\nlast\nHe 0 0 0\n\n";
+        let frames = parse_xyz_frames(text).unwrap();
+        let symbols: Vec<Vec<_>> = frames
+            .iter()
+            .map(|atoms| atoms.iter().map(|atom| atom.element.symbol()).collect())
+            .collect();
+        assert_eq!(symbols, [vec!["H"], vec!["O", "H"], vec!["He"]]);
+        assert_eq!(
+            parse_xyz_frames("1\n\nH 0 0 1\n").unwrap(),
+            [parse_xyz("1\n\nH 0 0 1\n").unwrap()]
+        );
+
+        // Line numbers count from the start of the file.
+        for (text, line) in [
+            ("", 1),
+            ("1\n\nH 0 0 0\n\nH 0 0 1\n", 5),
+            ("1\n\nH 0 0 0\n1\n\nH 0 0\n", 6),
+            ("1\n\nH 0 0 0\n2\n\nH 0 0 0\n", 6),
+        ] {
+            assert_eq!(parse_xyz_frames(text).unwrap_err().line, line, "{text:?}");
         }
     }
 

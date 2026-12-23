@@ -23,6 +23,25 @@
 //! }
 //! ```
 //!
+//! The coordinates are `diatomic`, `jacobi`, `formula` (positions as formulas of any variables) or
+//! `geometries` (a list of geometries in a file, without a grid):
+//!
+//! ```json5
+//! {
+//!   coordinates: "formula",
+//!   unit: "Angstrom",
+//!   atoms: [
+//!     { element: "O", position: [0, 0, 0] },
+//!     { element: "H", position: ["d * sin(phi / 2)", 0, "d * cos(phi / 2)"] },
+//!     { element: "H", position: ["-d * sin(phi / 2)", 0, "d * cos(phi / 2)"] },
+//!   ],
+//!   grid: { type: "cartesian", components: [
+//!     { type: "points", name: "phi", values: [104.5], unit: "deg" },
+//!     { type: "linear", name: "d", start: 0.9, end: 1.1, n: 5, unit: "Angstrom" },
+//!   ] },
+//! }
+//! ```
+//!
 //! A [`GridInput`] is either a list of values of one variable (`linear`, `log`, `points`,
 //! `gauss_legendre`, `gauss_legendre_cos`) or a combination of other grids:
 //!
@@ -36,6 +55,7 @@
 mod grid;
 mod scan;
 
+pub use crate::formula::FormulaError;
 pub use grid::{
     GridInput,
     GridInputError,
@@ -43,6 +63,8 @@ pub use grid::{
 };
 pub use scan::{
     CoordinatesInput,
+    FormulaAtomInput,
+    PositionInput,
     ScanInput,
     ScanInputError,
 };
