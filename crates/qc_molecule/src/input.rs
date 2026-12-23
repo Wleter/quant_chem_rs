@@ -179,13 +179,17 @@ impl AtomInput {
 }
 
 /// Returns the size of one length `unit` in bohr, using the `unit_systems` length units.
-pub(crate) fn length_unit_to_bohr(unit: &str) -> Result<f64, UnitError> {
+///
+/// # Errors
+///
+/// Returns an error if `unit` is not one of [`length_unit_names`].
+pub fn length_unit_to_bohr(unit: &str) -> Result<f64, UnitError> {
     units_converter().try_scalar_value(&Scalar::new(1.0, Length, unit))
 }
 
-/// Returns the names of the `unit_systems` length units, the allowed values of
+/// Returns the names of the `unit_systems` length units, e.g. the allowed values of
 /// [`MoleculeInput::unit`] in the schema.
-fn length_unit_names() -> Vec<&'static str> {
+pub fn length_unit_names() -> Vec<&'static str> {
     units_converter()
         .registry
         .get::<Length>()

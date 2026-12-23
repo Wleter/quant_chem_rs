@@ -1,0 +1,16 @@
+[package]
+name = "qc_scan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gauss-quad.workspace = true
+qc_molecule.workspace = true
+qc_utils = { workspace = true, features = ["input"] }
+schemars.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+json5.workspace = true
+serde_json.workspace = true
