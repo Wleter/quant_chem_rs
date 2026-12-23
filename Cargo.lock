@@ -1755,6 +1755,7 @@ dependencies = [
  "gauss-quad",
  "json5",
  "qc_molecule",
+ "qc_symmetry",
  "qc_utils",
  "schemars",
  "serde",

@@ -1,5 +1,8 @@
 //! Chemical elements, identified by atomic number and symbol.
 
+#[rustfmt::skip]
+mod isotope_masses;
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -9,6 +12,8 @@ use serde::{
     Serialize,
 };
 use thiserror::Error;
+
+use self::isotope_masses::MOST_ABUNDANT_ISOTOPE_MASSES;
 
 /// Element symbols, index `Z − 1` holds the symbol of atomic number `Z`.
 const SYMBOLS: [&str; 118] = [
@@ -83,6 +88,15 @@ impl Element {
     pub const fn symbol(self) -> &'static str {
         SYMBOLS[self.atomic_number as usize - 1]
     }
+
+    /// Returns the mass of the most abundant isotope as a neutral atom, in unified atomic mass
+    /// units, or `None` if the element has no characteristic natural abundance (Tc, Pm, and Po
+    /// onwards except Th, Pa and U).
+    ///
+    /// The masses have 6 decimals.
+    pub const fn most_abundant_isotope_mass(self) -> Option<f64> {
+        MOST_ABUNDANT_ISOTOPE_MASSES[self.atomic_number as usize - 1]
+    }
 }
 
 impl fmt::Display for Element {
@@ -156,6 +170,39 @@ mod tests {
         ];
         for (symbol, z) in expected {
             assert_eq!(Element::from_symbol(symbol).map(Element::atomic_number), Some(z), "{symbol}");
+        }
+    }
+
+    #[test]
+    fn most_abundant_isotope_masses() {
+        // Atomic Mass Evaluation 2020, rounded. The table is older, which changes the last digits
+        // of heavy elements.
+        let expected = [
+            ("H", 1.007825),
+            ("He", 4.002603),
+            ("Li", 7.016003),
+            ("O", 15.994915),
+            ("K", 38.963706),
+            ("Rb", 84.911790),
+            ("Sr", 87.905612),
+            ("Cs", 132.905452),
+            ("U", 238.050787),
+        ];
+        for (symbol, mass) in expected {
+            let element = Element::from_symbol(symbol).unwrap();
+            let difference = element.most_abundant_isotope_mass().unwrap() - mass;
+            assert!(difference.abs() < 1e-5, "{symbol}: {difference}");
+        }
+        for symbol in ["Tc", "Pm", "Po", "Ra", "Np", "Og"] {
+            assert_eq!(
+                Element::from_symbol(symbol).unwrap().most_abundant_isotope_mass(),
+                None,
+                "{symbol}"
+            );
+        }
+        // A nuclide weighs nearly a whole number of units, unlike an average over isotopes.
+        for mass in MOST_ABUNDANT_ISOTOPE_MASSES.into_iter().flatten() {
+            assert!((mass - mass.round()).abs() < 0.1, "{mass}");
         }
     }
 

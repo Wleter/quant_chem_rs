@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 gauss-quad.workspace = true
 qc_molecule.workspace = true
+qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["input"] }
 schemars.workspace = true
 serde.workspace = true
