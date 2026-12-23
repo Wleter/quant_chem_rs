@@ -173,8 +173,7 @@ pub enum ScanOccupation {
     /// As many orbitals per symmetry species as at the point whose density is the start, so that
     /// the scan stays in one electronic configuration. It needs the same symmetry at every point,
     /// see `symmetry`, and `start: "previous_point"`. The first point has the orbitals of lowest
-    /// energy, or those given in `scf.occupation`. Where these fill only one orbital of a
-    /// degenerate pair, no count per species describes them, and the later points fail.
+    /// energy, or those given in `scf.occupation`.
     PreviousPoint,
 }
 

@@ -83,6 +83,26 @@ impl Density {
     pub fn spin(&self) -> Matrix {
         self.alpha.clone() - self.beta()
     }
+
+    /// Returns the expectation value `⟨S²⟩` of the squared total spin of the determinant with this
+    /// density, for basis functions with the overlap matrix `overlap`.
+    ///
+    /// It is `M (M + 1) + N_β − tr(P^α S P^β S)` with `M = (N_α − N_β)/2` (Szabo and Ostlund,
+    /// *Modern Quantum Chemistry*, equation 2.271). If the spin-down electrons occupy orbitals
+    /// within the space of the spin-up ones, the last two terms cancel, and the determinant has the
+    /// definite spin `M`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `overlap` has another size than the density matrices.
+    pub fn s_squared(&self, overlap: &Matrix) -> f64 {
+        let (alpha, beta) = (&self.alpha, self.beta());
+        let (n_alpha, n_beta) = (alpha.elementwise_dot(overlap), beta.elementwise_dot(overlap));
+        let m = 0.5 * (n_alpha - n_beta);
+        // tr(A B) is the elementwise product of A and Bᵀ, and (P^β S)ᵀ = S P^β.
+        let shared = (alpha * overlap).elementwise_dot(&(overlap * beta));
+        m * (m + 1.0) + n_beta - shared
+    }
 }
 
 impl PartialEq for Density {
@@ -125,5 +145,23 @@ mod tests {
         assert_approx_eq!(abs mat => density.total(), expected([1.36, 0.48, 0.48, 1.64]), 1e-15);
         assert_approx_eq!(abs mat => density.spin(), expected([0.64, -0.48, -0.48, 0.36]), 1e-15);
         assert_ne!(density, Density::closed_shell(alpha.as_ref()));
+        // The spin-down orbital lies in the space of the others: a doublet.
+        assert_approx_eq!(abs => density.s_squared(&Matrix::identity(2)), 0.75, 1e-15);
+    }
+
+    #[test]
+    fn test_s_squared() {
+        // One electron of each spin in normalised orbitals with overlap s: ⟨S²⟩ = 1 − s², a
+        // singlet for equal orbitals, half singlet and half triplet for orthogonal ones.
+        let s = 0.3;
+        let overlap = Matrix::from_column_major(2, 2, vec![1.0, s, s, 1.0]);
+        let first = Matrix::from_column_major(2, 1, vec![1.0, 0.0]);
+        let second = Matrix::from_column_major(2, 1, vec![0.0, 1.0]);
+        let density = Density::open_shell(first.as_ref(), second.as_ref());
+        assert_approx_eq!(abs => density.s_squared(&overlap), 1.0 - s * s, 1e-15);
+        assert_approx_eq!(abs => Density::closed_shell(first.as_ref()).s_squared(&overlap), 0.0, 1e-15);
+        let none = Matrix::zeros(2, 0);
+        let electron = Density::open_shell(first.as_ref(), none.as_ref());
+        assert_approx_eq!(abs => electron.s_squared(&overlap), 0.75, 1e-15);
     }
 }

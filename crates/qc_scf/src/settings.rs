@@ -31,7 +31,7 @@ use crate::{
 ///     commutator: 1e-7,
 ///     max_iterations: 100,
 /// };
-/// let settings = ScfSettings::new(convergence);
+/// let settings: ScfSettings = ScfSettings::new(convergence);
 /// assert_eq!(settings.guess, Guess::Sap);
 /// assert_eq!(settings.occupation, Occupation::Aufbau);
 /// assert_eq!(settings.acceleration, Acceleration::Diis { history: 8 });
@@ -43,12 +43,15 @@ use crate::{
 /// };
 /// assert_eq!(plain.convergence, convergence);
 /// ```
+///
+/// The type `O` of the occupation depends on the method: an [`Occupation`] if both spins share
+/// their orbitals, a [`SpinOccupation`](crate::SpinOccupation) if each spin has its own.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ScfSettings {
+pub struct ScfSettings<O = Occupation> {
     /// Where the iterations start.
     pub guess: Guess,
     /// Which orbitals the electrons occupy.
-    pub occupation: Occupation,
+    pub occupation: O,
     /// When the iterations count as converged, and when they give up.
     pub convergence: Convergence,
     /// How the Fock matrices of earlier iterations are used to converge faster.
@@ -59,13 +62,13 @@ pub struct ScfSettings {
     pub level_shift: Option<LevelShift>,
 }
 
-impl ScfSettings {
-    /// Returns settings with the given thresholds, the default [`Guess`], [`Occupation`] and
-    /// [`Acceleration`], and neither damping nor level shift.
+impl<O: Default> ScfSettings<O> {
+    /// Returns settings with the given thresholds, the default [`Guess`] and [`Acceleration`], the
+    /// orbitals of lowest energy occupied, and neither damping nor level shift.
     pub fn new(convergence: Convergence) -> Self {
         Self {
             guess: Guess::default(),
-            occupation: Occupation::default(),
+            occupation: O::default(),
             convergence,
             acceleration: Acceleration::default(),
             damping: None,

@@ -1,10 +1,6 @@
 //! Restricted Hartree–Fock for closed shells.
 
-use qc_jk::{
-    Jk,
-    JkBuilder,
-    JkRequest,
-};
+use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
 use qc_scf::{
     Density,
@@ -21,6 +17,10 @@ use qc_scf::{
 };
 
 use crate::HartreeFockError;
+use crate::common::{
+    check_system,
+    coulomb_exchange,
+};
 
 /// A converged restricted Hartree–Fock solution. Energies are in Eₕ.
 #[derive(Clone, Debug)]
@@ -76,8 +76,9 @@ impl RhfResult {
 /// - [`HartreeFockError::NotSinglet`] if the molecule has unpaired electrons.
 /// - [`HartreeFockError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
 /// - [`HartreeFockError::Scf`] if the iterations fail: [`ScfSettings::occupation`] doesn't fit the
-///   orbitals, the thresholds of [`ScfSettings::convergence`] are not met in time, or a Fock matrix
-///   cannot be extrapolated or diagonalised.
+///   orbitals, the thresholds of [`ScfSettings::convergence`] are not met in time, only one orbital
+///   of a degenerate pair ends up occupied, or a Fock matrix cannot be extrapolated or
+///   diagonalised.
 ///
 /// # Panics
 ///
@@ -144,21 +145,12 @@ impl RhfResult {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSettings) -> Result<RhfResult, HartreeFockError> {
-    assert!(
-        jk.basis() == system.basis(),
-        "the J/K builder and the system have different bases"
-    );
     if system.multiplicity() != 1 {
         return Err(HartreeFockError::NotSinglet {
             multiplicity: system.multiplicity(),
         });
     }
-    let n_occupied = system.n_alpha();
-    let n_orbitals = system.orthogonalization().n_orbitals();
-    if n_occupied > n_orbitals {
-        return Err(HartreeFockError::BasisTooSmall { n_occupied, n_orbitals });
-    }
-
+    check_system(system, jk)?;
     let mut method = Restricted {
         system,
         jk,
@@ -220,10 +212,7 @@ impl ScfMethod for Restricted<'_> {
 /// Returns `F = h + J[P] − K[P^α]` for a closed shell with the density matrix `alpha` of each spin.
 /// One build for `P^α` suffices, because `J[P] = 2 J[P^α]`.
 fn fock_matrix(system: &ScfSystem, jk: &mut dyn JkBuilder, alpha: &Matrix) -> Matrix {
-    let built = jk.build(&[alpha.as_ref()], JkRequest::JK).pop();
-    let Some(Jk { j: Some(j), k: Some(k) }) = built else {
-        panic!("a J/K builder returns both requested matrices for each density");
-    };
+    let [(j, k)] = coulomb_exchange(jk, [alpha]);
     system.core_hamiltonian().clone() + &j + &j - &k
 }
 
@@ -234,8 +223,6 @@ mod reference_values;
 
 #[cfg(test)]
 mod tests {
-    use qc_integral::EriTensor;
-    use qc_jk::InCoreJk;
     use qc_molecule::{
         Atom,
         Element,
@@ -261,7 +248,6 @@ mod tests {
         Symmetry,
     };
     use qc_utils::assert_approx_eq;
-    use qc_utils::memory::MemoryBudget;
 
     use super::reference_values::{
         CO_CC_PVDZ,
@@ -277,6 +263,14 @@ mod tests {
         N2_STRETCHED_PI_G,
     };
     use super::*;
+    use crate::test_utils::{
+        PYSCF_TOLERANCE,
+        SUGGESTED,
+        TIGHT,
+        per_symmetry,
+        setup,
+        setup_with,
+    };
     use qc_basis::test_utils::{
         CC_PVDZ,
         CC_PVDZ_HCNO,
@@ -285,28 +279,11 @@ mod tests {
         molecule,
     };
 
-    /// The errors of the orbital energies are several times the commutator.
-    const TIGHT: Convergence = Convergence {
-        energy: 1e-11,
-        commutator: 1e-11,
-        max_iterations: 100,
-    };
-
-    /// Absolute tolerance for total and orbital energies against PySCF, in Eₕ.
-    const PYSCF_TOLERANCE: f64 = 1e-9;
-
     /// Absolute tolerance for orbital energies of the SAP Hamiltonian against PySCF, in Eₕ. The
     /// screening charges are large and of both signs, so the rounding errors of PySCF's integrals
     /// reach 4.5e-13. For the energy that differs most in spherical cc-pVDZ, 1.3e-12, integrals
     /// with 40 digits agree with this crate to 5e-15.
     const SAP_TOLERANCE: f64 = 5e-12;
-
-    /// The thresholds suggested in [`Convergence`].
-    const SUGGESTED: Convergence = Convergence {
-        energy: 1e-10,
-        commutator: 1e-7,
-        max_iterations: 100,
-    };
 
     /// A molecule with its total and orbital energies.
     pub(super) struct RhfReference {
@@ -370,34 +347,8 @@ mod tests {
         (molecule, basis)
     }
 
-    /// The occupation with the given counts per species of the blocks of `system`, the species
-    /// named as displayed.
-    fn per_symmetry(system: &ScfSystem<'_>, counts: &[(&str, usize)]) -> Occupation {
-        let species = |name: &str| {
-            system
-                .orthogonalization()
-                .blocks()
-                .iter()
-                .map(|block| block.label().species())
-                .find(|species| species.to_string() == name)
-                .unwrap_or_else(|| panic!("no species {name}"))
-        };
-        Occupation::PerSymmetry(counts.iter().map(|&(name, count)| (species(name), count)).collect())
-    }
-
     /// The ground configuration of N2 in doubly occupied orbitals per species.
     const N2_GROUND: [(&str, usize); 3] = [("σg", 3), ("σu", 2), ("πu", 1)];
-
-    /// The system with the symmetry of the molecule, and its J/K builder.
-    fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis) -> (ScfSystem<'a>, InCoreJk<'a>) {
-        setup_with(molecule, basis, &Symmetry::detect(molecule, basis))
-    }
-
-    fn setup_with<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (ScfSystem<'a>, InCoreJk<'a>) {
-        let system = ScfSystem::new(molecule, basis, symmetry, 1e-8).unwrap();
-        let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
-        (system, InCoreJk::new(eri))
-    }
 
     /// Solves with the default guess and acceleration.
     fn solve(molecule: &Molecule, basis: &AoBasis, convergence: &Convergence) -> Result<RhfResult, HartreeFockError> {
@@ -845,6 +796,25 @@ mod tests {
             error,
             HartreeFockError::Scf(OccupationError::WrongTotal { given: 6, required: 7 }.into())
         );
+    }
+
+    #[test]
+    fn test_half_filled_pair() {
+        // Eight electron pairs in singlet O2: aufbau fills one of the two πg orbitals. The STO-3G
+        // basis has no δ functions that such a density would mix with σ, so the iterations meet
+        // the thresholds all the same.
+        let o2 = molecule(&[("O", [0.0; 3]), ("O", [0.0, 0.0, 2.28])], 0, 1);
+        let basis = ao_basis(&o2, STO_3G, ShellKind::Spherical);
+        let error = solve(&o2, &basis, &SUGGESTED).unwrap_err();
+        let HartreeFockError::Scf(ScfError::HalfFilledPair { species, history }) = error else {
+            panic!("{error}");
+        };
+        assert_eq!(species.to_string(), "πg");
+        assert!(history.last().unwrap().commutator < SUGGESTED.commutator);
+        // A plane through the axis as the only symmetry has no pairs.
+        let plane = Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]));
+        let (system, mut jk) = setup_with(&o2, &basis, &plane);
+        rhf(&system, &mut jk, &ScfSettings::new(SUGGESTED)).unwrap();
     }
 
     #[test]

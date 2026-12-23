@@ -6,6 +6,7 @@ use qc_matrix::{
     EigenError,
     Matrix,
 };
+use qc_symmetry::SymmetryLabel;
 use thiserror::Error;
 
 use crate::{
@@ -108,6 +109,24 @@ pub enum ScfError {
         /// Every iteration, in order.
         history: Vec<ScfIteration>,
     },
+    /// At the end of the iterations, only one orbital of a degenerate `Λ > 0` pair of a linear
+    /// molecule was occupied.
+    ///
+    /// The density is then not symmetric about the axis. Its Fock matrix mixes orbitals of
+    /// different `Λ`, which orbitals of definite `Λ` cannot follow, so the iterations usually don't
+    /// converge.
+    #[error(
+        "only one orbital of a degenerate {species} pair is occupied after {} iterations, so the electron density \
+         doesn't have the symmetry of the linear molecule: use a plane through the axis as the only symmetry \
+         (`symmetry: {{ plane: \"xz\" }}` in input files), or an occupation per symmetry without such a pair",
+        history.len()
+    )]
+    HalfFilledPair {
+        /// The species of the pair, such as `πu`.
+        species: SymmetryLabel,
+        /// Every iteration, in order.
+        history: Vec<ScfIteration>,
+    },
     /// A Fock matrix could not be extrapolated or diagonalised, e.g. because the iterations
     /// diverged.
     #[error("cannot extrapolate or diagonalise the Fock matrix")]
@@ -131,6 +150,8 @@ pub enum ScfError {
 /// # Errors
 ///
 /// - [`ScfError::Occupation`] if the method cannot fill the orbitals.
+/// - [`ScfError::HalfFilledPair`] if only one orbital of a degenerate pair is occupied when the
+///   thresholds are met or the iterations run out. Before that it is allowed.
 /// - [`ScfError::NotConverged`] if the thresholds are not met in time.
 /// - [`ScfError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
 ///
@@ -138,7 +159,11 @@ pub enum ScfError {
 ///
 /// Panics if the density of [`Guess::Density`] and `system` have different numbers of basis
 /// functions, or `method` returns lists of another length than [`ScfMethod::n_sets`].
-pub fn iterate(system: &ScfSystem<'_>, method: &mut dyn ScfMethod, settings: &ScfSettings) -> Result<ScfSolution, ScfError> {
+pub fn iterate<O>(
+    system: &ScfSystem<'_>,
+    method: &mut dyn ScfMethod,
+    settings: &ScfSettings<O>,
+) -> Result<ScfSolution, ScfError> {
     let n_sets = method.n_sets();
     let convergence = &settings.convergence;
     let mut diis = match settings.acceleration {
@@ -165,6 +190,8 @@ pub fn iterate(system: &ScfSystem<'_>, method: &mut dyn ScfMethod, settings: &Sc
     let mut energy_change = f64::INFINITY;
     let mut largest_commutator = f64::INFINITY;
     let mut history = Vec::new();
+    // The species of a pair with one occupied orbital in the last iteration.
+    let mut half_filled = None;
     for iteration in 1..=convergence.max_iterations {
         let orbitals = match &level_shift {
             Some((shifts, _)) => effective_focks
@@ -182,6 +209,10 @@ pub fn iterate(system: &ScfSystem<'_>, method: &mut dyn ScfMethod, settings: &Sc
             density,
         } = method.occupy(&orbitals)?;
         assert_eq!(occupied.len(), n_sets, "one list of occupied orbitals per set");
+        half_filled = orbitals
+            .iter()
+            .zip(&occupied)
+            .find_map(|(orbitals, occupied)| orbitals.half_filled_pair(occupied));
         let ScfStep {
             electronic_energy,
             focks,
@@ -208,6 +239,9 @@ pub fn iterate(system: &ScfSystem<'_>, method: &mut dyn ScfMethod, settings: &Sc
         });
         debug!("SCF iteration {iteration:3}: energy {energy:.10} Hartree, commutator {largest_commutator:.2e}");
         if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
+            if let Some(species) = half_filled {
+                return Err(ScfError::HalfFilledPair { species, history });
+            }
             let (orbitals, occupied) = match level_shift {
                 Some((_, size)) => orbitals
                     .iter()
@@ -249,6 +283,9 @@ pub fn iterate(system: &ScfSystem<'_>, method: &mut dyn ScfMethod, settings: &Sc
                 });
                 (shifts.collect(), level_shift.shift)
             });
+    }
+    if let Some(species) = half_filled {
+        return Err(ScfError::HalfFilledPair { species, history });
     }
     Err(ScfError::NotConverged {
         iterations: convergence.max_iterations,
@@ -369,7 +406,7 @@ mod tests {
         let mut energies = Vec::new();
         for (damping, level_shift) in [(None, None), (Some(damping), Some(level_shift))] {
             for acceleration in [Acceleration::None, Acceleration::default()] {
-                let settings = ScfSettings {
+                let settings: ScfSettings = ScfSettings {
                     damping,
                     level_shift,
                     acceleration,

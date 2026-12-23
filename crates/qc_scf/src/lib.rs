@@ -43,6 +43,8 @@ pub use iterate::{
 pub use occupation::{
     Occupation,
     OccupationError,
+    Spin,
+    SpinOccupation,
 };
 pub use orbitals::{
     OrbitalLabel,

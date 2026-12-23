@@ -43,7 +43,6 @@ use qc_scf::{
     ScfSettings,
     ScfSystem,
 };
-use qc_symmetry::SymmetryLabel;
 
 use crate::output::error_text;
 use crate::{
@@ -144,7 +143,9 @@ impl ResolvedInput {
         let result = timed("SCF iterations", &mut timings.scf, || rhf(&system, &mut jk, settings));
         let history = match &result {
             Ok(result) => result.history.as_slice(),
-            Err(HartreeFockError::Scf(ScfError::NotConverged { history, .. })) => history,
+            Err(HartreeFockError::Scf(
+                ScfError::NotConverged { history, .. } | ScfError::HalfFilledPair { history, .. },
+            )) => history,
             Err(_) => &[],
         };
         output.convergence = convergence_summary(history);
@@ -175,12 +176,6 @@ impl ResolvedInput {
             output.dipole = Some(dipole_moment(self.molecule(), self.ao_basis(), &result.density, [0.0; 3]));
         }
         output.charges = charges;
-        output.warnings.extend(half_filled_pairs(&result).into_iter().map(|species| {
-            format!(
-                "only one orbital of a degenerate {species} pair is occupied, so the solution doesn't have the \
-                 symmetry of the molecule, and `occupation_per_symmetry` counts the pair as full"
-            )
-        }));
         Ok(Solution {
             occupation: occupation_per_symmetry(&result),
             density: result.density,
@@ -268,23 +263,6 @@ fn occupation_per_symmetry(result: &RhfResult) -> BTreeMap<String, usize> {
             .collect(),
         Occupation::Aufbau => unreachable!("the occupation of given orbitals is counted per symmetry"),
     }
-}
-
-/// Returns the species of the degenerate pairs of which only one orbital is occupied.
-fn half_filled_pairs(result: &RhfResult) -> Vec<SymmetryLabel> {
-    let mut counts: BTreeMap<SymmetryLabel, usize> = BTreeMap::new();
-    for &i in &result.occupied {
-        *counts.entry(result.orbitals.labels()[i].symmetry).or_default() += 1;
-    }
-    let count = |symmetry: &SymmetryLabel| counts.get(symmetry).copied().unwrap_or(0);
-    let mut species: Vec<SymmetryLabel> = counts.keys().map(|symmetry| symmetry.species()).collect();
-    species.sort_unstable();
-    species.dedup();
-    species.retain(|species| {
-        let components = species.components();
-        components.iter().any(|component| count(component) != count(&components[0]))
-    });
-    species
 }
 
 #[cfg(test)]
@@ -652,8 +630,16 @@ pub(crate) mod tests {
         // Eight electron pairs in singlet O2: aufbau fills one of the two πg orbitals.
         let o2 = "{ element: 'O', position: [0, 0, 0] }, { element: 'O', position: [0, 0, 2.28] }";
         let output = run(&input(o2, "sto-3g_h_o", ""));
+        assert_eq!(output.status, Status::Failed);
+        assert_eq!(output.energy, None);
+        assert!(output.convergence.is_some());
+        let error = output.error.unwrap();
+        assert!(
+            error.contains("degenerate πg pair") && error.contains("plane: \"xz\""),
+            "{error}"
+        );
+        // The error names the way out.
+        let output = run(&input(o2, "sto-3g_h_o", "symmetry: { plane: 'xz' }"));
         assert_eq!(output.status, Status::Converged, "{:?}", output.error);
-        assert_eq!(output.warnings.len(), 1);
-        assert!(output.warnings[0].contains("degenerate πg pair"), "{:?}", output.warnings);
     }
 }

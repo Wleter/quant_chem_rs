@@ -80,6 +80,35 @@ impl std::fmt::Display for Occupation {
     }
 }
 
+/// Which orbitals the electrons of each spin occupy in every SCF iteration, for methods with
+/// separate orbitals for both spins.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpinOccupation {
+    /// The occupation of the spin-up orbitals.
+    pub alpha: Occupation,
+    /// The occupation of the spin-down orbitals.
+    pub beta: Occupation,
+}
+
+/// The spin of an electron.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spin {
+    /// Spin up.
+    Alpha,
+    /// Spin down. Molecules never have more electrons of this spin than of the other.
+    Beta,
+}
+
+impl std::fmt::Display for Spin {
+    /// Writes `alpha` or `beta`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Alpha => "alpha",
+            Self::Beta => "beta",
+        })
+    }
+}
+
 /// Why an [`Occupation`] doesn't fit the orbitals it is applied to.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum OccupationError {
@@ -103,4 +132,7 @@ pub enum OccupationError {
         /// The number of electrons of the spin.
         required: usize,
     },
+    /// The occupation of one spin in a [`SpinOccupation`] doesn't fit.
+    #[error("wrong occupation of the {spin} orbitals")]
+    Spin { spin: Spin, source: Box<OccupationError> },
 }

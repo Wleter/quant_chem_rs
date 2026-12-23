@@ -252,6 +252,16 @@ impl Orbitals {
         Occupation::PerSymmetry(counts)
     }
 
+    /// Returns the species of a degenerate pair of which `occupied` contains one orbital more than
+    /// of the other, or `None` if every pair is occupied equally.
+    pub(crate) fn half_filled_pair(&self, occupied: &[usize]) -> Option<SymmetryLabel> {
+        let count = |symmetry| occupied.iter().filter(|&&i| self.labels[i].symmetry == symmetry).count();
+        occupied.iter().map(|&i| self.labels[i].symmetry.species()).find(|species| {
+            let components = species.components();
+            components.iter().any(|&component| count(component) != count(components[0]))
+        })
+    }
+
     /// Returns the coefficients of the orbitals `indices`, one column each in the given order.
     ///
     /// # Panics
