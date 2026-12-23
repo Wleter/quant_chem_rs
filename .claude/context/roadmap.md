@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), increments 1–3 done; ROHF proposed |
+| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), done; ROHF proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -279,8 +279,9 @@ H2 2.2: −1.0683470724, 0.020763 (stable); 2.4: −1.0469593185, −0.025180 �
 3. [x] Following in the library: `uhf_follow`, from a UHF solution (a singlet starts from the RHF one). Fixed occupations need no
    separate rule: totally symmetric rotations, the only ones followed, keep the counts. Singlet O2 with a plane stops after the
    first of its two steps (−149.5633, `A″` still unstable), the lower solution needs no symmetry. (done: f09f3e4)
-4. [ ] Input, output, scans and schemas. A failed SCF after a rotation keeps the unstable solution with a warning, see above;
-   `uhf_follow` returns only the error so far, so it must hand back the last solution, or the caller keep a clone.
+4. [x] Input, output, scans and schemas: `scf.stability`, `stability { stable, lowest, followed }`, `timings.stability`. `uhf_follow`
+   always returns its last solution, with the failure beside it. An analysis that doesn't converge is a warning too, no error.
+   `follow` with RHF is an error of `resolve`. (done: 86e36bd) Stability in the tables of `collect`: todo, with `⟨S²⟩`.
 
 Then, with its own design: ROHF (D9).
 

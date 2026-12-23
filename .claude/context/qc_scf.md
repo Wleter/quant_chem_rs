@@ -1,4 +1,4 @@
-<!-- synced: c4a2ea8 -->
+<!-- synced: 86e36bd -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -49,7 +49,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   `ConvergenceInput` (defaults `[1e-10, "Hartree"]`, `[1e-7, "Hartree"]`, 100; partial overrides;
   energies are `unit_systems` `Scalar<Energy>`, converted to Eₕ in `to_settings`, `ScfInputError::Unit`
   for units the schema didn't check), `GuessInput::{Sap, Core}`,
-  `AccelerationInput::{Diis, None}` + `diis_history` (8), `occupation` as label → count map,
+  `AccelerationInput::{Diis, None}` + `diis_history` (8), `stability` (`StabilityInput::{None, Check, Follow}`, read by the caller), `occupation` as label → count map,
   `DampingInput`/`LevelShiftInput` with optional `until_iteration` / `while_commutator_above`
   (both = `ScfInputError::TwoConditions`, none = always); `to_settings()`. The resolved section
   serialises back to an equal input. Species/electron-count checks stay with the SCF method.

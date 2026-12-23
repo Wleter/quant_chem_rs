@@ -1,4 +1,4 @@
-<!-- synced: f09f3e4 -->
+<!-- synced: 86e36bd -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -49,6 +49,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
 - Following: the largest principal angle is 45° (full mixing of two orbitals, right for a dissociated bond), both directions tried,
   halved until the energy decreases; at most 10 steps. An SCF that doesn't end lower is dropped and the solution before it returned.
+  `uhf_follow` returns no `Result`: a failed SCF is in `FollowedUhf::failure`, a failed Davidson in `stability`, the solution is kept.
 
 ## Verification
 
