@@ -175,13 +175,16 @@ mod tests {
     use qc_molecule::MoleculeError;
     use qc_molecule::input::MoleculeInputError;
     use qc_scan::input::CoordinatesInput;
+    use qc_scf::input::SpinOccupationInput;
     use qc_symmetry::input::PlaneInput;
     use qc_utils::assert_approx_eq;
     use qc_utils::input::deserialize_validated;
 
     use super::reference_values::{
+        H_H2,
         H2,
         HE_H2,
+        O2,
     };
     use super::*;
     use crate::input::tests::{
@@ -210,6 +213,13 @@ mod tests {
             "{{ molecule: {{ charge: 0, multiplicity: 1 }}, scan: {{ {scan} }},
                 basis: {{ file: 'qc_basis/test_data/{basis}.json' }}, method: 'rhf', {extra} }}"
         )
+    }
+
+    /// The `input` for UHF with `multiplicity`.
+    fn uhf_input(scan: &str, multiplicity: u32, basis: &str, extra: &str) -> String {
+        input(scan, basis, extra)
+            .replace("'rhf'", "'uhf'")
+            .replace("multiplicity: 1", &format!("multiplicity: {multiplicity}"))
     }
 
     /// A scan of two equal atoms with the bond lengths `values` in bohr.
@@ -262,6 +272,11 @@ mod tests {
         output.energy.as_ref().unwrap_or_else(|| panic!("{:?}", output.error)).total
     }
 
+    /// Returns `⟨S²⟩`.
+    fn s_squared(output: &CalculationOutput) -> f64 {
+        output.spin_squared.as_ref().unwrap().expectation
+    }
+
     fn start_points(outputs: &[CalculationOutput]) -> Vec<Option<usize>> {
         outputs
             .iter()
@@ -304,6 +319,32 @@ mod tests {
     }
 
     #[test]
+    fn test_o2_vs_pyscf() {
+        for start in ["previous_point", "independent"] {
+            let distances = format!("{:?}", O2.map(|(r, ..)| r));
+            let scan = format!("{}, start: '{start}'", diatomic("O", &distances));
+            let outputs = run(&uhf_input(&scan, 3, "cc-pvdz_h_c_n_o", ""));
+            for (output, (r, reference, s_squared_reference)) in outputs.iter().zip(O2) {
+                assert_approx_eq!(abs => energy(output), reference, 1e-9, "{start}, R = {r}");
+                assert_approx_eq!(abs => s_squared(output), s_squared_reference, 1e-6, "{start}, R = {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_h_h2_vs_pyscf() {
+        for start in ["previous_point", "independent"] {
+            let scan = format!("{}, start: '{start}'", atom_h2("H", 1.8, "[0, 45, 90]", "[2.5, 3.5, 6]"));
+            let outputs = run(&uhf_input(&scan, 2, "cc-pvdz_h_he", ""));
+            for (output, (theta, distance, reference, s_squared_reference)) in outputs.iter().zip(H_H2) {
+                let point = format!("{start}, θ = {theta}, R = {distance}");
+                assert_approx_eq!(abs => energy(output), reference, 1e-9, "{point}");
+                assert_approx_eq!(abs => s_squared(output), s_squared_reference, 1e-6, "{point}");
+            }
+        }
+    }
+
+    #[test]
     fn test_exchange_of_equal_atoms() {
         // θ and 180° − θ are the same geometry with the atoms of H2 exchanged.
         let outputs = run(&input(&atom_h2("He", 1.4, "[0, 30, 150, 180]", "[4]"), "cc-pvdz_h_he", ""));
@@ -327,9 +368,10 @@ mod tests {
         assert_eq!(start_points(&run_points(&scan, &[4, 5, 3])), [None, Some(5), Some(5)]);
     }
 
-    #[test]
-    fn test_continued_from_saved_points() {
-        let scan = resolve(&input(&atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]"), "cc-pvdz_h_he", "")).unwrap();
+    /// Checks that the scan of six points continues from files with some of them as if it had not
+    /// been interrupted, and returns the files of all points.
+    fn check_continued(json5_text: &str) -> Vec<Vec<u8>> {
+        let scan = resolve(json5_text).unwrap();
         let mut runner = scan.runner(program(), run_info());
         let mut files = Vec::new();
         let mut outputs = Vec::new();
@@ -353,13 +395,25 @@ mod tests {
                 let (output, _) = runner.run_point(index);
                 assert_eq!(output.point, expected.point, "{n_saved} saved");
                 assert_eq!(output.energy, expected.energy, "{n_saved} saved, point {index}");
+                assert_eq!(output.input, expected.input, "{n_saved} saved, point {index}");
             }
         }
+        files
+    }
 
-        // The first scan has fewer basis functions, the second fewer points.
+    #[test]
+    fn test_continued_from_saved_points() {
+        let he_h2 = input(&atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]"), "cc-pvdz_h_he", "");
+        let files = check_continued(&he_h2);
+        // The occupation of each spin is taken over from the files too.
+        let h_h2 = format!("{}, occupation: 'previous_point'", atom_h2("H", 1.8, "[0, 30]", "[3, 4, 5]"));
+        check_continued(&uhf_input(&h_h2, 2, "cc-pvdz_h_he", ""));
+
+        // Scans with fewer basis functions, with fewer points, and with another method.
         for other in [
             input(&diatomic("H", "[1, 2, 3, 4, 5, 6]"), "cc-pvdz_h_he", ""),
             input(&atom_h2("He", 1.4, "[0]", "[4]"), "cc-pvdz_h_he", ""),
+            he_h2.replace("'rhf'", "'uhf'"),
         ] {
             let other = resolve(&other).unwrap();
             let saved = SavedPoint::read(&files[5]).unwrap();
@@ -456,6 +510,29 @@ mod tests {
                 Some(OccupationPerSymmetry::Restricted(counts.clone()))
             );
         }
+    }
+
+    #[test]
+    fn test_kept_occupation_of_both_spins() {
+        let scan = format!("{}, occupation: 'previous_point'", diatomic("O", "[2.282, 2.6]"));
+        let outputs = run(&uhf_input(&scan, 3, "cc-pvdz_h_c_n_o", ""));
+        let counts = |pi_g: &[(&str, usize)]| {
+            let shared = [("σg", 3), ("σu", 2), ("πu", 1)];
+            shared.iter().chain(pi_g).map(|&(s, n)| (s.to_owned(), n)).collect()
+        };
+        // The two unpaired electrons are in πg.
+        let ground = SpinOccupationInput {
+            alpha: counts(&[("πg", 1)]),
+            beta: counts(&[]),
+        };
+        let MethodInput::Uhf { scf } = &outputs[1].input.as_ref().unwrap().method else {
+            panic!("the method is UHF");
+        };
+        assert_eq!(scf.occupation, Some(ground.clone()));
+        assert_eq!(
+            outputs[1].occupation_per_symmetry,
+            Some(OccupationPerSymmetry::Unrestricted(ground))
+        );
     }
 
     #[test]

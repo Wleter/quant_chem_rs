@@ -58,11 +58,17 @@ impl<'a> ScanRunner<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`SavedPointError::OtherScan`] if the scan has no such point, or its basis another
-    /// number of functions.
+    /// Returns [`SavedPointError::OtherScan`] if the scan has no such point, its basis another
+    /// number of functions, or one of the two is restricted and the other unrestricted.
     pub fn start_from(&mut self, saved: SavedPoint) -> Result<(), SavedPointError> {
         let SavedPoint { index, solution } = saved;
-        let fits = index < self.scan.n_points()
+        let same_method = matches!(
+            (&self.scan.input().method, &solution.occupation),
+            (MethodInput::Rhf { .. }, OccupationPerSymmetry::Restricted(_))
+                | (MethodInput::Uhf { .. }, OccupationPerSymmetry::Unrestricted(_))
+        );
+        let fits = same_method
+            && index < self.scan.n_points()
             && self
                 .scan
                 .point(index)

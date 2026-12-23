@@ -64,6 +64,21 @@ impl Density {
         Self { alpha, beta: None }
     }
 
+    /// Creates the density of an open shell from its symmetric parts `P^α` and `P^β`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alpha` and `beta` are not square matrices of the same size.
+    pub fn from_alpha_beta(alpha: Matrix, beta: Matrix) -> Self {
+        assert_eq!(alpha.nrows(), alpha.ncols(), "a density matrix is square");
+        assert_eq!(
+            (beta.nrows(), beta.ncols()),
+            (alpha.nrows(), alpha.ncols()),
+            "the densities of both spins must be over the same basis functions"
+        );
+        Self { alpha, beta: Some(beta) }
+    }
+
     /// Returns the density `P^α` of the spin-up electrons.
     pub fn alpha(&self) -> &Matrix {
         &self.alpha
@@ -145,6 +160,10 @@ mod tests {
         assert_approx_eq!(abs mat => density.total(), expected([1.36, 0.48, 0.48, 1.64]), 1e-15);
         assert_approx_eq!(abs mat => density.spin(), expected([0.64, -0.48, -0.48, 0.36]), 1e-15);
         assert_ne!(density, Density::closed_shell(alpha.as_ref()));
+        assert_eq!(
+            Density::from_alpha_beta(density.alpha().clone(), density.beta().clone()),
+            density
+        );
         // The spin-down orbital lies in the space of the others: a doublet.
         assert_approx_eq!(abs => density.s_squared(&Matrix::identity(2)), 0.75, 1e-15);
     }

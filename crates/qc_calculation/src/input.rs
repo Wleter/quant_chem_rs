@@ -302,9 +302,6 @@ pub enum CalculationInputError {
     /// The scan is to keep the occupation of the previous point but not to start from it.
     #[error("`scan`: `occupation: \"previous_point\"` needs `start: \"previous_point\"`")]
     OccupationWithoutStart,
-    /// Scans can't be computed with unrestricted Hartree–Fock.
-    #[error("`scan`: scans with `method: \"uhf\"` are not supported yet")]
-    UnrestrictedScan,
     /// Restricted Hartree–Fock is asked for a molecule with unpaired electrons.
     #[error(
         "`method`: \"rhf\" needs a singlet, but the multiplicity of the `molecule` is {multiplicity}; use \"uhf\" for \
@@ -412,10 +409,9 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity or a scan, invalid SCF settings or memory size, or, without `memory`, an
-    /// unknown physical memory size. In a scan, what is
-    /// wrong with a geometry is an error only if no point can be computed; otherwise the output of
-    /// that point says it.
+    /// the multiplicity, invalid SCF settings or memory size, or, without `memory`, an unknown
+    /// physical memory size. In a scan, what is wrong with a geometry is an error only if no point
+    /// can be computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -442,9 +438,6 @@ impl CalculationInput {
                 };
                 if (section.start, section.occupation) == (ScanStart::Independent, ScanOccupation::PreviousPoint) {
                     return Err(CalculationInputError::OccupationWithoutStart);
-                }
-                if matches!(self.method, MethodInput::Uhf { .. }) {
-                    return Err(CalculationInputError::UnrestrictedScan);
                 }
                 section.geometries.fill_defaults(base_dir)?;
                 Some((section.geometries.to_scan(base_dir)?, section.start, section.occupation))
@@ -759,7 +752,7 @@ pub(crate) mod tests {
         .unwrap_err();
         assert!(matches!(error, CalculationInputError::Scf(ScfInputError::TwoConditions(_))));
 
-        // The method doesn't suit the spin or the scan.
+        // The method doesn't suit the spin.
         let triplet = water_input("").replace("multiplicity: 1", "multiplicity: 3");
         let error = resolve(&triplet).unwrap_err();
         assert!(
@@ -771,8 +764,7 @@ pub(crate) mod tests {
             basis: { file: 'qc_basis/test_data/cc-pvdz_h_he.json' },
             scan: { coordinates: 'diatomic', atoms: ['H', 'H'],
                 grid: { type: 'points', name: 'R', values: [1.4], unit: 'bohr' } } }";
-        let error = parse(scan).unwrap().resolve(&crates_dir()).unwrap_err();
-        assert!(matches!(error, CalculationInputError::UnrestrictedScan), "{error:?}");
+        assert!(parse(scan).unwrap().resolve(&crates_dir()).is_ok());
         let error = parse(&scan.replace("'uhf'", "'rhf'"))
             .unwrap()
             .resolve(&crates_dir())

@@ -1,11 +1,13 @@
 """Reference total energies for the `qc_calculation` tests of scans, from PySCF.
 
-Restricted Hartree-Fock in spherical cc-pVDZ with the basis data of the `qc_basis` test fixtures,
-geometries in bohr:
+Hartree-Fock in spherical cc-pVDZ with the basis data of the `qc_basis` test fixtures, restricted for
+singlets and unrestricted otherwise, geometries in bohr:
 
 - H2 at several distances `R`;
 - He and H2 (`r` = 1.4) in Jacobi coordinates: the distance `R` from the middle of H2 to He, and the
-  angle `theta` in degrees between the directions to He and to the second H.
+  angle `theta` in degrees between the directions to He and to the second H;
+- triplet O2 at several distances `R`, solved in the point group `Dooh`;
+- the doublet of H and H2 (`r` = 1.8) in the same Jacobi coordinates.
 
 Usage (from the repository root):
     uv run reference_scripts/scan.py > crates/qc_calculation/src/scan/reference_values.rs
@@ -17,20 +19,29 @@ from pathlib import Path
 import pyscf
 from ao_basis import read_basis
 from pyscf import gto, scf
-from rhf import Atoms
+from rhf import CC_PVDZ_HCNO, Atoms
 
 CC_PVDZ_H_HE = Path("crates/qc_basis/test_data/cc-pvdz_h_he.json")
 H2_DISTANCES = [1.0, 1.4, 2.0, 3.0]
 HE_H2_BOND = 1.4
 HE_H2_DISTANCES = [3.0, 5.0, 8.0]
 HE_H2_ANGLES = [0.0, 45.0, 90.0]
+O2_DISTANCES = [2.0, 2.282, 2.6, 3.0]
+H_H2_BOND = 1.8
+H_H2_DISTANCES = [2.5, 3.5, 6.0]
+H_H2_ANGLES = [0.0, 45.0, 90.0]
+
+
+def atom_h2(atom: str, bond: float, distance: float, theta: float) -> Atoms:
+    """Returns `atom` on the z axis and H2 centred at the origin in the xz plane."""
+    x = bond / 2 * math.sin(math.radians(theta))
+    z = bond / 2 * math.cos(math.radians(theta))
+    return [(atom, (0.0, 0.0, distance)), ("H", (-x, 0.0, -z)), ("H", (x, 0.0, z))]
 
 
 def he_h2(distance: float, theta: float) -> Atoms:
-    """Returns He on the z axis and H2 centred at the origin in the xz plane."""
-    x = HE_H2_BOND / 2 * math.sin(math.radians(theta))
-    z = HE_H2_BOND / 2 * math.cos(math.radians(theta))
-    return [("He", (0.0, 0.0, distance)), ("H", (-x, 0.0, -z)), ("H", (x, 0.0, z))]
+    """Returns He and H2 with the bond length `HE_H2_BOND`, see `atom_h2`."""
+    return atom_h2("He", HE_H2_BOND, distance, theta)
 
 
 def solve(atoms: Atoms, basis_file: Path) -> scf.hf.RHF:
@@ -50,6 +61,27 @@ def total_energy(atoms: Atoms, basis_file: Path = CC_PVDZ_H_HE) -> float:
     return float(solve(atoms, basis_file).e_tot)
 
 
+def solve_unrestricted(
+    atoms: Atoms, multiplicity: int, basis_file: Path, symmetry: str | None = None
+) -> tuple[float, float]:
+    """Returns the unrestricted Hartree-Fock energy and the expectation value of the squared total spin,
+    solved in the point group `symmetry` if given."""
+    symbols = {symbol for symbol, _ in atoms}
+    basis = {symbol: shells for symbol, shells in read_basis(basis_file).items() if symbol in symbols}
+    mol = gto.M(
+        atom=atoms, unit="Bohr", basis=basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0
+    )
+    if symmetry is not None:
+        assert mol.groupname == symmetry, f"PySCF found {mol.groupname}"
+    mf = scf.UHF(mol)
+    mf.conv_tol = 1e-12
+    mf.conv_tol_grad = 1e-8
+    mf.max_cycle = 200
+    mf.kernel()
+    assert mf.converged
+    return float(mf.e_tot), float(mf.spin_square()[0])
+
+
 def main() -> None:
     print("//! Total energies in hartree from PySCF, for the tests of scans.")
     print("//!")
@@ -67,6 +99,23 @@ def main() -> None:
     for theta in HE_H2_ANGLES:
         for distance in HE_H2_DISTANCES:
             print(f"    ({theta}, {distance}, {total_energy(he_h2(distance, theta))!r}),")
+    print("];")
+    print()
+    print("/// Triplet O2 in cc-pVDZ, spherical functions, UHF: `(R, energy, ⟨S²⟩)`.")
+    print(f"pub(super) const O2: [(f64, f64, f64); {len(O2_DISTANCES)}] = [")
+    for r in O2_DISTANCES:
+        o2: Atoms = [("O", (0.0, 0.0, -r / 2)), ("O", (0.0, 0.0, r / 2))]
+        energy, s_squared = solve_unrestricted(o2, 3, CC_PVDZ_HCNO, "Dooh")
+        print(f"    ({r}, {energy!r}, {s_squared!r}),")
+    print("];")
+    print()
+    print(f"/// H + H2 (doublet) with `r` = {H_H2_BOND} in cc-pVDZ, spherical functions, UHF:")
+    print("/// `(theta in degrees, R, energy, ⟨S²⟩)`.")
+    print(f"pub(super) const H_H2: [(f64, f64, f64, f64); {len(H_H2_ANGLES) * len(H_H2_DISTANCES)}] = [")
+    for theta in H_H2_ANGLES:
+        for distance in H_H2_DISTANCES:
+            energy, s_squared = solve_unrestricted(atom_h2("H", H_H2_BOND, distance, theta), 2, CC_PVDZ_H_HE)
+            print(f"    ({theta}, {distance}, {energy!r}, {s_squared!r}),")
     print("];")
 
 
