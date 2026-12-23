@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_calculation.workspace = true
+qc_scan.workspace = true
 qc_utils = { workspace = true, features = ["input"] }
 anyhow.workspace = true
 clap.workspace = true

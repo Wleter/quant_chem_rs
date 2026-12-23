@@ -1,6 +1,9 @@
 //! Creating and writing output files.
 
-use std::fs::File;
+use std::fs::{
+    self,
+    File,
+};
 use std::io::{
     BufWriter,
     ErrorKind,
@@ -10,6 +13,7 @@ use std::path::{
     Path,
     PathBuf,
 };
+use std::time::SystemTime;
 
 use anyhow::{
     Context,
@@ -74,4 +78,28 @@ pub(crate) fn write_json(mut writer: impl Write, content: &impl Serialize) -> an
     writeln!(writer)?;
     writer.flush()?;
     Ok(())
+}
+
+/// Writes the file at `path` with `write`, replacing an existing one only when it is complete.
+pub(crate) fn write_whole(
+    path: &Path,
+    write: impl FnOnce(&mut BufWriter<&File>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    // The time tells apart processes with the same id on different computers.
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos());
+    let temporary = path.with_extension(format!("{}-{time}.tmp", std::process::id()));
+    let written = || -> anyhow::Result<()> {
+        let file = File::create_new(&temporary)?;
+        let mut writer = BufWriter::new(&file);
+        write(&mut writer)?;
+        writer.flush()?;
+        drop(writer);
+        // On the disk before the new name is, also if the power fails.
+        file.sync_all()?;
+        fs::rename(&temporary, path)?;
+        Ok(())
+    };
+    written().with_context(|| format!("cannot write `{}`", path.display()))
 }

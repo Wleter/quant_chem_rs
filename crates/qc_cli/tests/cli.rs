@@ -447,6 +447,96 @@ fn test_killed_scan_continues() {
     assert_eq!(energies(&killed), energies(&whole));
 }
 
+/// Energies of He + H2 at `r` = 1.4 in cc-pVDZ from PySCF, as in
+/// `qc_calculation/src/scan/reference_values.rs`: rows `R` = 3, 5, 8, columns `theta` = 0, 45, 90.
+const HE_H2_ENERGIES: [[f64; 3]; 3] = [
+    [-3.9473863945245062, -3.9527036288306627, -3.957194663040057],
+    [-3.9832699199701214, -3.9833362990810075, -3.983390910556741],
+    [-3.983882560931509, -3.98387638726676, -3.9838709350143775],
+];
+
+#[test]
+fn test_collect_vs_pyscf() {
+    let directory = directory("collect", "cc-pvdz_h_he.json");
+    let input = HE_H2_SCAN
+        .replace("start: 3, end: 8, n: 6", "values: [3, 5, 8]")
+        .replace("{ type: \"linear\", name: \"R\"", "{ type: \"points\", name: \"R\"");
+    let limited = input.replace("method:", "scf: { convergence: { max_iterations: 1 } }, method:");
+    let run = |arguments: &[&str], code: i32| {
+        let process = qc_cli(&directory, arguments);
+        assert_eq!(process.status.code(), Some(code), "{arguments:?}: {}", stderr(&process));
+        stderr(&process)
+    };
+    let read = |name: &str| fs::read_to_string(directory.join("he_h2.scan").join(name)).unwrap();
+    let surface = || -> Value { serde_json::from_str(&read("surface.json")).unwrap() };
+    let collect = ["collect", "he_h2.scan"];
+
+    // Point 5 is θ = 45°, R = 5. It is missing at first, then doesn't converge.
+    fs::write(directory.join("he_h2.json5"), &input).unwrap();
+    run(&["run", "he_h2.json5", "-i", "1-4,6-9"], 0);
+    assert!(run(&collect, 0).contains("point 5 has no energy: missing"));
+    assert_eq!(surface()["missing"][0]["status"], "missing");
+    fs::write(directory.join("he_h2.json5"), limited).unwrap();
+    run(&["run", "he_h2.json5", "-i", "5"], 1);
+    assert!(run(&collect, 0).contains("point 5 has no energy: not_converged"));
+    let with_gap = surface();
+    assert_eq!(with_gap["energy"][0][1][1], Value::Null);
+    assert_eq!(with_gap["missing"].as_array().unwrap().len(), 1);
+    assert_eq!(with_gap["missing"][0]["point"], 5);
+    assert_eq!(with_gap["missing"][0]["variables"]["theta"], 45.0);
+    assert_eq!(read("surface.csv").lines().nth(2).unwrap().split(',').nth(3), Some(""));
+
+    // Computed again, it fills the gap.
+    fs::write(directory.join("he_h2.json5"), &input).unwrap();
+    run(&["run", "he_h2.json5", "--retry-failed"], 0);
+    assert!(!run(&collect, 0).contains("no energy"));
+    let surface = surface();
+    assert_eq!(surface["missing"], Value::Array(Vec::new()));
+    let names: Vec<&str> = surface["axes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|axis| axis["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["r", "R", "theta"]);
+    let csv = read("surface.csv");
+    assert_eq!(csv.lines().next(), Some("r [bohr],R [bohr],0,45,90"));
+    for (i, row) in HE_H2_ENERGIES.iter().enumerate() {
+        let cells: Vec<f64> = csv
+            .lines()
+            .nth(i + 1)
+            .unwrap()
+            .split(',')
+            .map(|cell| cell.parse().unwrap())
+            .collect();
+        assert_eq!(cells[..2], [1.4, [3.0, 5.0, 8.0][i]]);
+        for (j, reference) in row.iter().enumerate() {
+            let energy = surface["energy"][0][i][j].as_f64().unwrap();
+            assert_approx_eq!(abs => energy, *reference, 1e-9, "{i}, {j}");
+            assert_eq!(cells[j + 2], energy);
+        }
+    }
+
+    // The schema that is written fits the file.
+    run(&["schema", "--out", "schemas"], 0);
+    let schema = fs::read_to_string(directory.join("schemas/surface.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&serde_json::from_str(&schema).unwrap()).unwrap();
+    for value in [&surface, &with_gap] {
+        let errors: Vec<String> = validator.iter_errors(value).map(|error| error.to_string()).collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    // The other options.
+    run(&["collect", "he_h2.scan", "--flat", "-o", "tables"], 0);
+    let flat = fs::read_to_string(directory.join("tables/points.csv")).unwrap();
+    assert_eq!(flat.lines().count(), 10);
+    assert!(!directory.join("tables/surface.csv").exists());
+    run(&["collect", "he_h2.scan", "--columns", "R"], 0);
+    assert_eq!(read("surface.csv").lines().next(), Some("r [bohr],theta [deg],3,5,8"));
+    assert!(run(&["collect", "he_h2.scan", "--columns", "phi"], 1).contains("only r, theta, R"));
+    assert!(run(&["collect", "."], 1).contains("not the directory of a scan"));
+}
+
 #[test]
 fn test_schemas_match_files() {
     let directory = directory("schemas", "sto-3g_h_o.json");

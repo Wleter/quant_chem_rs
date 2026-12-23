@@ -5,11 +5,7 @@ use std::fs::{
     File,
     TryLockError,
 };
-use std::io::{
-    BufWriter,
-    ErrorKind,
-    Write,
-};
+use std::io::ErrorKind;
 use std::path::{
     Path,
     PathBuf,
@@ -24,16 +20,25 @@ use log::warn;
 use qc_calculation::{
     CalculationInput,
     CalculationOutput,
+    ResolvedScan,
     SavedPoint,
     Status,
 };
+use qc_scan::Grid;
 use serde::Deserialize;
 
-use crate::output_file::write_json;
+use crate::output_file::{
+    write_json,
+    write_whole,
+};
+
+/// The name of the file with the grid.
+const GRID_FILE: &str = "grid.json";
 
 /// The directory with the results of a scan:
 ///
 /// - `input.json`: the resolved input;
+/// - `grid.json`: the values of the variables at every point ([`Grid`]);
 /// - `points/0001.json`, …: the output of each point that has been computed;
 /// - `densities/0001.safetensors`, …: what other points can start from ([`SavedPoint`]);
 /// - `locks/`: empty files, locked by the processes while they compute the points.
@@ -66,23 +71,18 @@ pub(crate) struct Claim {
 }
 
 impl ScanDirectory {
-    /// Opens the directory at `path` for the scan of `input`, a resolved input with `n_points`
-    /// points. Creates it if it doesn't exist.
+    /// Opens the directory at `path` for the results of `scan`. Creates it if it doesn't exist.
     ///
     /// # Errors
     ///
     /// Returns an error if the directory holds a scan with other results
     /// ([`CalculationInput::difference`]), or can't be read or created.
-    pub(crate) fn open(path: &Path, input: &CalculationInput, n_points: usize) -> anyhow::Result<Self> {
+    pub(crate) fn open(path: &Path, scan: &ResolvedScan) -> anyhow::Result<Self> {
         for name in ["points", "densities", "locks"] {
             let path = path.join(name);
             fs::create_dir_all(&path).with_context(|| format!("cannot create the directory `{}`", path.display()))?;
         }
-        let mut directory = Self {
-            path: path.to_owned(),
-            n_digits: n_points.to_string().len().max(4),
-            has_locks: true,
-        };
+        let mut directory = Self::new(path, scan.n_points());
 
         // Processes that start together must not both find the input missing.
         let lock = directory.open_lock("input")?;
@@ -97,6 +97,7 @@ impl ScanDirectory {
             }
             Err(error) => return Err(error).with_context(|| format!("cannot lock `{}`", path.display())),
         }
+        let input = scan.input();
         let input_path = path.join("input.json");
         match read_if_exists(&input_path)? {
             None => write_whole(&input_path, |writer| write_json(writer, input))?,
@@ -112,7 +113,34 @@ impl ScanDirectory {
                 }
             }
         }
+        // The same input has the same grid.
+        let grid_path = path.join(GRID_FILE);
+        if !grid_path.exists() {
+            write_whole(&grid_path, |writer| write_json(writer, scan.scan().grid()))?;
+        }
         Ok(directory)
+    }
+
+    /// Opens the directory of a scan at `path` for reading, and returns it with the grid.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no scan at `path`, or its grid can't be read.
+    pub(crate) fn open_existing(path: &Path) -> anyhow::Result<(Self, Grid)> {
+        let grid_path = path.join(GRID_FILE);
+        let text = read_if_exists(&grid_path)?
+            .with_context(|| format!("`{}` is not the directory of a scan: it has no `{GRID_FILE}`", path.display()))?;
+        let grid: Grid =
+            serde_json::from_slice(&text).with_context(|| format!("`{}` is not a grid", grid_path.display()))?;
+        Ok((Self::new(path, grid.points().len()), grid))
+    }
+
+    fn new(path: &Path, n_points: usize) -> Self {
+        Self {
+            path: path.to_owned(),
+            n_digits: n_points.to_string().len().max(4),
+            has_locks: true,
+        }
     }
 
     /// Claims the point `index`, or returns `None` if another process has it.
@@ -154,9 +182,20 @@ impl ScanDirectory {
         let Some(text) = read_if_exists(&path)? else {
             return Ok(None);
         };
-        let OutputStatus { status } =
-            serde_json::from_slice(&text).with_context(|| format!("`{}` is not an output file", path.display()))?;
+        let OutputStatus { status } = serde_json::from_slice(&text).with_context(|| not_an_output(&path))?;
         Ok(Some(PointRecord { status, modified }))
+    }
+
+    /// Returns the output of the point `index`, or `None` if there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file can't be read or is not an output.
+    pub(crate) fn read_output(&self, index: usize) -> anyhow::Result<Option<CalculationOutput>> {
+        let path = self.output_path(index);
+        read_if_exists(&path)?
+            .map(|text| serde_json::from_slice(&text).with_context(|| not_an_output(&path)))
+            .transpose()
     }
 
     /// Writes the results of the point `index`.
@@ -214,6 +253,10 @@ impl ScanDirectory {
     }
 }
 
+fn not_an_output(path: &Path) -> String {
+    format!("`{}` is not an output file", path.display())
+}
+
 /// Returns the content of the file at `path`, or `None` if it doesn't exist.
 fn read_if_exists(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     match fs::read(path) {
@@ -221,25 +264,4 @@ fn read_if_exists(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("cannot read `{}`", path.display())),
     }
-}
-
-/// Writes the file at `path` with `write`, replacing an existing one only when it is complete.
-fn write_whole(path: &Path, write: impl FnOnce(&mut BufWriter<&File>) -> anyhow::Result<()>) -> anyhow::Result<()> {
-    // The time tells apart processes with the same id on different computers.
-    let time = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |time| time.as_nanos());
-    let temporary = path.with_extension(format!("{}-{time}.tmp", std::process::id()));
-    let written = || -> anyhow::Result<()> {
-        let file = File::create_new(&temporary)?;
-        let mut writer = BufWriter::new(&file);
-        write(&mut writer)?;
-        writer.flush()?;
-        drop(writer);
-        // On the disk before the new name is, also if the power fails.
-        file.sync_all()?;
-        fs::rename(&temporary, path)?;
-        Ok(())
-    };
-    written().with_context(|| format!("cannot write `{}`", path.display()))
 }

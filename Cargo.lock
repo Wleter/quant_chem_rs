@@ -1659,6 +1659,7 @@ dependencies = [
  "jsonschema",
  "log",
  "qc_calculation",
+ "qc_scan",
  "qc_utils",
  "schemars",
  "serde",

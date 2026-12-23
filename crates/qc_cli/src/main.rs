@@ -3,6 +3,7 @@
 //! - `qc_cli run <input>` runs the calculation of an input file and writes its output file, also
 //!   when the calculation fails. The results of a scan are written to a directory, and several
 //!   processes started with the same input share its points.
+//! - `qc_cli collect <directory>` writes the energies of a scan as tables.
 //! - `qc_cli check <input>` checks an input file and prints it with every default filled in,
 //!   together with a summary of the molecule in its basis.
 //! - `qc_cli schema --out <dir>` writes the JSON Schemas of the input and output files.
@@ -11,6 +12,7 @@
 //! the calculation failed or did not converge or the command could not be carried out, and 2 if the
 //! command line is invalid. What the files contain is defined in [`qc_calculation`].
 
+mod collect;
 mod input_file;
 mod logger;
 mod output_file;
@@ -55,6 +57,10 @@ use qc_calculation::{
 use schemars::schema_for;
 use serde::Serialize;
 
+use crate::collect::{
+    CollectOptions,
+    Surface,
+};
 use crate::input_file::InputFile;
 use crate::output_file::{
     OutputFile,
@@ -97,6 +103,26 @@ enum Command {
         #[arg(long)]
         retry_failed: bool,
     },
+    /// Write the total energies of a scan as tables.
+    ///
+    /// On a grid with every combination of its values, surface.json has the energies as an array
+    /// with one dimension per variable, and surface.csv has one variable across the columns.
+    /// Otherwise, and for a single variable, points.csv has one row per point. Tables that exist
+    /// are replaced.
+    Collect {
+        /// The directory of the scan.
+        directory: PathBuf,
+        /// The directory for the tables [default: the directory of the scan].
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// The variable across the columns of surface.csv [default: theta, if the scan has it and
+        /// others].
+        #[arg(long)]
+        columns: Option<String>,
+        /// Write points.csv, with status and iterations, in place of surface.csv.
+        #[arg(long, conflicts_with = "columns")]
+        flat: bool,
+    },
     /// Check an input file; print it with all defaults and a summary of the system as JSON.
     Check {
         /// The input file (.json5, .jsonc, .json or .toml).
@@ -104,8 +130,8 @@ enum Command {
     },
     /// Write the JSON Schemas of input and output files, for editors and other programs.
     Schema {
-        /// The directory for input.schema.json and output.schema.json, created if missing.
-        /// Existing schemas are replaced.
+        /// The directory for input.schema.json, output.schema.json and surface.schema.json, created
+        /// if missing. Existing schemas are replaced.
         #[arg(long)]
         out: PathBuf,
     },
@@ -161,6 +187,15 @@ fn main() -> ExitCode {
                 force,
             };
             run(&input, output, &options)
+        }
+        Command::Collect {
+            directory,
+            output,
+            columns,
+            flat,
+        } => {
+            let options = CollectOptions { output, columns, flat };
+            collect::collect(&directory, &options).map(|()| ExitCode::SUCCESS)
         }
         Command::Check { input } => check(&input).map(|()| ExitCode::SUCCESS),
         Command::Schema { out } => write_schemas(&out).map(|()| ExitCode::SUCCESS),
@@ -275,7 +310,7 @@ fn check(input: &Path) -> anyhow::Result<()> {
     write_json(std::io::stdout().lock(), &report).context("cannot write to stdout")
 }
 
-/// Writes the schemas of the input and output files to the directory `out`.
+/// Writes the schemas of the input, output and surface files to the directory `out`.
 ///
 /// # Errors
 ///
@@ -285,6 +320,7 @@ fn write_schemas(out: &Path) -> anyhow::Result<()> {
     for (name, schema) in [
         ("input.schema.json", schema_for!(CalculationInput)),
         ("output.schema.json", schema_for!(CalculationOutput)),
+        ("surface.schema.json", schema_for!(Surface)),
     ] {
         let path = out.join(name);
         File::create(&path)

@@ -12,6 +12,7 @@ mod scan;
 
 pub use grid::{
     Grid,
+    GridProduct,
     GridValue,
     Quantity,
     Variable,

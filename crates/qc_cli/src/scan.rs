@@ -59,7 +59,7 @@ pub(crate) fn run(
         Some(selection) => selection.indices(n_points)?,
         None => (0..n_points).collect(),
     };
-    let directory = ScanDirectory::open(path, scan.input(), n_points)?;
+    let directory = ScanDirectory::open(path, scan)?;
 
     // Results that are to be replaced. One that is written after this moment comes from another
     // process with the same task and stays.
