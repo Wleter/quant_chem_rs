@@ -4,6 +4,7 @@ use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
 use qc_scf::{
     Density,
+    FilledOrbitals,
     Occupation,
     OccupationError,
     Occupied,
@@ -187,7 +188,10 @@ pub fn uhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &UhfSetting
         .orbitals
         .into_iter()
         .zip(solution.occupied)
-        .map(|(orbitals, occupied)| SpinOrbitals { orbitals, occupied });
+        .map(|(orbitals, occupied)| SpinOrbitals {
+            orbitals,
+            occupied: occupied.full,
+        });
     let (Some(alpha), Some(beta)) = (sets.next(), sets.next()) else {
         unreachable!("unrestricted Hartree–Fock has two sets of orbitals");
     };
@@ -242,7 +246,7 @@ impl ScfMethod for Unrestricted<'_> {
             orbitals[1].coefficients_of(&beta).as_ref(),
         );
         Ok(Occupied {
-            indices: vec![alpha, beta],
+            orbitals: vec![FilledOrbitals::all_full(alpha), FilledOrbitals::all_full(beta)],
             density,
         })
     }

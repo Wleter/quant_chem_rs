@@ -169,11 +169,15 @@ impl Damping {
 }
 
 /// Level shifting (Saunders and Hillier, <https://doi.org/10.1002/qua.560070407>): the matrix
-/// whose orbitals are filled next is `F + shift (S − S P^σ S)`, with `P^σ` the density of the
-/// electrons of one spin in these orbitals. It raises the energies of the orbitals not occupied in
-/// `P^σ` by `shift` and leaves the occupied ones.
+/// whose orbitals are filled next is `F + shift (S − S Q S)` with `Q = Σ_i n_i c_i c_iᵀ`, where
+/// `c_i` are the coefficients of the current orbitals and `n_i` is 1 for a full one, ½ for one with
+/// one electron of two, and 0 for an empty one. It raises the energies of the empty orbitals by
+/// `shift`, those of the half-filled ones by `shift / 2`, and leaves the full ones.
 ///
-/// The larger gap between occupied and unoccupied orbitals keeps them from swapping between
+/// `Q` is the density `P^σ` of one spin if each spin has its own orbitals, and half the total
+/// density if both share them.
+///
+/// The larger gaps between full, half-filled and empty orbitals keep them from swapping between
 /// iterations, and a large enough shift makes the energy fall in every iteration, at the price of
 /// slower convergence. It doesn't change the solution, and the orbital energies of the result
 /// are those without the shift.
@@ -186,14 +190,14 @@ pub struct LevelShift {
 }
 
 impl LevelShift {
-    /// Returns `shift (S − S P^σ S)` for the system and the density matrix `P^σ` of the electrons
-    /// of one spin.
+    /// Returns `shift (S − S Q S)` for the system and the matrix `Q` of the occupied orbitals, see
+    /// [`LevelShift`].
     ///
     /// # Panics
     ///
-    /// Panics if the shift is negative or not finite, or the density is not over the basis
+    /// Panics if the shift is negative or not finite, or `filling` is not over the basis
     /// functions of `system`.
-    pub fn matrix(&self, system: &ScfSystem<'_>, density: &Matrix) -> Matrix {
+    pub fn matrix(&self, system: &ScfSystem<'_>, filling: &Matrix) -> Matrix {
         assert!(
             self.shift.is_finite() && self.shift >= 0.0,
             "the level shift {} is not finite and at least 0",
@@ -202,7 +206,7 @@ impl LevelShift {
         let s = system.overlap();
         let mut shift = Matrix::zeros(s.nrows(), s.ncols());
         shift.add_scaled(self.shift, s);
-        shift.add_scaled(-self.shift, &(s * density * s));
+        shift.add_scaled(-self.shift, &(s * filling * s));
         shift
     }
 }

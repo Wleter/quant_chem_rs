@@ -47,10 +47,53 @@ pub trait ScfMethod {
 /// The occupied orbitals of an [`ScfMethod`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Occupied {
-    /// The indices of the occupied orbitals of each set, in ascending energy.
-    pub indices: Vec<Vec<usize>>,
+    /// The occupied orbitals of each set.
+    pub orbitals: Vec<FilledOrbitals>,
     /// The density of the electrons in them.
     pub density: Density,
+}
+
+/// The indices of the occupied orbitals of one set.
+///
+/// An orbital holds at most two electrons if both spins share the orbitals of the set, and one if
+/// the set is for one spin.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilledOrbitals {
+    /// The orbitals with as many electrons as they can hold, in ascending energy.
+    pub full: Vec<usize>,
+    /// The orbitals with one electron that can hold two, in ascending energy. These are the open
+    /// shell of a restricted method.
+    pub half: Vec<usize>,
+}
+
+impl FilledOrbitals {
+    /// Creates the occupied orbitals of a set without half-filled ones from the indices of the
+    /// full ones, in ascending energy.
+    pub fn all_full(full: Vec<usize>) -> Self {
+        Self { full, half: Vec::new() }
+    }
+
+    /// Returns the species of a degenerate pair of `orbitals` of which the electrons of one spin
+    /// occupy only one orbital, or `None` if there is none.
+    fn half_filled_pair(&self, orbitals: &Orbitals) -> Option<SymmetryLabel> {
+        // The electrons of one spin are in the full orbitals, those of the other also in the
+        // half-filled ones.
+        orbitals
+            .half_filled_pair(&self.full)
+            .or_else(|| orbitals.half_filled_pair(&[self.full.as_slice(), &self.half].concat()))
+    }
+
+    /// Returns `Σ_i n_i c_i c_iᵀ` over the occupied `orbitals` with the coefficients `c_i`, where
+    /// `n_i` is 1 for full and ½ for half-filled ones.
+    fn filling_matrix(&self, orbitals: &Orbitals) -> Matrix {
+        let full = orbitals.coefficients_of(&self.full);
+        let mut filling = &full * full.transpose();
+        if !self.half.is_empty() {
+            let half = orbitals.coefficients_of(&self.half);
+            filling.add_scaled(0.5, &(&half * half.transpose()));
+        }
+        filling
+    }
 }
 
 /// The energy and the Fock matrices of a density, see [`ScfMethod::evaluate`]. In Eₕ.
@@ -79,8 +122,8 @@ pub struct ScfSolution {
     /// the precision of the convergence. A level shift is removed from their energies (see
     /// [`Orbitals::remove_level_shift`]).
     pub orbitals: Vec<Orbitals>,
-    /// The indices of the occupied orbitals of each set, in ascending energy.
-    pub occupied: Vec<Vec<usize>>,
+    /// The occupied orbitals of each set.
+    pub occupied: Vec<FilledOrbitals>,
     /// The density.
     pub density: Density,
     /// Every iteration, in order. The last one has the energy of the solution.
@@ -109,8 +152,8 @@ pub enum ScfError {
         /// Every iteration, in order.
         history: Vec<ScfIteration>,
     },
-    /// At the end of the iterations, only one orbital of a degenerate `Λ > 0` pair of a linear
-    /// molecule was occupied.
+    /// At the end of the iterations, the electrons of one spin occupied only one orbital of a
+    /// degenerate `Λ > 0` pair of a linear molecule.
     ///
     /// The density is then not symmetric about the axis. Its Fock matrix mixes orbitals of
     /// different `Λ`, which orbitals of definite `Λ` cannot follow, so the iterations usually don't
@@ -150,8 +193,9 @@ pub enum ScfError {
 /// # Errors
 ///
 /// - [`ScfError::Occupation`] if the method cannot fill the orbitals.
-/// - [`ScfError::HalfFilledPair`] if only one orbital of a degenerate pair is occupied when the
-///   thresholds are met or the iterations run out. Before that it is allowed.
+/// - [`ScfError::HalfFilledPair`] if the electrons of one spin occupy only one orbital of a
+///   degenerate pair when the thresholds are met or the iterations run out. Before that it is
+///   allowed.
 /// - [`ScfError::NotConverged`] if the thresholds are not met in time.
 /// - [`ScfError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
 ///
@@ -205,14 +249,14 @@ pub fn iterate<O>(
                 .collect::<Result<Vec<_>, _>>()?,
         };
         let Occupied {
-            indices: occupied,
+            orbitals: occupied,
             density,
         } = method.occupy(&orbitals)?;
-        assert_eq!(occupied.len(), n_sets, "one list of occupied orbitals per set");
+        assert_eq!(occupied.len(), n_sets, "the occupied orbitals of each set");
         half_filled = orbitals
             .iter()
             .zip(&occupied)
-            .find_map(|(orbitals, occupied)| orbitals.half_filled_pair(occupied));
+            .find_map(|(orbitals, occupied)| occupied.half_filled_pair(orbitals));
         let ScfStep {
             electronic_energy,
             focks,
@@ -277,10 +321,10 @@ pub fn iterate<O>(
             .level_shift
             .filter(|level_shift| is_active(level_shift.active))
             .map(|level_shift| {
-                let shifts = orbitals.iter().zip(&occupied).map(|(orbitals, occupied)| {
-                    let coefficients = orbitals.coefficients_of(occupied);
-                    level_shift.matrix(system, &(&coefficients * coefficients.transpose()))
-                });
+                let shifts = orbitals
+                    .iter()
+                    .zip(&occupied)
+                    .map(|(orbitals, occupied)| level_shift.matrix(system, &occupied.filling_matrix(orbitals)));
                 (shifts.collect(), level_shift.shift)
             });
     }
@@ -318,6 +362,7 @@ fn split_columns(matrix: &Matrix, n: usize) -> Vec<Matrix> {
 #[cfg(test)]
 mod tests {
     use qc_basis::test_utils::{
+        CC_PVDZ_HCNO,
         STO_3G,
         ao_basis,
         molecule,
@@ -357,7 +402,7 @@ mod tests {
         fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
             let coefficients = [0, 1].map(|set: usize| orbitals[set].coefficients_of(&[0]));
             Ok(Occupied {
-                indices: vec![vec![0], vec![0]],
+                orbitals: vec![FilledOrbitals::all_full(vec![0]); 2],
                 density: Density::open_shell(coefficients[0].as_ref(), coefficients[1].as_ref()),
             })
         }
@@ -431,6 +476,180 @@ mod tests {
             }
         }
         assert_approx_eq!(abs iter => energies, vec![energies[0]; 4], 1e-10, "every path");
+    }
+
+    /// Two electrons in each full and one spin-up electron in each half-filled orbital of `filled`,
+    /// with the energy `2 tr(Q h) + b tr(Q D)²` of half the total density `Q`, so
+    /// `F = h + b tr(Q D) D`.
+    struct Shared<'a> {
+        system: &'a ScfSystem<'a>,
+        d: Matrix,
+        b: f64,
+        filled: FilledOrbitals,
+    }
+
+    impl ScfMethod for Shared<'_> {
+        fn n_sets(&self) -> usize {
+            1
+        }
+
+        fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
+            Ok(Occupied {
+                orbitals: vec![self.filled.clone()],
+                density: restricted_density(&orbitals[0], &self.filled),
+            })
+        }
+
+        fn evaluate(&mut self, density: &Density) -> ScfStep {
+            let h = self.system.core_hamiltonian();
+            let mut half = Matrix::zeros(h.nrows(), h.ncols());
+            half.add_scaled(0.5, &density.total());
+            let d = half.elementwise_dot(&self.d);
+            let mut fock = h.clone();
+            fock.add_scaled(self.b * d, &self.d);
+            ScfStep {
+                electronic_energy: 2.0 * half.elementwise_dot(h) + self.b * d * d,
+                commutators: vec![self.system.commutator(&fock, &half)],
+                focks: vec![fock],
+            }
+        }
+    }
+
+    /// The density of two electrons in each full and one spin-up electron in each half-filled
+    /// orbital.
+    fn restricted_density(orbitals: &Orbitals, filled: &FilledOrbitals) -> Density {
+        let alpha = [filled.full.as_slice(), &filled.half].concat();
+        Density::open_shell(
+            orbitals.coefficients_of(&alpha).as_ref(),
+            orbitals.coefficients_of(&filled.full).as_ref(),
+        )
+    }
+
+    #[test]
+    fn test_half_filled_orbitals() {
+        let water = molecule(&[("O", [0.0; 3]), ("H", [0.0, 1.43, 1.11]), ("H", [0.0, -1.43, 1.11])], 0, 1);
+        let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
+        let system = ScfSystem::new(&water, &basis, &Symmetry::None, 1e-8).unwrap();
+        // Repulsion from the 2s function of the O atom, weak enough that no orbitals swap their
+        // order between iterations.
+        let mut d = Matrix::zeros(7, 7);
+        d[(1, 1)] = 1.0;
+        let filled = FilledOrbitals {
+            full: vec![0, 1],
+            half: vec![2, 3],
+        };
+        let mut method = Shared {
+            system: &system,
+            d,
+            b: 0.3,
+            filled: filled.clone(),
+        };
+        let level_shift = LevelShift {
+            shift: 1.0,
+            active: Active::Always,
+        };
+        let mut energies = Vec::new();
+        for level_shift in [None, Some(level_shift)] {
+            for acceleration in [Acceleration::None, Acceleration::default()] {
+                let settings: ScfSettings = ScfSettings {
+                    level_shift,
+                    acceleration,
+                    ..ScfSettings::new(CONVERGENCE)
+                };
+                let label = format!("{acceleration:?}, {level_shift:?}");
+                let solution = iterate(&system, &mut method, &settings).unwrap();
+                assert!(solution.history.len() > 3, "{label}: the orbitals must change");
+                assert_eq!(solution.occupied, vec![filled.clone()], "{label}");
+                let orbitals = &solution.orbitals[0];
+                let density = restricted_density(orbitals, &filled);
+                assert_approx_eq!(abs mat => density.alpha(), solution.density.alpha(), 1e-14, "{label}");
+                assert_approx_eq!(abs mat => density.beta(), solution.density.beta(), 1e-14, "{label}");
+                // The orbital energies are those of the Fock matrix without the shift.
+                let step = method.evaluate(&solution.density);
+                let expected = Orbitals::of(&system, &step.focks[0]).unwrap();
+                assert_approx_eq!(abs iter => orbitals.energies(), expected.energies(), 1e-8, "{label}");
+                energies.push(solution.energy);
+            }
+        }
+        assert_approx_eq!(abs iter => energies, vec![energies[0]; 4], 1e-10, "every path");
+    }
+
+    /// Orbitals of a Fock matrix that doesn't depend on the density, occupied by their labels.
+    struct Fixed {
+        fock: Matrix,
+        full: Vec<&'static str>,
+        half: Vec<&'static str>,
+    }
+
+    impl ScfMethod for Fixed {
+        fn n_sets(&self) -> usize {
+            1
+        }
+
+        fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
+            let labels = orbitals[0].labels();
+            let indices = |names: &[&str]| {
+                (0..labels.len())
+                    .filter(|&i| names.contains(&labels[i].to_string().as_str()))
+                    .collect()
+            };
+            let filled = FilledOrbitals {
+                full: indices(&self.full),
+                half: indices(&self.half),
+            };
+            assert_eq!(
+                (filled.full.len(), filled.half.len()),
+                (self.full.len(), self.half.len()),
+                "every label exists"
+            );
+            Ok(Occupied {
+                density: restricted_density(&orbitals[0], &filled),
+                orbitals: vec![filled],
+            })
+        }
+
+        fn evaluate(&mut self, _density: &Density) -> ScfStep {
+            ScfStep {
+                electronic_energy: -1.0,
+                focks: vec![self.fock.clone()],
+                commutators: vec![Matrix::zeros(1, 1)],
+            }
+        }
+    }
+
+    #[test]
+    fn test_half_filled_pair() {
+        // An open shell has the symmetry of the molecule if the electrons of each spin occupy both
+        // orbitals of a pair or none.
+        let n2 = molecule(&[("N", [0.0; 3]), ("N", [0.0, 0.0, 2.07])], 0, 1);
+        let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let system = ScfSystem::new(&n2, &basis, &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
+        let settings: ScfSettings = ScfSettings {
+            acceleration: Acceleration::None,
+            ..ScfSettings::new(CONVERGENCE)
+        };
+        for (full, half, is_symmetric) in [
+            (vec!["1πux", "1πuy"], vec!["1πgx", "1πgy"], true),
+            (vec!["1σg"], vec!["1πux", "1πuy"], true),
+            (vec!["1σg"], vec!["1πux"], false),
+            (vec!["1πux"], vec!["1πuy"], false),
+            (vec!["1πux"], vec![], false),
+        ] {
+            let label = format!("full {full:?}, half {half:?}");
+            let mut method = Fixed {
+                fock: system.sap_hamiltonian(),
+                full,
+                half,
+            };
+            match iterate(&system, &mut method, &settings) {
+                Ok(_) => assert!(is_symmetric, "{label}"),
+                Err(ScfError::HalfFilledPair { species, .. }) => {
+                    assert!(!is_symmetric, "{label}");
+                    assert_eq!(species.to_string(), "πu", "{label}");
+                }
+                Err(error) => panic!("{label}: {error}"),
+            }
+        }
     }
 
     #[test]

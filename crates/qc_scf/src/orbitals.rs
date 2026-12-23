@@ -14,6 +14,7 @@ use qc_matrix::{
 use qc_symmetry::SymmetryLabel;
 
 use crate::{
+    FilledOrbitals,
     Occupation,
     OccupationError,
     ScfSystem,
@@ -119,20 +120,23 @@ impl Orbitals {
     }
 
     /// Returns these orbitals without a [level shift](crate::LevelShift) `shift`, given that they
-    /// are the orbitals of a level-shifted matrix `F + shift (S − S P^α S)` and `P^α` belongs to
-    /// the orbitals `occupied`. Also returns the indices of the same orbitals in the result.
+    /// are the orbitals of a level-shifted matrix `F + shift (S − S Q S)` and `Q` belongs to the
+    /// orbitals `occupied`. Also returns the indices of the same orbitals in the result.
     ///
-    /// The orbitals are the same and so is the energy of the occupied ones; the energies of the
-    /// others are lowered by `shift`, which can change the order and the numbers of the labels.
-    /// If `P^α` is not exactly that of `occupied`, as in a converging SCF, the result is the
-    /// orbitals of `F` only to that precision.
+    /// The orbitals are the same and so is the energy of the full ones; the energies of half-filled
+    /// ones are lowered by `shift / 2` and those of empty ones by `shift`, which can change the
+    /// order and the numbers of the labels. If `Q` is not exactly that of `occupied`, as in a
+    /// converging SCF, the result is the orbitals of `F` only to that precision.
     ///
     /// # Panics
     ///
     /// Panics if an index is out of range.
-    pub fn remove_level_shift(&self, occupied: &[usize], shift: f64) -> (Self, Vec<usize>) {
+    pub fn remove_level_shift(&self, occupied: &FilledOrbitals, shift: f64) -> (Self, FilledOrbitals) {
         let mut energies = vec![-shift; self.len()];
-        for &i in occupied {
+        for &i in &occupied.half {
+            energies[i] = -0.5 * shift;
+        }
+        for &i in &occupied.full {
             energies[i] = 0.0;
         }
         for (energy, &shifted) in energies.iter_mut().zip(&self.energies) {
@@ -145,8 +149,15 @@ impl Orbitals {
         for (new, &old) in order.iter().enumerate() {
             position[old] = new;
         }
-        let mut moved: Vec<usize> = occupied.iter().map(|&i| position[i]).collect();
-        moved.sort_unstable();
+        let moved = |indices: &[usize]| {
+            let mut moved: Vec<usize> = indices.iter().map(|&i| position[i]).collect();
+            moved.sort_unstable();
+            moved
+        };
+        let moved = FilledOrbitals {
+            full: moved(&occupied.full),
+            half: moved(&occupied.half),
+        };
         let orbitals = Self {
             energies: order.iter().map(|&i| energies[i]).collect(),
             coefficients: self.coefficients_of(&order),
@@ -405,33 +416,59 @@ mod tests {
     fn test_level_shift() {
         // Water's SAP orbitals with the fifth one empty and the sixth occupied: a shift of 2 Eₕ
         // raises the empty ones above all occupied ones, and removing it restores the orbitals.
+        // Half-filled orbitals are raised by half of it.
         let water = molecule(&H2O, 0, 1);
         let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
         let system = detected(&water, &basis);
         let fock = system.sap_hamiltonian();
         let orbitals = Orbitals::of(&system, &fock).unwrap();
-        let occupied = [0, 1, 2, 3, 5];
-        let density = Density::closed_shell(orbitals.coefficients_of(&occupied).as_ref());
         let level_shift = LevelShift {
             shift: 2.0,
             active: Active::Always,
         };
-        let shifted_fock = fock.clone() + &level_shift.matrix(&system, density.alpha());
-        let shifted = Orbitals::of(&system, &shifted_fock).unwrap();
-        let expected: Vec<f64> = (0..orbitals.len())
-            .map(|i| orbitals.energies()[i] + if occupied.contains(&i) { 0.0 } else { 2.0 })
-            .collect();
-        let mut expected_sorted = expected.clone();
-        expected_sorted.sort_by(f64::total_cmp);
-        assert_approx_eq!(abs iter => shifted.energies(), expected_sorted, 1e-12, "shifted energies");
+        let density = |orbitals: &Orbitals, occupied: &FilledOrbitals| {
+            let alpha = [occupied.full.as_slice(), &occupied.half].concat();
+            Density::open_shell(
+                orbitals.coefficients_of(&alpha).as_ref(),
+                orbitals.coefficients_of(&occupied.full).as_ref(),
+            )
+        };
+        for (full, half) in [(vec![0, 1, 2, 3, 5], vec![]), (vec![0, 1, 2, 5], vec![3, 6])] {
+            let occupied = FilledOrbitals { full, half };
+            let expected = density(&orbitals, &occupied);
+            let mut half_total = Matrix::zeros(7, 7);
+            half_total.add_scaled(0.5, &expected.total());
+            let shifted_fock = fock.clone() + &level_shift.matrix(&system, &half_total);
+            let shifted = Orbitals::of(&system, &shifted_fock).unwrap();
+            // The shifted energy and the index in `orbitals` of each orbital of `shifted`.
+            let mut order: Vec<(f64, usize)> = (0..orbitals.len())
+                .map(|i| {
+                    let shift = match (occupied.full.contains(&i), occupied.half.contains(&i)) {
+                        (true, _) => 0.0,
+                        (_, true) => 1.0,
+                        _ => 2.0,
+                    };
+                    (orbitals.energies()[i] + shift, i)
+                })
+                .collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let energies: Vec<f64> = order.iter().map(|&(energy, _)| energy).collect();
+            assert_approx_eq!(abs iter => shifted.energies(), energies, 1e-12, "shifted, {occupied:?}");
 
-        let (restored, moved) = shifted.remove_level_shift(&[0, 1, 2, 3, 4], 2.0);
-        assert_eq!(moved, occupied);
-        assert_approx_eq!(abs iter => restored.energies(), orbitals.energies(), 1e-12, "restored energies");
-        assert_eq!(restored.labels(), orbitals.labels());
-        let restored_density = Density::closed_shell(restored.coefficients_of(&moved).as_ref());
-        assert_approx_eq!(abs mat => restored_density.alpha(), density.alpha(), 1e-12, "density");
-        assert_eigenfunctions(&system, &fock, &restored);
+            let in_shifted = |indices: &[usize]| (0..7).filter(|&k| indices.contains(&order[k].1)).collect();
+            let occupied_shifted = FilledOrbitals {
+                full: in_shifted(&occupied.full),
+                half: in_shifted(&occupied.half),
+            };
+            let (restored, moved) = shifted.remove_level_shift(&occupied_shifted, 2.0);
+            assert_eq!(moved, occupied);
+            assert_approx_eq!(abs iter => restored.energies(), orbitals.energies(), 1e-12, "restored, {occupied:?}");
+            assert_eq!(restored.labels(), orbitals.labels());
+            let restored_density = density(&restored, &moved);
+            assert_approx_eq!(abs mat => restored_density.alpha(), expected.alpha(), 1e-12, "α, {occupied:?}");
+            assert_approx_eq!(abs mat => restored_density.beta(), expected.beta(), 1e-12, "β, {occupied:?}");
+            assert_eigenfunctions(&system, &fock, &restored);
+        }
     }
 
     #[test]

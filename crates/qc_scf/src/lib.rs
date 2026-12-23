@@ -33,6 +33,7 @@ pub use convergence::{
 };
 pub use density::Density;
 pub use iterate::{
+    FilledOrbitals,
     Occupied,
     ScfError,
     ScfMethod,

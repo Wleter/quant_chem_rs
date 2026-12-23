@@ -4,6 +4,7 @@ use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
 use qc_scf::{
     Density,
+    FilledOrbitals,
     Occupation,
     OccupationError,
     Occupied,
@@ -164,7 +165,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         energy: solution.energy,
         electronic_energy: solution.electronic_energy,
         orbitals,
-        occupied,
+        occupied: occupied.full,
         density: solution.density,
         n_iterations: solution.history.len(),
         history: solution.history,
@@ -188,7 +189,7 @@ impl ScfMethod for Restricted<'_> {
         let occupied = orbitals[0].occupied(self.occupation, self.system.n_alpha())?;
         let density = Density::closed_shell(orbitals[0].coefficients_of(&occupied).as_ref());
         Ok(Occupied {
-            indices: vec![occupied],
+            orbitals: vec![FilledOrbitals::all_full(occupied)],
             density,
         })
     }
