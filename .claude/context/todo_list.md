@@ -29,13 +29,18 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   cc-pVDZ at 4.0 bohr from the core guess with aufbau stalls at commutator 6e-3 with constant energy,
   with or without DIIS, damping, level shift (a πux-only density couples σ and δx blocks, which the
   per-block diagonalisation ignores); confirm by printing the occupation. Possible fix: an error
-  when the last occupied and first virtual orbital are the two components of one pair. Per-symmetry
+  when the last occupied and first virtual orbital are the two components of one pair (converged runs
+  get a warning in the output since M6.3). Per-symmetry
   occupations (M5.4) can't do this. (found: 16bbe1a)
 
 - [ ] **qc_calculation** `src/input.rs` (`default_memory`) — the default memory limit is half of the
   host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
   fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
+- [ ] **qc_calculation** `src/run.rs` (`run_rhf`) — a molecule that isn't a singlet is rejected by `rhf`
+  only after all electron-repulsion integrals are computed, and `resolve` (so the later `check`) accepts
+  it. Correct but wasteful for large systems. Possible fix: check the multiplicity against the method
+  in `resolve`. (found: ee84fda)
 
 ## Style / structure
 

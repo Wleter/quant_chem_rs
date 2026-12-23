@@ -1,11 +1,11 @@
-<!-- synced: 36f0f5d -->
+<!-- synced: f4820d4 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
 (M4, M5.1–2). UHF and ROHF come here in M8. Entry points: `rhf`, `RhfResult`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix` (dev: `qc_basis`,
-`qc_integral`, `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils`) · **Used by:** none yet
+`qc_integral`, `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils`) · **Used by:** `qc_calculation`
 
 ## Modules
 
@@ -28,6 +28,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   The core Hamiltonian never enters the history either.
 - `RhfResult::occupied` = indices of the doubly occupied orbitals; `occupation()` gives the counts
   per species to pass to the next scan point with `Guess::Density`.
+- `RhfResult::history` and `NotConverged::history` hold every `ScfIteration` (`qc_scf`).
 - `RhfResult`: `density` is exactly `C_occ C_occᵀ` of the returned `orbitals`, which diagonalise the
   (extrapolated) Fock matrix of the previous iterations. So orbital energies are off by a few times
   the commutator (H2O cc-pVDZ 1s: 3e-7 at 1e-7, 4e-9 at 1e-9), while the total energy is already

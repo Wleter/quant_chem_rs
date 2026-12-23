@@ -1,4 +1,4 @@
-<!-- synced: 5d1bdd0 -->
+<!-- synced: f4820d4 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -25,7 +25,8 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   per-symmetry counts each call), `occupation(indices)` = counts back (a half-filled pair counts as
   full), `coefficients_of(indices)`, `remove_level_shift(occupied, b)` (unoccupied energies − b,
   re-sorted and renumbered, indices mapped).
-- `convergence` — `Convergence` (no `Default`, author's choice).
+- `convergence` — `Convergence` (no `Default`, author's choice); `ScfIteration` (total energy, change,
+  commutator), the record of one iteration for every SCF method.
 - `settings` — `ScfSettings` (`new(convergence)` fills in defaults), `Guess::{Core, Sap, Density}`,
   `Acceleration::{None, Diis}`, field `occupation` (default aufbau).
   `Damping { factor, active }` (`mix` of Fock matrices), `LevelShift { shift, active }` (`matrix` =

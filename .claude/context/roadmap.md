@@ -371,8 +371,12 @@ switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
    `SystemSummary` (it holds electrons and symmetry too); extra accessor `basis_set()`;
    `Symmetry::point_group()` added to `qc_symmetry`; hashing in `qc_utils` feature `file-hash`
    (`sha2`), checked by `to_molecule`/`to_basis_set` themselves. (done: ee84fda)
-3. [ ] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
+3. [x] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
    components, status on failure, output schema.
+   Claude's choices: `ResolvedInput::run` never fails (errors are in the output); no `energy` unless
+   converged; `program`/`run` metadata passed in by the caller; `history` also in
+   `HartreeFockError::NotConverged`; `serde_json` feature `float_roundtrip`; warnings for dropped
+   functions and half-filled pairs. Logging of iterations stays in increment 4. (done: f4820d4)
 4. [ ] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,
    `--force`, logging, metadata (`build.rs` git hash, `jiff` start time).
 
