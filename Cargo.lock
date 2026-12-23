@@ -1672,10 +1672,8 @@ dependencies = [
 name = "qc_hartree_fock"
 version = "0.1.0"
 dependencies = [
- "log",
  "qc_basis",
  "qc_integral",
- "qc_iteration",
  "qc_jk",
  "qc_matrix",
  "qc_molecule",
@@ -1788,7 +1786,9 @@ dependencies = [
 name = "qc_scf"
 version = "0.1.0"
 dependencies = [
+ "log",
  "qc_basis",
+ "qc_iteration",
  "qc_matrix",
  "qc_molecule",
  "qc_operator",

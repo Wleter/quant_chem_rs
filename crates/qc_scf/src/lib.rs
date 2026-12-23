@@ -11,12 +11,15 @@
 //! - [`ScfSettings`] hold the initial [`Guess`], the [`Occupation`] of the orbitals, the
 //!   [`Convergence`] thresholds and the convergence [`Acceleration`]. Each iteration is recorded as
 //!   an [`ScfIteration`].
+//! - [`iterate`] carries out the iterations of an [`ScfMethod`], which says how orbitals are filled
+//!   and which Fock matrices a density has.
 //!
 //! All quantities are in Hartree atomic units. Density matrices count electrons, see [`Density`].
 
 mod convergence;
 mod density;
 pub mod input;
+mod iterate;
 mod occupation;
 mod orbitals;
 mod orthogonalization;
@@ -29,6 +32,14 @@ pub use convergence::{
     ScfIteration,
 };
 pub use density::Density;
+pub use iterate::{
+    Occupied,
+    ScfError,
+    ScfMethod,
+    ScfSolution,
+    ScfStep,
+    iterate,
+};
 pub use occupation::{
     Occupation,
     OccupationError,

@@ -112,7 +112,7 @@ pub enum Acceleration {
     /// <https://doi.org/10.1002/jcc.540030413>).
     ///
     /// The orbitals come from the combination `Σ_i c_i F_i`, `Σ_i c_i = 1`, of the last Fock
-    /// matrices for which the same combination of their commutators `Xᵀ (F P^α S − S P^α F) X` is
+    /// matrices for which the same combination of their commutators `Xᵀ (F P^σ S − S P^σ F) X` is
     /// smallest.
     Diis {
         /// The largest number of Fock matrices combined. The last one always takes part, so 0 and
@@ -166,8 +166,9 @@ impl Damping {
 }
 
 /// Level shifting (Saunders and Hillier, <https://doi.org/10.1002/qua.560070407>): the matrix
-/// whose orbitals are filled next is `F + shift (S − S P^α S)`, which raises the energies of the
-/// orbitals not occupied in `P^α` by `shift` and leaves the occupied ones.
+/// whose orbitals are filled next is `F + shift (S − S P^σ S)`, with `P^σ` the density of the
+/// electrons of one spin in these orbitals. It raises the energies of the orbitals not occupied in
+/// `P^σ` by `shift` and leaves the occupied ones.
 ///
 /// The larger gap between occupied and unoccupied orbitals keeps them from swapping between
 /// iterations, and a large enough shift makes the energy fall in every iteration, at the price of
@@ -182,13 +183,14 @@ pub struct LevelShift {
 }
 
 impl LevelShift {
-    /// Returns `shift (S − S P^α S)` for the system and the density of a Fock matrix.
+    /// Returns `shift (S − S P^σ S)` for the system and the density matrix `P^σ` of the electrons
+    /// of one spin.
     ///
     /// # Panics
     ///
     /// Panics if the shift is negative or not finite, or the density is not over the basis
     /// functions of `system`.
-    pub fn matrix(&self, system: &ScfSystem<'_>, density: &Density) -> Matrix {
+    pub fn matrix(&self, system: &ScfSystem<'_>, density: &Matrix) -> Matrix {
         assert!(
             self.shift.is_finite() && self.shift >= 0.0,
             "the level shift {} is not finite and at least 0",
@@ -197,7 +199,7 @@ impl LevelShift {
         let s = system.overlap();
         let mut shift = Matrix::zeros(s.nrows(), s.ncols());
         shift.add_scaled(self.shift, s);
-        shift.add_scaled(-self.shift, &(s * density.alpha() * s));
+        shift.add_scaled(-self.shift, &(s * density * s));
         shift
     }
 }

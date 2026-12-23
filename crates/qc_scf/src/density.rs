@@ -12,13 +12,18 @@ use qc_matrix::{
 /// overlap matrix is their number. The accessor says which electrons are counted:
 ///
 /// - [`alpha`](Self::alpha): those with spin up, `P^α`, with `tr(P^α S) = N_α`.
+/// - [`beta`](Self::beta): those with spin down, `P^β`, with `tr(P^β S) = N_β`.
 /// - [`total`](Self::total): all, `P = P^α + P^β`, with `tr(P S) = N`.
+/// - [`spin`](Self::spin): the excess of spin up, `P^α − P^β`, with the trace `N_α − N_β`.
 ///
-/// For a closed shell `P^β = P^α`, so `P = 2 C_occ C_occᵀ`.
-#[derive(Clone, Debug, PartialEq)]
+/// For a closed shell `P^β = P^α`, so `P = 2 C_occ C_occᵀ`. Densities are equal if those of both
+/// spins are, however they were created.
+#[derive(Clone, Debug)]
 pub struct Density {
-    /// `P^α`, equal to `P^β`.
+    /// `P^α`.
     alpha: Matrix,
+    /// `P^β`, or `None` for a closed shell, where it equals `P^α`.
+    beta: Option<Matrix>,
 }
 
 impl Density {
@@ -27,6 +32,25 @@ impl Density {
     pub fn closed_shell(occupied: MatrixRef<'_>) -> Self {
         Self {
             alpha: occupied * occupied.transpose(),
+            beta: None,
+        }
+    }
+
+    /// Creates the density of orbitals occupied by one electron each, with the coefficients of
+    /// those with spin up and of those with spin down, one column per orbital.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the two have different numbers of basis functions.
+    pub fn open_shell(occupied_alpha: MatrixRef<'_>, occupied_beta: MatrixRef<'_>) -> Self {
+        assert_eq!(
+            occupied_alpha.nrows(),
+            occupied_beta.nrows(),
+            "the orbitals of both spins must be over the same basis functions"
+        );
+        Self {
+            alpha: occupied_alpha * occupied_alpha.transpose(),
+            beta: Some(occupied_beta * occupied_beta.transpose()),
         }
     }
 
@@ -37,7 +61,7 @@ impl Density {
     /// Panics if `alpha` is not square.
     pub fn from_closed_shell_alpha(alpha: Matrix) -> Self {
         assert_eq!(alpha.nrows(), alpha.ncols(), "a density matrix is square");
-        Self { alpha }
+        Self { alpha, beta: None }
     }
 
     /// Returns the density `P^α` of the spin-up electrons.
@@ -45,14 +69,32 @@ impl Density {
         &self.alpha
     }
 
+    /// Returns the density `P^β` of the spin-down electrons.
+    pub fn beta(&self) -> &Matrix {
+        self.beta.as_ref().unwrap_or(&self.alpha)
+    }
+
     /// Returns the density `P = P^α + P^β` of all electrons.
     pub fn total(&self) -> Matrix {
-        self.alpha.clone() + &self.alpha
+        self.alpha.clone() + self.beta()
+    }
+
+    /// Returns the spin density `P^α − P^β`, zero for a closed shell.
+    pub fn spin(&self) -> Matrix {
+        self.alpha.clone() - self.beta()
+    }
+}
+
+impl PartialEq for Density {
+    fn eq(&self, other: &Self) -> bool {
+        self.alpha == other.alpha && self.beta() == other.beta()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use qc_utils::assert_approx_eq;
+
     use super::*;
 
     #[test]
@@ -66,5 +108,22 @@ mod tests {
         assert!((density.alpha()[(0, 2)] - 0.48).abs() < 1e-15);
         assert!((density.total()[(2, 0)] - 0.96).abs() < 1e-15);
         assert_eq!(Density::from_closed_shell_alpha(density.alpha().clone()), density);
+        assert_eq!(density.beta(), density.alpha());
+        assert_eq!(density.spin(), Matrix::zeros(3, 3));
+        assert_eq!(Density::open_shell(occupied.as_ref(), occupied.as_ref()), density);
+    }
+
+    #[test]
+    fn test_open_shell() {
+        // Two spin-up electrons and one spin-down electron over two orthonormal functions.
+        let alpha = Matrix::identity(2);
+        let beta = Matrix::from_column_major(2, 1, vec![0.6, 0.8]);
+        let density = Density::open_shell(alpha.as_ref(), beta.as_ref());
+        assert_eq!(density.alpha(), &alpha);
+        let expected = |values: [f64; 4]| Matrix::from_column_major(2, 2, values.to_vec());
+        assert_approx_eq!(abs mat => density.beta(), expected([0.36, 0.48, 0.48, 0.64]), 1e-15);
+        assert_approx_eq!(abs mat => density.total(), expected([1.36, 0.48, 0.48, 1.64]), 1e-15);
+        assert_approx_eq!(abs mat => density.spin(), expected([0.64, -0.48, -0.48, 0.36]), 1e-15);
+        assert_ne!(density, Density::closed_shell(alpha.as_ref()));
     }
 }

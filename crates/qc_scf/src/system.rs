@@ -122,6 +122,18 @@ impl<'a> ScfSystem<'a> {
         &self.orthogonalization
     }
 
+    /// Returns the commutator `Xᵀ (F P^σ S − S P^σ F) X` of the Fock matrix and the density matrix
+    /// of the electrons of one spin, in Eₕ, with `X` the [`orthogonalization`](Self::orthogonalization).
+    ///
+    /// It vanishes exactly when `F` doesn't mix the occupied orbitals with the empty ones.
+    pub fn commutator(&self, fock: &Matrix, density: &Matrix) -> Matrix {
+        let x = self.orthogonalization.matrix();
+        // S P F is the transpose of F P S.
+        let product = x.transpose() * (fock * density * &self.overlap) * x;
+        let transposed = product.transpose().to_owned();
+        product - transposed
+    }
+
     /// Returns the nuclear repulsion energy in Eₕ.
     pub fn nuclear_repulsion(&self) -> f64 {
         self.nuclear_repulsion

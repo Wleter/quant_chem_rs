@@ -4,8 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-log.workspace = true
-qc_iteration.workspace = true
 qc_jk.workspace = true
 qc_matrix.workspace = true
 qc_scf.workspace = true

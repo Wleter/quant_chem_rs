@@ -386,7 +386,7 @@ mod tests {
             shift: 2.0,
             active: Active::Always,
         };
-        let shifted_fock = fock.clone() + &level_shift.matrix(&system, &density);
+        let shifted_fock = fock.clone() + &level_shift.matrix(&system, density.alpha());
         let shifted = Orbitals::of(&system, &shifted_fock).unwrap();
         let expected: Vec<f64> = (0..orbitals.len())
             .map(|i| orbitals.energies()[i] + if occupied.contains(&i) { 0.0 } else { 2.0 })

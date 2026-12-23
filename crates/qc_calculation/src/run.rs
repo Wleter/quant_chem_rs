@@ -38,6 +38,7 @@ use qc_properties::{
 use qc_scf::{
     Density,
     Occupation,
+    ScfError,
     ScfIteration,
     ScfSettings,
     ScfSystem,
@@ -89,7 +90,7 @@ impl ResolvedInput {
             Ok(solution) => Some(solution),
             Err(error) => {
                 output.status = match error.downcast_ref() {
-                    Some(HartreeFockError::NotConverged { .. }) => Status::NotConverged,
+                    Some(HartreeFockError::Scf(ScfError::NotConverged { .. })) => Status::NotConverged,
                     _ => Status::Failed,
                 };
                 output.error = Some(error_text(&*error));
@@ -143,7 +144,7 @@ impl ResolvedInput {
         let result = timed("SCF iterations", &mut timings.scf, || rhf(&system, &mut jk, settings));
         let history = match &result {
             Ok(result) => result.history.as_slice(),
-            Err(HartreeFockError::NotConverged { history, .. }) => history,
+            Err(HartreeFockError::Scf(ScfError::NotConverged { history, .. })) => history,
             Err(_) => &[],
         };
         output.convergence = convergence_summary(history);

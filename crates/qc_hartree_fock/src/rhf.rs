@@ -1,7 +1,5 @@
 //! Restricted Hartree–Fock for closed shells.
 
-use log::debug;
-use qc_iteration::Diis;
 use qc_jk::{
     Jk,
     JkBuilder,
@@ -9,15 +7,17 @@ use qc_jk::{
 };
 use qc_matrix::Matrix;
 use qc_scf::{
-    Acceleration,
-    Active,
     Density,
-    Guess,
     Occupation,
+    OccupationError,
+    Occupied,
     Orbitals,
     ScfIteration,
+    ScfMethod,
     ScfSettings,
+    ScfStep,
     ScfSystem,
+    iterate,
 };
 
 use crate::HartreeFockError;
@@ -62,12 +62,11 @@ impl RhfResult {
 /// Returns the restricted Hartree–Fock solution of `system`, a closed-shell molecule.
 ///
 /// Solves the Roothaan–Hall equations `F C = S C ε` by iteration (Szabo and Ostlund, *Modern
-/// Quantum Chemistry*, section 3.4.6). [`ScfSettings::guess`] determines the first orbitals. Every
-/// iteration fills the orbitals chosen by [`ScfSettings::occupation`] and builds their Fock matrix
-/// `F = h + J[P] − K[P^α]`. The next orbitals are those of `F`, or of its combination with earlier
-/// Fock matrices if [`ScfSettings::acceleration`] asks for it, mixed with the previous such matrix
-/// if [`ScfSettings::damping`] is active, and with a level shift if [`ScfSettings::level_shift`]
-/// is.
+/// Quantum Chemistry*, section 3.4.6), see [`iterate`]. Every iteration fills the orbitals chosen
+/// by [`ScfSettings::occupation`] and builds their Fock matrix `F = h + J[P] − K[P^α]`.
+///
+/// A density with unpaired electrons as [`Guess::Density`](qc_scf::Guess::Density) counts as one
+/// with its electrons shared equally between the spins.
 ///
 /// `jk` supplies the electron repulsion and must use the same basis as `system`. Every iteration is
 /// logged at debug level.
@@ -76,15 +75,14 @@ impl RhfResult {
 ///
 /// - [`HartreeFockError::NotSinglet`] if the molecule has unpaired electrons.
 /// - [`HartreeFockError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
-/// - [`HartreeFockError::Occupation`] if [`ScfSettings::occupation`] doesn't fit the orbitals.
-/// - [`HartreeFockError::NotConverged`] if the thresholds of [`ScfSettings::convergence`] are not
-///   met in time.
-/// - [`HartreeFockError::Eigen`] if a Fock matrix cannot be extrapolated or diagonalised.
+/// - [`HartreeFockError::Scf`] if the iterations fail: [`ScfSettings::occupation`] doesn't fit the
+///   orbitals, the thresholds of [`ScfSettings::convergence`] are not met in time, or a Fock matrix
+///   cannot be extrapolated or diagonalised.
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or the density of [`Guess::Density`] and
-/// `system` different numbers of basis functions.
+/// Panics if `jk` and `system` have different bases, or the density of
+/// [`Guess::Density`](qc_scf::Guess::Density) and `system` different numbers of basis functions.
 ///
 /// # Examples
 ///
@@ -161,112 +159,72 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         return Err(HartreeFockError::BasisTooSmall { n_occupied, n_orbitals });
     }
 
-    let convergence = &settings.convergence;
-    let mut diis = match settings.acceleration {
-        Acceleration::None => None,
-        Acceleration::Diis { history } => Some(Diis::new(history)),
+    let mut method = Restricted {
+        system,
+        jk,
+        occupation: &settings.occupation,
     };
-    // The matrix whose orbitals are filled next, without the level shift.
-    let mut effective_fock = match &settings.guess {
-        Guess::Core => system.core_hamiltonian().clone(),
-        Guess::Sap => system.sap_hamiltonian(),
-        Guess::Density(density) => {
-            assert_eq!(
-                density.alpha().nrows(),
-                system.n_functions(),
-                "the guessed density and the system have different numbers of basis functions"
-            );
-            fock_matrix(system, jk, density)
-        }
+    let mut solution = iterate(system, &mut method, settings)?;
+    let (Some(orbitals), Some(occupied)) = (solution.orbitals.pop(), solution.occupied.pop()) else {
+        unreachable!("restricted Hartree–Fock has one set of orbitals");
     };
-    // The level shift added to `effective_fock`, if any, and its size.
-    let mut level_shift: Option<(Matrix, f64)> = None;
-    let mut previous_energy = f64::INFINITY;
-    let mut energy_change = f64::INFINITY;
-    let mut largest_commutator = f64::INFINITY;
-    let mut history = Vec::new();
-    for iteration in 1..=convergence.max_iterations {
-        let orbitals = match &level_shift {
-            Some((shift, _)) => Orbitals::of(system, &(effective_fock.clone() + shift))?,
-            None => Orbitals::of(system, &effective_fock)?,
-        };
-        let occupied = orbitals.occupied(&settings.occupation, n_occupied)?;
-        let density = Density::closed_shell(orbitals.coefficients_of(&occupied).as_ref());
-        let fock = fock_matrix(system, jk, &density);
-
-        let electronic_energy = electronic_energy(system, &fock, &density);
-        energy_change = electronic_energy - previous_energy;
-        previous_energy = electronic_energy;
-        let commutator = commutator(system, &fock, &density);
-        largest_commutator = commutator.max_abs();
-        history.push(ScfIteration {
-            energy: electronic_energy + system.nuclear_repulsion(),
-            energy_change: (iteration > 1).then_some(energy_change),
-            commutator: largest_commutator,
-        });
-        debug!(
-            "SCF iteration {iteration:3}: energy {:.10} Hartree, commutator {largest_commutator:.2e}",
-            electronic_energy + system.nuclear_repulsion()
-        );
-        if energy_change.abs() < convergence.energy && largest_commutator < convergence.commutator {
-            let (orbitals, occupied) = match level_shift {
-                Some((_, size)) => orbitals.remove_level_shift(&occupied, size),
-                None => (orbitals, occupied),
-            };
-            return Ok(RhfResult {
-                energy: electronic_energy + system.nuclear_repulsion(),
-                electronic_energy,
-                orbitals,
-                occupied,
-                density,
-                n_iterations: iteration,
-                history,
-                n_dropped: system.orthogonalization().n_dropped(),
-            });
-        }
-        let extrapolated = match &mut diis {
-            Some(diis) => diis.extrapolate(fock, commutator)?,
-            None => fock,
-        };
-        let is_active = |active: Active| active.is_active(iteration, largest_commutator);
-        effective_fock = match settings.damping {
-            Some(damping) if is_active(damping.active) => damping.mix(&extrapolated, &effective_fock),
-            _ => extrapolated,
-        };
-        level_shift = settings
-            .level_shift
-            .filter(|level_shift| is_active(level_shift.active))
-            .map(|level_shift| (level_shift.matrix(system, &density), level_shift.shift));
-    }
-    Err(HartreeFockError::NotConverged {
-        iterations: convergence.max_iterations,
-        energy_change: energy_change.abs(),
-        commutator: largest_commutator,
-        history,
+    Ok(RhfResult {
+        energy: solution.energy,
+        electronic_energy: solution.electronic_energy,
+        orbitals,
+        occupied,
+        density: solution.density,
+        n_iterations: solution.history.len(),
+        history: solution.history,
+        n_dropped: system.orthogonalization().n_dropped(),
     })
 }
 
-/// Returns `F = h + J[P] − K[P^α]`. One build for `P^α` suffices, because `J[P] = 2 J[P^α]`.
-fn fock_matrix(system: &ScfSystem, jk: &mut dyn JkBuilder, density: &Density) -> Matrix {
-    let built = jk.build(&[density.alpha().as_ref()], JkRequest::JK).pop();
+/// Restricted Hartree–Fock as an [`ScfMethod`]: one set of orbitals, each holding two electrons.
+struct Restricted<'a> {
+    system: &'a ScfSystem<'a>,
+    jk: &'a mut dyn JkBuilder,
+    occupation: &'a Occupation,
+}
+
+impl ScfMethod for Restricted<'_> {
+    fn n_sets(&self) -> usize {
+        1
+    }
+
+    fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
+        let occupied = orbitals[0].occupied(self.occupation, self.system.n_alpha())?;
+        let density = Density::closed_shell(orbitals[0].coefficients_of(&occupied).as_ref());
+        Ok(Occupied {
+            indices: vec![occupied],
+            density,
+        })
+    }
+
+    fn evaluate(&mut self, density: &Density) -> ScfStep {
+        // Half of all electrons: P^α for a closed shell. A guessed density may have an open shell,
+        // whose electrons are then shared equally between the spins.
+        let total = density.total();
+        let mut half = Matrix::zeros(total.nrows(), total.ncols());
+        half.add_scaled(0.5, &total);
+        let fock = fock_matrix(self.system, self.jk, &half);
+        ScfStep {
+            // ½ Σ_σ tr(P^σ (h + F)) with equal P^σ.
+            electronic_energy: half.elementwise_dot(self.system.core_hamiltonian()) + half.elementwise_dot(&fock),
+            commutators: vec![self.system.commutator(&fock, &half)],
+            focks: vec![fock],
+        }
+    }
+}
+
+/// Returns `F = h + J[P] − K[P^α]` for a closed shell with the density matrix `alpha` of each spin.
+/// One build for `P^α` suffices, because `J[P] = 2 J[P^α]`.
+fn fock_matrix(system: &ScfSystem, jk: &mut dyn JkBuilder, alpha: &Matrix) -> Matrix {
+    let built = jk.build(&[alpha.as_ref()], JkRequest::JK).pop();
     let Some(Jk { j: Some(j), k: Some(k) }) = built else {
         panic!("a J/K builder returns both requested matrices for each density");
     };
     system.core_hamiltonian().clone() + &j + &j - &k
-}
-
-/// Returns `½ Σ_σ tr(P^σ (h + F))`, which is `tr(P^α (h + F))` for a closed shell.
-fn electronic_energy(system: &ScfSystem, fock: &Matrix, density: &Density) -> f64 {
-    density.alpha().elementwise_dot(system.core_hamiltonian()) + density.alpha().elementwise_dot(fock)
-}
-
-/// Returns `Xᵀ (F P^α S − S P^α F) X`.
-fn commutator(system: &ScfSystem, fock: &Matrix, density: &Density) -> Matrix {
-    let x = system.orthogonalization().matrix();
-    // S P F is the transpose of F P S.
-    let product = x.transpose() * (fock * density.alpha() * system.overlap()) * x;
-    let transposed = product.transpose().to_owned();
-    product - transposed
 }
 
 #[cfg(test)]
@@ -284,11 +242,14 @@ mod tests {
         Molecule,
     };
     use qc_scf::{
+        Acceleration,
+        Active,
         Convergence,
         Damping,
+        Guess,
         LevelShift,
-        OccupationError,
         OrbitalLabel,
+        ScfError,
     };
     use qc_shell::{
         AoBasis,
@@ -629,6 +590,29 @@ mod tests {
     }
 
     #[test]
+    fn test_open_shell_density_guess() {
+        // All ten electrons of the converged density, but distributed as six and four: sharing them
+        // equally gives the solution back, which one spin alone would not.
+        let (molecule, basis) = h2o_sto_3g();
+        let (system, mut jk) = setup(&molecule, &basis);
+        let settings = ScfSettings::new(SUGGESTED);
+        let converged = rhf(&system, &mut jk, &settings).unwrap();
+        let scaled = |factor: f64| {
+            let mut coefficients = Matrix::zeros(7, 5);
+            coefficients.add_scaled(factor.sqrt(), &converged.orbitals.coefficients_of(&converged.occupied));
+            coefficients
+        };
+        let density = Density::open_shell(scaled(1.2).as_ref(), scaled(0.8).as_ref());
+        let settings = ScfSettings {
+            guess: Guess::Density(density),
+            ..settings
+        };
+        let restarted = rhf(&system, &mut jk, &settings).unwrap();
+        assert_eq!(restarted.n_iterations, 2);
+        assert_approx_eq!(abs => restarted.energy, H2O_STO_3G.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
     #[should_panic(expected = "the guessed density and the system")]
     fn test_mismatched_density_guess_panics() {
         let (molecule, basis) = h2o_sto_3g();
@@ -663,7 +647,9 @@ mod tests {
         assert_eq!(short_history.energy, result.energy);
 
         // With stretched bonds the plain iterations oscillate between two densities.
-        let Err(HartreeFockError::NotConverged { commutator, .. }) = plain(&H2O_STRETCHED_STO_3G, Acceleration::None) else {
+        let Err(HartreeFockError::Scf(ScfError::NotConverged { commutator, .. })) =
+            plain(&H2O_STRETCHED_STO_3G, Acceleration::None)
+        else {
             panic!("plain iterations oscillate");
         };
         assert!(commutator > 0.1);
@@ -686,7 +672,7 @@ mod tests {
         );
 
         // With F and J, K built anew: F C = S C ε, and E_el = Σ_i 2 ε_i − ½ tr(P (J[P] − ½ K[P])).
-        let fock = fock_matrix(&system, &mut jk, &result.density);
+        let fock = fock_matrix(&system, &mut jk, alpha);
         let energies = Matrix::from_fn(7, 7, |i, j| if i == j { orbital_energies[i] } else { 0.0 });
         assert_approx_eq!(abs mat => &fock * c, s * c * energies, 1e-8, "F C = S C ε");
         let repulsion = alpha.elementwise_dot(&(fock - system.core_hamiltonian()));
@@ -753,12 +739,12 @@ mod tests {
     fn test_not_converged() {
         let (molecule, basis) = h2o_sto_3g();
         let limited = |max_iterations| solve(&molecule, &basis, &Convergence { max_iterations, ..TIGHT });
-        let Err(HartreeFockError::NotConverged {
+        let Err(HartreeFockError::Scf(ScfError::NotConverged {
             iterations: 3,
             energy_change,
             commutator,
             history,
-        }) = limited(3)
+        })) = limited(3)
         else {
             panic!("3 iterations are too few");
         };
@@ -768,7 +754,7 @@ mod tests {
         assert_eq!(history[2].energy_change.map(f64::abs), Some(energy_change));
         assert_eq!(history[2].commutator, commutator);
 
-        let Err(HartreeFockError::NotConverged { energy_change, .. }) = limited(1) else {
+        let Err(HartreeFockError::Scf(ScfError::NotConverged { energy_change, .. })) = limited(1) else {
             panic!("a single iteration has no energy change");
         };
         assert_eq!(energy_change, f64::INFINITY);
@@ -792,7 +778,10 @@ mod tests {
         assert_eq!(result.history.iter().position(met), Some(needed - 1));
 
         assert_eq!(limited(needed).unwrap().n_iterations, needed);
-        assert!(matches!(limited(needed - 1), Err(HartreeFockError::NotConverged { .. })));
+        assert!(matches!(
+            limited(needed - 1),
+            Err(HartreeFockError::Scf(ScfError::NotConverged { .. }))
+        ));
     }
 
     #[test]
@@ -820,7 +809,7 @@ mod tests {
                 },
             );
             assert!(
-                matches!(result, Err(HartreeFockError::NotConverged { .. })),
+                matches!(result, Err(HartreeFockError::Scf(ScfError::NotConverged { .. }))),
                 "{convergence:?}"
             );
         }
@@ -854,7 +843,7 @@ mod tests {
         let error = rhf(&system, &mut jk, &settings).unwrap_err();
         assert_eq!(
             error,
-            HartreeFockError::Occupation(OccupationError::WrongTotal { given: 6, required: 7 })
+            HartreeFockError::Scf(OccupationError::WrongTotal { given: 6, required: 7 }.into())
         );
     }
 
@@ -985,7 +974,10 @@ mod tests {
             ..ScfSettings::new(SUGGESTED)
         };
         let error = rhf(&system, &mut jk, &plain).unwrap_err();
-        assert!(matches!(error, HartreeFockError::NotConverged { .. }), "{error}");
+        assert!(
+            matches!(error, HartreeFockError::Scf(ScfError::NotConverged { .. })),
+            "{error}"
+        );
         let damped = ScfSettings {
             damping: Some(Damping {
                 factor: 0.5,
