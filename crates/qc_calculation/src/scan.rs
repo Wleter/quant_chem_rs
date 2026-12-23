@@ -198,6 +198,7 @@ mod tests {
     use crate::{
         CalculationOutput,
         MethodInput,
+        OccupationPerSymmetry,
         ResolvedCalculation,
         Status,
     };
@@ -423,13 +424,18 @@ mod tests {
         let scan = format!("{}, occupation: 'previous_point'", diatomic("N", "[2.074, 2.5]"));
         let outputs = run(&input(&scan, "cc-pvdz_h_c_n_o", ""));
         let occupation = |output: &CalculationOutput| {
-            let MethodInput::Rhf { scf } = &output.input.as_ref().unwrap().method;
+            let MethodInput::Rhf { scf } = &output.input.as_ref().unwrap().method else {
+                panic!("the method is RHF");
+            };
             scf.occupation.clone()
         };
         let ground = BTreeMap::from([("σg", 3), ("σu", 2), ("πu", 1)].map(|(s, n)| (s.to_owned(), n)));
         assert_eq!(occupation(&outputs[0]), None);
         assert_eq!(occupation(&outputs[1]), Some(ground.clone()));
-        assert_eq!(outputs[1].occupation_per_symmetry, Some(ground));
+        assert_eq!(
+            outputs[1].occupation_per_symmetry,
+            Some(OccupationPerSymmetry::Restricted(ground))
+        );
 
         // The recorded input gives the same energy on its own.
         let alone = resolve_single_point(outputs[1].input.clone().unwrap(), &crates_dir()).unwrap();
@@ -445,7 +451,10 @@ mod tests {
         let counts = BTreeMap::from([("σg", 3), ("σu", 2), ("πg", 1)].map(|(s, n)| (s.to_owned(), n)));
         for output in &outputs {
             assert_eq!(output.status, Status::Converged, "{:?}", output.error);
-            assert_eq!(output.occupation_per_symmetry.as_ref(), Some(&counts));
+            assert_eq!(
+                output.occupation_per_symmetry,
+                Some(OccupationPerSymmetry::Restricted(counts.clone()))
+            );
         }
     }
 

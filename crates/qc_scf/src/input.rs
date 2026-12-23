@@ -17,13 +17,15 @@
 //!   diis_history: 8,
 //!   // Optional, without defaults:
 //!   occupation: { "σg": 3, "σu": 2, "πu": 1 },   // or "sigma_g", "pi_u", …
+//!   // With orbitals per spin: occupation: { alpha: { "σg": 3, "πu": 1 }, beta: { "σg": 3 } },
 //!   damping: { factor: 0.5, until_iteration: 10 },
 //!   level_shift: { shift: [0.3, "Hartree"], while_commutator_above: [1e-2, "Hartree"] },
 //! }
 //! ```
 //!
 //! Deserialise it with `qc_utils::input::deserialize_validated` to get every schema violation
-//! with its location, then call [`ScfInput::to_settings`].
+//! with its location, then call [`ScfInput::to_settings`]. The type parameter of [`ScfInput`] is
+//! the form of `occupation`, which depends on whether the method has separate orbitals per spin.
 
 use std::collections::BTreeMap;
 
@@ -57,12 +59,17 @@ use crate::{
     LevelShift,
     Occupation,
     ScfSettings,
+    SpinOccupation,
 };
 
 /// The `scf` section of an input file: how the SCF iterations of a method are carried out.
+///
+/// `O` is the form of the `occupation`: a map from symmetry species to numbers of orbitals for
+/// methods with the same orbitals for both spins, [`SpinOccupationInput`] for methods with separate
+/// ones.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-pub struct ScfInput {
+pub struct ScfInput<O = BTreeMap<String, usize>> {
     /// When the iterations count as converged, and when they give up.
     pub convergence: ConvergenceInput,
     /// Eigenvalues of the overlap matrix below this are dropped from the orthogonalised basis, as
@@ -75,13 +82,15 @@ pub struct ScfInput {
     pub acceleration: AccelerationInput,
     /// The largest number of Fock matrices DIIS combines; used with `acceleration: "diis"`.
     pub diis_history: usize,
-    /// The number of doubly occupied orbitals of each symmetry species, written as in the
-    /// output (`"σg"`, `"πu"`, `"a′"`) or in ASCII (`"sigma_g"`, `"pi_u"`, `"a'"`); a `π` or `δ`
-    /// species counts both orbitals of a pair as one. The counts must add up to the electron
-    /// pairs. Without it, the orbitals of lowest energy are occupied (aufbau).
+    /// The number of occupied orbitals of each symmetry species, written as in the output (`"σg"`,
+    /// `"πu"`, `"a′"`) or in ASCII (`"sigma_g"`, `"pi_u"`, `"a'"`); a `π` or `δ` species counts
+    /// both orbitals of a pair as one. Restricted methods take one map, whose counts must add up to
+    /// the electron pairs; unrestricted ones a map for each spin, `{ alpha: { … }, beta: { … } }`,
+    /// whose counts must add up to the electrons of that spin. Without it, the orbitals of lowest
+    /// energy are occupied (aufbau).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "BTreeMap<String, usize>")]
-    pub occupation: Option<BTreeMap<String, usize>>,
+    #[schemars(with = "O")]
+    pub occupation: Option<O>,
     /// Mixing of each Fock matrix with the previous one; off without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "DampingInput")]
@@ -92,7 +101,7 @@ pub struct ScfInput {
     pub level_shift: Option<LevelShiftInput>,
 }
 
-impl Default for ScfInput {
+impl<O> Default for ScfInput<O> {
     /// Returns the suggested settings: SAP guess, DIIS with 8 Fock matrices, aufbau, no damping or
     /// level shift, overlap threshold `1e-8`, and the default [`ConvergenceInput`].
     fn default() -> Self {
@@ -107,6 +116,18 @@ impl Default for ScfInput {
             level_shift: None,
         }
     }
+}
+
+/// The `occupation` entry of the `scf` section for methods with separate orbitals for both spins,
+/// see [`SpinOccupation`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpinOccupationInput {
+    /// The number of occupied spin-up orbitals of each symmetry species.
+    pub alpha: BTreeMap<String, usize>,
+    /// The number of occupied spin-down orbitals of each symmetry species, `{}` without spin-down
+    /// electrons.
+    pub beta: BTreeMap<String, usize>,
 }
 
 /// The convergence criteria in the `scf` section, see [`Convergence`].
@@ -214,7 +235,8 @@ pub enum ScfInputError {
 }
 
 impl ScfInput {
-    /// Returns the settings of the SCF iterations, with energies in Eₕ. The overlap threshold is
+    /// Returns the settings of the SCF iterations of a method with the same orbitals for both
+    /// spins, with energies in Eₕ. The overlap threshold is
     /// not part of them; it goes to [`ScfSystem::new`](crate::ScfSystem::new).
     ///
     /// Whether the occupation fits the molecule (species and electron count) is checked by the
@@ -248,15 +270,36 @@ impl ScfInput {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn to_settings(&self) -> Result<ScfSettings, ScfInputError> {
-        let occupation = match &self.occupation {
-            None => Occupation::Aufbau,
-            Some(counts) => Occupation::PerSymmetry(
-                counts
-                    .iter()
-                    .map(|(label, &count)| Ok((label.parse::<SymmetryLabel>()?, count)))
-                    .collect::<Result<_, ScfInputError>>()?,
-            ),
-        };
+        self.settings_with(per_symmetry)
+    }
+}
+
+impl ScfInput<SpinOccupationInput> {
+    /// Returns the settings of the SCF iterations of a method with separate orbitals for both
+    /// spins, with energies in Eₕ. Everything but the occupation is as in the restricted
+    /// [`to_settings`](ScfInput::to_settings).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ScfInputError`] in the same cases as the restricted one.
+    pub fn to_settings(&self) -> Result<ScfSettings<SpinOccupation>, ScfInputError> {
+        self.settings_with(|occupation| {
+            Ok(SpinOccupation {
+                alpha: per_symmetry(&occupation.alpha)?,
+                beta: per_symmetry(&occupation.beta)?,
+            })
+        })
+    }
+}
+
+impl<O> ScfInput<O> {
+    /// Returns the settings, with the occupation converted by `to_occupation`, or aufbau (the
+    /// default) without one.
+    fn settings_with<S: Default>(
+        &self,
+        to_occupation: impl FnOnce(&O) -> Result<S, ScfInputError>,
+    ) -> Result<ScfSettings<S>, ScfInputError> {
+        let occupation = self.occupation.as_ref().map(to_occupation).transpose()?.unwrap_or_default();
         let convergence = Convergence {
             energy: hartree("convergence.energy", &self.convergence.energy)?,
             commutator: hartree("convergence.commutator", &self.convergence.commutator)?,
@@ -303,6 +346,15 @@ impl ScfInput {
             level_shift,
         })
     }
+}
+
+/// Returns the occupation with the given numbers of orbitals per symmetry species.
+fn per_symmetry(counts: &BTreeMap<String, usize>) -> Result<Occupation, ScfInputError> {
+    let counts = counts
+        .iter()
+        .map(|(label, &count)| Ok((label.parse::<SymmetryLabel>()?, count)))
+        .collect::<Result<_, ScfInputError>>()?;
+    Ok(Occupation::PerSymmetry(counts))
 }
 
 /// Returns the energy of the input `entry` in Eₕ.
@@ -437,6 +489,49 @@ mod tests {
     }
 
     #[test]
+    fn test_occupation_per_spin() {
+        type SpinInput = ScfInput<SpinOccupationInput>;
+        let input: SpinInput = deserialize_validated(json!({})).unwrap();
+        assert_eq!(input, ScfInput::default());
+        assert_eq!(input.to_settings().unwrap().occupation, SpinOccupation::default());
+
+        let value = json!({ "alpha": { "a′": 5, "a″": 1 }, "beta": {} });
+        let input: SpinInput = deserialize_validated(json!({ "guess": "core", "occupation": value })).unwrap();
+        let settings = input.to_settings().unwrap();
+        assert_eq!(settings.guess, Guess::Core);
+        let label = SymmetryLabel::Planar;
+        let expected = SpinOccupation {
+            alpha: Occupation::PerSymmetry([(label(Reflection::Even), 5), (label(Reflection::Odd), 1)].into()),
+            beta: Occupation::PerSymmetry(BTreeMap::new()),
+        };
+        assert_eq!(settings.occupation, expected);
+        assert_eq!(serde_json::to_value(&input).unwrap()["occupation"], value);
+
+        let wrong_label = json!({ "occupation": { "alpha": { "a": 1 }, "beta": { "b": 1 } } });
+        let error = deserialize_validated::<SpinInput>(wrong_label)
+            .unwrap()
+            .to_settings()
+            .unwrap_err();
+        assert_eq!(error, ScfInputError::OccupationLabel(ParseSymmetryLabelError("b".to_owned())));
+
+        // Each form of the entry is an error for the other kind of method.
+        let paths = |error| match error {
+            InputError::Schema(violations) => violations.into_iter().map(|v| v.path).collect::<Vec<_>>(),
+            InputError::Deserialize(error) => panic!("expected schema violations, got {error}"),
+        };
+        for occupation in [json!({ "a": 3 }), json!({ "alpha": { "a": 3 } })] {
+            let error = deserialize_validated::<SpinInput>(json!({ "occupation": occupation })).unwrap_err();
+            assert!(paths(error).iter().all(|path| path == "occupation"), "{occupation}");
+        }
+        let error = deserialize_validated::<SpinInput>(json!({ "occupation": { "alpha": {}, "beta": { "a": -1 } } }));
+        assert_eq!(paths(error.unwrap_err()), ["occupation.beta.a"]);
+        assert_eq!(
+            violation_paths(json!({ "occupation": { "alpha": { "a": 1 }, "beta": {} } })),
+            ["occupation.alpha", "occupation.beta"]
+        );
+    }
+
+    #[test]
     fn test_energy_units_are_converted() {
         let value = json!({
             "convergence": { "energy": [1e-6, "eV"] },
@@ -542,7 +637,7 @@ mod tests {
         }
 
         // Units outside the schema, as built in code.
-        let mut input = ScfInput::default();
+        let mut input: ScfInput = ScfInput::default();
         input.convergence.commutator = Scalar::new(1e-7, Energy, "furlong");
         let error = input.to_settings().unwrap_err();
         assert!(

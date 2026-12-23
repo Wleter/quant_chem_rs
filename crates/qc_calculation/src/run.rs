@@ -11,7 +11,10 @@ use log::{
 use qc_hartree_fock::{
     HartreeFockError,
     RhfResult,
+    SpinOrbitals,
+    UhfResult,
     rhf,
+    uhf,
 };
 use qc_integral::EriTensor;
 use qc_jk::{
@@ -35,13 +38,15 @@ use qc_properties::{
     lowdin_charges,
     mulliken_charges,
 };
+use qc_scf::input::SpinOccupationInput;
 use qc_scf::{
     Density,
     Occupation,
+    Orbitals,
     ScfError,
     ScfIteration,
-    ScfSettings,
     ScfSystem,
+    Spin,
 };
 
 use crate::output::error_text;
@@ -53,10 +58,12 @@ use crate::{
     EnergyComponents,
     IterationSummary,
     Method,
+    OccupationPerSymmetry,
     OrbitalSummary,
     ProgramInfo,
     ResolvedInput,
     RunInfo,
+    SpinSquared,
     Status,
     Timings,
 };
@@ -66,7 +73,59 @@ use crate::{
 pub(crate) struct Solution {
     pub(crate) density: Density,
     /// The occupied orbitals per symmetry species, in the form of `scf.occupation` in the input.
-    pub(crate) occupation: BTreeMap<String, usize>,
+    pub(crate) occupation: OccupationPerSymmetry,
+}
+
+/// What the output takes from the result of any Hartree–Fock method.
+struct HartreeFockSolution {
+    energy: Energies,
+    density: Density,
+    history: Vec<ScfIteration>,
+    /// `⟨S²⟩`, of unrestricted methods.
+    s_squared: Option<f64>,
+    orbitals: Vec<OrbitalSummary>,
+    occupation: OccupationPerSymmetry,
+}
+
+impl From<RhfResult> for HartreeFockSolution {
+    fn from(result: RhfResult) -> Self {
+        Self {
+            energy: Energies {
+                total: result.energy,
+                electronic: result.electronic_energy,
+            },
+            s_squared: None,
+            orbitals: orbital_summaries(&result.orbitals, &result.occupied, None),
+            occupation: OccupationPerSymmetry::Restricted(counts_per_symmetry(result.occupation())),
+            density: result.density,
+            history: result.history,
+        }
+    }
+}
+
+impl From<UhfResult> for HartreeFockSolution {
+    fn from(result: UhfResult) -> Self {
+        let summaries = |set: &SpinOrbitals, spin| orbital_summaries(&set.orbitals, &set.occupied, Some(spin));
+        let mut orbitals = summaries(&result.alpha, Spin::Alpha);
+        orbitals.extend(summaries(&result.beta, Spin::Beta));
+        // Stable, so that of equal energies the spin-up orbital comes first.
+        orbitals.sort_by(|a, b| a.energy.total_cmp(&b.energy));
+        let occupation = result.occupation();
+        Self {
+            energy: Energies {
+                total: result.energy,
+                electronic: result.electronic_energy,
+            },
+            s_squared: Some(result.s_squared),
+            orbitals,
+            occupation: OccupationPerSymmetry::Unrestricted(SpinOccupationInput {
+                alpha: counts_per_symmetry(occupation.alpha),
+                beta: counts_per_symmetry(occupation.beta),
+            }),
+            density: result.density,
+            history: result.history,
+        }
+    }
 }
 
 impl ResolvedInput {
@@ -111,16 +170,26 @@ impl ResolvedInput {
             Method::Rhf {
                 settings,
                 overlap_threshold,
-            } => self.run_rhf(settings, *overlap_threshold, output, timings),
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk| {
+                rhf(system, jk, settings).map(Into::into)
+            }),
+            Method::Uhf {
+                settings,
+                overlap_threshold,
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk| {
+                uhf(system, jk, settings).map(Into::into)
+            }),
         }
     }
 
-    fn run_rhf(
+    /// Computes the integrals, runs the iterations of the method with `solve`, and adds the
+    /// results.
+    fn run_hartree_fock(
         &self,
-        settings: &ScfSettings,
         overlap_threshold: f64,
         output: &mut CalculationOutput,
         timings: &mut Timings,
+        solve: impl FnOnce(&ScfSystem<'_>, &mut dyn JkBuilder) -> Result<HartreeFockSolution, HartreeFockError>,
     ) -> Result<Solution, Box<dyn Error>> {
         let switches = &self.input().output;
 
@@ -140,7 +209,7 @@ impl ResolvedInput {
         })?;
         let mut jk = InCoreJk::new(eri);
 
-        let result = timed("SCF iterations", &mut timings.scf, || rhf(&system, &mut jk, settings));
+        let result = timed("SCF iterations", &mut timings.scf, || solve(&system, &mut jk));
         let history = match &result {
             Ok(result) => result.history.as_slice(),
             Err(HartreeFockError::Scf(
@@ -159,25 +228,29 @@ impl ResolvedInput {
             .then(|| atomic_charges(&system, self.molecule(), &result.density))
             .transpose()?;
 
-        output.energy = Some(Energies {
-            total: result.energy,
-            electronic: result.electronic_energy,
+        output.energy = Some(result.energy);
+        output.spin_squared = result.s_squared.map(|expectation| {
+            let s = 0.5 * f64::from(self.molecule().multiplicity() - 1);
+            SpinSquared {
+                expectation,
+                exact: s * (s + 1.0),
+            }
         });
         if switches.energy_components {
             output.energy_components = Some(energy_components(self.molecule(), &mut jk, &result.density));
         }
         if switches.orbitals {
-            output.orbitals = Some(orbital_summaries(&result));
+            output.orbitals = Some(result.orbitals);
         }
         if switches.occupation_per_symmetry {
-            output.occupation_per_symmetry = Some(occupation_per_symmetry(&result));
+            output.occupation_per_symmetry = Some(result.occupation.clone());
         }
         if switches.dipole {
             output.dipole = Some(dipole_moment(self.molecule(), self.ao_basis(), &result.density, [0.0; 3]));
         }
         output.charges = charges;
         Ok(Solution {
-            occupation: occupation_per_symmetry(&result),
+            occupation: result.occupation,
             density: result.density,
         })
     }
@@ -204,23 +277,27 @@ fn convergence_summary(history: &[ScfIteration]) -> Option<ConvergenceSummary> {
     })
 }
 
-/// Returns the parts of the restricted Hartree–Fock energy of the closed-shell `density`.
+/// Returns the parts of the Hartree–Fock energy of `density`.
 fn energy_components(molecule: &Molecule, jk: &mut dyn JkBuilder, density: &Density) -> EnergyComponents {
-    let alpha = density.alpha();
-    let built = jk.build(&[alpha.as_ref()], JkRequest::JK).pop();
-    let Some(Jk { j: Some(j), k: Some(k) }) = built else {
-        panic!("a J/K builder returns both requested matrices for each density");
-    };
+    let total = density.total();
+    let spins = [density.alpha(), density.beta()];
+    let (mut coulomb, mut exchange) = (0.0, 0.0);
+    for (spin, built) in spins.iter().zip(jk.build(&spins.map(Matrix::as_ref), JkRequest::JK)) {
+        let Jk { j: Some(j), k: Some(k) } = built else {
+            panic!("a J/K builder returns both requested matrices for each density");
+        };
+        // ½ tr(P J[P]) = ½ Σ_σ tr(P J[P^σ]).
+        coulomb += 0.5 * total.elementwise_dot(&j);
+        // −½ Σ_σ tr(P^σ K[P^σ]).
+        exchange -= 0.5 * spin.elementwise_dot(&k);
+    }
     let basis = jk.basis();
-    // Both spins have the density matrix P^α, so P = 2 P^α.
-    let expectation = |operator: &Matrix| 2.0 * alpha.elementwise_dot(operator);
+    let expectation = |operator: &Matrix| total.elementwise_dot(operator);
     EnergyComponents {
         kinetic: expectation(&basis.matrix(&kinetic())),
         nuclear_attraction: expectation(&basis.matrix(&Potential::nuclei(molecule))),
-        // ½ tr(P J[P]) = 2 tr(P^α J[P^α]).
-        coulomb: 2.0 * alpha.elementwise_dot(&j),
-        // −½ Σ_σ tr(P^σ K[P^σ]) = −tr(P^α K[P^α]).
-        exchange: -alpha.elementwise_dot(&k),
+        coulomb,
+        exchange,
         nuclear_repulsion: molecule.nuclear_repulsion(),
     }
 }
@@ -235,28 +312,29 @@ fn atomic_charges(system: &ScfSystem, molecule: &Molecule, density: &Density) ->
     })
 }
 
-/// Returns all orbitals with their labels, energies and electrons.
-fn orbital_summaries(result: &RhfResult) -> Vec<OrbitalSummary> {
-    let mut orbitals: Vec<OrbitalSummary> = result
-        .orbitals
+/// Returns all `orbitals` with their labels, energies and electrons, of which those with the
+/// indices `occupied` hold one, or two if the orbitals are not for one `spin`.
+fn orbital_summaries(orbitals: &Orbitals, occupied: &[usize], spin: Option<Spin>) -> Vec<OrbitalSummary> {
+    let mut summaries: Vec<OrbitalSummary> = orbitals
         .labels()
         .iter()
-        .zip(result.orbitals.energies())
+        .zip(orbitals.energies())
         .map(|(label, &energy)| OrbitalSummary {
             label: label.to_string(),
+            spin,
             energy,
             occupation: 0,
         })
         .collect();
-    for &i in &result.occupied {
-        orbitals[i].occupation = 2;
+    for &i in occupied {
+        summaries[i].occupation = if spin.is_some() { 1 } else { 2 };
     }
-    orbitals
+    summaries
 }
 
-/// Returns the number of doubly occupied orbitals per symmetry species.
-fn occupation_per_symmetry(result: &RhfResult) -> BTreeMap<String, usize> {
-    match result.occupation() {
+/// Returns the numbers of orbitals per symmetry species in `occupation`, that of given orbitals.
+fn counts_per_symmetry(occupation: Occupation) -> BTreeMap<String, usize> {
+    match occupation {
         Occupation::PerSymmetry(counts) => counts
             .into_iter()
             .map(|(species, count)| (species.to_string(), count))
@@ -281,6 +359,8 @@ pub(crate) mod tests {
     use super::reference_values::{
         H2O_CC_PVDZ,
         N2_CC_PVDZ,
+        O2_CC_PVDZ,
+        OH_CC_PVDZ,
     };
     use super::*;
     use crate::input::tests::{
@@ -297,6 +377,8 @@ pub(crate) mod tests {
     pub(super) struct EnergyReference {
         pub(super) total: f64,
         pub(super) components: EnergyComponents,
+        /// `⟨S²⟩`, zero for a closed shell.
+        pub(super) s_squared: f64,
     }
 
     /// Water at the geometry of `H2O_CC_PVDZ`.
@@ -305,6 +387,10 @@ pub(crate) mod tests {
         { element: 'H', position: [-1.638036840407, 1.136548822547, 0] }";
     /// N2 at the geometry of `N2_CC_PVDZ`.
     const N2: &str = "{ element: 'N', position: [0, 0, -1.037] }, { element: 'N', position: [0, 0, 1.037] }";
+    /// Triplet O2 at the geometry of `O2_CC_PVDZ`.
+    const O2: &str = "{ element: 'O', position: [0, 0, -1.141] }, { element: 'O', position: [0, 0, 1.141] }";
+    /// OH at the geometry of `OH_CC_PVDZ`.
+    const OH: &str = "{ element: 'O', position: [0, 0, 0] }, { element: 'H', position: [0, 0, 1.8324] }";
     /// H2 at 1.4 bohr.
     const H2: &str = "{ element: 'H', position: [0, 0, 0] }, { element: 'H', position: [0, 0, 1.4] }";
 
@@ -315,6 +401,17 @@ pub(crate) mod tests {
             "{{ molecule: {{ charge: 0, multiplicity: 1, unit: 'bohr', atoms: [{atoms}] }},
                 basis: {{ file: 'qc_basis/test_data/{basis}.json' }}, method: 'rhf', {extra} }}"
         )
+    }
+
+    /// As [`input`] with a basis file for H, C, N and O, for UHF with the given multiplicity.
+    fn uhf_input(atoms: &str, multiplicity: u32, extra: &str) -> String {
+        input(atoms, "cc-pvdz_h_c_n_o", extra)
+            .replace("'rhf'", "'uhf'")
+            .replace("multiplicity: 1", &format!("multiplicity: {multiplicity}"))
+    }
+
+    fn counts<const N: usize>(counts: [(&str, usize); N]) -> BTreeMap<String, usize> {
+        counts.map(|(species, count)| (species.to_owned(), count)).into()
     }
 
     pub(crate) fn program() -> ProgramInfo {
@@ -386,8 +483,8 @@ pub(crate) mod tests {
         assert_approx_eq!(abs => output.energy.unwrap().total, N2_CC_PVDZ.total, 1e-9);
         assert_eq!(output.system.unwrap().point_group, "Cs");
         // The five occupied σ orbitals and the π orbital in the plane are a′, the other π is a″.
-        let occupation = [("a′".to_owned(), 6), ("a″".to_owned(), 1)];
-        assert_eq!(output.occupation_per_symmetry, Some(BTreeMap::from(occupation)));
+        let occupation = OccupationPerSymmetry::Restricted(counts([("a′", 6), ("a″", 1)]));
+        assert_eq!(output.occupation_per_symmetry, Some(occupation));
     }
 
     #[test]
@@ -395,11 +492,17 @@ pub(crate) mod tests {
         // The errors of the components are linear in the commutator.
         let tight = "output: { energy_components: true },
             scf: { convergence: { energy: [1e-11, 'Hartree'], commutator: [1e-10, 'Hartree'] } }";
-        for (name, atoms, basis, reference) in [
-            ("H2O", H2O, "cc-pvdz_h_o", H2O_CC_PVDZ.components),
-            ("N2", N2, "cc-pvdz_h_c_n_o", N2_CC_PVDZ.components),
+        for (name, input, reference) in [
+            ("H2O", input(H2O, "cc-pvdz_h_o", tight), H2O_CC_PVDZ.components),
+            ("N2", input(N2, "cc-pvdz_h_c_n_o", tight), N2_CC_PVDZ.components),
+            ("O2", uhf_input(O2, 3, tight), O2_CC_PVDZ.components),
+            (
+                "OH",
+                uhf_input(OH, 2, &format!("symmetry: {{ plane: 'xz' }}, {tight}")),
+                OH_CC_PVDZ.components,
+            ),
         ] {
-            let output = run(&input(atoms, basis, tight));
+            let output = run(&input);
             let parts = output.energy_components.unwrap();
             assert_approx_eq!(abs => parts.kinetic, reference.kinetic, 1e-8, "{name} kinetic");
             assert_approx_eq!(abs => parts.nuclear_attraction, reference.nuclear_attraction, 1e-8, "{name} attraction");
@@ -443,14 +546,81 @@ pub(crate) mod tests {
         assert!(orbitals.is_sorted_by_key(|orbital| orbital.energy));
 
         // The occupation in the output is a valid `scf.occupation` for the same state.
-        let counts = output.occupation_per_symmetry.unwrap();
-        assert_eq!(
-            counts,
-            [("σg", 3), ("σu", 2), ("πu", 1)].map(|(s, n)| (s.to_owned(), n)).into()
-        );
-        let counts = serde_json::to_string(&counts).unwrap();
-        let fixed = run(&input(N2, "cc-pvdz_h_c_n_o", &format!("scf: {{ occupation: {counts} }}")));
+        let occupation = output.occupation_per_symmetry.unwrap();
+        let expected = OccupationPerSymmetry::Restricted(counts([("σg", 3), ("σu", 2), ("πu", 1)]));
+        assert_eq!(occupation, expected);
+        let occupation = serde_json::to_string(&occupation).unwrap();
+        let fixed = run(&input(N2, "cc-pvdz_h_c_n_o", &format!("scf: {{ occupation: {occupation} }}")));
         assert_approx_eq!(abs => fixed.energy.unwrap().total, output.energy.unwrap().total, 1e-11);
+        assert!(orbitals.iter().all(|orbital| orbital.spin.is_none()));
+        assert_eq!(output.spin_squared, None);
+    }
+
+    #[test]
+    fn test_uhf_vs_pyscf() {
+        for (name, input, reference, exact) in [
+            ("O2", uhf_input(O2, 3, ""), O2_CC_PVDZ, 2.0),
+            ("OH", uhf_input(OH, 2, "symmetry: { plane: 'xz' }"), OH_CC_PVDZ, 0.75),
+        ] {
+            let output = run(&input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            let energy = output.energy.unwrap();
+            assert_approx_eq!(abs => energy.total, reference.total, 1e-9, "{name}");
+            let spin_squared = output.spin_squared.unwrap();
+            // Linear in the error of the orbitals, which is about the default commutator.
+            assert_approx_eq!(abs => spin_squared.expectation, reference.s_squared, 1e-6, "{name}");
+            assert_eq!(spin_squared.exact, exact, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_uhf_orbitals_and_occupation() {
+        let output = run(&uhf_input(O2, 3, ""));
+        let orbitals = output.orbitals.unwrap();
+        assert_eq!(orbitals.len(), 2 * 28);
+        assert!(orbitals.is_sorted_by_key(|orbital| orbital.energy));
+        let n_electrons = |spin| -> u32 {
+            let of_spin = orbitals.iter().filter(|orbital| orbital.spin == Some(spin));
+            of_spin.map(|orbital| u32::from(orbital.occupation)).sum()
+        };
+        assert_eq!((n_electrons(Spin::Alpha), n_electrons(Spin::Beta)), (9, 7));
+        let is_unpaired = |orbital: &&OrbitalSummary| orbital.label.starts_with("1πg") && orbital.occupation == 1;
+        assert_eq!(orbitals.iter().filter(is_unpaired).count(), 2);
+
+        // The occupation in the output is a valid `scf.occupation` for the same state.
+        let occupation = output.occupation_per_symmetry.unwrap();
+        let expected = OccupationPerSymmetry::Unrestricted(SpinOccupationInput {
+            alpha: counts([("σg", 3), ("σu", 2), ("πu", 1), ("πg", 1)]),
+            beta: counts([("σg", 3), ("σu", 2), ("πu", 1)]),
+        });
+        assert_eq!(occupation, expected);
+        let occupation = serde_json::to_string(&occupation).unwrap();
+        let fixed = run(&uhf_input(O2, 3, &format!("scf: {{ occupation: {occupation} }}")));
+        assert_approx_eq!(abs => fixed.energy.unwrap().total, output.energy.unwrap().total, 1e-11);
+    }
+
+    #[test]
+    fn test_uhf_failures() {
+        // A Π state needs a lower symmetry than that of the linear molecule.
+        let output = run(&uhf_input(OH, 2, "output: { history: true }"));
+        assert_eq!((output.status, &output.energy), (Status::Failed, &None));
+        assert!(output.error.unwrap().contains("plane: \"xz\""));
+        assert!(!output.history.unwrap().is_empty());
+
+        // The error names the spin.
+        let occupation = "alpha: { sigma_g: 3, sigma_u: 2, pi_u: 1, pi_g: 1 }, beta: { sigma_g: 1 }";
+        let output = run(&uhf_input(O2, 3, &format!("scf: {{ occupation: {{ {occupation} }} }}")));
+        assert_eq!(output.status, Status::Failed);
+        let error = output.error.unwrap();
+        assert!(
+            error.contains("wrong occupation of the beta orbitals: the occupation holds 1 electrons"),
+            "{error}"
+        );
+
+        // One electron: no spin-down orbital is occupied.
+        let output = run(&uhf_input("{ element: 'H', position: [0, 0, 0] }", 2, ""));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_approx_eq!(abs => output.spin_squared.unwrap().expectation, 0.75, 1e-12);
     }
 
     #[test]
@@ -578,15 +748,6 @@ pub(crate) mod tests {
         );
         assert_eq!(output.system.unwrap().n_functions, 24);
         assert_eq!((output.energy, output.convergence), (None, None));
-
-        let triplet = input(H2, "sto-3g_h_o", "").replace("multiplicity: 1", "multiplicity: 3");
-        let output = run(&triplet);
-        assert_eq!(output.status, Status::Failed);
-        assert!(
-            output.error.as_ref().unwrap().contains("needs a singlet"),
-            "{:?}",
-            output.error
-        );
 
         // The reason is in the source of the error.
         let output = run(&input(H2, "sto-3g_h_o", "scf: { occupation: { sigma_g: 2 } }"));

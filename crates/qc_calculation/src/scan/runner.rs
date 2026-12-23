@@ -13,6 +13,7 @@ use crate::{
     CalculationInput,
     CalculationOutput,
     MethodInput,
+    OccupationPerSymmetry,
     ProgramInfo,
     RunInfo,
     ScanOccupation,
@@ -148,8 +149,10 @@ impl<'a> ScanRunner<'a> {
 
 /// Writes the occupation of `solution` into the settings of the method.
 fn set_occupation(input: &mut CalculationInput, solution: &Solution) {
-    match &mut input.method {
-        MethodInput::Rhf { scf } => scf.occupation = Some(solution.occupation.clone()),
+    match (&mut input.method, &solution.occupation) {
+        (MethodInput::Rhf { scf }, OccupationPerSymmetry::Restricted(counts)) => scf.occupation = Some(counts.clone()),
+        (MethodInput::Uhf { scf }, OccupationPerSymmetry::Unrestricted(counts)) => scf.occupation = Some(counts.clone()),
+        _ => unreachable!("all points of a scan have the same method"),
     }
 }
 

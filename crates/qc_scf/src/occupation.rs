@@ -3,6 +3,11 @@
 use std::collections::BTreeMap;
 
 use qc_symmetry::SymmetryLabel;
+use schemars::JsonSchema;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 /// Which orbitals the electrons of one spin occupy in every SCF iteration.
@@ -90,8 +95,9 @@ pub struct SpinOccupation {
     pub beta: Occupation,
 }
 
-/// The spin of an electron.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The spin of an electron, `alpha` or `beta` in files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Spin {
     /// Spin up.
     Alpha,

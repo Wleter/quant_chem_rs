@@ -3,7 +3,11 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use qc_scf::ScfIteration;
+use qc_scf::input::SpinOccupationInput;
+use qc_scf::{
+    ScfIteration,
+    Spin,
+};
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
@@ -64,15 +68,20 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<IterationSummary>")]
     pub history: Option<Vec<IterationSummary>>,
-    /// The orbitals in ascending energy, if the calculation converged.
+    /// The expectation value of the squared total spin, if an unrestricted calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SpinSquared")]
+    pub spin_squared: Option<SpinSquared>,
+    /// The orbitals in ascending energy, those of both spins together, if the calculation
+    /// converged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<OrbitalSummary>")]
     pub orbitals: Option<Vec<OrbitalSummary>>,
-    /// The number of doubly occupied orbitals of each symmetry species, a degenerate pair counted
-    /// once, if the calculation converged. It has the form of `scf.occupation` in the input.
+    /// The number of occupied orbitals of each symmetry species, a degenerate pair counted once, if
+    /// the calculation converged. It has the form of `scf.occupation` in the input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "BTreeMap<String, usize>")]
-    pub occupation_per_symmetry: Option<BTreeMap<String, usize>>,
+    #[schemars(with = "OccupationPerSymmetry")]
+    pub occupation_per_symmetry: Option<OccupationPerSymmetry>,
     /// The components `x`, `y`, `z` of the electric dipole moment, if the calculation converged.
     ///
     /// It points from the negative to the positive charge. The components are along the axes of the
@@ -234,11 +243,36 @@ impl From<&ScfIteration> for IterationSummary {
     }
 }
 
+/// The expectation value `⟨S²⟩` of the squared total spin.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SpinSquared {
+    /// The value for the unrestricted determinant. What it has above `exact` measures how much
+    /// states of higher spin contaminate it.
+    pub expectation: f64,
+    /// The value `S (S + 1)` of a state with the multiplicity `2 S + 1` of the input.
+    pub exact: f64,
+}
+
+/// The numbers of occupied orbitals per symmetry species, in the form of `scf.occupation` for the
+/// method.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum OccupationPerSymmetry {
+    /// Doubly occupied orbitals, of restricted methods.
+    Restricted(BTreeMap<String, usize>),
+    /// Orbitals of each spin, of unrestricted methods.
+    Unrestricted(SpinOccupationInput),
+}
+
 /// One orbital.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct OrbitalSummary {
     /// The number among the orbitals of its symmetry and the symmetry, such as `2σg` or `1πux`.
     pub label: String,
+    /// The spin of the electrons the orbital is for; absent if it is for both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Spin")]
+    pub spin: Option<Spin>,
     /// The orbital energy.
     pub energy: f64,
     /// The number of electrons in the orbital.
@@ -305,6 +339,7 @@ impl CalculationOutput {
             energy_components: None,
             convergence: None,
             history: None,
+            spin_squared: None,
             orbitals: None,
             occupation_per_symmetry: None,
             dipole: None,

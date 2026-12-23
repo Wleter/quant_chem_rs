@@ -14,6 +14,7 @@ use serde::{
 };
 use thiserror::Error;
 
+use crate::OccupationPerSymmetry;
 use crate::run::Solution;
 
 /// The converged density and occupation of one point of a scan, from which other points can start.
@@ -149,7 +150,7 @@ impl SavedPoint {
             index,
             solution: Solution {
                 density: Density::from_closed_shell_alpha(alpha),
-                occupation,
+                occupation: OccupationPerSymmetry::Restricted(occupation),
             },
         })
     }
@@ -168,7 +169,7 @@ mod tests {
                     2,
                     vec![0.1, -2.5e-300, -2.5e-300, 1.0 / 3.0],
                 )),
-                occupation: BTreeMap::from([("σg".to_owned(), 3), ("a′".to_owned(), 1)]),
+                occupation: OccupationPerSymmetry::Restricted([("σg", 3), ("a′", 1)].map(|(s, n)| (s.to_owned(), n)).into()),
             },
         }
     }

@@ -10,6 +10,7 @@ use qc_basis::{
     AoBasisError,
     BasisSet,
 };
+use qc_hartree_fock::UhfSettings;
 use qc_molecule::Molecule;
 use qc_molecule::input::{
     MoleculeInput,
@@ -22,6 +23,7 @@ use qc_scan::input::{
 use qc_scf::input::{
     ScfInput,
     ScfInputError,
+    SpinOccupationInput,
 };
 use qc_scf::{
     Density,
@@ -70,7 +72,7 @@ use crate::ResolvedScan;
 ///     system: true, orbitals: true, occupation_per_symmetry: true, dipole: true, charges: true,
 ///     timings: true, energy_components: false, history: false,
 ///   },
-///   method: "rhf",
+///   method: "rhf",               // or "uhf"
 ///   scf: { /* see qc_scf::input */ },
 /// }
 /// ```
@@ -247,6 +249,13 @@ pub enum MethodInput {
         #[serde(default)]
         scf: ScfInput,
     },
+    /// Unrestricted Hartree–Fock, with separate orbitals for the electrons of each spin, for
+    /// molecules with unpaired electrons.
+    Uhf {
+        /// The SCF settings.
+        #[serde(default)]
+        scf: ScfInput<SpinOccupationInput>,
+    },
 }
 
 /// The method of a [`ResolvedInput`], with its settings converted from the input.
@@ -260,13 +269,20 @@ pub enum Method {
         /// `qc_scf::ScfSystem::new`.
         overlap_threshold: f64,
     },
+    /// Unrestricted Hartree–Fock.
+    Uhf {
+        /// The SCF settings.
+        settings: UhfSettings,
+        /// As for restricted Hartree–Fock.
+        overlap_threshold: f64,
+    },
 }
 
 impl Method {
     /// Returns the overlap eigenvalue below which combinations of basis functions are dropped.
     pub fn overlap_threshold(&self) -> f64 {
         match self {
-            Self::Rhf { overlap_threshold, .. } => *overlap_threshold,
+            Self::Rhf { overlap_threshold, .. } | Self::Uhf { overlap_threshold, .. } => *overlap_threshold,
         }
     }
 }
@@ -286,6 +302,18 @@ pub enum CalculationInputError {
     /// The scan is to keep the occupation of the previous point but not to start from it.
     #[error("`scan`: `occupation: \"previous_point\"` needs `start: \"previous_point\"`")]
     OccupationWithoutStart,
+    /// Scans can't be computed with unrestricted Hartree–Fock.
+    #[error("`scan`: scans with `method: \"uhf\"` are not supported yet")]
+    UnrestrictedScan,
+    /// Restricted Hartree–Fock is asked for a molecule with unpaired electrons.
+    #[error(
+        "`method`: \"rhf\" needs a singlet, but the multiplicity of the `molecule` is {multiplicity}; use \"uhf\" for \
+         unpaired electrons"
+    )]
+    NotSinglet {
+        /// The multiplicity of the molecule.
+        multiplicity: u32,
+    },
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -351,21 +379,21 @@ impl CalculationInput {
     /// level shift and the number of iterations. Compare resolved inputs, in which the hashes
     /// stand for the content of the files.
     pub fn difference(&self, other: &Self) -> Option<&'static str> {
-        let (MethodInput::Rhf { scf }, MethodInput::Rhf { scf: other_scf }) = (&self.method, &other.method);
-        let mut aligned = other_scf.clone();
-        aligned.guess = scf.guess;
-        aligned.acceleration = scf.acceleration;
-        aligned.diis_history = scf.diis_history;
-        aligned.damping = scf.damping.clone();
-        aligned.level_shift = scf.level_shift.clone();
-        aligned.convergence.max_iterations = scf.convergence.max_iterations;
+        let (is_same_method, is_same_scf) = match (&self.method, &other.method) {
+            (MethodInput::Rhf { scf }, MethodInput::Rhf { scf: other }) => (true, has_same_results(scf, other)),
+            (MethodInput::Uhf { scf }, MethodInput::Uhf { scf: other }) => (true, has_same_results(scf, other)),
+            (MethodInput::Rhf { .. }, MethodInput::Uhf { .. }) | (MethodInput::Uhf { .. }, MethodInput::Rhf { .. }) => {
+                (false, false)
+            }
+        };
         [
             ("molecule", self.molecule == other.molecule),
             ("scan", self.scan == other.scan),
             ("basis", self.basis == other.basis),
             ("symmetry", self.symmetry == other.symmetry),
             ("integrals", self.integrals == other.integrals),
-            ("scf", *scf == aligned),
+            ("method", is_same_method),
+            ("scf", is_same_scf),
         ]
         .into_iter()
         .find_map(|(section, is_equal)| (!is_equal).then_some(section))
@@ -383,8 +411,9 @@ impl CalculationInput {
     ///
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
-    /// the molecule's elements, a symmetry plane the atoms don't lie in, invalid SCF settings or
-    /// memory size, or, without `memory`, an unknown physical memory size. In a scan, what is
+    /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
+    /// the multiplicity or a scan, invalid SCF settings or memory size, or, without `memory`, an
+    /// unknown physical memory size. In a scan, what is
     /// wrong with a geometry is an error only if no point can be computed; otherwise the output of
     /// that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
@@ -414,6 +443,9 @@ impl CalculationInput {
                 if (section.start, section.occupation) == (ScanStart::Independent, ScanOccupation::PreviousPoint) {
                     return Err(CalculationInputError::OccupationWithoutStart);
                 }
+                if matches!(self.method, MethodInput::Uhf { .. }) {
+                    return Err(CalculationInputError::UnrestrictedScan);
+                }
                 section.geometries.fill_defaults(base_dir)?;
                 Some((section.geometries.to_scan(base_dir)?, section.start, section.occupation))
             }
@@ -432,6 +464,19 @@ impl CalculationInput {
             }
         })
     }
+}
+
+/// Returns whether calculations with these `scf` sections have the same results, see
+/// [`CalculationInput::difference`].
+fn has_same_results<O: Clone + PartialEq>(scf: &ScfInput<O>, other: &ScfInput<O>) -> bool {
+    let mut aligned = other.clone();
+    aligned.guess = scf.guess;
+    aligned.acceleration = scf.acceleration;
+    aligned.diis_history = scf.diis_history;
+    aligned.damping = scf.damping.clone();
+    aligned.level_shift = scf.level_shift.clone();
+    aligned.convergence.max_iterations = scf.convergence.max_iterations;
+    *scf == aligned
 }
 
 /// Returns half of the physical memory, the default memory limit.
@@ -454,10 +499,17 @@ impl ResolvedInput {
         memory: MemoryBudget,
     ) -> Result<Self, CalculationInputError> {
         let molecule = input.molecule.to_molecule(base_dir)?;
+        if let (MethodInput::Rhf { .. }, multiplicity @ 2..) = (&input.method, molecule.multiplicity()) {
+            return Err(CalculationInputError::NotSinglet { multiplicity });
+        }
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
         let method = match &input.method {
             MethodInput::Rhf { scf } => Method::Rhf {
+                settings: scf.to_settings()?,
+                overlap_threshold: scf.overlap_threshold,
+            },
+            MethodInput::Uhf { scf } => Method::Uhf {
                 settings: scf.to_settings()?,
                 overlap_threshold: scf.overlap_threshold,
             },
@@ -479,6 +531,7 @@ impl ResolvedInput {
     pub(crate) fn start_from(&mut self, density: Density) {
         match &mut self.method {
             Method::Rhf { settings, .. } => settings.guess = Guess::Density(density),
+            Method::Uhf { settings, .. } => settings.guess = Guess::Density(density),
         }
     }
 
@@ -612,7 +665,7 @@ pub(crate) mod tests {
         assert_eq!(
             resolved.method(),
             &Method::Rhf {
-                settings: ScfInput::default().to_settings().unwrap(),
+                settings: <ScfInput>::default().to_settings().unwrap(),
                 overlap_threshold: 1e-8,
             }
         );
@@ -706,6 +759,29 @@ pub(crate) mod tests {
         .unwrap_err();
         assert!(matches!(error, CalculationInputError::Scf(ScfInputError::TwoConditions(_))));
 
+        // The method doesn't suit the spin or the scan.
+        let triplet = water_input("").replace("multiplicity: 1", "multiplicity: 3");
+        let error = resolve(&triplet).unwrap_err();
+        assert!(
+            matches!(error, CalculationInputError::NotSinglet { multiplicity: 3 }),
+            "{error:?}"
+        );
+        assert!(resolve(&triplet.replace("'rhf'", "'uhf'")).is_ok());
+        let scan = "{ molecule: { charge: 0, multiplicity: 3 }, method: 'uhf',
+            basis: { file: 'qc_basis/test_data/cc-pvdz_h_he.json' },
+            scan: { coordinates: 'diatomic', atoms: ['H', 'H'],
+                grid: { type: 'points', name: 'R', values: [1.4], unit: 'bohr' } } }";
+        let error = parse(scan).unwrap().resolve(&crates_dir()).unwrap_err();
+        assert!(matches!(error, CalculationInputError::UnrestrictedScan), "{error:?}");
+        let error = parse(&scan.replace("'uhf'", "'rhf'"))
+            .unwrap()
+            .resolve(&crates_dir())
+            .unwrap_err();
+        assert!(
+            matches!(error, CalculationInputError::NotSinglet { multiplicity: 3 }),
+            "{error:?}"
+        );
+
         let mut input = parse(&water_input("")).unwrap();
         input.memory = Some(MemoryInput(0.0, MemoryUnit::GiB));
         assert!(matches!(
@@ -735,6 +811,12 @@ pub(crate) mod tests {
             let other = parse(&water_input(extra)).unwrap();
             assert_eq!(water.difference(&other), Some(section), "{extra}");
         }
+        let unrestricted = |extra: &str| parse(&water_input(extra).replace("'rhf'", "'uhf'")).unwrap();
+        let uhf = unrestricted("");
+        assert_eq!(water.difference(&uhf), Some("method"));
+        assert_eq!(uhf.difference(&unrestricted("scf: { guess: 'core' }")), None);
+        let occupied = unrestricted("scf: { occupation: { alpha: { a: 5 }, beta: { a: 5 } } }");
+        assert_eq!(uhf.difference(&occupied), Some("scf"));
         let charged = parse(&water_input("").replace("charge: 0", "charge: 2")).unwrap();
         assert_eq!(water.difference(&charged), Some("molecule"));
         let other_basis = parse(&water_input("").replace("cc-pvdz_h_o", "sto-3g_h_o")).unwrap();
@@ -745,6 +827,19 @@ pub(crate) mod tests {
     fn test_method_selects_its_section() {
         let schema = serde_json::to_value(schemars::schema_for!(CalculationInput)).unwrap();
         assert_eq!(schema["properties"]["method"]["oneOf"][0]["const"], "rhf");
+        assert_eq!(schema["properties"]["method"]["oneOf"][1]["const"], "uhf");
+        // The form of the occupation depends on the method.
+        let (flat, per_spin) = (
+            "scf: { occupation: { a: 5 } }",
+            "scf: { occupation: { alpha: { a: 5 }, beta: { a: 5 } } }",
+        );
+        let uhf = |extra: &str| water_input(extra).replace("'rhf'", "'uhf'");
+        assert!(parse(&water_input(flat)).is_ok() && parse(&uhf(per_spin)).is_ok());
+        assert!(violation_paths(&uhf(flat)).iter().all(|path| path == "scf.occupation"));
+        assert_eq!(
+            violation_paths(&water_input(per_spin)),
+            ["scf.occupation.alpha", "scf.occupation.beta"]
+        );
         assert_eq!(schema["unevaluatedProperties"], false);
     }
 }
