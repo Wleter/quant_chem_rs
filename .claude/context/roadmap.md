@@ -74,9 +74,9 @@ changes are noted as `Deviation: <what and why>`.
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
 | M4 Minimal RHF | done (agreed 2026-12-16) |
-| M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
-| M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), all increments done (2026-12-23), to be condensed and closed by the author |
+| M5 Robust SCF | done (closed by the author 2026-12-23) |
+| M6 Input, output, CLI | done (closed by the author 2026-12-23) |
+| M7 PES scans | done (closed by the author 2026-12-23) |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -175,248 +175,32 @@ Design of increment 2 (author, 2026-12-15):
    recurrence and ket contraction. (H2O)3 with default τ 136 → 76 ms (PySCF 126), H2O 4.4 → 2.4
    (PySCF 3.7). (done: 7102457)
 
-### M4 Minimal RHF — agreed (2026-12-16)
-Everything goes into `qc_scf`, which will depend on `qc_molecule`. Not in M4: DIIS and better
-guesses (M5), open shells (M8).
-- API: `ScfSystem::new(&molecule, &shells, overlap_threshold)` (one-electron matrices, `X`,
-  nuclear repulsion, electron counts; shared by RHF, UHF and ROHF), then
-  `rhf(&system, &mut dyn JkBuilder, &Convergence) -> Result<RhfResult, ScfError>`. `RhfResult`:
-  total and electronic energy, orbital energies, coefficients, density, iteration count, number
-  of dropped basis functions.
-- Convergence parameters are an explicit argument of the method, `Convergence { energy,
-  commutator, max_iterations }` without `Default` (author). Suggested in the docs: `|ΔE| < 1e-10`
-  Eₕ, largest element of `Xᵀ(F P^α S − S P^α F)X < 1e-7` Eₕ, at most 100 iterations.
-- The non-convergence error carries diagnostics only (iterations, last energy change, last
-  commutator); the last density may be added in M5 or M7 for restarts.
-- Guess: core Hamiltonian only (the default guess stays open, D11).
+### M4 Minimal RHF — done (agreed 2026-12-16, done a309e41)
+`Orthogonalization` (D10), `Density`, `ScfSystem`, RHF iterations. `Convergence` has no `Default` in Rust (author).
+Finding: the BSE file's STO-3G has more digits than the copy behind Crawford's published water energy, which
+shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees with us.
 
-1. [x] Symmetric eigendecomposition in `qc_matrix`; `Orthogonalization` in `qc_scf` (D10).
-   Verification: closed forms, `XᵀSX = 1`, dropped functions for a nearly dependent basis.
-   (done: b4a8e15)
-2. [x] `Density`, `ScfSystem`, RHF iterations, result and error types. Verification: H2, HeH⁺
-   (Szabo–Ostlund's exponents), H2O in STO-3G and cc-pVDZ (spherical and Cartesian) vs. PySCF,
-   numbers in `qc_scf.md`. Finding: the BSE file's STO-3G has more digits than the copy behind
-   Crawford's published water energy, which shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees
-   with us. (done: a309e41)
-
-### M5 Robust SCF — agreed (2026-12-16)
-NumPy/PySCF prototype, cc-pVDZ, thresholds 1e-10/1e-7 (iterations core → SAP, "–" no convergence):
-plain H2O 45 → 37, LiF – → 41, CO – → 95; DIIS H2O 12 → 10, LiF 12 → 9, CO 12 → 10. N2 at
-R = 4.0 bohr: the core guess ends in another state (−108.194030 Eₕ, a σ_g and a π_u pair moved to π_g)
-than SAP (−108.270952 Eₕ, the ground configuration). Fixing the occupations per irrep gives the
-latter.
-
-- API: `rhf(&system, &mut jk, &ScfSettings)` with `ScfSettings { guess, convergence,
-  acceleration }`, `Guess::{Core, Sap, Density}`. Parameters that are generally the same may have
-  defaults the caller can override (author), e.g. the DIIS history; read as: `Convergence` stays
-  explicit, as decided in M4.
+### M5 Robust SCF — done (agreed 2026-12-16, done 36f0f5d, closed by the author 2026-12-23)
+DIIS, SAP guess, orbital symmetry (`qc_symmetry`, linear and planar), occupations per symmetry, damping and level
+shift. Refactoring R1–R5 in between gave the crates `qc_shell`, `qc_operator`, `qc_jk`, `qc_iteration`,
+`qc_hartree_fock`. Kept for later:
+- The SCF loop moves from `qc_hartree_fock` into `qc_scf` when it becomes generic over spin (M8); `Diis` stays
+  matrix-only until CCSD needs more. Two-electron integrals in the style of R2: F34, F35. MOM: F36.
+- UHF: one table of occupations per spin; components of a `Λ > 0` pair separately only if M8 needs them.
+- N2 at 4.0 bohr from the core guess ends in another state than from SAP; damping and level shift don't help there
+  (todo: half-filled π pair).
 - Moved out (author): stability analysis to M8, charges and dipole to after M7.
 
-1. [x] DIIS (Pulay, commutator in the orthonormal basis, history 8), `ScfSettings`. Verification:
-   same energies, bounded iteration counts (`qc_scf.md`). Deviation: `ScfSettings` has no `guess`
-   field until there is a choice (increment 2); `ScfSettings::new(convergence)` fills in the
-   defaults, so adding it breaks no caller that uses `new`. (done: 693c962)
-2. [x] SAP guess, `ScfSettings::guess`: attraction to Gaussian-smeared charges in `qc_integral` (nuclear attraction with
-   `F_m(T) → (α/(p+α))^{m+1/2} F_m(T α/(p+α))`, arXiv:2603.16989 eq. 11; the same integrals
-   describe finite nuclei), data, guess from a density. Verification vs. PySCF `make_sap`.
-   Finding: the largest deviation (1.3e-12 Eₕ) is PySCF's (`qc_scf.md`). (done: 7607ed2)
-   Before 3 (author, 2026-12-17): refactoring, numbers unchanged, existing tests pass.
-   - R1 [x] crate `qc_shell`: `Shell`, `ShellKind`, spherical transformation, and `AoBasis`, which
-     replaces `&[Shell]` in all public functions. Benchmarks unchanged (`qc_integral.md`). Function
-     labels left to increment 3, their first use. (done: bd91617)
-   - R2 [x] one-electron operators in a separate crate (author, 2026-12-17), from the proposal below.
-     ERIs stay separate.
-     Decided (author, 2026-12-17): the goal is that the user sees the matrix element and the
-     computation is hidden. Local rules (`LocalRule`) are the main style, with built-in overlap and
-     kinetic energy; attraction is a sum of `inverse_distance` terms (`Potential`); formulas are for
-     tests only; operators can be added and scaled. Built (`qc_operator.md`), about as fast as the
-     free functions. `qc_scf` uses the operators, and `overlap` and `kinetic` are gone from
-     `qc_integral` (PySCF references moved to `qc_operator`); its attraction functions stay public
-     for `Potential`. (done: b091ef8)
-     The same style for two-electron integrals: F34, F35.
-   - R3 [x] crate `qc_jk`: `JkBuilder`, `InCoreJk`. `rhf` checks that both sides use the same basis:
-     `EriTensor<'a>` and `ScfSystem<'a>` borrow their `AoBasis` (author, 2026-12-18: a reference,
-     not a copy), `JkBuilder::basis()` replaces `n_functions()`. (done: 0596aa5)
-   - R4 [x] split `rhf`: `Orbitals` (diagonalisation, `Orbitals::of`) and occupation (`lowest(n)`)
-     as separate steps; `RhfResult::orbitals` replaces `orbital_energies` and `coefficients`.
-     Generic over spin only with UHF (M8). (done: e28a1ae)
-   - R5 [x] crates with a precise intent (author, 2026-12-18, option A): `qc_scf` keeps the SCF
-     procedure independent of the Hamiltonian (system, orbitals, density, guesses, settings),
-     `qc_hartree_fock` gets `rhf` and `HartreeFockError` (was `ScfError`), `qc_iteration` gets a
-     public `Diis` over iterates and errors. The loop moves into `qc_scf` when it becomes generic
-     (M8). (done: c852df0)
-   - Stay where they are: Boys/Hermite in `qc_integral`, SAP in `qc_scf`; DIIS stays matrix-only
-     until CCSD needs it.
-   - R2 proposal, after reading `hilbert_space` and `atomic_systems` of `coupled_chan_rs`: take over
-     "an operator is a local rule, the basis does the loops". A Cartesian primitive factorises
-     into x, y, z, the counterpart of the subspaces in `operator_mel!`, except that a direction the
-     operator doesn't act on gives an overlap, not a Kronecker delta. Not taken over: states as
-     `dyn Any` and element-by-element matrices, because integrals are shared by whole shell pairs.
-     Function labels (atom, l, m) with filters serve increment 3.
-3. [x] Symmetry for orbitals (D13, design agreed 2026-12-18): labelled blocks of
-   symmetry-adapted functions, Fock matrix diagonalised per block, orbital labels (`1σg`, `1πux`,
-   `3a′`, numbered per irrep). New crate `qc_symmetry` (`qc_molecule`, `qc_shell`, `qc_matrix`).
-   - 3a [x] `qc_symmetry`: detection of linear molecules (tolerance 1e-10 bohr; inversion needs
-     equal nuclei, ghost flags and shells), per-shell frame transforms (`r^{2k}Y` split, real
-     rotation matrices), `SymmetryAdaptedBasis` (transform `U`, labelled blocks). Verification:
-     `U` orthogonal for spherical shells, `r^{2k}Y` closed forms, S and h block-diagonal (1e-12)
-     for N2, CO, HCN cc-pVDZ, also tilted. Measured: between blocks ≤ 1e-14 relative, also CO2
-     and the O atom. Deviation: rotation by substituting frame coordinates into the harmonics
-     instead of rotation-matrix recursions; the fixture is cc-pVDZ for H, C, N, O in one file.
-     (done: 27f2c54)
-   - 3b [x] `qc_scf`: blocks in `Orthogonalization` (Cartesian via `r^{2k}Y`, D10) and `Orbitals`,
-     labels; RHF energies equal without symmetry (1e-10), labels and orbital energies vs. PySCF
-     `Dooh`/`Coov`, tilted = aligned. API: `ScfSystem::new(molecule, basis, &symmetry,
-     threshold)`, `Orbitals::labels()` (`OrbitalLabel`, `1σg`). Finding: SAP orbital energies of
-     N2/CO differ from PySCF by up to 1.2e-11 (todo; not from symmetry). (done: fa24711)
-   - 3c [x] planar molecules (Cs): detection (if not linear; normal from the point farthest from
-     the axis) and `a′`/`a″` labels, same transforms; `PlanarSymmetry::new(point, normal)` public
-     for planes of linear molecules. Verification: HNO cc-pVDZ total/orbital energies and labels
-     vs. PySCF `Cs`; Cs = no symmetry for tilted HNO and N2 with a plane (1e-10). Deviation: water
-     is solved with Cs but its PySCF references stay without labels (PySCF may pick the other
-     mirror plane). (done: 16bbe1a)
-   - Claude's choices: the second perpendicular direction (`πx`/`πy`) is the lab axis closest to
-     perpendicular, fixed for axes along x, y or z; C and N cc-pVDZ fixtures added to
-     `qc_basis/test_data`; the plane at collinear points of a scan is passed explicitly, not
-     detected.
-4. [x] Occupations per irrep: aufbau, given, or taken from the previous point. Verification: N2
-   curve stays in one configuration.
-   Decided (author, 2026-12-21): `ScfSettings::occupation: Occupation::{Aufbau (default),
-   PerSymmetry(counts)}`; counts are occupied orbitals per symmetry for one spin (RHF: doubly
-   occupied; UHF in M8: one table per spin); a Λ > 0 pair counts as one species (`πu: 1` fills
-   `πux` and `πuy`), components separately only when M8 needs them; the specification is complete
-   (counts add up to the electrons, else an error), partial PySCF-style later if wanted; "from the
-   previous point" = `RhfResult::occupation()` passed on by the caller. MOM recorded as F36.
-   Built: `Orbitals::occupied/occupation/coefficients_of`, `RhfResult::occupied`,
-   `SymmetryLabel::species/components`. Verification: N2 cc-pVDZ at 4.0 bohr in two configurations
-   vs. PySCF `irrep_nelec` (1e-9), from core (aufbau doesn't converge there) and SAP; scan
-   2.074–6.0 bohr stays in the ground configuration. (done: e75372c)
-5. [x] Damping and level shifting.
-   Decided (author, 2026-12-21): optional fields `ScfSettings::{damping, level_shift}`, off by
-   default, parameters explicit (no defaults), combinable with DIIS, each with a condition when it
-   is active (an optional schedule may come later); damping mixes Fock matrices (mixing densities
-   possibly later as an option); with a level shift, the returned orbital energies are unshifted.
-   Built: `Damping`, `LevelShift`, `Active::{Always, Iterations, CommutatorAbove}`,
-   `Orbitals::remove_level_shift`. Verification in `qc_hartree_fock.md`. Finding: they don't rescue
-   N2 at 4.0 bohr from the core guess with aufbau (todo: half-filled π pair). (done: 36f0f5d)
+### M6 Input, output, CLI — done (agreed 2026-12-21, done afc5c44, closed by the author 2026-12-23)
+`qc_calculation` and `qc_cli` with `run`, `check`, `schema`; decisions in D18–D20 and `workspace.md`, structure in the
+crate files. Not included: coefficients/Molden (F25).
 
-### M6 Input, output, CLI — agreed (2026-12-21)
-Scope: `qc_cli run <input> [-o <output>] [--force]` (RHF single point), `check` (validate, print
-resolved input and basis summary), `schema --out <dir>` (input and output schemas). Not in M6:
-scans and density guesses from files (M7), UHF/ROHF (M8), coefficients/Molden (F25), explicit
-symmetry planes in the input (M7).
-
-Decided (author, 2026-12-21):
-- Input sections `molecule` (with `charge`, `multiplicity`), `basis`, `symmetry` (`"detect"` |
-  `"none"`), `memory`, `integrals` (`schwarz_threshold`), `method` (a string in the input, an enum
-  tagged by `method` in Rust, flattened into the top level), per-method sections (`scf`, holding
-  also `overlap_threshold`), `output`.
-- The input has sensible defaults, convergence thresholds included (1e-10, 1e-7, 100); the
-  resolved input in the output records them. Overlap-drop (1e-8) and Schwarz (1e-12) thresholds
-  are optional entries with these defaults.
-- Enums with data get flat input forms: occupation a map of counts per species (absent =
-  aufbau); damping/level-shift `active` as optional `until_iteration` / `while_commutator_above`,
-  at most one given (checked when resolving), none = always.
-- `memory` (the limit of the calculation's `qc_utils::memory::MemoryBudget`, author 2026-12-15) as
-  `[8, "GiB"]`, binary units only (`B`, `KiB`, `MiB`, `GiB`, `TiB`; `GB` is an error suggesting
-  `GiB`); default half of total physical memory, `sysinfo` agreed for it.
-- Progress through the `log` facade in library crates (`rhf` logs iterations at debug level), a
-  small own stderr logger in `qc_cli` with `-v`/`-q`. Start time as ISO 8601 with `jiff`. An
-  existing output file is not overwritten without `--force`. Git hash from a `build.rs`.
-- Dependencies agreed: `clap`, `sysinfo`, `toml` (D18), `anyhow` (`qc_cli`), `log`, `jiff`.
-- The method and its section are tied in the schema as in `coupled_chan_rs`
-  (`cc_calculations/src/problem.rs`: `allOf` of `if {tag: const} then {section: schema}`, the
-  chosen section validated on its own so errors keep their path), so editors know the valid
-  combinations.
-- Output and CLI: D19, D20. Output content: a struct of switches with defaults (`output: {
-  history: true }`), no flags crate. On by default: `system`, `orbitals`,
-  `occupation_per_symmetry`, `timings`; off: `energy_components`, `history`. Always: `status`,
-  `program`, `run`, `units`, resolved `input`, total/electronic energy, convergence diagnostics,
-  `warnings`. No `basis list` subcommand; `check` prints the basis summary. `status`:
-  `converged` | `not_converged` | `failed` (with diagnostics or the error; input null when it
-  couldn't be parsed).
-- Claude's choices: input types in each crate's `input` module (`ScfInput` in `qc_scf`,
-  `SymmetryInput` in `qc_symmetry`; `MemoryInput` in `qc_utils` with feature `input`); the `if/then` transform as a
-  `#[schemars(transform = …)]` helper in `qc_utils::input`; top level with
-  `unevaluatedProperties: false` (flatten rules out `deny_unknown_fields`); `RhfResult` records
-  the iteration history; energy components computed in `qc_calculation`.
-
-Verification: H2O and N2 cc-pVDZ from input files vs. the PySCF references (1e-9 Eₕ); the
-resolved input re-run gives a bit-identical energy; error paths (`scf.convergence.energy`, unknown
-keys, method/section mismatch, every memory error); output validates against its schema with
-switches on and off; `max_iterations: 2` writes `not_converged`; CLI tests via
-`CARGO_BIN_EXE_qc_cli`.
-
-1. [x] Library input sections: `ScfInput` (defaults, flat occupation/damping/level shift),
-   `SymmetryInput`, `MemoryInput`, `if/then` schema helper in `qc_utils::input`.
-   Deviations: input modules are unconditional like those of `qc_molecule`/`qc_basis` (no feature);
-   `acceleration: "diis" | "none"` with a separate `diis_history` (flat, instead of `{ diis: {
-   history } }`); occupation keys parsed by a new `FromStr` for `SymmetryLabel` (exact inverse of
-   `Display`); fields of other variants get `false` schemas in `then`, since a failed `then`
-   otherwise drew a second, misleading `unevaluatedProperties` error.
-   After review (author, 2026-12-21): energies as `unit_systems` `Scalar<Energy>` (`[1e-10,
-   "Hartree"]`, any energy unit), with sign bounds from `qc_utils::input::positive_quantity`;
-   ASCII aliases for symmetry labels (`sigma_g`, `pi_u`, `a'`, `a''`). (done: 5d1bdd0)
-2. [x] `qc_calculation` input: `CalculationInput`, `resolve()` → `ResolvedInput` (memory default
-   from `sysinfo`), check with the basis summary.
-   Decided (author, 2026-12-21): file paths (`xyz_file`, basis `file`) stay as written in the
-   resolved input, each with its SHA-256 beside it (`xyz_file_sha256`, `file_sha256`; a given hash
-   that doesn't match is an error); the summary for `check` is serialisable and reused by the
-   `system` output: basis name/version, function type, per element `(9s4p1d) → [3s2p1d]`,
-   functions per atom and total, α/β electrons, point group, functions and orbitals per block.
-   API as proposed: `CalculationInput::resolve(self, base_dir) -> ResolvedInput`.
-   Claude's choices: `IntegralsInput` in `qc_calculation`; `output` section in M6.3;
-   `symmetry: "detect"` kept as written; no physical memory from `sysinfo` = error.
-   Deviations: `summary()` returns `Result` (the overlap diagonalisation can fail) and the type is
-   `SystemSummary` (it holds electrons and symmetry too); extra accessor `basis_set()`;
-   `Symmetry::point_group()` added to `qc_symmetry`; hashing in `qc_utils` feature `file-hash`
-   (`sha2`), checked by `to_molecule`/`to_basis_set` themselves. (done: ee84fda)
-3. [x] `qc_calculation` run and output: output types, switches, `RhfResult` history, energy
-   components, status on failure, output schema.
-   Claude's choices: `ResolvedInput::run` never fails (errors are in the output); no `energy` unless
-   converged; `program`/`run` metadata passed in by the caller; `history` also in
-   `HartreeFockError::NotConverged`; `serde_json` feature `float_roundtrip`; warnings for dropped
-   functions and half-filled pairs. Logging of iterations stays in increment 4. (done: f4820d4)
-4. [x] `qc_cli`: `clap`, file formats by extension, `run`/`check`/`schema`, default output path,
-   `--force`, logging, metadata (`build.rs` git hash, `jiff` start time).
-   Claude's choices: default output `<stem>.out.json`; output file created before the run; exit status
-   1 also for `not_converged`; `check` prints JSON; commit marked `-modified`; optional `$schema` entry
-   in `CalculationInput` (D18 needs it, unknown keys are errors); `error_text` public in
-   `qc_calculation`; parts of a run logged at info level there. The sibling's CLI wasn't consulted
-   (access was blocked). (done: afc5c44)
-
-### M7 PES scans — agreed (2026-12-23), decisions in D24
-Goal: `qc_cli run` on an input with a `scan` section (instead of the atoms in `molecule`) computes RHF
-energies on a grid of geometries, restartable, shared by several processes. Not in M7: UHF (M8),
-counterpoise (M13).
-1. [x] Crate `qc_scan`: `Grid`, `GridInput` (`cartesian`, `line`, `sum`, `linear`, `log`, `points`,
-   `gauss_legendre`, `gauss_legendre_cos`). (done: 1b18dc7)
-2. [x] Diatomic and Jacobi geometries, isotope masses (centre of mass), the plane passed explicitly.
-   (done: d34c373) For increment 4: the resolved input should record the default
-   `diatom_masses`.
-3. [x] Formulas of named variables (own small parser) and geometry lists (multi-frame `.xyz`).
-   (done: a37bcf6) For increment 4: fill in `xyz_file_sha256` when resolving. For
-   increment 5: a point of a geometry list is identified by its number, so the file hash must match.
-   Added on request (author, 2026-12-23): `symmetry: { plane: "xz" }` (`xy`, `xz`, `yz`), so that formula and
-   geometry-list scans keep their labels; also for single points (done: 7434864). For increment 4: with
-   `detect`, a Jacobi scan uses its own plane; keeping the previous occupation needs equal labels.
-4. [x] Running consecutive points with density continuation: `ResolvedCalculation::{SinglePoint, Scan}`,
-   `ResolvedScan::run(points, …, finished)`. Verified: H2, He–H2 vs. PySCF, `θ` vs. `180° − θ`. (done: d337fbf)
-   For increment 5: `qc_cli run` refuses scans until then (`check` accepts them); a restart needs the densities,
-   atoms and occupations of `ConvergedPoints` (private in `qc_calculation::scan`); weights of quadrature
-   nodes are not in the output of a point.
-5. a. [x] Results directory, `-i`, claiming of points, restart (author agreed 2026-12-23). (done: 75b06f9)
-   Directory `<stem>.scan/`: `input.json`, `points/0001.json`, `densities/0001.safetensors` (binary, the author asked for
-   a fitting type), `locks/`. A claim is a `File::try_lock` on a file per point (released when a process dies; without
-   working locks only double work). Finished points are skipped, failed ones too without `--retry-failed`; `--force`
-   recomputes. The input must agree except for `memory`, `output` and SCF settings that only help convergence.
-   A process without a converged point starts from the closest saved one. Added to the agreed design: points
-   finished elsewhere are passed to the runner in order, so a continued scan starts its points as an uninterrupted one.
-   b. [x] `qc_cli collect <dir>` (author agreed 2026-12-23). (done: ad0396c) On a grid that is a full product:
-   `surface.json` (axes with weights, energies as an array, null and a `missing` list for gaps) and `surface.csv` (one
-   variable, by default `theta`, across the columns). Flat `points.csv` only for grids that aren't a product, a
-   single variable, no `theta`, or `--flat`. A failed point leaves a gap; nothing is interpolated. Total energies
-   only; interaction energies are M13. Possible later: a smoothness check for points in another state.
+### M7 PES scans — done (agreed 2026-12-23, done ad0396c, closed by the author 2026-12-23), decisions in D24
+`qc_scan` (grids, diatomic, Jacobi, formulas, geometry lists), density continuation, scan directories shared by
+processes and restartable, `qc_cli collect`. On request also `symmetry: { plane: "xz" }`.
+- Reason for a directory per scan: array jobs with one point per process.
+- Total energies only; interaction energies are M13. Possible later: a smoothness check for points in another state,
+  trying two starts and keeping the lower energy.
 
 After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
 

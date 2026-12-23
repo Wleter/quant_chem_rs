@@ -28,3 +28,8 @@ Option texts as they were in the roadmap at `claude_config` commit `cfda7b5`.
 ### D19, D20 (decided 2026-12-21)
 
 Option texts as they were in the roadmap at `claude_config` commit `80f77e5`.
+
+### M4–M7 (closed 2026-12-23)
+
+Increment records, designs and deviations in full as they were in the roadmap at `claude_config` commit
+`be46b40`.
