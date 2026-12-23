@@ -1,4 +1,4 @@
-<!-- synced: 2b45082 -->
+<!-- synced: 45c5fc7 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -17,7 +17,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - `scan_directory` — `ScanDirectory`: `open` (input must agree), `claim`, `record`, `write` (temporary file, sync, rename;
   density before output), `read_density`. File systems without locks: a warning, no claims.
 - `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
-  `surface.csv`, `points.csv`. Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
+  `points.csv`, absent if no point has one. Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
@@ -39,7 +40,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 ## Verification
 
-- `tests/input_files.rs`: `run` and `collect` on `test_inputs/` vs. PySCF (≤ 1.7e-13 Eₕ, tested 1e-9); `check` on every
+- `tests/input_files.rs`: `run` and `collect` on `test_inputs/` vs. PySCF (≤ 1.7e-13 Eₕ, tested 1e-9; dipole of He–H2
+  7.7e-7 e bohr at the default commutator 1e-7, tested 1e-6, and 2.7e-9 at 1e-10); `check` on every
   file in `example_inputs/`. `tests/common/` has the helpers of both test files.
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths

@@ -1,11 +1,11 @@
-<!-- synced: 330898d -->
+<!-- synced: 45c5fc7 -->
 # qc_properties
 
 Properties of a molecule from its one-electron density (F5, F12), independent of the method the density
 comes from. Entry points: `dipole_moment`, `mulliken_charges`, `lowdin_charges`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf` (`Density`), `qc_shell`, `qc_symmetry` (dev: `qc_basis` with
-`test-utils`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_utils`) · **Used by:** none yet
+`test-utils`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_utils`) · **Used by:** `qc_calculation`
 
 ## Modules
 

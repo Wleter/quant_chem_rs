@@ -1,4 +1,4 @@
-<!-- synced: 75b06f9 -->
+<!-- synced: 45c5fc7 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -6,7 +6,7 @@ data a method needs (`ResolvedInput`), the system summary for `check` and the `s
 run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::run`,
 `CalculationOutput`, `SystemSummary`.
 
-**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`,
+**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_properties`, `qc_scf`,
 `qc_shell`, `qc_symmetry`, `qc_utils` (`input`, `memory`, `file-hash`); `sysinfo` (feature
 `system` only) (dev: `json5`, `jsonschema`) · **Used by:** `qc_cli`
 
@@ -49,6 +49,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 - `energy` and orbitals are present only for `converged`; a non-converged run has `convergence` (and
   `history`), so that its last energy can't be taken for a result.
+- Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
+- `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
 - `occupation_per_symmetry` has the form of `scf.occupation`, except with a half-filled pair (warning).
 - Scans: an occupation taken over is written into `scf.occupation` of the point's recorded input; the start
   density is only named (`point.start_point`), so a rerun of that input starts from `scf.guess`.
@@ -80,6 +82,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   input through JSON text gives identical energy and history. Every test output is validated against
   the schema and read back. Switches on/off, `max_iterations: 2`, memory limit, triplet, bad
   occupation, unresolved and unparsed input, both warnings (singlet O2 STO-3G half-fills πg).
+- Dipole and charges: OH⁻ away from the origin vs. PySCF (tested 1e-8, commutator 1e-10).
 - N2 with `symmetry: { plane: 'xz' }`: the PySCF energy (1e-9), Cs, 6 a′ and 1 a″ occupied.
 - Scans (M7.4), cc-pVDZ: H2 (4 distances) and He–H2 (3 angles × 3 distances) vs. PySCF (1e-9) with both starts; `θ` vs.
   `180° − θ` (1e-10); start points on a 2 × 2 × 3 grid; O + H2 jump (D24) stays in the lower solution; coincident nuclei

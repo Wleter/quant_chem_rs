@@ -77,7 +77,7 @@ changes are noted as `Deviation: <what and why>`.
 | M5 Robust SCF | done (closed by the author 2026-12-23) |
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
-| Charges and dipole moment | agreed 2026-12-23, increments 1 and 2 of 3 done |
+| Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -218,8 +218,9 @@ Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈
 1. [x] `qc_operator::position` and `dipole_moment`. (done: 43079c3) Deviation: `origin` is an argument, for a later centre-of-mass frame.
 2. [x] `mulliken_charges`, `lowdin_charges`. (done: 330898d) Checks: PySCF, sum = molecular charge, N2 zero, ghosts, Cartesian d,
    linearly dependent basis.
-3. [ ] Output switches `charges` and `dipole` (default on), schemas; `collect` adds the dipole components to the scan
+3. [x] Output switches `charges` and `dipole` (default on), schemas (done: 45c5fc7); `collect` adds the dipole components to the scan
    tables, charges stay in the files of the points. Dipole about the origin of the input coordinates.
+   `surface.csv` keeps energies only; dipoles are in `surface.json` and `points.csv`.
 - Possible later (author): dipole about the centre of mass; needs masses in `qc_molecule`.
 
 ### M8 UHF / ROHF
