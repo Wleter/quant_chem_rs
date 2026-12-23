@@ -1,17 +1,17 @@
-<!-- synced: b091ef8 -->
+<!-- synced: 43079c3 -->
 # qc_operator
 
 One-electron operators and their matrices over an `AoBasis` (roadmap R2). The caller writes the matrix
 element, how it is computed is hidden: `basis.matrix(&operator)` (extension trait `OperatorMatrix`).
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (potentials only), `qc_molecule`
-(`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** `qc_scf`,
+(`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** `qc_scf`, `qc_properties`,
 `qc_basis` (tests only, so the two depend on each other in dev builds, which Cargo allows)
 
 ## Modules
 
 - `local_rule` — `LocalRule`, a closure over `[Axis; 3]`, the counterpart of `operator_mel!` in
-  `coupled_chan_rs`; built-in `overlap()`, `kinetic()`.
+  `coupled_chan_rs`; built-in `overlap()`, `kinetic()`, `position(component)`.
 - `potential` — `Potential`, a sum of `inverse_distance(C)` and `smeared_inverse_distance(C, α)` with
   coefficients; wraps the functions of `qc_integral`.
 - `combination` — `OperatorSum` (`a + b`) and `Scaled` (`2.0 * a`) for operators of any kind.

@@ -77,6 +77,7 @@ changes are noted as `Deviation: <what and why>`.
 | M5 Robust SCF | done (closed by the author 2026-12-23) |
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
+| Charges and dipole moment | agreed 2026-12-23, increment 1 of 3 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -211,7 +212,15 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
 - Results: Li2 minimum 5.2602 bohr, −14.87169690 Eₕ (spline); He–H2 lowest −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°.
 - The author's local, ignored `inputs/` and `analysis/` are the originals of these files; left untouched.
 
-After M7 (moved from M5, 2026-12-16): Mulliken/Löwdin charges and dipole moment (F5, F12).
+### Charges and dipole moment (F5, F12) — agreed 2026-12-23 (moved from M5)
+Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈A} (S^½ P S^½)_μμ` (Cartesian shells in normalised
+`r^{2k}Y` functions), dipole `Σ Z_A (R_A − O) − tr(P (r − O))`; Szabo–Ostlund 3.4.6–3.4.7. New crate `qc_properties`.
+1. [x] `qc_operator::position` and `dipole_moment`. (done: 43079c3) Deviation: `origin` is an argument, for a later centre-of-mass frame.
+2. [ ] `mulliken_charges`, `lowdin_charges`. Checks: PySCF, sum = molecular charge, N2 zero, ghosts, Cartesian d,
+   linearly dependent basis.
+3. [ ] Output switches `charges` and `dipole` (default on), schemas; `collect` adds the dipole components to the scan
+   tables, charges stay in the files of the points. Dipole about the origin of the input coordinates.
+- Possible later (author): dipole about the centre of mass; needs masses in `qc_molecule`.
 
 ### M8 UHF / ROHF
 1. UHF. Verification: H atom (exact −0.5 Eₕ basis limit), O2 triplet, CH2 vs. PySCF, `⟨S²⟩`.
@@ -529,14 +538,14 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F2 | Gaussian basis sets, loader, normalisation | Everything | core | done (M1) |
 | F3 | One-electron integrals (S, T, V) | Hamiltonian | core | done (M2) |
 | F4 | ERIs with screening | Hamiltonian, Fock build | core | done (M3) |
-| F5 | Multipole integrals | Dipole moments, properties | recommended | open |
+| F5 | Multipole integrals | Dipole moments, properties | recommended | dipole agreed (2026-12-23) |
 | F6 | RHF | Closed-shell reference | core | done (M4), convergence aids in M5 |
 | F7 | UHF | Open-shell reference, bond breaking | recommended | open |
 | F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | open |
 | F9 | DIIS, damping, level shift | SCF convergence | core | open |
 | F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | open |
 | F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | open |
-| F12 | Population analysis, dipole | Physical interpretation | optional | open |
+| F12 | Population analysis, dipole | Physical interpretation | optional | agreed (2026-12-23) |
 | F13 | AO→MO transformation | All correlated methods | core | open |
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | open |
 | F15 | CCSD | Accurate correlation | core | open |
