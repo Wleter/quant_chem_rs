@@ -1,4 +1,4 @@
-<!-- synced: 1b18dc7 -->
+<!-- synced: d34c373 -->
 # qc_molecule
 
 Elements, atoms (including ghost atoms) and validated molecules with charge, multiplicity and
@@ -11,7 +11,9 @@ or `.xyz` file) and its conversion to `Molecule`. Entry points: `Molecule::new`,
 
 ## Modules
 
-- `element` — `Element` (Z in `1..=118`, symbol table checked against PySCF), serde as symbol.
+- `element` — `Element` (Z in `1..=118`, symbol table checked against PySCF), serde as symbol. `most_abundant_isotope_mass` (u, 6
+  decimals; `None` without natural abundance), table generated from PySCF by
+  `reference_scripts/isotope_masses.py` (M7.2).
 - `molecule` — `Atom`, `Molecule`, `MoleculeError`.
 - `input` — `MoleculeInput`, `AtomInput`, `MoleculeInputError`, unit conversion. `length_unit_to_bohr` and `length_unit_names` are public for `qc_scan`. Optional `xyz_file_sha256` (M6.2): checked before the file is read (`FileHashError` from `qc_utils` feature `file-hash`), an error without `xyz_file`.
 - `xyz` — strict single-frame `.xyz` parser (Å → bohr).

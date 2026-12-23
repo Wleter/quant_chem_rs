@@ -76,7 +76,7 @@ changes are noted as `Deviation: <what and why>`.
 | M4 Minimal RHF | done (agreed 2026-12-16) |
 | M5 Robust SCF | all increments done (2026-12-21), to be condensed and closed by the author |
 | M6 Input, output, CLI | all increments done (2026-12-23), to be condensed and closed by the author |
-| M7 PES scans | agreed (2026-12-23), increment 1 done |
+| M7 PES scans | agreed (2026-12-23), increments 1-2 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -391,7 +391,9 @@ energies on a grid of geometries, restartable, shared by several processes. Not 
 counterpoise (M13).
 1. [x] Crate `qc_scan`: `Grid`, `GridInput` (`cartesian`, `line`, `sum`, `linear`, `log`, `points`,
    `gauss_legendre`, `gauss_legendre_cos`). (done: 1b18dc7)
-2. [ ] Diatomic and Jacobi geometries, isotope masses (centre of mass), the plane passed explicitly.
+2. [x] Diatomic and Jacobi geometries, isotope masses (centre of mass), the plane passed explicitly.
+   (done: d34c373) For increment 4: the resolved input should record the default
+   `diatom_masses`.
 3. [ ] Formulas of named variables (own small parser) and geometry lists (multi-frame `.xyz`).
 4. [ ] Running consecutive points with density continuation. Verification: H2, He–H2 vs. PySCF, `θ`
    vs. `180° − θ` for H2.
