@@ -26,7 +26,7 @@ Code outside these (input parsing, setup, output) is written for clarity, not sp
   the innermost loop running over the contiguous index, structure-of-arrays for primitive data
   (exponents, coefficients, centres) used in kernels.
 - **No allocation in inner loops.** Preallocate scratch buffers and reuse them across shell
-  quartets, iterations and scan points (as `coupled_chan_rs` does with faer `MemBuffer`).
+  quartets, iterations and scan points.
 - **Use GEMM.** Express tensor contractions (transformation, CC terms, J/K with density
   fitting) as matrix products via faer, reshaping/permuting indices once, instead of nested
   scalar loops.

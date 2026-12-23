@@ -60,7 +60,7 @@ changes are noted as `Deviation: <what and why>`.
 | D19 | Output formats | M6 | decided for single points: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans with D24 |
 | D20 | User interface (CLI, library, Python) | M6 | decided: CLI (`clap`) main for now, Python later; `qc_calculation` + `qc_cli` (2026-12-21) |
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
-| D22 | Reuse from `coupled_chan_rs` | M0 | partly decided: copy `assert_approx_eq!` into `qc_utils`; `unit_systems` as pinned git dependency (2026-12-14) |
+| D22 | Reuse from `coupled_chan_rs` | M0 | decided: `assert_approx_eq!` copied, `unit_systems` as pinned git dependency (2026-12-14); nothing further is taken from there (2026-12-23) |
 | D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
 | D24 | PES scan specification and coordinates | M7 | decided: grid tree with quadrature; diatomic, Jacobi, formulas, geometry lists; shared input, index ranges `-i`; CSV via `collect` (2026-12-23) |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15); dev profile at `opt-level = 3` (2026-12-23) |
@@ -77,7 +77,7 @@ changes are noted as `Deviation: <what and why>`.
 | M5 Robust SCF | done (closed by the author 2026-12-23) |
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
-| Charges and dipole moment | agreed 2026-12-23, increment 1 of 3 done |
+| Charges and dipole moment | agreed 2026-12-23, increments 1 and 2 of 3 done |
 | M8 UHF / ROHF | proposed |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
@@ -216,7 +216,7 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
 Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈A} (S^½ P S^½)_μμ` (Cartesian shells in normalised
 `r^{2k}Y` functions), dipole `Σ Z_A (R_A − O) − tr(P (r − O))`; Szabo–Ostlund 3.4.6–3.4.7. New crate `qc_properties`.
 1. [x] `qc_operator::position` and `dipole_moment`. (done: 43079c3) Deviation: `origin` is an argument, for a later centre-of-mass frame.
-2. [ ] `mulliken_charges`, `lowdin_charges`. Checks: PySCF, sum = molecular charge, N2 zero, ghosts, Cartesian d,
+2. [x] `mulliken_charges`, `lowdin_charges`. (done: 330898d) Checks: PySCF, sum = molecular charge, N2 zero, ghosts, Cartesian d,
    linearly dependent basis.
 3. [ ] Output switches `charges` and `dipole` (default on), schemas; `collect` adds the dipole components to the scan
    tables, charges stay in the files of the points. Dipole about the origin of the input coordinates.
@@ -468,12 +468,9 @@ The policy in `workspace.md`: panic on broken invariants, `Result` for external 
 recoverable numerical failures (e.g. SCF non-convergence at one scan point); `thiserror` in
 library crates, `anyhow` in application crates.
 
-### D22 Reuse from `coupled_chan_rs` — partly decided (2026-12-14)
-Decided: `assert_approx_eq!` copied into `qc_utils`; `unit_systems` as a pinned git dependency
-(D6). Open: `cc_matrix_utils` (allocation-free faer routines). Options: path/git dependency
-(single source, but couples the projects' versions), copy (independent, but duplicated
-maintenance), or extract into a shared crate both use (cleanest long term, more work now). With
-D26, faer-based helpers would now go into `qc_matrix`.
+### D22 Reuse from `coupled_chan_rs` — decided (2026-12-14, closed 2026-12-23)
+`assert_approx_eq!` copied into `qc_utils`; `unit_systems` as a pinned git dependency (D6). Nothing further is
+taken from there and it is no longer consulted: this project is mature enough (author, 2026-12-23).
 
 ### D23 Crate layout — partly decided (2026-12-14/15)
 Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency), `qc_utils`,

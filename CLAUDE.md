@@ -30,8 +30,6 @@ development task.
   move it with `git -C <absolute path> checkout`; run the scripts on it with a leading
   `--repo ../quant_chem_rs_testing`. Never commit from it; changes meant to stay go to `main`
   in `quant_chem_rs`.
-- The sibling project `../coupled_chan_rs` (same author, same conventions) has reusable numerics
-  (`cc_math_utils`, `cc_matrix_utils`, `unit_systems`). Check it before writing a generic helper.
 
 ## Principles
 

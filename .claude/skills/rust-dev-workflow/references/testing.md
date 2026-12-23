@@ -74,8 +74,7 @@ not done.
 
 ## Tolerances
 
-- Use the workspace's approximate-equality macro (location recorded in `workspace.md`; the
-  pattern is `cc_math_utils::assert_approx_eq!` from `coupled_chan_rs`: relative error against
+- Use the workspace's approximate-equality macro `qc_utils::assert_approx_eq!` (relative error against
   the *first* argument, absolute when either side is exactly zero). Put the computed value first
   and the trusted reference second, consistently within a test, with a message in loops
   (`"shell {i}, {j}"`). Don't write ad hoc comparison helpers. For an absolute tolerance (total

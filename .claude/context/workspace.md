@@ -1,4 +1,4 @@
-<!-- synced: 43079c3 -->
+<!-- synced: 330898d -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -28,7 +28,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_iteration` | Convergence acceleration of iterations: `Diis` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf` (UHF, ROHF in M8) |
-| `qc_properties` | Properties from a density: dipole moment (charges to come) |
+| `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
 | `qc_cli` | The command line program: `run`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
 | `qc_calculation` | A calculation as a whole: `CalculationInput` → `ResolvedInput`, `SystemSummary`, `run` → `CalculationOutput` |
@@ -42,7 +42,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 `qc_molecule` (`qc_operator` only for tests); `qc_operator` on `qc_shell`, `qc_integral`, `qc_matrix`
 and `qc_molecule`; `qc_symmetry` on `qc_matrix`, `qc_molecule`, `qc_shell`; `qc_jk` on `qc_integral`, `qc_matrix` and `qc_shell`; `qc_iteration` on
 `qc_matrix`; `qc_scf` on `qc_basis`, `qc_operator`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`;
-`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`; `qc_properties` on `qc_scf`, `qc_operator`, `qc_molecule`, `qc_shell`. `qc_calculation` on `qc_scan`, `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_utils`; `qc_cli` on `qc_calculation`, `qc_scan` and `qc_utils`.
+`qc_hartree_fock` on `qc_scf`, `qc_jk`, `qc_iteration`, `qc_matrix`; `qc_properties` on `qc_scf`, `qc_operator`, `qc_symmetry`, `qc_matrix`, `qc_molecule`, `qc_shell`. `qc_calculation` on `qc_scan`, `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_utils`; `qc_cli` on `qc_calculation`, `qc_scan` and `qc_utils`.
 `qc_scan` on `qc_molecule`, `qc_symmetry` and `qc_utils` (`input`, `file-hash`). Elsewhere `qc_utils` is a
 dev-dependency. Workspace dependencies: `faer` (only `qc_matrix`), `thiserror` 2, `serde`,
 `serde_json`, `schemars` 1.2, `jsonschema` 0.66, `json5` 1.3, `criterion` 0.8, `sha2` 0.10 (`qc_utils` feature `file-hash`), `gauss-quad` 0.3 (`qc_scan`, pure Rust, brings in `nalgebra`; author, 2026-12-23), `sysinfo` 0.39 (feature `system` only), `log` 0.4, `clap` 4.6, `jiff` 1, `toml` 1.2 (parsing only) and `anyhow` (`qc_cli`), `unit_systems`

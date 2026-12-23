@@ -43,8 +43,7 @@ each one (`roadmap.md`, D3–D17). If a design needs an undecided one, explain t
   Boys function `F_m(T)` needs separate small-`T` and large-`T` evaluation. Test both regimes
   and the switch point.
 - **Matrix layout.** Which index is AO vs. MO in coefficient matrices (`C[(μ, i)]`: column `i`
-  is MO `i` is the usual choice), and the linear-algebra backend (`faer`, as in
-  `coupled_chan_rs`).
+  is MO `i` is the usual choice), and the linear-algebra backend (`faer`).
 
 ### SCF and wavefunctions
 - **Density matrix.** Closed shell: `P = 2 C_occ C_occᵀ` (Szabo–Ostlund) or `D = C_occ C_occᵀ`

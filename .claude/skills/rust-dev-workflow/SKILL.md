@@ -95,8 +95,7 @@ quantum-chemistry libraries, modern user interaction, and performance. It covers
 - **Method.** Algorithm with a citation (book section or DOI), and why it was chosen over the
   obvious alternatives (one line each).
 - **Placement and API sketch.** Which crate (new or existing) the code goes in. Signatures of the
-  main types, traits and functions, as code. Point out where it reuses existing workspace code
-  or `../coupled_chan_rs` helpers.
+  main types, traits and functions, as code. Point out where it reuses existing workspace code.
 - **Conventions and decisions** this feature fixes or relies on (roadmap `D…`). Any still
   `open` are explained and asked here (see "Decisions belong to the author").
 - **Performance plan** for hot spots: data layout, where GEMM/screening/symmetry/parallelism
@@ -119,10 +118,9 @@ increments in `.claude/context/roadmap.md` (format in that file) and mark the mi
 1. **Understand.** Read the context files, the roadmap entry and the code you'll interact with.
    Look at how similar things are already done in the workspace and follow that pattern
    (module layout, naming, error types, generic vs. concrete types, builders, serde usage).
-2. **Reuse.** Search (`grep`/rust-analyzer) for existing helpers before writing new ones,
-   including `../coupled_chan_rs` for generic numerics. If something similar exists but
-   doesn't quite fit, generalise it rather than adding a near-duplicate, and say that you did.
-   Ask before depending on `coupled_chan_rs` crates or copying code from them.
+2. **Reuse.** Search (`grep`/rust-analyzer) for existing helpers before writing new ones.
+   If something similar exists but doesn't quite fit, generalise it rather than adding a
+   near-duplicate, and say that you did.
 3. **Size check.** If the increment turns out much larger than planned (a second new concept
    appears, or the non-test code grows far beyond the ~400-line guide), stop at a coherent,
    compiling point. Report what is done and propose re-splitting the rest; don't push through.
