@@ -74,3 +74,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   it becomes the default for production builds (author, 2026-12-15; roadmap D25). (added:
   0a70140)
 
+- [ ] **workspace** — integration tests from input files (author, 2026-12-23): inputs in `test_inputs/`
+  with the expected results in `reference_output/` inside it. For later. The gitignored `inputs/` holds
+  the author's own runs (so far Li2 cc-pVTZ, RHF −14.871340809201 Eₕ in PySCF at 5.051 bohr); don't
+  use it in tests. (added: afc5c44)
