@@ -1,0 +1,29 @@
+// Potential energy curve of Li2 (X 1Σg+), restricted Hartree–Fock in cc-pVTZ.
+//
+// Restricted Hartree–Fock keeps both 2s electrons in one orbital, so the curve doesn't go to two
+// separate Li atoms: at large R it lies too high. Use it around the minimum.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: {
+      type: "sum",
+      components: [
+        // Dense around the minimum near 5.3 bohr, sparse further out.
+        { type: "linear", name: "R", start: 3.5, end: 7, n: 15, unit: "bohr" },
+        { type: "linear", name: "R", start: 7, end: 15, n: 17, unit: "bohr" },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  method: "rhf",
+}

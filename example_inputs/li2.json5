@@ -1,0 +1,24 @@
+// Li2, ground state (X 1Σg+), restricted Hartree–Fock in cc-pVTZ.
+// How to run it: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: {
+    charge: 0,
+    multiplicity: 1,
+    unit: "bohr",
+    // The experimental bond length, 2.673 Å.
+    atoms: [
+      { element: "Li", position: [0, 0, -2.5255] },
+      { element: "Li", position: [0, 0, 2.5255] },
+    ],
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  method: "rhf",
+
+  // Everything else has a default; `qc_cli check` prints them all.
+  output: { energy_components: true, history: true },
+}

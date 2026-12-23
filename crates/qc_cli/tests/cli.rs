@@ -1,5 +1,7 @@
 //! Runs the program on input files, as a user does.
 
+mod common;
+
 use std::fs;
 use std::path::{
     Path,
@@ -7,11 +9,15 @@ use std::path::{
 };
 use std::process::{
     Command,
-    Output,
     Stdio,
 };
 use std::time::Duration;
 
+use common::{
+    empty_directory,
+    qc_cli,
+    stderr,
+};
 use qc_calculation::{
     CalculationOutput,
     Status,
@@ -48,29 +54,12 @@ file = "basis.json"
 
 /// Creates an empty directory for one test, with the basis file `basis` as `basis.json`.
 fn directory(test: &str, basis: &str) -> PathBuf {
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
-    if directory.exists() {
-        fs::remove_dir_all(&directory).unwrap();
-    }
-    fs::create_dir_all(&directory).unwrap();
+    let directory = empty_directory(test);
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../qc_basis/test_data")
         .join(basis);
     fs::copy(source, directory.join("basis.json")).unwrap();
     directory
-}
-
-/// Runs the program with `arguments` in `directory`.
-fn qc_cli(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_qc_cli"))
-        .args(arguments)
-        .current_dir(directory)
-        .output()
-        .unwrap()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap()
 }
 
 fn read_output(path: &Path) -> CalculationOutput {

@@ -11,6 +11,11 @@ Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc
 - `cc-pvdz_h_he.json`: cc-pVDZ for H and He (scans of H2 and He-H2).
 - `def2-svp_h_i.json`: def2-SVP for H and I (I carries an effective core potential).
 
+Basis sets for the input files in `example_inputs/` and `test_inputs/`, in `basis_files/`:
+
+- `cc-pvtz_li.json`: cc-pVTZ for Li.
+- `aug-cc-pvtz_h_he.json`: aug-cc-pVTZ for H and He.
+
 Atomic potentials for the superposition-of-atomic-potentials (SAP) initial guess, for the elements
 1 to 118, in `crates/qc_scf/data/sap/` (Lehtola, Visscher, Engel,
 <https://doi.org/10.1063/5.0004046>):
@@ -42,6 +47,12 @@ FIXTURES = {
     "cc-pvdz_h_c_n_o.json": ("cc-pvdz", [1, 6, 7, 8]),
     "cc-pvdz_h_he.json": ("cc-pvdz", [1, 2]),
     "def2-svp_h_i.json": ("def2-svp", [1, 53]),
+}
+
+BASIS_FILE_DIR = Path("basis_files")
+BASIS_FILES = {
+    "cc-pvtz_li.json": ("cc-pvtz", [3]),
+    "aug-cc-pvtz_h_he.json": ("aug-cc-pvtz", [1, 2]),
 }
 
 SAP_DIR = Path("crates/qc_scf/data/sap")
@@ -83,12 +94,13 @@ def write_license(directory: Path) -> None:
 
 
 def main() -> None:
-    for directory in (FIXTURE_DIR, SAP_DIR):
+    for directory in (FIXTURE_DIR, BASIS_FILE_DIR, SAP_DIR):
         directory.mkdir(parents=True, exist_ok=True)
         write_license(directory)
-    for file_name, (name, elements) in FIXTURES.items():
-        (FIXTURE_DIR / file_name).write_text(bse_json(name, elements))
-        print(f"{file_name}: {name} for Z = {elements}")
+    for directory, files in ((FIXTURE_DIR, FIXTURES), (BASIS_FILE_DIR, BASIS_FILES)):
+        for file_name, (name, elements) in files.items():
+            (directory / file_name).write_text(bse_json(name, elements))
+            print(f"{directory / file_name}: {name} for Z = {elements}")
     for name in SAP_NAMES:
         text = bse_json(name, SAP_ELEMENTS)
         check_sap(text)

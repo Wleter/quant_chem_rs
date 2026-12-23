@@ -1,0 +1,23 @@
+// Six points of the He + H2 surface of `example_inputs/he_h2.json5`: on the wall, in the tail and
+// far away, at two angles.
+{
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "He",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 2, unit: "deg" },
+        { type: "points", name: "R", values: [3, 9, 20], unit: "bohr" },
+      ],
+    },
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rhf",
+}

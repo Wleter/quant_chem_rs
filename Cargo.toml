@@ -65,8 +65,10 @@ qc_calculation = { path = "crates/qc_calculation" }
 # Pinned to the head of the `experimental` branch on 2026-12-14. Bump `rev` deliberately.
 unit_systems = { git = "https://github.com/Wleter/coupled_chan_rs.git", rev = "448834e8a56df14a32ae5cb8a97873ac8d64ad1a", features = ["au"] }
 
-
-[profile.dev.package.faer]
+# Generic `faer` code is compiled in the crate that instantiates it, at that crate's opt-level, and
+# `faer` itself relies on optimised dependencies (`pulp`, `gemm`, ...).
+# So the dev profile is optimised
+[profile.dev]
 opt-level = 3
 
 # Release with whole-program optimisation: slower builds, possibly faster code. Use with

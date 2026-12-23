@@ -1,0 +1,42 @@
+// Potential energy surface of He + H2 in Jacobi coordinates, restricted Hartree–Fock in
+// aug-cc-pVTZ, with H2 fixed at r = 1.4 bohr.
+//
+// Hartree–Fock has no dispersion. The surface has the repulsive wall, but only a trace of the van der
+// Waals well: less than 1 cm⁻¹ from induction (and the incomplete basis), where the real one is
+// more than ten times deeper. The well needs a correlated method.
+//
+// How to run it and plot the surface: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "He",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        // The atoms of H2 are equal, so 0 to 90 degrees is the whole surface. The nodes and weights
+        // integrate over cos(theta), for the expansion in (even) Legendre polynomials.
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 6, unit: "deg" },
+        {
+          type: "sum",
+          components: [
+            { type: "linear", name: "R", start: 3, end: 8, n: 21, unit: "bohr" },
+            { type: "linear", name: "R", start: 8, end: 12, n: 5, unit: "bohr" },
+            // Far enough to be the energy of the separate He and H2.
+            { type: "points", name: "R", values: [20], unit: "bohr" },
+          ],
+        },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rhf",
+}

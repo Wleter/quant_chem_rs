@@ -1,0 +1,23 @@
+{
+  "generated_by": "reference_scripts/test_inputs.py (PySCF 2.15.1)",
+  "points": [
+    {
+      "variables": {
+        "R": 4.0
+      },
+      "energy": -14.852827011030001
+    },
+    {
+      "variables": {
+        "R": 5.25
+      },
+      "energy": -14.871696111265264
+    },
+    {
+      "variables": {
+        "R": 8.0
+      },
+      "energy": -14.846709255290984
+    }
+  ]
+}

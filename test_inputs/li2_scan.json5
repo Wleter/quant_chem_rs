@@ -1,0 +1,15 @@
+// Three points of the Li2 curve of `example_inputs/li2_scan.json5`: on the inner wall, near the
+// minimum and on the way to dissociation.
+{
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: { type: "points", name: "R", values: [4, 5.25, 8], unit: "bohr" },
+  },
+
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  method: "rhf",
+}
