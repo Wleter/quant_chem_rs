@@ -210,6 +210,11 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
 - `example_inputs/` (`li2`, `li2_scan`, `he_h2`), `example_analysis/` (`README.md`, `common.py`, `li2.py`, `he_h2.py`; data in
   the ignored `outputs/`). The plots don't show PySCF (author). Both scans take about 25 s in release.
 - Results: Li2 minimum 5.2602 bohr, −14.87169690 Eₕ (spline); He–H2 lowest −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°.
+- Open-shell inputs (author, 2026-12-24; without OH), two increments: 1. [x] tests (done: 267dbaa) `li2_uhf` (follows to the broken-symmetry
+  solution), `li2_triplet_rohf`, `he2_cation_uhf` (charge localises), `h_h2_rohf`, with `⟨S²⟩`. 2. [ ] examples `li2_scan_uhf`,
+  `li2_triplet_scan` (ROHF), `he2_cation_scan` (UHF), `h_h2` (ROHF), with plots and README.
+  Pitfalls: triplet Li2 needs a fixed occupation (else a half-filled πu, or with a plane a jump between states); UHF Li2 followed
+  from 3.5 bohr changes solution between 5.25 and 5.5; ROHF He2⁺ can't be followed from 3.4 bohr on (todo).
 - The author's local, ignored `inputs/` and `analysis/` are the originals of these files; left untouched.
 
 ### Charges and dipole moment (F5, F12) — agreed 2026-12-23 (moved from M5)

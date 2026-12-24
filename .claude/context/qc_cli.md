@@ -1,4 +1,4 @@
-<!-- synced: 45c5fc7 -->
+<!-- synced: 267dbaa -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -42,7 +42,9 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 - `tests/input_files.rs`: `run` and `collect` on `test_inputs/` vs. PySCF (≤ 1.7e-13 Eₕ, tested 1e-9; dipole of He–H2
   7.7e-7 e bohr at the default commutator 1e-7, tested 1e-6, and 2.7e-9 at 1e-10); `check` on every
-  file in `example_inputs/`. `tests/common/` has the helpers of both test files.
+  file in `example_inputs/`. UHF and ROHF inputs: energy ≤ 4.4e-13, dipole ≤ 7.3e-7, `⟨S²⟩` ≤ 2.2e-8 (tested 1e-6). `⟨S²⟩` of
+  broken-symmetry Li2 is off by 1.6e-6 at commutator 1e-7 (2.3e-9 at 1e-9), so `li2_uhf` uses 1e-9. The dipole of He2⁺ is
+  compared up to its sign: the charge may localise on either atom. `tests/common/` has the helpers of both test files.
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against

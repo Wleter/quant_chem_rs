@@ -28,6 +28,12 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
   fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
 
+- [ ] **qc_hartree_fock** `src/stability/follow.rs` (`rohf_follow`) — possible: the SCF after a rotation often doesn't converge for
+  He2⁺ (doublet, aug-cc-pVTZ, `symmetry: { plane: "xz" }`, `rohf`, `scf.stability: "follow"`), so the unstable symmetric solution is kept with
+  a warning. Scan 1.4 … 4.0 step 0.2, then to 10 bohr: following works at 2.8, 3.0 and 3.2 continue on the lower solution, from 3.4 on
+  everything is on the upper one (−4.87447 → −4.85946 Eₕ, a false step in the curve; 0.035 Eₕ above He + He⁺ at 10). `uhf` follows
+  at 3.4 without trouble. To find out: whether damping or a level shift after the rotation helps. (found: f7cbe45)
+
 ## Style / structure
 
 - [ ] **reference_scripts** `exact_integrals.py`, `one_electron_integrals.py`,
