@@ -263,14 +263,14 @@ pub struct SpinSquared {
 
 /// Whether a converged solution is a minimum of the energy among those with other orbitals.
 ///
-/// Solutions of restricted methods are compared with those that have different orbitals for the
-/// two spins too.
+/// A solution of `"rhf"` is compared with those that have different orbitals for the two spins too,
+/// one of `"rohf"` only with others of `"rohf"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StabilitySummary {
     /// Whether no rotation of the orbitals lowers the energy.
     pub stable: bool,
-    /// The rotation of the orbitals with the lowest eigenvalue; absent if there are no empty
-    /// orbitals.
+    /// The rotation of the orbitals with the lowest eigenvalue; absent if there is nothing to
+    /// rotate, because all orbitals are equally occupied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "RotationSummary")]
     pub lowest: Option<RotationSummary>,
@@ -281,7 +281,7 @@ pub struct StabilitySummary {
     pub followed: Option<Vec<FollowedSummary>>,
 }
 
-/// A rotation of occupied orbitals into empty ones.
+/// A rotation between differently occupied orbitals.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RotationSummary {
     /// The curvature of the energy along the rotation, an eigenvalue of the orbital Hessian.

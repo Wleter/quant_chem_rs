@@ -11,21 +11,26 @@ use log::{
     info,
 };
 use qc_hartree_fock::{
+    Followed,
     HartreeFockError,
     RhfResult,
     RohfResult,
     RohfSettings,
     SpinOrbitals,
+    Stability,
     UhfResult,
     UhfSettings,
     rhf,
     rhf_stability,
     rohf,
+    rohf_follow,
+    rohf_stability,
     uhf,
     uhf_follow,
     uhf_stability,
 };
 use qc_integral::EriTensor;
+use qc_iteration::DavidsonError;
 use qc_jk::{
     InCoreJk,
     Jk,
@@ -216,8 +221,9 @@ impl ResolvedInput {
             Method::Rohf {
                 settings,
                 overlap_threshold,
+                stability,
             } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
-                solve_rohf(system, jk, settings, timings)
+                solve_rohf(system, jk, settings, *stability, timings)
             }),
         }
     }
@@ -335,36 +341,52 @@ fn solve_uhf(
     timings: &mut Timings,
 ) -> Result<HartreeFockSolution, HartreeFockError> {
     let result = timed("SCF iterations", &mut timings.scf, || uhf(system, jk, settings))?;
-    let (result, report) = match stability {
-        StabilityInput::None => (result, None),
-        StabilityInput::Check => {
-            let found = timed("stability analysis", &mut timings.stability, || {
-                uhf_stability(system, jk, &result)
-            });
-            (result, Some(StabilityReport::of_uhf(&found)))
-        }
-        StabilityInput::Follow => {
-            let followed = timed("stability analysis", &mut timings.stability, || {
-                uhf_follow(system, jk, result, settings)
-            });
-            let report = StabilityReport::of_followed(&followed);
-            (followed.solution, Some(report))
-        }
-    };
-    Ok(HartreeFockSolution {
-        stability: report,
-        ..result.into()
-    })
+    let check = |jk: &mut dyn JkBuilder, result: &UhfResult| uhf_stability(system, jk, result);
+    let follow = |jk: &mut dyn JkBuilder, result| uhf_follow(system, jk, result, settings);
+    Ok(with_stability(result, jk, stability, timings, check, follow))
 }
 
-/// Returns the solution of restricted open-shell Hartree–Fock.
+/// As [`solve_uhf`], for restricted open-shell Hartree–Fock.
 fn solve_rohf(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     settings: &RohfSettings,
+    stability: StabilityInput,
     timings: &mut Timings,
 ) -> Result<HartreeFockSolution, HartreeFockError> {
-    timed("SCF iterations", &mut timings.scf, || rohf(system, jk, settings)).map(HartreeFockSolution::from)
+    let result = timed("SCF iterations", &mut timings.scf, || rohf(system, jk, settings))?;
+    let check = |jk: &mut dyn JkBuilder, result: &RohfResult| rohf_stability(system, jk, result);
+    let follow = |jk: &mut dyn JkBuilder, result| rohf_follow(system, jk, result, settings);
+    Ok(with_stability(result, jk, stability, timings, check, follow))
+}
+
+/// Returns `result` with the analysis that `stability` asks for: that of `check`, or that of
+/// `follow` with the solution it ends at.
+fn with_stability<R: Into<HartreeFockSolution>>(
+    result: R,
+    jk: &mut dyn JkBuilder,
+    stability: StabilityInput,
+    timings: &mut Timings,
+    check: impl FnOnce(&mut dyn JkBuilder, &R) -> Result<Stability, DavidsonError>,
+    follow: impl FnOnce(&mut dyn JkBuilder, R) -> Followed<R>,
+) -> HartreeFockSolution {
+    let time = &mut timings.stability;
+    let (result, report) = match stability {
+        StabilityInput::None => (result, None),
+        StabilityInput::Check => {
+            let found = timed("stability analysis", time, || check(jk, &result));
+            (result, Some(StabilityReport::of_checked(&found)))
+        }
+        StabilityInput::Follow => {
+            let followed = timed("stability analysis", time, || follow(jk, result));
+            let report = StabilityReport::of_followed(&followed);
+            (followed.solution, Some(report))
+        }
+    };
+    HartreeFockSolution {
+        stability: report,
+        ..result.into()
+    }
 }
 
 /// Returns the result of `part`, and writes the time it took in seconds to `time`. Logs `name` when
@@ -1079,6 +1101,42 @@ pub(crate) mod tests {
         assert_eq!((stability.stable, stability.followed), (false, Some(Vec::new())));
         assert_eq!(output.warnings.len(), 1);
         assert!(output.warnings[0].contains("plane: \"xz\"") && !output.warnings[0].contains("follow\""));
+    }
+
+    #[test]
+    fn test_rohf_stability() {
+        // Near its minimum, the solution of O2 with cylindrical density is unstable. Eigenvalue and
+        // energies from PySCF as `O2_ROHF` and `O2_ROHF_FOLLOWED` in
+        // `qc_hartree_fock/src/stability/reference_values.rs`.
+        let (eigenvalue, lower_energy) = (-0.011085785280351867, -149.60825691252055);
+        for (stability, followed) in [("check", None), ("follow", Some(Vec::new()))] {
+            let output = run(&rohf_input(O2, 3, &format!("scf: {{ stability: '{stability}' }}")));
+            assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+            assert_approx_eq!(abs => output.energy.unwrap().total, O2_ROHF_CC_PVDZ.total, 1e-9);
+            assert!(output.timings.unwrap().stability.is_some());
+            let summary = output.stability.unwrap();
+            assert_eq!((summary.stable, summary.followed), (false, followed));
+            let lowest = summary.lowest.unwrap();
+            assert_approx_eq!(abs => lowest.eigenvalue, eigenvalue, 1e-6);
+            assert_eq!((lowest.symmetry.as_str(), lowest.spin), ("Δu", RotationSpin::Restricted));
+            // The way to the lower solution, which is not another method.
+            assert_eq!(output.warnings.len(), 1);
+            let warning = &output.warnings[0];
+            assert!(warning.contains("Δu") && warning.contains("plane: \"xz\""), "{warning}");
+            assert!(!warning.contains("`method"), "{warning}");
+            assert_eq!(warning.contains("follow\""), stability == "check", "{warning}");
+        }
+
+        // The warning leads to it.
+        let output = run(&rohf_input(O2, 3, "symmetry: { plane: 'xz' }, scf: { stability: 'follow' }"));
+        assert_approx_eq!(abs => output.energy.unwrap().total, lower_energy, 1e-9);
+        assert_eq!(output.warnings, [""; 0]);
+        let summary = output.stability.unwrap();
+        assert!(summary.stable);
+        let followed = summary.followed.unwrap();
+        assert_eq!(followed.len(), 1);
+        assert_approx_eq!(abs => followed[0].energy, O2_ROHF_CC_PVDZ.total, 1e-9);
+        assert_eq!(followed[0].rotation.symmetry, "A′");
     }
 
     #[test]

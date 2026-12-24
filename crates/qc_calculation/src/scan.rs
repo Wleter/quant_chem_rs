@@ -559,6 +559,20 @@ mod tests {
         );
     }
 
+    /// Checks that every point ends in a minimum with the energy of `points`, given with the bond
+    /// length, after `n_followed` rotations.
+    fn check_followed(name: &str, outputs: &[CalculationOutput], points: &[(f64, f64)], n_followed: &[usize]) {
+        assert_eq!(outputs.len(), points.len(), "{name}");
+        for ((output, (r, reference)), n_followed) in outputs.iter().zip(points).zip(n_followed) {
+            let name = format!("{name}, R = {r}");
+            assert_approx_eq!(abs => energy(output), *reference, 1e-9, "{name}");
+            assert_eq!(output.warnings, [""; 0], "{name}");
+            let stability = output.stability.as_ref().unwrap();
+            assert!(stability.stable, "{name}");
+            assert_eq!(stability.followed.as_ref().unwrap().len(), *n_followed, "{name}");
+        }
+    }
+
     #[test]
     fn test_follow_instabilities() {
         // The restricted solution of H2 is stable at 2.2 bohr and unstable beyond about 2.3.
@@ -578,14 +592,27 @@ mod tests {
             let distances = format!("{:?}", points.map(|(r, _)| r));
             let scan = format!("{}, start: '{start}'", diatomic("H", &distances));
             let outputs = run(&uhf_input(&scan, 1, "cc-pvdz_h_he", extra));
-            for ((output, (r, reference)), n_followed) in outputs.iter().zip(points).zip(n_followed) {
-                let name = format!("{start} {order:?}, R = {r}");
-                assert_approx_eq!(abs => energy(output), reference, 1e-9, "{name}");
-                assert_eq!(output.warnings, [""; 0], "{name}");
-                let stability = output.stability.as_ref().unwrap();
-                assert!(stability.stable, "{name}");
-                assert_eq!(stability.followed.as_ref().unwrap().len(), n_followed, "{name}");
-            }
+            check_followed(&format!("{start} {order:?}"), &outputs, &points, &n_followed);
+        }
+    }
+
+    #[test]
+    fn test_follow_instabilities_of_rohf() {
+        // Energies of triplet O2 from PySCF, as `O2_ROHF_FOLLOWED` and `O2_STRETCHED_ROHF_FOLLOWED`
+        // in `qc_hartree_fock/src/stability/reference_values.rs`.
+        let points = [(2.282, -149.60825691252055), (4.0, -149.39966132883734)];
+        let extra = "symmetry: { plane: 'xz' }, scf: { stability: 'follow' }";
+        // From the lower solution at the first point, the second one reaches it directly.
+        for (order, start, n_followed) in [
+            ([0, 1], "previous_point", [1, 0]),
+            ([1, 0], "previous_point", [1, 0]),
+            ([0, 1], "independent", [1, 1]),
+        ] {
+            let points = order.map(|index| points[index]);
+            let distances = format!("{:?}", points.map(|(r, _)| r));
+            let scan = format!("{}, start: '{start}'", diatomic("O", &distances));
+            let outputs = run(&rohf_input(&scan, 3, "cc-pvdz_h_c_n_o", extra));
+            check_followed(&format!("{start} {order:?}"), &outputs, &points, &n_followed);
         }
     }
 

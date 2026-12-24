@@ -262,7 +262,7 @@ pub enum MethodInput {
     },
     /// Restricted open-shell Hartree–Fock, with the same orbitals for both spins and all unpaired
     /// electrons of spin up, for molecules with unpaired electrons. Unlike the unrestricted
-    /// solution, this one has a definite total spin. It has no stability analysis.
+    /// solution, this one has a definite total spin.
     Rohf {
         /// The SCF settings.
         #[serde(default)]
@@ -298,6 +298,8 @@ pub enum Method {
         settings: RohfSettings,
         /// As for restricted Hartree–Fock.
         overlap_threshold: f64,
+        /// What is done about the stability of the solution.
+        stability: StabilityInput,
     },
 }
 
@@ -338,11 +340,8 @@ pub enum CalculationInputError {
     },
     /// Restricted Hartree–Fock is asked to follow instabilities, which lead to solutions with
     /// different orbitals for the two spins.
-    #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\"; \"rhf\" can only \"check\"")]
-    FollowNeedsUhf,
-    /// A stability analysis is asked for with restricted open-shell Hartree–Fock, which has none.
-    #[error("`scf`: `stability` is not available for the `method` \"rohf\"; leave it out or use \"uhf\"")]
-    NoRohfStability,
+    #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\" or \"rohf\"; \"rhf\" can only \"check\"")]
+    FollowWithRhf,
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -531,14 +530,8 @@ impl ResolvedInput {
         if let (MethodInput::Rhf { .. }, multiplicity @ 2..) = (&input.method, molecule.multiplicity()) {
             return Err(CalculationInputError::NotSinglet { multiplicity });
         }
-        match &input.method {
-            MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow => {
-                return Err(CalculationInputError::FollowNeedsUhf);
-            }
-            MethodInput::Rohf { scf } if scf.stability != StabilityInput::None => {
-                return Err(CalculationInputError::NoRohfStability);
-            }
-            _ => {}
+        if matches!(&input.method, MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow) {
+            return Err(CalculationInputError::FollowWithRhf);
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
@@ -556,6 +549,7 @@ impl ResolvedInput {
             MethodInput::Rohf { scf } => Method::Rohf {
                 settings: scf.to_settings()?,
                 overlap_threshold: scf.overlap_threshold,
+                stability: scf.stability,
             },
         };
 
@@ -829,12 +823,9 @@ pub(crate) mod tests {
 
         let follow = water_input("scf: { stability: 'follow' }");
         let error = resolve(&follow).unwrap_err();
-        assert!(matches!(error, CalculationInputError::FollowNeedsUhf), "{error:?}");
-        assert!(resolve(&follow.replace("'rhf'", "'uhf'")).is_ok());
-        for stability in ["check", "follow"] {
-            let input = water_input(&format!("scf: {{ stability: '{stability}' }}")).replace("'rhf'", "'rohf'");
-            let error = resolve(&input).unwrap_err();
-            assert!(matches!(error, CalculationInputError::NoRohfStability), "{error:?}");
+        assert!(matches!(error, CalculationInputError::FollowWithRhf), "{error:?}");
+        for method in ["'uhf'", "'rohf'"] {
+            assert!(resolve(&follow.replace("'rhf'", method)).is_ok());
         }
 
         let mut input = parse(&water_input("")).unwrap();
@@ -883,6 +874,9 @@ pub(crate) mod tests {
             assert_eq!(other.difference(&rohf), Some("method"));
         }
         assert_eq!(rohf.difference(&restricted_open("scf: { guess: 'core' }")), None);
+        assert_eq!(rohf.difference(&restricted_open("scf: { stability: 'check' }")), None);
+        let follow = restricted_open("scf: { stability: 'follow' }");
+        assert_eq!(rohf.difference(&follow), Some("scf"));
         let charged = parse(&water_input("").replace("charge: 0", "charge: 2")).unwrap();
         assert_eq!(water.difference(&charged), Some("molecule"));
         let other_basis = parse(&water_input("").replace("cc-pvdz_h_o", "sto-3g_h_o")).unwrap();

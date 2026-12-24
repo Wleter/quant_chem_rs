@@ -15,7 +15,7 @@
 //!   guess: "sap",          // or "core"
 //!   acceleration: "diis",  // or "none"
 //!   diis_history: 8,
-//!   stability: "none",     // or "check", or "follow" with orbitals per spin
+//!   stability: "none",     // or "check", or "follow" except for "rhf"
 //!   // Optional, without defaults:
 //!   occupation: { "σg": 3, "σu": 2, "πu": 1 },   // or "sigma_g", "pi_u", …
 //!   // With orbitals per spin: occupation: { alpha: { "σg": 3, "πu": 1 }, beta: { "σg": 3 } },
@@ -189,7 +189,7 @@ pub enum AccelerationInput {
 ///
 /// SCF iterations can also end in a saddle point, from which the energy decreases when the orbitals
 /// change in the right way. Examples are restricted solutions of stretched bonds. The analysis can
-/// take several times as long as the iterations. It is not available for `"rohf"`.
+/// take several times as long as the iterations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityInput {
@@ -200,7 +200,8 @@ pub enum StabilityInput {
     Check,
     /// Analyse the solution, and if it is not a minimum, go on to a lower one, until a minimum is
     /// reached. Only solutions with the symmetry of the calculation are found; if a lower one has
-    /// less symmetry, a warning says so. Only for methods with separate orbitals for both spins.
+    /// less symmetry, a warning says so. The minimum is not always the lowest one. Not for `"rhf"`,
+    /// whose lower solutions often have different orbitals for the two spins.
     Follow,
 }
 

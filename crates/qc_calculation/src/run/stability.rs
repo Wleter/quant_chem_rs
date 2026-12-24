@@ -17,7 +17,8 @@ use crate::{
     StabilitySummary,
 };
 
-/// The input entry that makes unrestricted calculations go on to a lower solution.
+/// The input entry that makes calculations go on to a lower solution, except for restricted
+/// closed-shell ones.
 const FOLLOW: &str = "`scf.stability: \"follow\"`";
 
 /// The result of a stability analysis as written to the output.
@@ -29,14 +30,14 @@ pub(super) struct StabilityReport {
 }
 
 impl StabilityReport {
-    /// Reports the analysis of a restricted solution.
+    /// Reports the analysis of a restricted closed-shell solution.
     pub(super) fn of_rhf(stability: &Result<Stability, DavidsonError>) -> Self {
         // Unrestricted rotations contain the singlet and the triplet ones.
         Self::new(stability, &["`method: \"uhf\"`", FOLLOW])
     }
 
-    /// Reports the analysis of an unrestricted solution whose instabilities are not followed.
-    pub(super) fn of_uhf(stability: &Result<Stability, DavidsonError>) -> Self {
+    /// Reports the analysis of a solution whose instabilities could be followed, but are not.
+    pub(super) fn of_checked(stability: &Result<Stability, DavidsonError>) -> Self {
         Self::new(stability, &[FOLLOW])
     }
 
@@ -163,7 +164,7 @@ mod tests {
                 rotations: vec![rotation],
                 n_iterations: 1,
             });
-            let warnings = StabilityReport::of_uhf(&stability).warnings;
+            let warnings = StabilityReport::of_checked(&stability).warnings;
             assert_eq!(warnings.len(), 1);
             assert!(warnings[0].contains(FOLLOW), "{}", warnings[0]);
             match entry {
