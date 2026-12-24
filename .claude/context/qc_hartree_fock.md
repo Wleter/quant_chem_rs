@@ -1,4 +1,4 @@
-<!-- synced: c0ad9b8 -->
+<!-- synced: f7cbe45 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess

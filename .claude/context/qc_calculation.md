@@ -1,4 +1,4 @@
-<!-- synced: ecc1052 -->
+<!-- synced: f7cbe45 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -15,7 +15,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `input` — `CalculationInput` (optional `$schema` for editors, ignored; `molecule`, `basis` required; `symmetry`, `memory`, `integrals`
   defaulted; `MethodInput` flattened, tag `method`, `sections_by_tag`, top level
   `unevaluatedProperties: false`), `IntegralsInput { schwarz_threshold: 1e-12 }` (≥ 0),
-  `OutputInput` (switches of the optional output parts), `MethodInput::{Rhf, Uhf, Rohf} { scf }` (`Uhf`, `Rohf` with `ScfInput<SpinOccupationInput>`), `Method::{Rhf, Uhf, Rohf} { settings, overlap_threshold }`,
+  `OutputInput` (switches of the optional output parts), `MethodInput::{Rhf, Uhf, Rohf} { scf }` (`Uhf`, `Rohf` with `ScfInput<SpinOccupationInput>`), `Method::{Rhf, Uhf, Rohf} { settings, overlap_threshold, stability }`,
   `CalculationInputError` (message prefixed with the section). `resolve(self, base_dir)`: fills
   missing file hashes first (so `to_molecule`/`to_basis_set` check the same content), memory
   default `total_memory / 2` via `MemoryInput::from_bytes` (0 = `UnknownPhysicalMemory`), builds
@@ -55,8 +55,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
 - `occupation_per_symmetry` has the form of `scf.occupation`: `OccupationPerSymmetry`, untagged, `ClosedShell` (flat) for RHF, `PerSpin`
   (`{ alpha, beta }`, both required) for UHF and ROHF. ROHF orbitals have occupation 2, 1 or 0, no `spin`, no `spin_squared`. UHF orbitals are one list in ascending energy with `spin`, absent for RHF, as is `spin_squared`.
-- `rhf` with a multiplicity above 1 is an error of `resolve` (`NotSinglet`), `scf.stability: "follow"` with `rhf` too (`FollowNeedsUhf`),
-  and any `scf.stability` but `none` with `rohf` (`NoRohfStability`, until its analysis exists).
+- `rhf` with a multiplicity above 1 is an error of `resolve` (`NotSinglet`), `scf.stability: "follow"` with `rhf` too (`FollowWithRhf`).
 - `ScanRunner::start_from` can't tell a UHF from an ROHF point (same file form); `qc_cli` compares the inputs first (`difference`).
 - After following, everything in the output (`convergence`, `history` included) is that of the last solution; `timings.stability`
   includes the SCFs after rotations. Scans go on from the last solution, also if it is unstable.
@@ -96,6 +95,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Stability: H2 at 5.0 bohr checked with RHF, followed with UHF, a plane and D∞h, vs. PySCF (energy 1e-9, eigenvalue 1e-6); too few
   iterations after the rotation keep the first solution. H2 scan 2.2, 2.4, 5.0 bohr in both directions and independent: the same
   energies (1e-9), followed only where the start is unstable.
+- ROHF stability vs. PySCF: O2 at 2.282 with D∞h (`Δu`, a warning that names the plane), followed with a plane; scan 2.282, 4.0 in both
+  directions and independent, followed only where the start is unstable.
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (tested 1e-8, commutator 1e-10).
 - N2 with `symmetry: { plane: 'xz' }`: the PySCF energy (1e-9), Cs, 6 a′ and 1 a″ occupied.
 - Scans (M7.4), cc-pVDZ: H2 (4 distances) and He–H2 (3 angles × 3 distances) vs. PySCF (1e-9) with both starts; `θ` vs.

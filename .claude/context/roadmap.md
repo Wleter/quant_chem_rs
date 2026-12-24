@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), done; ROHF agreed (2026-12-23) |
+| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), done; ROHF agreed (2026-12-23), done with its stability analysis |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -293,7 +293,7 @@ commutator with `P/2`, which for a closed shell is that of RHF. On the orthonorm
   ionisation energies (OH −0.229, with `F^α` −0.630 Eₕ), a possible todo. Rejected: `F^α` for open and virtual (Davidson;
   OH and CN didn't converge in a prototype), Roothaan's original coefficients.
 - **Input:** `scf.occupation: { alpha, beta }` as UHF; a count of β above that of α is an error.
-- **Stability analysis:** a later increment. Until then `scf.stability` with `rohf` is an error of `resolve`.
+- **Stability analysis:** increment 4, against ROHF determinants only.
 
 References, PySCF cc-pVDZ (Li cc-pVTZ), geometries of `reference_scripts/uhf.py`, Eₕ (reproduced by `rohf.py`): H −0.4992784034;
 Li −7.4326788559; N −54.3884142370; O2 triplet −149.6080683893; CH2 −38.9215740575; OH −75.3900112755; CH −38.2687804545.
@@ -302,7 +302,7 @@ O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ l
 1. [x] Orbitals with one electron of two in `qc_scf::iterate` (`FilledOrbitals`) and the level shift; RHF and UHF bit-identical. (done: 9746cbe)
 2. [x] `rohf` in the library vs. PySCF. Mixed occupations: aufbau for one spin follows the fixed counts of the other. (done: 63a3714)
 3. [x] Input, output, schemas, scans. No `spin_squared` in the output (definite spin). (done: ecc1052)
-4. [ ] Stability analysis of ROHF, agreed 2026-12-24. Decisions (author):
+4. [x] Stability analysis of ROHF, agreed 2026-12-24. Decisions (author):
    - Only against other ROHF determinants, for singlets too (so H2 at 5.0 is stable with `rohf`, unstable with `rhf`).
    - `check` and `follow`; following keeps the given symmetry and ends in a minimum, not necessarily the lowest.
    - Normalisation: closed→empty rotations count for both spins, so singlets have the singlet eigenvalues of `rhf_stability`.
@@ -311,7 +311,8 @@ O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ l
    - One generic `Followed<S>` replaces `FollowedUhf`.
 
    Increments: 4a. [x] `rohf_stability` vs. PySCF, 2–5 times the SCF time. (done: c0d5f51) 4b. [x] `Followed<S>`, the rotation `exp(θκ)` of three groups (also for UHF),
-   `rohf_follow`. (done: c0ad9b8) 4c. [ ] Input, output, warnings, schemas, scans instead of the error `NoRohfStability`.
+   `rohf_follow`. (done: c0ad9b8) 4c. [x] Input, output, warnings, schemas, scans
+   instead of the error `NoRohfStability`. (done: f7cbe45)
    Prototype (Python, no symmetry, cc-pVDZ, geometries of `uhf.py`): Hessian `½ Σ_σ (tr δP^σ δF^σ + tr F^σ [κ,[κ,P^σ]])` over
    closed→open, closed→empty, open→empty; equal to PySCF's `newton_ah.gen_g_hop_rohf` and to finite differences of the energy.
    Lowest eigenvalues, closed→empty counted for both spins as in `rhf_stability`: CH2 0.266955; OH, CH 0; O2 2.282 −0.011086
