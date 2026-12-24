@@ -310,8 +310,8 @@ O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ l
    - New `RotationSpin::Restricted` (`restricted` in the output).
    - One generic `Followed<S>` replaces `FollowedUhf`.
 
-   Increments: 4a. [x] `rohf_stability` vs. PySCF, 2–5 times the SCF time. (done: c0d5f51) 4b. [ ] `Followed<S>`, the rotation `exp(θκ)` of three groups (also for UHF),
-   `rohf_follow`. 4c. [ ] Input, output, warnings, schemas, scans instead of the error `NoRohfStability`.
+   Increments: 4a. [x] `rohf_stability` vs. PySCF, 2–5 times the SCF time. (done: c0d5f51) 4b. [x] `Followed<S>`, the rotation `exp(θκ)` of three groups (also for UHF),
+   `rohf_follow`. (done: c0ad9b8) 4c. [ ] Input, output, warnings, schemas, scans instead of the error `NoRohfStability`.
    Prototype (Python, no symmetry, cc-pVDZ, geometries of `uhf.py`): Hessian `½ Σ_σ (tr δP^σ δF^σ + tr F^σ [κ,[κ,P^σ]])` over
    closed→open, closed→empty, open→empty; equal to PySCF's `newton_ah.gen_g_hop_rohf` and to finite differences of the energy.
    Lowest eigenvalues, closed→empty counted for both spins as in `rhf_stability`: CH2 0.266955; OH, CH 0; O2 2.282 −0.011086

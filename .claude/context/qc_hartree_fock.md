@@ -1,9 +1,9 @@
-<!-- synced: c0d5f51 -->
+<!-- synced: c0ad9b8 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
 (M4, M5.1–2), unrestricted (M8.2) and high-spin restricted open-shell Hartree–Fock (M8). Entry points: `rhf`, `uhf`, `rohf`,
-`rhf_stability`, `uhf_stability`, `rohf_stability`, `uhf_follow`, `HartreeFockError`.
+`rhf_stability`, `uhf_stability`, `rohf_stability`, `uhf_follow`, `rohf_follow`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_symmetry` (dev: `qc_basis`,
 `qc_integral`, `qc_molecule`, `qc_shell`, `qc_utils`) · **Used by:** `qc_calculation`
@@ -18,8 +18,8 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   `F^c + ½(A + Aᵀ)`, `A = S P^s Δ (1 − P S)`, `Δ = F^α − F^β`; commutator with `P/2`. `RohfSettings` = `ScfSettings<SpinOccupation>`.
   `rohf/reference_values.rs` from `reference_scripts/rohf.py` (shares helpers with `uhf.py`).
 - `stability` — lowest eigenvalue of the real orbital Hessian (`A + B`) per symmetry and `RotationSpin`; `stability/rotations`
-  sorts the rotations by symmetry; `stability/follow` (`uhf_follow` → `FollowedUhf`) rotates along the lowest totally symmetric
-  unstable eigenvector and calls `uhf` with that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
+  sorts the rotations by symmetry; `stability/follow` (`uhf_follow`, `rohf_follow` → `Followed<S>`, one loop over the private trait `Followable`) rotates along the lowest totally symmetric
+  unstable eigenvector, `C exp(θκ)` from the eigenvectors of `−κ²`, and starts the SCF from that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
 - `stability/rohf` — `rohf_stability`, own Hessian (`RestrictedOpenHessian`) over three `OrbitalSet`s (closed→open, closed→empty,
   open→empty), one J/K call for `F^σ` first. `lowest_rotations` (Davidson per symmetry) is shared by all methods.
 - `common` — system checks, the J/K call, `energy_and_focks` and `occupied_by` (UHF and ROHF); `test_utils` — fixtures of their tests.
@@ -60,7 +60,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   normalised over orbitals. A closed shell gives the singlet eigenvalues of `rhf_stability`; triplet instabilities aren't seen.
 - Following: the largest principal angle is 45° (full mixing of two orbitals, right for a dissociated bond), both directions tried,
   halved until the energy decreases; at most 10 steps. An SCF that doesn't end lower is dropped and the solution before it returned.
-  `uhf_follow` returns no `Result`: a failed SCF is in `FollowedUhf::failure`, a failed Davidson in `stability`, the solution is kept.
+  `uhf_follow` and `rohf_follow` return no `Result`: a failed SCF is in `Followed::failure`, a failed Davidson in `stability`, the solution is kept.
 
 ## Verification
 
@@ -72,6 +72,10 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   symmetry; Davidson vs. complete per symmetry; tilted N2; default thresholds within 3e-8. Inconsistent signs within pairs
   make four tests fail (checked once).
 
+- Following ROHF vs. PySCF (own loop), energy (tested 1e-9), without symmetry and with a plane: O2 2.282, 4.0, singlet N2 3.0; D∞h
+  O2 takes no step (`Δu` stays); fixed occupation with a plane. Curvature test now for UHF and ROHF of N2, OH, CH2.
+- PySCF's SCF doesn't reliably converge to unstable solutions without symmetry (O2 4.0: rounding errors grow along the rotation), so
+  `stability.py` starts ROHF from the solution with symmetry.
 - ROHF stability vs. PySCF's complete Hessian (`gen_g_hop_rohf`, rescaled), cc-pVDZ, ten lowest eigenvalues (tested 1e-8) with full
   symmetry (plane for OH) and none: CH2, OH, O2 (2.282, 4.0), singlet N2 3.0; complete spectra with and without symmetry agree. O2 is
   unstable at 2.282 (`Δu`, −0.0111). Without symmetry the SCF starts from the symmetric density.
