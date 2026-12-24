@@ -7,7 +7,11 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 |-------|-------------|-------|
 | `li2.json5` | Li2 at 5.051 bohr, RHF/cc-pVTZ | none |
 | `li2_scan.json5` | Li2 curve, 31 distances, RHF/cc-pVTZ | `li2.py` |
+| `li2_scan_uhf.json5` | The same curve with UHF, which dissociates correctly | `li2.py` |
+| `li2_triplet_scan.json5` | Lowest triplet state of Li2, the same distances, ROHF/cc-pVTZ | `li2.py` |
+| `he2_cation_scan.json5` | He2+ curve, 25 distances, UHF/aug-cc-pVTZ | `he2_cation.py` |
 | `he_h2.json5` | He + H2 surface, 6 angles × 26 distances, RHF/aug-cc-pVTZ | `he_h2.py` |
+| `h_h2.json5` | H + H2 surface, 4 angles × 16 distances, ROHF/aug-cc-pVTZ | `h_h2.py` |
 
 Run all commands from the root of the repository.
 
@@ -29,20 +33,35 @@ target/release/qc_cli run example_inputs/li2.json5 -o example_analysis/outputs/l
 target/release/qc_cli run example_inputs/li2_scan.json5 -o example_analysis/outputs/li2_scan
 target/release/qc_cli collect example_analysis/outputs/li2_scan
 
+target/release/qc_cli run example_inputs/li2_scan_uhf.json5 -o example_analysis/outputs/li2_scan_uhf
+target/release/qc_cli collect example_analysis/outputs/li2_scan_uhf
+
+target/release/qc_cli run example_inputs/li2_triplet_scan.json5 -o example_analysis/outputs/li2_triplet_scan
+target/release/qc_cli collect example_analysis/outputs/li2_triplet_scan
+
+target/release/qc_cli run example_inputs/he2_cation_scan.json5 -o example_analysis/outputs/he2_cation_scan
+target/release/qc_cli collect example_analysis/outputs/he2_cation_scan
+
 target/release/qc_cli run example_inputs/he_h2.json5 -o example_analysis/outputs/he_h2
 target/release/qc_cli collect example_analysis/outputs/he_h2
+
+target/release/qc_cli run example_inputs/h_h2.json5 -o example_analysis/outputs/h_h2
+target/release/qc_cli collect example_analysis/outputs/h_h2
 ```
 
 `run` writes one file per point and skips the points that have a result, so the same command
-continues an interrupted scan. Started in several terminals at once, it shares the points between
-them. `collect` writes the energies and dipole moments as tables: `surface.json`, read by the
-scripts, and a CSV file (with `--flat` it always has the dipole moments too).
+continues an interrupted scan. Each scan takes up to about half a minute. Started in several
+terminals at once, it shares the points between them. `collect` writes the energies and dipole
+moments as tables: `surface.json`, read by the scripts, and a CSV file (with `--flat` it always has
+the dipole moments too).
 
 ## 3. Plot
 
 ```sh
 uv run --group analysis example_analysis/li2.py
+uv run --group analysis example_analysis/he2_cation.py
 uv run --group analysis example_analysis/he_h2.py
+uv run --group analysis example_analysis/h_h2.py
 ```
 
 The scripts are divided into cells (`# %%`), which editors with Jupyter support run one by one. The

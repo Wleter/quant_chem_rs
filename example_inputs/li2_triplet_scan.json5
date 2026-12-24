@@ -1,0 +1,34 @@
+// Potential energy curve of the lowest triplet state of Li2 (a 3Σu+), restricted open-shell Hartree–Fock
+// in cc-pVTZ.
+//
+// The two 2s electrons have parallel spins, so one determinant describes the state at every distance and
+// the curve goes to two separate Li atoms. The real state has a shallow van der Waals well, which needs a
+// correlated method.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 3 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: {
+      type: "sum",
+      components: [
+        // The distances of li2_scan.json5.
+        { type: "linear", name: "R", start: 3.5, end: 7, n: 15, unit: "bohr" },
+        { type: "linear", name: "R", start: 7, end: 15, n: 17, unit: "bohr" },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  method: "rohf",
+  // One 2s electron in σg and one in σu. The orbitals of lowest energy would half-fill πu instead, which is
+  // another state.
+  scf: { occupation: { alpha: { "σg": 2, "σu": 2 }, beta: { "σg": 1, "σu": 1 } } },
+}

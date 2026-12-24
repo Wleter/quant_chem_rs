@@ -31,6 +31,7 @@ from common import (
     INK,
     MUTED,
     SERIES,
+    legendre_coefficients,
     read_surface,
     set_plot_style,
 )
@@ -51,10 +52,7 @@ distance, energy = distance[complete], energy[complete]
 interaction = (energy - energy[-1]) * HARTREE_IN_INVERSE_CM
 
 DEGREES = [0, 2, 4, 6]
-cosine = np.cos(np.radians(theta))
-polynomials = np.array([eval_legendre(degree, cosine) for degree in DEGREES])
-norms = 2 * np.array(DEGREES) + 1
-coefficients = norms * ((interaction * he_h2.weights["theta"]) @ polynomials.T)
+coefficients, polynomials = legendre_coefficients(interaction, theta, he_h2.weights["theta"], DEGREES)
 
 # How well the expansion gives back the computed energies.
 error = np.abs(coefficients @ polynomials - interaction)

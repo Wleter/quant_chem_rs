@@ -6,6 +6,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.special import eval_legendre
 
 OUTPUTS = Path(__file__).parent / "outputs"
 """The results of the example inputs, computed as described in `README.md`."""
@@ -21,7 +22,7 @@ SERIES = ["#257de0", "#f47230", "#00b894"]
 
 @dataclass
 class Surface:
-    """The energies of a scan, from the `surface.json` of `qc_cli collect`."""
+    """The energies and dipole moments of a scan, from the `surface.json` of `qc_cli collect`."""
 
     axes: dict[str, np.ndarray]
     """The values of each variable (bohr, degrees), in the order of the dimensions of `energy`."""
@@ -29,21 +30,44 @@ class Surface:
     """The quadrature weights of the variables that have them."""
     energy: np.ndarray
     """Total energies in hartree, NaN at points without one."""
+    dipole: np.ndarray | None
+    """Dipole moments about the origin in e bohr, with the components x, y, z as the last dimension, or None if
+    the scan was computed without them."""
 
 
 def read_surface(name: str) -> Surface:
-    """Reads the collected energies of the scan in the directory `name` of `OUTPUTS`."""
+    """Reads the collected results of the scan in the directory `name` of `OUTPUTS`."""
     path = OUTPUTS / name / "surface.json"
     if not path.exists():
         raise FileNotFoundError(f"{path} is missing: compute it as described in example_analysis/README.md")
     data = json.loads(path.read_text())
     for point in data["missing"]:
         print(f"{name}: no energy at {point['variables']} ({point['status']})")
+    dipole = data.get("dipole")
     return Surface(
         axes={axis["name"]: np.array(axis["values"]) for axis in data["axes"]},
         weights={axis["name"]: np.array(axis["weights"], dtype=float) for axis in data["axes"] if "weights" in axis},
         energy=np.array(data["energy"], dtype=float),
+        dipole=None
+        if dipole is None
+        else np.stack([np.array(dipole[component], dtype=float) for component in "xyz"], axis=-1),
     )
+
+
+def legendre_coefficients(
+    values: np.ndarray, theta: np.ndarray, weights: np.ndarray, degrees: list[int]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Returns the coefficients of the expansion of `values` in the Legendre polynomials of the even `degrees`,
+    and the polynomials at the angles `theta`, one row per degree.
+
+    `values` has one column per angle. The angles (degrees) and `weights` are a quadrature over `cos(theta)`
+    from 0 to 1, half of the range, which is enough because the values are equal at `theta` and `180 - theta`:
+    `V_l = (2l + 1) * integral_0^1 V(theta) P_l(x) dx`, `x = cos(theta)`.
+    """
+    cosine = np.cos(np.radians(theta))
+    polynomials = np.array([eval_legendre(degree, cosine) for degree in degrees])
+    norms = 2 * np.array(degrees) + 1
+    return norms * ((values * weights) @ polynomials.T), polynomials
 
 
 def set_plot_style() -> None:

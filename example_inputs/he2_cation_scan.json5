@@ -1,0 +1,35 @@
+// Potential energy curve of He2+ (X 2Σu+), unrestricted Hartree–Fock in aug-cc-pVTZ.
+//
+// Near the minimum the two atoms share the charge equally. Further out Hartree–Fock has a lower solution
+// with the charge on one atom, which goes to He + He+. It doesn't have the symmetry of the molecule: the
+// calculation reaches it by following the instability of the symmetric solution, for which a plane has to
+// be the only symmetry.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 1, multiplicity: 2 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["He", "He"],
+    grid: {
+      type: "sum",
+      components: [
+        { type: "linear", name: "R", start: 1.4, end: 3, n: 9, unit: "bohr" },
+        // Dense where the charge moves to one atom.
+        { type: "linear", name: "R", start: 3, end: 4, n: 11, unit: "bohr" },
+        { type: "linear", name: "R", start: 4, end: 10, n: 7, unit: "bohr" },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  symmetry: { plane: "xz" },
+
+  method: "uhf",
+  scf: { stability: "follow" },
+}

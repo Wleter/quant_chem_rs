@@ -1,0 +1,40 @@
+// Potential energy curve of Li2 (X 1Σg+), unrestricted Hartree–Fock in cc-pVTZ.
+//
+// The two 2s electrons may have different orbitals, so that at large R each stays on its atom and the curve
+// goes to two separate Li atoms, unlike the restricted one of li2_scan.json5. The price is that the solution
+// is no pure singlet: ⟨S²⟩ rises from 0 to 1.
+//
+// This solution has neither the spin nor the g/u symmetry of the molecule. The calculation reaches it by
+// following the instability of the restricted one, for which a plane has to be the only symmetry.
+//
+// The curve has a kink between 5.25 and 5.5 bohr, where two solutions cross. At shorter distances the lower
+// one isn't symmetric about the axis of the molecule either. The scan goes outwards, and each point ends
+// at the lower of the two.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: {
+      type: "sum",
+      components: [
+        // The distances of li2_scan.json5.
+        { type: "linear", name: "R", start: 3.5, end: 7, n: 15, unit: "bohr" },
+        { type: "linear", name: "R", start: 7, end: 15, n: 17, unit: "bohr" },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  symmetry: { plane: "xz" },
+
+  method: "uhf",
+  scf: { stability: "follow" },
+}

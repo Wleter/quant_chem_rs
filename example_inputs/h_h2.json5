@@ -1,0 +1,41 @@
+// Potential energy surface of H + H2 (doublet) in Jacobi coordinates, restricted open-shell Hartree–Fock
+// in aug-cc-pVTZ, with H2 fixed at r = 1.4 bohr.
+//
+// Hartree–Fock has no dispersion, so the van der Waals well is missing. With r fixed the surface doesn't
+// describe the exchange reaction, in which H2 stretches.
+//
+// How to run it and plot the surface: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 2 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "H",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        // The atoms of H2 are equal, so 0 to 90 degrees is the whole surface. The nodes and weights
+        // integrate over cos(theta), for the expansion in (even) Legendre polynomials.
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 4, unit: "deg" },
+        {
+          type: "sum",
+          components: [
+            { type: "linear", name: "R", start: 2, end: 8, n: 13, unit: "bohr" },
+            { type: "linear", name: "R", start: 8, end: 12, n: 3, unit: "bohr" },
+            // Far enough to be the energy of the separate H and H2.
+            { type: "points", name: "R", values: [20], unit: "bohr" },
+          ],
+        },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rohf",
+}
