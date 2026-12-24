@@ -637,23 +637,23 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F2 | Gaussian basis sets, loader, normalisation | Everything | core | done (M1) |
 | F3 | One-electron integrals (S, T, V) | Hamiltonian | core | done (M2) |
 | F4 | ERIs with screening | Hamiltonian, Fock build | core | done (M3) |
-| F5 | Multipole integrals | Dipole moments, properties | recommended | dipole agreed (2026-12-23) |
-| F6 | RHF | Closed-shell reference | core | done (M4), convergence aids in M5 |
-| F7 | UHF | Open-shell reference, bond breaking | recommended | agreed (M8, 2026-12-23) |
-| F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | agreed (M8, 2026-12-23) |
-| F9 | DIIS, damping, level shift | SCF convergence | core | open |
-| F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | open |
-| F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | agreed (M8, 2026-12-23) |
-| F12 | Population analysis, dipole | Physical interpretation | optional | agreed (2026-12-23) |
+| F5 | Multipole integrals | Dipole moments, properties | recommended | dipole done (43079c3), higher multipoles open |
+| F6 | RHF | Closed-shell reference | core | done (M4) |
+| F7 | UHF | Open-shell reference, bond breaking | recommended | done (M8) |
+| F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | done (M8), high spin only |
+| F9 | DIIS, damping, level shift | SCF convergence | core | done (M5) |
+| F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | done: SAP (M5), previous point (M7); SAD not chosen (D11) |
+| F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
+| F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
 | F13 | AO→MO transformation | All correlated methods | core | open |
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | open |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
-| F18 | Point-group symmetry | State labels, state-selected PES, speed | core | agreed: labels and occupations in M5, speed-up and general groups later (D13) |
+| F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | later | open |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
-| F21 | PES scan driver | Potential curves/surfaces | core | open |
+| F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
 | F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |
 | F23 | CBS extrapolation | Basis-set-limit interaction energies | recommended | open |
 | F24 | Output compatible with `coupled_chan_rs` | Feed PES into scattering calculations | recommended | open |
