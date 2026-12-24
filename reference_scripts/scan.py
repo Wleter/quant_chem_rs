@@ -19,6 +19,7 @@ from pathlib import Path
 import pyscf
 from ao_basis import read_basis
 from pyscf import gto, scf
+from pyscf.scf import hf_symm, uhf_symm
 from rhf import CC_PVDZ_HCNO, Atoms
 
 CC_PVDZ_H_HE = Path("crates/qc_basis/test_data/cc-pvdz_h_he.json")
@@ -61,24 +62,48 @@ def total_energy(atoms: Atoms, basis_file: Path = CC_PVDZ_H_HE) -> float:
     return float(solve(atoms, basis_file).e_tot)
 
 
-def solve_open_shell(
-    atoms: Atoms, multiplicity: int, basis_file: Path, symmetry: str | None = None, restricted: bool = False
-) -> tuple[float, float]:
-    """Returns the unrestricted Hartree-Fock energy, or the restricted open-shell one if `restricted`, and
-    the expectation value of the squared total spin, solved in the point group `symmetry` if given."""
+def converged_open_shell(
+    atoms: Atoms,
+    multiplicity: int,
+    basis_file: Path,
+    symmetry: str | None = None,
+    restricted: bool = False,
+    charge: int = 0,
+    irrep_nelec: dict[str, tuple[int, int]] | None = None,
+) -> scf.uhf.UHF | scf.rohf.ROHF:
+    """Returns the converged unrestricted Hartree-Fock solution, or the restricted open-shell one if
+    `restricted`, solved in the point group `symmetry` if given, with the numbers of electrons of spin up and
+    down per irreducible representation in `irrep_nelec`."""
     symbols = {symbol for symbol, _ in atoms}
     basis = {symbol: shells for symbol, shells in read_basis(basis_file).items() if symbol in symbols}
     mol = gto.M(
-        atom=atoms, unit="Bohr", basis=basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0
+        atom=atoms,
+        unit="Bohr",
+        basis=basis,
+        charge=charge,
+        spin=multiplicity - 1,
+        symmetry=symmetry or False,
+        verbose=0,
     )
     if symmetry is not None:
         assert mol.groupname == symmetry, f"PySCF found {mol.groupname}"
     mf = scf.ROHF(mol) if restricted else scf.UHF(mol)
+    if irrep_nelec is not None:
+        assert isinstance(mf, (uhf_symm.SymAdaptedUHF, hf_symm.SymAdaptedROHF)), "electrons per irrep need a point group"
+        mf.irrep_nelec = irrep_nelec
     mf.conv_tol = 1e-12
     mf.conv_tol_grad = 1e-8
     mf.max_cycle = 200
     mf.kernel()
     assert mf.converged
+    return mf
+
+
+def solve_open_shell(
+    atoms: Atoms, multiplicity: int, basis_file: Path, symmetry: str | None = None, restricted: bool = False
+) -> tuple[float, float]:
+    """Returns the energy of `converged_open_shell` and the expectation value of the squared total spin."""
+    mf = converged_open_shell(atoms, multiplicity, basis_file, symmetry, restricted)
     return float(mf.e_tot), float(mf.spin_square()[0])
 
 

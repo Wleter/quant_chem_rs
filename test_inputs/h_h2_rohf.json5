@@ -1,0 +1,23 @@
+// Six points of the surface of H + H2 (doublet) with restricted open-shell Hartree–Fock: on the wall, in
+// the tail and far away, at two angles.
+{
+  molecule: { charge: 0, multiplicity: 2 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "H",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 2, unit: "deg" },
+        { type: "points", name: "R", values: [2, 4, 10], unit: "bohr" },
+      ],
+    },
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rohf",
+}

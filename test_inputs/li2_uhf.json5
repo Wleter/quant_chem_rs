@@ -1,0 +1,26 @@
+// Three points of the dissociation of Li2 (X 1Σg+) with unrestricted Hartree–Fock: on the way to
+// dissociation, where the spins of the two 2s electrons separate, and two almost free atoms.
+//
+// The solution with one 2s electron on each atom has neither the g/u symmetry nor the spin of the
+// molecule. The calculation reaches it by following the instability of the restricted solution, for which a
+// plane has to be the only symmetry.
+{
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: { type: "points", name: "R", values: [6, 8, 15], unit: "bohr" },
+  },
+
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  symmetry: { plane: "xz" },
+
+  method: "uhf",
+  scf: {
+    stability: "follow",
+    // The error of the spin is proportional to the commutator, and larger than 1e-6 at the default 1e-7.
+    convergence: { commutator: [1e-9, "Hartree"] },
+  },
+}

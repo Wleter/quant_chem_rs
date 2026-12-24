@@ -1,0 +1,17 @@
+// Three points of the lowest triplet state of Li2 (a 3Σu+) with restricted open-shell Hartree–Fock: on the
+// wall and towards two free atoms.
+{
+  molecule: { charge: 0, multiplicity: 3 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: { type: "points", name: "R", values: [5, 8, 12], unit: "bohr" },
+  },
+
+  basis: { file: "../basis_files/cc-pvtz_li.json" },
+
+  method: "rohf",
+  // One 2s electron in σg and one in σu. The orbitals of lowest energy would half-fill πu instead.
+  scf: { occupation: { alpha: { "σg": 2, "σu": 2 }, beta: { "σg": 1, "σu": 1 } } },
+}

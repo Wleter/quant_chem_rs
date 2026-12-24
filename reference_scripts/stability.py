@@ -150,9 +150,9 @@ def print_atoms(atoms: Atoms) -> None:
     print("    ],")
 
 
-def print_followed(name: str, description: str, atoms: Atoms) -> None:
-    """Prints the UHF solution that following the instabilities of the RHF solution leads to."""
-    mf = solve(name, atoms, 1)
+def follow(name: str, mf: scf.uhf.UHF) -> None:
+    """Rotates the orbitals of the converged `mf` along its lowest instability and converges it again, until it
+    is stable."""
     while True:
         eigenvalues, eigenvectors = np.linalg.eigh(orbital_hessian(mf))
         if eigenvalues[0] > -ZERO:
@@ -160,6 +160,12 @@ def print_followed(name: str, description: str, atoms: Atoms) -> None:
         previous = float(mf.e_tot)
         converge(name, mf, rotated_density(mf, eigenvectors[:, 0]))
         assert mf.e_tot < previous, f"{name}: the energy did not decrease"
+
+
+def print_followed(name: str, description: str, atoms: Atoms) -> None:
+    """Prints the UHF solution that following the instabilities of the RHF solution leads to."""
+    mf = solve(name, atoms, 1)
+    follow(name, mf)
     s_squared, _ = mf.spin_square()
     print_solution(name, description, atoms, float(mf.e_tot), float(s_squared))
 

@@ -1,0 +1,21 @@
+// Three points of the curve of He2+ (X 2Σu+) with unrestricted Hartree–Fock: near the minimum, where the
+// charge is shared equally, and two where it is localised on one atom.
+//
+// The localised solution doesn't have the g/u symmetry of the molecule. The calculation reaches it by
+// following the instability of the symmetric one, for which a plane has to be the only symmetry.
+{
+  molecule: { charge: 1, multiplicity: 2 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["He", "He"],
+    grid: { type: "points", name: "R", values: [2, 3.4, 6], unit: "bohr" },
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  symmetry: { plane: "xz" },
+
+  method: "uhf",
+  scf: { stability: "follow" },
+}

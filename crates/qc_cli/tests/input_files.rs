@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// Energies and dipole moments from PySCF, written by `reference_scripts/test_inputs.py`.
+/// Energies, dipole moments and spins from PySCF, written by `reference_scripts/test_inputs.py`.
 #[derive(Deserialize)]
 struct Reference {
     points: Vec<ReferencePoint>,
@@ -33,6 +33,17 @@ struct ReferencePoint {
     energy: f64,
     /// Dipole moment about the origin in e bohr.
     dipole: [f64; 3],
+    /// Expectation value of the squared total spin, for UHF.
+    s_squared: Option<f64>,
+}
+
+/// Whether the dipole moments of a scan have a definite sign.
+#[derive(Clone, Copy)]
+enum DipoleSign {
+    Definite,
+    /// The charge is localised on one of two equal atoms. The solutions with the charge on either
+    /// atom have the same energy, and which of them is found is arbitrary.
+    Arbitrary,
 }
 
 /// The parts of `surface.json` that are compared.
@@ -85,7 +96,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> T {
 
 /// Runs the scan `test_inputs/<name>.json5`, collects its results and compares all of them with
 /// `test_inputs/reference_output/<name>.json`.
-fn compare_scan_with_pyscf(name: &str) {
+fn compare_scan_with_pyscf(name: &str, dipole_sign: DipoleSign) {
     let root = repository_root();
     let scan = empty_directory(&format!("input_files_{name}")).join("scan");
     let scan_argument = scan.to_str().unwrap();
@@ -99,24 +110,57 @@ fn compare_scan_with_pyscf(name: &str) {
     let reference: Reference = read_json(&root.join(format!("test_inputs/reference_output/{name}.json")));
     let n_points: usize = surface.axes.iter().map(|axis| axis.values.len()).product();
     assert_eq!(n_points, reference.points.len());
-    for point in &reference.points {
+    for (index, point) in reference.points.iter().enumerate() {
         let energy = surface.value_at(&surface.energy, &point.variables);
         assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
         let Dipole { x, y, z } = &surface.dipole;
-        let dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
-        // The errors are linear in the commutator, which has the default threshold 1e-7 here.
+        let mut dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
+        let projection: f64 = dipole.iter().zip(&point.dipole).map(|(a, b)| a * b).sum();
+        if matches!(dipole_sign, DipoleSign::Arbitrary) && projection < 0.0 {
+            dipole = dipole.map(|component| -component);
+        }
+        // The errors are linear in the commutator, whose threshold is at most 1e-7 here.
         assert_approx_eq!(abs iter => dipole, point.dipole, 1e-6, "{:?}", point.variables);
+
+        // The tables don't have the spin. The references are in the order of the scan.
+        let output: Value = read_json(&scan.join(format!("points/{:04}.json", index + 1)));
+        assert_eq!(output["energy"]["total"].as_f64(), Some(energy), "{:?}", point.variables);
+        let s_squared = output["spin_squared"]["expectation"].as_f64();
+        assert_eq!(s_squared.is_some(), point.s_squared.is_some(), "{:?}", point.variables);
+        if let (Some(computed), Some(expected)) = (s_squared, point.s_squared) {
+            assert_approx_eq!(abs => computed, expected, 1e-6, "{:?}", point.variables);
+        }
     }
 }
 
 #[test]
 fn test_li2_vs_pyscf() {
-    compare_scan_with_pyscf("li2_scan");
+    compare_scan_with_pyscf("li2_scan", DipoleSign::Definite);
+}
+
+#[test]
+fn test_li2_uhf_vs_pyscf() {
+    compare_scan_with_pyscf("li2_uhf", DipoleSign::Definite);
+}
+
+#[test]
+fn test_li2_triplet_rohf_vs_pyscf() {
+    compare_scan_with_pyscf("li2_triplet_rohf", DipoleSign::Definite);
+}
+
+#[test]
+fn test_he2_cation_uhf_vs_pyscf() {
+    compare_scan_with_pyscf("he2_cation_uhf", DipoleSign::Arbitrary);
 }
 
 #[test]
 fn test_he_h2_vs_pyscf() {
-    compare_scan_with_pyscf("he_h2");
+    compare_scan_with_pyscf("he_h2", DipoleSign::Definite);
+}
+
+#[test]
+fn test_h_h2_rohf_vs_pyscf() {
+    compare_scan_with_pyscf("h_h2_rohf", DipoleSign::Definite);
 }
 
 /// The examples are too long to run here, but they have to stay valid, with their basis files.

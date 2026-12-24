@@ -1,15 +1,19 @@
 """Reference total energies and dipole moments for the scans in `test_inputs/`, from PySCF.
 
-Restricted Hartree-Fock in spherical basis functions with the data in `basis_files/`. The geometries
-are set up here, independently of the input files, in bohr:
+Hartree-Fock in spherical basis functions with the data in `basis_files/`. The geometries are set up here,
+independently of the input files, in bohr:
 
-- Li2 in cc-pVTZ at several distances `R`;
-- He and H2 (`r` = 1.4) in aug-cc-pVTZ, in Jacobi coordinates: the distance `R` from the middle of H2
-  to He, and the angle `theta` between the directions to He and to the second H, at the nodes of the
-  Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
+- Li2 in cc-pVTZ at several distances `R`: the singlet with RHF and with UHF, where the UHF solution is
+  reached by following the instabilities of the RHF one, and the triplet with one 2s electron in a gerade and
+  one in an ungerade orbital, with ROHF;
+- He2+ in aug-cc-pVTZ at several distances `R`, with UHF, following instabilities;
+- He and H2 (`r` = 1.4) with RHF, and H and H2 with ROHF, in aug-cc-pVTZ, in Jacobi coordinates: the distance
+  `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom and to the
+  second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
 
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
-energy in hartree and the dipole moment about the origin in e bohr.
+energy in hartree, the dipole moment about the origin in e bohr and, for UHF, the expectation value of the
+squared total spin.
 
 Usage (from the repository root):
     uv run reference_scripts/test_inputs.py
@@ -20,52 +24,116 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
+from pyscf import scf
 from rhf import Atoms
-from scan import HE_H2_BOND, he_h2, solve
+from scan import HE_H2_BOND, atom_h2, converged_open_shell, solve
+from stability import diatomic, follow
 
 BASIS_FILES = Path("basis_files")
 OUTPUT_DIR = Path("test_inputs/reference_output")
 LI2_DISTANCES = [4.0, 5.25, 8.0]
+LI2_UHF_DISTANCES = [6.0, 8.0, 15.0]
+LI2_TRIPLET_DISTANCES = [5.0, 8.0, 12.0]
+HE2_CATION_DISTANCES = [2.0, 3.4, 6.0]
 HE_H2_DISTANCES = [3.0, 9.0, 20.0]
-HE_H2_N_ANGLES = 2
+H_H2_DISTANCES = [2.0, 4.0, 10.0]
+N_ANGLES = 2
+CC_PVTZ_LI = BASIS_FILES / "cc-pvtz_li.json"
+AUG_CC_PVTZ_H_HE = BASIS_FILES / "aug-cc-pvtz_h_he.json"
 
 Point = dict[str, dict[str, float] | float | list[float]]
 
 
-def point(variables: dict[str, float], atoms: Atoms, basis: Path) -> Point:
-    """Returns the entry of one point of a scan."""
-    mf = solve(atoms, basis)
-    dipole = np.asarray(mf.dip_moment(unit="AU", verbose=0))
-    return {"variables": variables, "energy": float(mf.e_tot), "dipole": dipole.tolist()}
+def point(variables: dict[str, float], mf: scf.hf.SCF) -> Point:
+    """Returns the entry of one point of a scan, with the solution `mf`."""
+    dipole = np.asarray(mf.dip_moment(unit="AU", origin=(0.0, 0.0, 0.0), verbose=0))
+    entry: Point = {"variables": variables, "energy": float(mf.e_tot), "dipole": dipole.tolist()}
+    if isinstance(mf, scf.uhf.UHF):
+        entry["s_squared"] = float(mf.spin_square()[0])
+    return entry
 
 
 def li2_points() -> list[Point]:
     """Returns the points of `test_inputs/li2_scan.json5`."""
-    basis = BASIS_FILES / "cc-pvtz_li.json"
+    return [point({"R": r}, solve(diatomic("Li", r), CC_PVTZ_LI)) for r in LI2_DISTANCES]
+
+
+def li2_uhf_points() -> list[Point]:
+    """Returns the points of `test_inputs/li2_uhf.json5`."""
+    points = []
+    for r in LI2_UHF_DISTANCES:
+        mf = solve(diatomic("Li", r), CC_PVTZ_LI).to_uhf()
+        assert isinstance(mf, scf.uhf.UHF)
+        follow(f"Li2 at R = {r}", mf)
+        points.append(point({"R": r}, mf))
+    return points
+
+
+def li2_triplet_points() -> list[Point]:
+    """Returns the points of `test_inputs/li2_triplet_rohf.json5`."""
+    electrons = {"A1g": (2, 1), "A1u": (2, 1)}
     return [
-        point({"R": r}, [("Li", (0.0, 0.0, -r / 2)), ("Li", (0.0, 0.0, r / 2))], basis)
-        for r in LI2_DISTANCES
+        point(
+            {"R": r},
+            converged_open_shell(
+                diatomic("Li", r), 3, CC_PVTZ_LI, "Dooh", restricted=True, irrep_nelec=electrons
+            ),
+        )
+        for r in LI2_TRIPLET_DISTANCES
+    ]
+
+
+def he2_cation_points() -> list[Point]:
+    """Returns the points of `test_inputs/he2_cation_uhf.json5`."""
+    points = []
+    for r in HE2_CATION_DISTANCES:
+        mf = converged_open_shell(diatomic("He", r), 2, AUG_CC_PVTZ_H_HE, charge=1)
+        assert isinstance(mf, scf.uhf.UHF)
+        follow(f"He2+ at R = {r}", mf)
+        points.append(point({"R": r}, mf))
+    return points
+
+
+def atom_h2_geometries(atom: str, distances: list[float]) -> list[tuple[dict[str, float], Atoms]]:
+    """Returns the variables and the atoms of the points of a scan of `atom` and H2, `distances` for each angle."""
+    nodes, _ = np.polynomial.legendre.leggauss(N_ANGLES)
+    # From [-1, 1] to cosines in [0, 1], in the order of ascending angles.
+    angles = sorted(float(angle) for angle in np.degrees(np.arccos((nodes + 1) / 2)))
+    return [
+        ({"r": HE_H2_BOND, "theta": theta, "R": distance}, atom_h2(atom, HE_H2_BOND, distance, theta))
+        for theta in angles
+        for distance in distances
     ]
 
 
 def he_h2_points() -> list[Point]:
     """Returns the points of `test_inputs/he_h2.json5`."""
-    basis = BASIS_FILES / "aug-cc-pvtz_h_he.json"
-    nodes, _ = np.polynomial.legendre.leggauss(HE_H2_N_ANGLES)
-    # From [-1, 1] to cosines in [0, 1], in the order of ascending angles.
-    angles = sorted(float(angle) for angle in np.degrees(np.arccos((nodes + 1) / 2)))
+    geometries = atom_h2_geometries("He", HE_H2_DISTANCES)
+    return [point(variables, solve(atoms, AUG_CC_PVTZ_H_HE)) for variables, atoms in geometries]
+
+
+def h_h2_points() -> list[Point]:
+    """Returns the points of `test_inputs/h_h2_rohf.json5`."""
+    geometries = atom_h2_geometries("H", H_H2_DISTANCES)
     return [
-        point({"r": HE_H2_BOND, "theta": theta, "R": distance}, he_h2(distance, theta), basis)
-        for theta in angles
-        for distance in HE_H2_DISTANCES
+        point(variables, converged_open_shell(atoms, 2, AUG_CC_PVTZ_H_HE, restricted=True))
+        for variables, atoms in geometries
     ]
 
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    for name, points in (("li2_scan", li2_points()), ("he_h2", he_h2_points())):
+    scans = {
+        "li2_scan": li2_points,
+        "li2_uhf": li2_uhf_points,
+        "li2_triplet_rohf": li2_triplet_points,
+        "he2_cation_uhf": he2_cation_points,
+        "he_h2": he_h2_points,
+        "h_h2_rohf": h_h2_points,
+    }
+    for name, compute in scans.items():
         source = f"reference_scripts/test_inputs.py (PySCF {pyscf.__version__})"
-        text = json.dumps({"generated_by": source, "points": points}, indent=2)
+        text = json.dumps({"generated_by": source, "points": compute()}, indent=2)
         (OUTPUT_DIR / f"{name}.json").write_text(text + "\n")
 
 
