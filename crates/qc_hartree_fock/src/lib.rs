@@ -8,7 +8,7 @@
 //!   in which the paired electrons share their orbitals and the total spin is definite.
 //! - [`rhf_stability`], [`uhf_stability`] and [`rohf_stability`] tell whether such a solution is a
 //!   minimum of the energy or whether a lower one is near.
-//! - [`uhf_follow`] goes from an unrestricted solution that is not a minimum to a lower one.
+//! - [`uhf_follow`] and [`rohf_follow`] go from a solution that is not a minimum to a lower one.
 //!
 //! The Coulomb and exchange matrices come from a [`JkBuilder`](qc_jk::JkBuilder) over the basis of
 //! the [`ScfSystem`](qc_scf::ScfSystem).
@@ -36,13 +36,14 @@ pub use rohf::{
     rohf,
 };
 pub use stability::{
+    Followed,
     FollowedRotation,
-    FollowedUhf,
     LowestRotation,
     RotationSpin,
     RotationSymmetry,
     Stability,
     rhf_stability,
+    rohf_follow,
     rohf_stability,
     uhf_follow,
     uhf_stability,

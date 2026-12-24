@@ -1,7 +1,7 @@
 //! What the output says about the stability of a solution.
 
 use qc_hartree_fock::{
-    FollowedUhf,
+    Followed,
     LowestRotation,
     RotationSpin,
     RotationSymmetry,
@@ -40,8 +40,8 @@ impl StabilityReport {
         Self::new(stability, &[FOLLOW])
     }
 
-    /// Reports how the instabilities of an unrestricted solution were followed.
-    pub(super) fn of_followed(followed: &FollowedUhf) -> Self {
+    /// Reports how the instabilities of a solution were followed.
+    pub(super) fn of_followed<S>(followed: &Followed<S>) -> Self {
         let mut report = Self::new(&followed.stability, &[]);
         if let Some(summary) = &mut report.summary {
             let steps = followed.steps.iter().map(|step| FollowedSummary {

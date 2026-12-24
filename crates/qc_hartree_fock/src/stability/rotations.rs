@@ -92,8 +92,8 @@ impl fmt::Display for RotationSymmetry {
 pub(super) struct OrbitalSet<'a> {
     orbitals: &'a Orbitals,
     /// The indices of the occupied and of the empty orbitals.
-    occupied: Vec<usize>,
-    empty: Vec<usize>,
+    pub(super) occupied: Vec<usize>,
+    pub(super) empty: Vec<usize>,
     /// The coefficients of the occupied and of the empty orbitals.
     pub(super) occupied_coefficients: Matrix,
     pub(super) empty_coefficients: Matrix,
@@ -114,6 +114,11 @@ impl<'a> OrbitalSet<'a> {
             occupied_coefficients: orbitals.coefficients_of(occupied),
             empty_coefficients: orbitals.coefficients_of(empty),
         }
+    }
+
+    /// Returns the number of all orbitals, also of those in neither group.
+    pub(super) fn n_orbitals(&self) -> usize {
+        self.orbitals.len()
     }
 
     /// Returns the indices, among all orbitals, of the occupied and the empty orbital of `term`.

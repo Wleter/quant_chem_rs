@@ -13,24 +13,27 @@ use qc_scf::{
     Density,
     Guess,
     ScfError,
+    ScfSettings,
     ScfSystem,
+    SpinOccupation,
 };
 
 use crate::uhf::electronic_energy;
 use crate::{
     HartreeFockError,
+    RohfResult,
+    RohfSettings,
     UhfResult,
     UhfSettings,
+    rohf,
     uhf,
 };
 
-use super::rotations::OrbitalSet;
+use super::rohf::analyse_rohf;
 use super::{
     LowestRotation,
-    RotationSpin,
     Stability,
-    spin_sets,
-    stability,
+    analyse_uhf,
 };
 
 /// How many rotations are followed at most, one after the other.
@@ -39,18 +42,19 @@ const MAX_STEPS: usize = 10;
 /// How many times the angle of a rotation is halved at most.
 const MAX_HALVINGS: usize = 8;
 
-/// The end of [`uhf_follow`].
+/// The end of [`uhf_follow`] or [`rohf_follow`], with a solution of the type `S`.
 #[derive(Clone, Debug)]
-pub struct FollowedUhf {
+pub struct Followed<S> {
     /// The last solution, the lowest in energy.
-    pub solution: UhfResult,
+    pub solution: S,
     /// The stability of `solution`, or why it is not known. It can have negative eigenvalues, see
     /// [`uhf_follow`].
     pub stability: Result<Stability, DavidsonError>,
     /// The rotations that led to `solution`, in order. It is empty if `solution` is the one the
     /// search started from.
     pub steps: Vec<FollowedRotation>,
-    /// Why [`uhf`] failed after a further rotation from `solution`, or `None` if it didn't.
+    /// Why the iterations failed after a further rotation from `solution`, or `None` if they
+    /// didn't.
     pub failure: Option<HartreeFockError>,
 }
 
@@ -72,7 +76,7 @@ pub struct FollowedRotation {
 /// for which `uhf` gives the restricted solution, reaches one with different orbitals for the two
 /// spins where that is lower, as for stretched bonds.
 ///
-/// The orbital that a rotation changes most turns by 45°, into equal parts of itself and an empty
+/// The orbital that a rotation changes most turns by 45°, into equal parts of itself and another
 /// orbital, in the direction of lower energy. If neither direction lowers the energy, the angle is
 /// halved until one does.
 ///
@@ -80,7 +84,7 @@ pub struct FollowedRotation {
 /// because the orbitals keep the symmetry that `system` was created with. They also keep the number
 /// of occupied orbitals of each symmetry, so they are compatible with a fixed
 /// [`occupation`](qc_scf::ScfSettings::occupation). The last solution can therefore still be
-/// unstable, which [`FollowedUhf::stability`] tells, and a `system` with less symmetry can have a
+/// unstable, which [`Followed::stability`] tells, and a `system` with less symmetry can have a
 /// lower one. For example, the separation of the spins in a stretched H2 molecule needs a system
 /// that doesn't distinguish `σg` from `σu`. The last solution is also unstable if the ten rotations
 /// don't suffice, or if the iterations after a rotation don't end in a lower solution, in which
@@ -89,8 +93,8 @@ pub struct FollowedRotation {
 /// The solution found is a minimum, but not necessarily the lowest one.
 ///
 /// A failure on the way doesn't lose the solution reached before it: that solution is returned,
-/// with the reason in [`FollowedUhf::failure`] if [`uhf`] fails after a rotation, or in
-/// [`FollowedUhf::stability`] if the iterations for an eigenvalue don't converge.
+/// with the reason in [`Followed::failure`] if [`uhf`] fails after a rotation, or in
+/// [`Followed::stability`] if the iterations for an eigenvalue don't converge.
 ///
 /// # Panics
 ///
@@ -99,16 +103,144 @@ pub struct FollowedRotation {
 pub fn uhf_follow(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
-    mut solution: UhfResult,
+    solution: UhfResult,
     settings: &UhfSettings,
-) -> FollowedUhf {
+) -> Followed<UhfResult> {
+    follow(system, jk, solution, settings)
+}
+
+/// Goes from `solution`, a result of [`rohf`] for `system`, to lower restricted open-shell
+/// solutions until no rotation of the orbitals that keeps the symmetry lowers the energy.
+///
+/// As [`uhf_follow`], with the rotations of [`rohf_stability`](crate::rohf_stability) and the
+/// iterations of [`rohf`]. The numbers of closed and of open orbitals of each symmetry stay the
+/// same in a rotation.
+///
+/// The solution found is a minimum, but not necessarily the lowest one: the rotation of lowest
+/// curvature can lead to a higher minimum than another one. In triplet O2 at 4 bohr, for example,
+/// it ends 0.06 Eₕ above the solution that the rotation with the next eigenvalue leads to.
+///
+/// # Panics
+///
+/// Panics if `jk` and `system` have different bases, or if `solution` has another number of basis
+/// functions.
+pub fn rohf_follow(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    solution: RohfResult,
+    settings: &RohfSettings,
+) -> Followed<RohfResult> {
+    follow(system, jk, solution, settings)
+}
+
+/// A solution whose instabilities can be followed.
+pub(super) trait Followable: Sized {
+    /// Runs the iterations of the method.
+    fn solve(
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+        settings: &ScfSettings<SpinOccupation>,
+    ) -> Result<Self, HartreeFockError>;
+
+    /// Returns the stability, and for each of its rotations the matrix `κ` of the rotation
+    /// `exp(θ κ)` of the orbitals of spin up and of spin down.
+    fn analyse(
+        &self,
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError>;
+
+    /// Returns the coefficients of all orbitals and the indices of the occupied ones, for spin up
+    /// and spin down.
+    fn orbitals(&self) -> [(&Matrix, Vec<usize>); 2];
+
+    /// Returns the total energy.
+    fn energy(&self) -> f64;
+
+    /// Returns the energy of the electrons.
+    fn electronic_energy(&self) -> f64;
+}
+
+impl Followable for UhfResult {
+    fn solve(
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+        settings: &ScfSettings<SpinOccupation>,
+    ) -> Result<Self, HartreeFockError> {
+        uhf(system, jk, settings)
+    }
+
+    fn analyse(
+        &self,
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError> {
+        analyse_uhf(system, jk, self)
+    }
+
+    fn orbitals(&self) -> [(&Matrix, Vec<usize>); 2] {
+        [&self.alpha, &self.beta].map(|set| (set.orbitals.coefficients(), set.occupied.clone()))
+    }
+
+    fn energy(&self) -> f64 {
+        self.energy
+    }
+
+    fn electronic_energy(&self) -> f64 {
+        self.electronic_energy
+    }
+}
+
+impl Followable for RohfResult {
+    fn solve(
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+        settings: &ScfSettings<SpinOccupation>,
+    ) -> Result<Self, HartreeFockError> {
+        rohf(system, jk, settings)
+    }
+
+    fn analyse(
+        &self,
+        system: &ScfSystem<'_>,
+        jk: &mut dyn JkBuilder,
+    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError> {
+        let (stability, generators) = analyse_rohf(system, jk, self)?;
+        // Both spins turn together.
+        let of_spins = generators.into_iter().map(|kappa| [kappa.clone(), kappa]).collect();
+        Ok((stability, of_spins))
+    }
+
+    fn orbitals(&self) -> [(&Matrix, Vec<usize>); 2] {
+        let coefficients = self.orbitals.coefficients();
+        [
+            (coefficients, [self.closed.as_slice(), &self.open].concat()),
+            (coefficients, self.closed.clone()),
+        ]
+    }
+
+    fn energy(&self) -> f64 {
+        self.energy
+    }
+
+    fn electronic_energy(&self) -> f64 {
+        self.electronic_energy
+    }
+}
+
+/// Follows the instabilities of `solution`, see [`uhf_follow`].
+fn follow<S: Followable>(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    mut solution: S,
+    settings: &ScfSettings<SpinOccupation>,
+) -> Followed<S> {
     let mut steps = Vec::new();
     loop {
-        let sets = spin_sets(&solution);
-        let (stability, eigenvectors) = match stability(system, jk, &sets, &[RotationSpin::Unrestricted]) {
+        let (stability, generators) = match solution.analyse(system, jk) {
             Ok(found) => found,
             Err(error) => {
-                return FollowedUhf {
+                return Followed {
                     solution,
                     stability: Err(error),
                     steps,
@@ -119,95 +251,80 @@ pub fn uhf_follow(
         let followed = stability
             .rotations
             .iter()
-            .zip(&eigenvectors)
+            .zip(&generators)
             .find(|(rotation, _)| !rotation.is_stable() && rotation.symmetry.is_totally_symmetric())
             .filter(|_| steps.len() < MAX_STEPS);
         let next = match followed {
-            Some((rotation, eigenvector)) => {
+            Some((rotation, generators)) => {
                 debug!(
                     "following the {} rotation with the eigenvalue {:.3e} Hartree",
                     rotation.symmetry, rotation.eigenvalue
                 );
-                lower_solution(system, jk, &solution, &sets, eigenvector, settings)
+                lower_solution(system, jk, &solution, generators, settings)
                     .map(|next| next.map(|next| (next, rotation.clone())))
             }
             None => Ok(None),
         };
-        match next {
+        let failure = match next {
             Ok(Some((next, rotation))) => {
                 steps.push(FollowedRotation {
-                    energy: solution.energy,
+                    energy: solution.energy(),
                     rotation,
                 });
                 solution = next;
+                continue;
             }
-            Ok(None) => {
-                return FollowedUhf {
-                    solution,
-                    stability: Ok(stability),
-                    steps,
-                    failure: None,
-                };
-            }
-            Err(error) => {
-                return FollowedUhf {
-                    solution,
-                    stability: Ok(stability),
-                    steps,
-                    failure: Some(error),
-                };
-            }
-        }
+            Ok(None) => None,
+            Err(error) => Some(error),
+        };
+        return Followed {
+            solution,
+            stability: Ok(stability),
+            steps,
+            failure,
+        };
     }
 }
 
-/// Returns the solution that [`uhf`] finds after a rotation of the orbitals `sets` of `solution`
-/// along `eigenvector`, or `None` if it is not lower than `solution`.
-fn lower_solution(
+/// Returns the solution that the iterations find after a rotation of the orbitals of `solution`
+/// with the matrices `generators` of the two spins, or `None` if it is not lower than `solution`.
+fn lower_solution<S: Followable>(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
-    solution: &UhfResult,
-    sets: &[OrbitalSet<'_>; 2],
-    eigenvector: &[Matrix],
-    settings: &UhfSettings,
-) -> Result<Option<UhfResult>, HartreeFockError> {
-    let density = lower_density(system, jk, sets, eigenvector, solution.electronic_energy).map_err(ScfError::from)?;
-    let Some(density) = density else {
+    solution: &S,
+    generators: &[Matrix; 2],
+    settings: &ScfSettings<SpinOccupation>,
+) -> Result<Option<S>, HartreeFockError> {
+    let Some(density) = lower_density(system, jk, solution, generators).map_err(ScfError::from)? else {
         return Ok(None);
     };
-    let settings = UhfSettings {
+    let settings = ScfSettings {
         guess: Guess::Density(density),
         ..settings.clone()
     };
-    let next = uhf(system, jk, &settings)?;
+    let next = S::solve(system, jk, &settings)?;
     // Differences below the threshold of the convergence are not significant.
-    Ok((next.energy < solution.energy - settings.convergence.energy).then_some(next))
+    Ok((next.energy() < solution.energy() - settings.convergence.energy).then_some(next))
 }
 
-/// Returns the density after a rotation of the orbitals of both spins along `eigenvector` that
-/// lowers the energy of the electrons below `energy`, or `None` if no angle does.
-fn lower_density(
+/// Returns the density after a rotation of the orbitals of `solution` with the matrices
+/// `generators` of the two spins that lowers the energy, or `None` if no angle does.
+fn lower_density<S: Followable>(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
-    sets: &[OrbitalSet<'_>; 2],
-    eigenvector: &[Matrix],
-    energy: f64,
+    solution: &S,
+    generators: &[Matrix; 2],
 ) -> Result<Option<Density>, EigenError> {
-    let turns = [
-        PrincipalTurns::new(&sets[0], &eigenvector[0])?,
-        PrincipalTurns::new(&sets[1], &eigenvector[1])?,
-    ];
-    let largest = turns.iter().flat_map(|turns| &turns.angles).copied().fold(0.0, f64::max);
-    let mut angle = FRAC_PI_4 / largest;
+    let turns = DensityRotation::new(solution, generators)?;
+    let mut angle = FRAC_PI_4 / turns.largest_angle();
     for _ in 0..=MAX_HALVINGS {
         // To second order both directions are equal, but not beyond.
         let [forward, backward] = [angle, -angle].map(|angle| {
-            let [alpha, beta] = [&turns[0], &turns[1]].map(|turns| turns.occupied_after(angle));
-            let density = Density::open_shell(alpha.as_ref(), beta.as_ref());
+            let density = turns.density_after(angle);
             (electronic_energy(system, jk, &density), density)
         });
         let (rotated_energy, density) = if backward.0 < forward.0 { backward } else { forward };
-        if rotated_energy < energy {
+        if rotated_energy < solution.electronic_energy() {
             return Ok(Some(density));
         }
         angle *= 0.5;
@@ -215,39 +332,80 @@ fn lower_density(
     Ok(None)
 }
 
-/// The rotation `exp(θ (X − Xᵀ))` of the orbitals of one spin, where `X` has the element `(a, i)`
-/// for the occupied orbital `i` and the empty orbital `a`.
+/// The change of the density when the orbitals of each spin are rotated.
+pub(super) struct DensityRotation {
+    /// The rotation and the indices of the occupied orbitals, for spin up and spin down.
+    of_spins: [(OrbitalRotation, Vec<usize>); 2],
+}
+
+impl DensityRotation {
+    pub(super) fn new<S: Followable>(solution: &S, generators: &[Matrix; 2]) -> Result<Self, EigenError> {
+        let [(alpha, occupied_alpha), (beta, occupied_beta)] = solution.orbitals();
+        Ok(Self {
+            of_spins: [
+                (OrbitalRotation::new(alpha, &generators[0])?, occupied_alpha),
+                (OrbitalRotation::new(beta, &generators[1])?, occupied_beta),
+            ],
+        })
+    }
+
+    /// Returns the largest angle by which an orbital turns for `θ = 1`.
+    fn largest_angle(&self) -> f64 {
+        self.of_spins
+            .iter()
+            .flat_map(|(rotation, _)| &rotation.angles)
+            .copied()
+            .fold(0.0, f64::max)
+    }
+
+    /// Returns the density after the rotation with `θ`.
+    pub(super) fn density_after(&self, theta: f64) -> Density {
+        let [alpha, beta] = self.of_spins.each_ref().map(|(rotation, occupied)| {
+            let rotated = rotation.orbitals_after(theta);
+            Matrix::from_fn(rotated.nrows(), occupied.len(), |mu, i| rotated[(mu, occupied[i])])
+        });
+        Density::open_shell(alpha.as_ref(), beta.as_ref())
+    }
+}
+
+/// The rotation of the orbitals `C` to `C exp(θ κ)` with an antisymmetric matrix `κ`.
 ///
-/// With the singular values `s_k` and the right singular vectors `V` of `X`, each occupied orbital
-/// `(C_occ V)_k` turns by the angle `θ s_k` towards one empty orbital, `(C_empty X V)_k / s_k`.
-pub(super) struct PrincipalTurns {
-    /// The occupied orbitals `C_occ V`.
-    occupied: Matrix,
-    /// The empty orbitals they turn to, times `s_k`: `C_empty X V`.
-    empty: Matrix,
+/// The symmetric matrix `−κ²` has the eigenvectors `V` and the eigenvalues `s_k²`, in pairs. The
+/// rotation turns the two orbitals `(C V)_k` of a pair into each other by the angle `θ s_k`:
+///
+/// `C exp(θ κ) = [C V cos(θ s) + C κ V sin(θ s) / s] Vᵀ`
+struct OrbitalRotation {
+    /// The orbitals `C V`.
+    orbitals: Matrix,
+    /// The orbitals they turn to, times `s_k`: `C κ V`.
+    partners: Matrix,
+    /// The eigenvectors `V`.
+    vectors: Matrix,
     /// The angles `s_k` for `θ = 1`.
     angles: Vec<f64>,
 }
 
-impl PrincipalTurns {
-    pub(super) fn new(set: &OrbitalSet<'_>, x: &Matrix) -> Result<Self, EigenError> {
-        let squares = (x.transpose() * x).as_ref().symmetric_eigen()?;
+impl OrbitalRotation {
+    fn new(coefficients: &Matrix, generator: &Matrix) -> Result<Self, EigenError> {
+        // κᵀ κ = −κ²
+        let squares = (generator.transpose() * generator).as_ref().symmetric_eigen()?;
         Ok(Self {
-            occupied: &set.occupied_coefficients * &squares.vectors,
-            empty: &set.empty_coefficients * x * &squares.vectors,
+            orbitals: coefficients * &squares.vectors,
+            partners: coefficients * generator * &squares.vectors,
+            vectors: squares.vectors,
             // Zeros can come out slightly negative.
             angles: squares.values.iter().map(|square| square.max(0.0).sqrt()).collect(),
         })
     }
 
-    /// Returns coefficients of orbitals that span the occupied space after the rotation with `θ`,
-    /// which determine the density.
-    pub(super) fn occupied_after(&self, theta: f64) -> Matrix {
-        Matrix::from_fn(self.occupied.nrows(), self.occupied.ncols(), |mu, k| {
+    /// Returns the coefficients of all orbitals after the rotation with `θ`.
+    fn orbitals_after(&self, theta: f64) -> Matrix {
+        let turned = Matrix::from_fn(self.orbitals.nrows(), self.orbitals.ncols(), |mu, k| {
             let s = self.angles[k];
             // sin(θ s) / s, whose limit for s = 0 is θ.
-            let towards_empty = if s == 0.0 { theta } else { (theta * s).sin() / s };
-            (theta * s).cos() * self.occupied[(mu, k)] + towards_empty * self.empty[(mu, k)]
-        })
+            let towards_partner = if s == 0.0 { theta } else { (theta * s).sin() / s };
+            (theta * s).cos() * self.orbitals[(mu, k)] + towards_partner * self.partners[(mu, k)]
+        });
+        &turned * self.vectors.transpose()
     }
 }

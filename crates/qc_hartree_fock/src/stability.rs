@@ -30,8 +30,9 @@ use crate::{
 };
 
 pub use follow::{
+    Followed,
     FollowedRotation,
-    FollowedUhf,
+    rohf_follow,
     uhf_follow,
 };
 pub use rohf::rohf_stability;
@@ -173,13 +174,24 @@ pub fn uhf_stability(
     jk: &mut dyn JkBuilder,
     solution: &UhfResult,
 ) -> Result<Stability, DavidsonError> {
-    let (stability, _) = stability(system, jk, &spin_sets(solution), &[RotationSpin::Unrestricted])?;
+    let (stability, _) = analyse_uhf(system, jk, solution)?;
     Ok(stability)
 }
 
-/// Returns the orbitals of spin up and of spin down.
-fn spin_sets(solution: &UhfResult) -> [OrbitalSet<'_>; 2] {
-    [&solution.alpha, &solution.beta].map(|set| OrbitalSet::new(&set.orbitals, &set.occupied))
+/// Returns the stability of `solution`, and for each of its rotations the matrix `κ` of the
+/// rotation `exp(θ κ)` of the orbitals of spin up and of spin down.
+fn analyse_uhf(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    solution: &UhfResult,
+) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError> {
+    let sets = [&solution.alpha, &solution.beta].map(|set| OrbitalSet::new(&set.orbitals, &set.occupied));
+    let (stability, eigenvectors) = stability(system, jk, &sets, &[RotationSpin::Unrestricted])?;
+    let generators = eigenvectors
+        .iter()
+        .map(|amplitudes| [0, 1].map(|spin| generator(&sets[spin..=spin], &amplitudes[spin..=spin])))
+        .collect();
+    Ok((stability, generators))
 }
 
 /// Returns the stability of the restricted or unrestricted solution with the orbitals `sets`, and
@@ -276,6 +288,22 @@ fn amplitudes(set: &OrbitalSet<'_>, index: usize, rotations: &[Rotation], vector
         }
     }
     x
+}
+
+/// Returns the antisymmetric matrix `κ` over all orbitals, the same ones in each of `sets`, whose
+/// elements `κ_ai` are the sum of the `amplitudes` of the sets.
+fn generator(sets: &[OrbitalSet<'_>], amplitudes: &[Matrix]) -> Matrix {
+    let n = sets[0].n_orbitals();
+    let mut kappa = Matrix::zeros(n, n);
+    for (set, x) in sets.iter().zip(amplitudes) {
+        for (i, &occupied) in set.occupied.iter().enumerate() {
+            for (a, &empty) in set.empty.iter().enumerate() {
+                kappa[(empty, occupied)] += x[(a, i)];
+                kappa[(occupied, empty)] -= x[(a, i)];
+            }
+        }
+    }
+    kappa
 }
 
 /// Returns the product of the orbital Hessian of a restricted or unrestricted solution with each

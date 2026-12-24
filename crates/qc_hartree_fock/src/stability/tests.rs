@@ -7,7 +7,6 @@ use qc_basis::test_utils::{
 use qc_molecule::Molecule;
 use qc_scf::{
     Convergence,
-    Density,
     Guess,
     ScfError,
     ScfSettings,
@@ -24,7 +23,10 @@ use qc_symmetry::{
 };
 use qc_utils::assert_approx_eq;
 
-use super::follow::PrincipalTurns;
+use super::follow::{
+    DensityRotation,
+    Followable,
+};
 use super::reference_values::{
     CH2_ROHF,
     H2_STABLE,
@@ -36,9 +38,12 @@ use super::reference_values::{
     N2_STRETCHED,
     N2_STRETCHED_FOLLOWED,
     N2_STRETCHED_ROHF,
+    N2_STRETCHED_ROHF_FOLLOWED,
     O2_ROHF,
+    O2_ROHF_FOLLOWED,
     O2_SINGLET_FOLLOWED,
     O2_STRETCHED_ROHF,
+    O2_STRETCHED_ROHF_FOLLOWED,
     O2_TRIPLET,
     OH_DOUBLET,
     OH_ROHF,
@@ -82,7 +87,8 @@ pub(super) struct StabilityReference {
     pub(super) lowest: &'static [f64],
 }
 
-/// A singlet with the UHF solution that following the instabilities of the RHF solution leads to.
+/// A solution reached by following instabilities: of ROHF if the name of the reference says so,
+/// otherwise of UHF for a singlet, from the RHF solution.
 pub(super) struct FollowedReference {
     /// Symbols and positions in bohr.
     pub(super) atoms: &'static [(&'static str, [f64; 3])],
@@ -431,7 +437,12 @@ fn test_other_basis_panics() {
 }
 
 /// Solves `molecule` by UHF and follows its instabilities.
-fn follow(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, settings: &UhfSettings) -> (UhfResult, FollowedUhf) {
+fn follow(
+    molecule: &Molecule,
+    basis: &AoBasis,
+    symmetry: &Symmetry,
+    settings: &UhfSettings,
+) -> (UhfResult, Followed<UhfResult>) {
     let (system, mut jk) = setup_with(molecule, basis, symmetry);
     let start = uhf(&system, &mut jk, settings).unwrap();
     let followed = uhf_follow(&system, &mut jk, start.clone(), settings);
@@ -549,32 +560,107 @@ fn test_follow_keeps_solution_after_failure() {
     assert!(followed.steps.is_empty() && !followed.stability.unwrap().is_stable());
 }
 
+/// Solves by ROHF with the full symmetry, then with `symmetry` from that density, and follows the
+/// instabilities. `adapt` changes the settings according to the solution with `symmetry`.
+fn follow_rohf(
+    reference: &StabilityReference,
+    symmetry: &Symmetry,
+    adapt: impl Fn(&RohfResult, &mut RohfSettings),
+) -> (RohfResult, Followed<RohfResult>, f64) {
+    let (molecule, basis) = reference.system();
+    let (system, mut jk) = setup_with(&molecule, &basis, &Symmetry::detect(&molecule, &basis));
+    let symmetric = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+    let (system, mut jk) = setup_with(&molecule, &basis, symmetry);
+    let mut settings = RohfSettings {
+        guess: Guess::Density(symmetric.density),
+        ..RohfSettings::new(TIGHT)
+    };
+    let start = rohf(&system, &mut jk, &settings).unwrap();
+    adapt(&start, &mut settings);
+    let followed = rohf_follow(&system, &mut jk, start.clone(), &settings);
+    let s_squared = followed.solution.density.s_squared(system.overlap());
+    (start, followed, s_squared)
+}
+
+#[test]
+fn test_followed_rohf_vs_pyscf() {
+    for (name, reference, lower) in [
+        ("O2, 2.282", &O2_ROHF, &O2_ROHF_FOLLOWED),
+        ("O2, 4.0", &O2_STRETCHED_ROHF, &O2_STRETCHED_ROHF_FOLLOWED),
+        ("N2, 3.0", &N2_STRETCHED_ROHF, &N2_STRETCHED_ROHF_FOLLOWED),
+    ] {
+        for symmetry in [Symmetry::None, plane()] {
+            let name = format!("{name}, {symmetry:?}");
+            let (start, followed, s_squared) = follow_rohf(reference, &symmetry, |_, _| ());
+            assert_approx_eq!(abs => start.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
+            assert_approx_eq!(abs => followed.solution.energy, lower.energy, PYSCF_TOLERANCE, "{name}");
+            assert_approx_eq!(abs => s_squared, lower.s_squared, 1e-10, "{name}");
+            assert!(followed.stability.unwrap().is_stable(), "{name}");
+            assert!(followed.failure.is_none(), "{name}");
+            assert_eq!(followed.steps[0].energy, start.energy, "{name}");
+            let eigenvalue = followed.steps[0].rotation.eigenvalue;
+            assert_approx_eq!(abs => eigenvalue, reference.lowest[0], EIGENVALUE_TOLERANCE, "{name}");
+        }
+    }
+}
+
+#[test]
+fn test_follow_rohf_keeps_symmetry() {
+    let (molecule, basis) = O2_ROHF.system();
+    let (start, followed, _) = follow_rohf(&O2_ROHF, &Symmetry::detect(&molecule, &basis), |_, _| ());
+    assert!(followed.steps.is_empty());
+    assert_eq!(followed.solution.density, start.density);
+    assert_eq!(
+        unstable(&followed.stability.unwrap()),
+        [("Δu".to_owned(), RotationSpin::Restricted)]
+    );
+}
+
+#[test]
+fn test_follow_rohf_with_fixed_occupation() {
+    let (start, followed, _) = follow_rohf(&O2_ROHF, &plane(), |start, settings| {
+        settings.occupation = start.occupation();
+    });
+    assert!(!followed.steps.is_empty());
+    assert_eq!(followed.solution.occupation(), start.occupation());
+    assert_approx_eq!(abs => followed.solution.energy, O2_ROHF_FOLLOWED.energy, PYSCF_TOLERANCE);
+}
+
+/// Checks that the energy along each lowest rotation has the curvature of its eigenvalue, and that
+/// the rotated orbitals stay orthonormal for any angle.
+fn check_rotated_density<S: Followable>(name: &str, system: &ScfSystem<'_>, jk: &mut dyn JkBuilder) {
+    let solution = S::solve(system, jk, &ScfSettings::new(TIGHT)).unwrap();
+    let (stability, generators) = solution.analyse(system, jk).unwrap();
+    for (rotation, generators) in stability.rotations.iter().zip(&generators) {
+        let name = format!("{name}, {}", rotation.symmetry);
+        let turns = DensityRotation::new(&solution, generators).unwrap();
+        let mut energy = |theta: f64| {
+            let density = turns.density_after(theta);
+            // P S P = P if the occupied orbitals are orthonormal.
+            for density in [density.alpha(), density.beta()] {
+                assert_approx_eq!(abs mat => density * system.overlap() * density, density, 1e-12, "{name}");
+            }
+            electronic_energy(system, jk, &density)
+        };
+        assert_approx_eq!(abs => energy(0.0), solution.electronic_energy(), 1e-10, "{name}");
+        let theta = 1e-2;
+        let curvature = (energy(theta) + energy(-theta) - 2.0 * energy(0.0)) / (2.0 * theta * theta);
+        // The next term of the expansion is of the order of θ².
+        assert_approx_eq!(abs => curvature, rotation.eigenvalue, 1e-3, "{name}");
+        energy(1.0);
+    }
+}
+
 #[test]
 fn test_rotated_density() {
-    // The energy along each lowest rotation has the curvature of its eigenvalue, and the rotated
-    // orbitals stay orthonormal for any angle.
-    for (reference, symmetry) in [(&N2_STRETCHED, plane()), (&OH_DOUBLET, Symmetry::None)] {
+    for (name, reference, symmetry) in [
+        ("N2", &N2_STRETCHED, plane()),
+        ("OH", &OH_DOUBLET, Symmetry::None),
+        ("CH2", &CH2_ROHF, plane()),
+    ] {
         let (molecule, basis) = reference.system();
         let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
-        let solution = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-        let sets = spin_sets(&solution);
-        let (stability, eigenvectors) = stability(&system, &mut jk, &sets, &[RotationSpin::Unrestricted]).unwrap();
-        for (rotation, eigenvector) in stability.rotations.iter().zip(&eigenvectors) {
-            let turns = [0, 1].map(|spin| PrincipalTurns::new(&sets[spin], &eigenvector[spin]).unwrap());
-            let mut energy = |theta: f64| {
-                let [alpha, beta] = [&turns[0], &turns[1]].map(|turns| turns.occupied_after(theta));
-                for orbitals in [&alpha, &beta] {
-                    let overlap = orbitals.transpose() * system.overlap() * orbitals;
-                    assert_approx_eq!(abs mat => overlap, Matrix::identity(orbitals.ncols()), 1e-12);
-                }
-                electronic_energy(&system, &mut jk, &Density::open_shell(alpha.as_ref(), beta.as_ref()))
-            };
-            assert_approx_eq!(abs => energy(0.0), solution.electronic_energy, 1e-10);
-            let theta = 1e-2;
-            let curvature = (energy(theta) + energy(-theta) - 2.0 * energy(0.0)) / (2.0 * theta * theta);
-            // The next term of the expansion is of the order of θ².
-            assert_approx_eq!(abs => curvature, rotation.eigenvalue, 1e-3, "{}", rotation.symmetry);
-            energy(1.0);
-        }
+        check_rotated_density::<UhfResult>(&format!("UHF of {name}"), &system, &mut jk);
+        check_rotated_density::<RohfResult>(&format!("ROHF of {name}"), &system, &mut jk);
     }
 }

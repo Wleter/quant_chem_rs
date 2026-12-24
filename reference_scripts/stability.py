@@ -15,7 +15,7 @@ empty orbitals, which change two electrons, are scaled by 1/√2.
 
 For singlets with an unstable RHF solution (H2 at R = 2.4 and 5.0, N2 at R = 3.0, O2 at R = 2.282), the UHF
 solution is found by rotating the orbitals along the lowest eigenvector and solving again, until the lowest
-eigenvalue is not negative.
+eigenvalue is not negative. The same is done with the unstable ROHF solutions, which stay ROHF.
 
 Usage (from the repository root):
     uv run reference_scripts/stability.py > crates/qc_hartree_fock/src/stability/reference_values.rs
@@ -41,11 +41,13 @@ def diatomic(symbol: str, distance: float) -> Atoms:
     return [(symbol, (0.0, 0.0, -distance / 2)), (symbol, (0.0, 0.0, distance / 2))]
 
 
-def build_molecule(atoms: Atoms, multiplicity: int) -> gto.Mole:
-    """Returns the molecule in cc-pVDZ without point-group symmetry."""
+def build_molecule(atoms: Atoms, multiplicity: int, symmetry: bool = False) -> gto.Mole:
+    """Returns the molecule in cc-pVDZ, with its point-group symmetry if `symmetry` is set."""
     basis = read_basis(CC_PVDZ_HCNO)
     used_basis = {symbol: basis[symbol] for symbol, _ in atoms}
-    return gto.M(atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, verbose=0)
+    return gto.M(
+        atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry, verbose=0
+    )
 
 
 def solve(name: str, atoms: Atoms, multiplicity: int) -> scf.uhf.UHF:
@@ -56,6 +58,26 @@ def solve(name: str, atoms: Atoms, multiplicity: int) -> scf.uhf.UHF:
     unrestricted = mf.to_uhf()
     assert isinstance(unrestricted, scf.uhf.UHF)
     return unrestricted
+
+
+def solve_restricted_open(name: str, atoms: Atoms, multiplicity: int, symmetry: bool) -> scf.rohf.ROHF:
+    """Returns the ROHF solution without point-group symmetry.
+
+    With `symmetry` the iterations start from the solution that has the symmetry of the molecule. Otherwise
+    rounding errors grow along rotations that lower the energy, and may keep the iterations from ending at an
+    unstable solution.
+    """
+    density = None
+    if symmetry:
+        symmetric = scf.ROHF(build_molecule(atoms, multiplicity, symmetry=True))
+        converge(name, symmetric)
+        density = np.asarray(symmetric.make_rdm1())
+        if density.ndim == 2:
+            density = np.array([density / 2, density / 2])
+    # `scf.ROHF` returns an RHF object for singlets.
+    mf = scf.rohf.ROHF(build_molecule(atoms, multiplicity))
+    converge(name, mf, density)
+    return mf
 
 
 def converge(name: str, mf: scf.hf.SCF, density: np.ndarray | None = None) -> None:
@@ -76,8 +98,9 @@ def orbital_hessian(mf: scf.uhf.UHF) -> np.ndarray:
     return hessian
 
 
-def restricted_open_hessian(mf: scf.rohf.ROHF) -> np.ndarray:
-    """Returns the Hessian over the rotations between closed, open and empty orbitals."""
+def restricted_open_hessian(mf: scf.rohf.ROHF) -> tuple[np.ndarray, np.ndarray]:
+    """Returns the Hessian over the rotations between closed, open and empty orbitals, and the factor of
+    each rotation that normalises it."""
     assert mf.mo_occ is not None, "the orbitals must be converged"
     occupations = np.asarray(mf.mo_occ)
     _, product, diagonal = newton_ah.gen_g_hop_rohf(mf, mf.mo_coeff, occupations)
@@ -88,7 +111,18 @@ def restricted_open_hessian(mf: scf.rohf.ROHF) -> np.ndarray:
     # with fewer electrons.
     changed = occupations - occupations[:, None]
     scale = 1 / np.sqrt(changed[changed > 0])
-    return scale[:, None] * hessian * scale
+    return scale[:, None] * hessian * scale, scale
+
+
+def rotated_restricted_open_density(mf: scf.rohf.ROHF, rotation: np.ndarray) -> np.ndarray:
+    """Returns the density matrices of both spins after the orbitals are rotated by `rotation`, the elements
+    of the generator in the order of `restricted_open_hessian`."""
+    assert mf.mo_coeff is not None and mf.mo_occ is not None, "the orbitals must be converged"
+    occupations = np.asarray(mf.mo_occ)
+    generator = np.zeros((len(occupations), len(occupations)))
+    generator[occupations[:, None] < occupations] = rotation
+    rotated = np.asarray(mf.mo_coeff) @ scipy.linalg.expm(generator - generator.T)
+    return np.array([rotated[:, occupations > spin] @ rotated[:, occupations > spin].T for spin in (0, 1)])
 
 
 def rotated_density(mf: scf.uhf.UHF, rotation: np.ndarray) -> np.ndarray:
@@ -127,12 +161,32 @@ def print_followed(name: str, description: str, atoms: Atoms) -> None:
         converge(name, mf, rotated_density(mf, eigenvectors[:, 0]))
         assert mf.e_tot < previous, f"{name}: the energy did not decrease"
     s_squared, _ = mf.spin_square()
+    print_solution(name, description, atoms, float(mf.e_tot), float(s_squared))
+
+
+def print_followed_restricted_open(name: str, description: str, atoms: Atoms, multiplicity: int) -> None:
+    """Prints the ROHF solution that following the instabilities of the symmetric one leads to."""
+    mf = solve_restricted_open(name, atoms, multiplicity, symmetry=True)
+    while True:
+        hessian, scale = restricted_open_hessian(mf)
+        eigenvalues, eigenvectors = np.linalg.eigh(hessian)
+        if eigenvalues[0] > -ZERO:
+            break
+        previous = float(mf.e_tot)
+        converge(name, mf, rotated_restricted_open_density(mf, scale * eigenvectors[:, 0]))
+        assert mf.e_tot < previous, f"{name}: the energy did not decrease"
+    spin = (multiplicity - 1) / 2
+    print_solution(name, description, atoms, float(mf.e_tot), spin * (spin + 1))
+
+
+def print_solution(name: str, description: str, atoms: Atoms, energy: float, s_squared: float) -> None:
+    """Prints one solution reached by following instabilities."""
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: FollowedReference = FollowedReference {{")
     print_atoms(atoms)
-    print(f"    energy: {float(mf.e_tot)!r},")
-    print(f"    s_squared: {float(s_squared)!r},")
+    print(f"    energy: {energy!r},")
+    print(f"    s_squared: {s_squared!r},")
     print("};")
 
 
@@ -143,12 +197,12 @@ def print_system(name: str, description: str, atoms: Atoms, multiplicity: int = 
     print_reference(name, description, atoms, multiplicity, float(mf.e_tot), orbital_hessian(mf))
 
 
-def print_restricted_open(name: str, description: str, atoms: Atoms, multiplicity: int) -> None:
-    """Prints the energy and the lowest eigenvalues at the ROHF solution."""
-    # `scf.ROHF` returns an RHF object for singlets.
-    mf = scf.rohf.ROHF(build_molecule(atoms, multiplicity))
-    converge(name, mf)
-    print_reference(name, description, atoms, multiplicity, float(mf.e_tot), restricted_open_hessian(mf))
+def print_restricted_open(
+    name: str, description: str, atoms: Atoms, multiplicity: int, symmetry: bool = False
+) -> None:
+    """Prints the energy and the lowest eigenvalues at the solution of `solve_restricted_open`."""
+    mf = solve_restricted_open(name, atoms, multiplicity, symmetry)
+    print_reference(name, description, atoms, multiplicity, float(mf.e_tot), restricted_open_hessian(mf)[0])
 
 
 def print_reference(
@@ -190,13 +244,21 @@ def main() -> None:
     print_system("OH_DOUBLET", "UHF of OH at R = 1.8324.", OH, 2)
     print_restricted_open("CH2_ROHF", "ROHF of triplet CH2.", CH2, 3)
     print_restricted_open("OH_ROHF", "ROHF of OH at R = 1.8324.", OH, 2)
-    print_restricted_open("O2_ROHF", "ROHF of triplet O2 at R = 2.282.", O2, 3)
-    print_restricted_open("O2_STRETCHED_ROHF", "ROHF of triplet O2 at R = 4.0.", diatomic("O", 4.0), 3)
-    print_restricted_open("N2_STRETCHED_ROHF", "ROHF of singlet N2 at R = 3.0.", diatomic("N", 3.0), 1)
+    print_restricted_open("O2_ROHF", "ROHF of triplet O2 at R = 2.282.", O2, 3, symmetry=True)
+    stretched_o2, stretched_n2 = diatomic("O", 4.0), diatomic("N", 3.0)
+    print_restricted_open("O2_STRETCHED_ROHF", "ROHF of triplet O2 at R = 4.0.", stretched_o2, 3, symmetry=True)
+    print_restricted_open("N2_STRETCHED_ROHF", "ROHF of singlet N2 at R = 3.0.", stretched_n2, 1, symmetry=True)
     print_followed("H2_UNSTABLE_FOLLOWED", "UHF of H2 at R = 2.4.", diatomic("H", 2.4))
     print_followed("H2_STRETCHED_FOLLOWED", "UHF of H2 at R = 5.0.", diatomic("H", 5.0))
     print_followed("N2_STRETCHED_FOLLOWED", "UHF of N2 at R = 3.0.", diatomic("N", 3.0))
     print_followed("O2_SINGLET_FOLLOWED", "UHF of singlet O2 at R = 2.282.", O2)
+    followed = [
+        ("O2_ROHF_FOLLOWED", "Lower ROHF solution of triplet O2 at R = 2.282.", O2, 3),
+        ("O2_STRETCHED_ROHF_FOLLOWED", "Lower ROHF solution of triplet O2 at R = 4.0.", stretched_o2, 3),
+        ("N2_STRETCHED_ROHF_FOLLOWED", "Lower ROHF solution of singlet N2 at R = 3.0.", stretched_n2, 1),
+    ]
+    for name, description, atoms, multiplicity in followed:
+        print_followed_restricted_open(name, description, atoms, multiplicity)
 
 
 if __name__ == "__main__":

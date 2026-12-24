@@ -21,7 +21,9 @@ use super::rotations::{
 use super::{
     RotationSpin,
     Stability,
+    amplitudes,
     check_bases,
+    generator,
     lowest_rotations,
 };
 
@@ -64,8 +66,19 @@ pub fn rohf_stability(
     jk: &mut dyn JkBuilder,
     solution: &RohfResult,
 ) -> Result<Stability, DavidsonError> {
+    let (stability, _) = analyse_rohf(system, jk, solution)?;
+    Ok(stability)
+}
+
+/// Returns the stability of `solution`, and for each of its rotations the matrix `κ` of the
+/// rotation `exp(θ κ)` of the orbitals.
+pub(super) fn analyse_rohf(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    solution: &RohfResult,
+) -> Result<(Stability, Vec<Matrix>), DavidsonError> {
     let hessian = RestrictedOpenHessian::new(system, jk, solution);
-    let (mut stability, _) = lowest_rotations(
+    let (mut stability, eigenvectors) = lowest_rotations(
         &hessian.sets,
         &[RotationSpin::Restricted],
         |rotations| hessian.diagonal(rotations),
@@ -73,7 +86,8 @@ pub fn rohf_stability(
     )?;
     // The Fock matrices of the solution.
     stability.n_iterations += 1;
-    Ok(stability)
+    let generators = eigenvectors.into_iter().map(|x| hessian.generator(x)).collect();
+    Ok((stability, generators))
 }
 
 /// The orbital Hessian of a restricted open-shell solution, see [`rohf_stability`].
@@ -140,27 +154,22 @@ impl<'a> RestrictedOpenHessian<'a> {
             .collect()
     }
 
-    /// Returns the matrix `κ` of the column `column` of `vectors`, whose rows belong to
-    /// `rotations`.
-    fn generator(&self, rotations: &[Rotation], vectors: MatrixRef<'_>, column: usize) -> Matrix {
-        let n = self.coefficients.ncols();
-        let mut kappa = Matrix::zeros(n, n);
-        for (row, rotation) in rotations.iter().enumerate() {
-            for term in &rotation.terms {
-                let (from, to) = self.sets[rotation.set].orbitals_of(term);
-                let element = AMPLITUDES[rotation.set] * term.coefficient * vectors[(row, column)];
-                kappa[(to, from)] += element;
-                kappa[(from, to)] -= element;
-            }
+    /// Returns the matrix `κ` of the normalised rotation with the [`amplitudes`] `x` of every set.
+    fn generator(&self, mut x: Vec<Matrix>) -> Matrix {
+        for (x, factor) in x.iter_mut().zip(AMPLITUDES) {
+            x.as_mut_slice().iter_mut().for_each(|element| *element *= factor);
         }
-        kappa
+        generator(&self.sets, &x)
     }
 
     /// Returns the product of the Hessian with each column of `vectors`, whose rows belong to
     /// `rotations`, all those of one symmetry.
     pub(super) fn product(&self, jk: &mut dyn JkBuilder, rotations: &[Rotation], vectors: MatrixRef<'_>) -> Matrix {
         let generators: Vec<Matrix> = (0..vectors.ncols())
-            .map(|column| self.generator(rotations, vectors, column))
+            .map(|column| {
+                let of_set = |(index, set)| amplitudes(set, index, rotations, vectors, column);
+                self.generator(self.sets.iter().enumerate().map(of_set).collect())
+            })
             .collect();
         // [κ, P^σ], for each generator that of spin up and of spin down.
         let density_changes: Vec<Matrix> = generators

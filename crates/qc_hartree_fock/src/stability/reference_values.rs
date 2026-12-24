@@ -244,3 +244,33 @@ pub(super) const O2_SINGLET_FOLLOWED: FollowedReference = FollowedReference {
     energy: -149.60134199660072,
     s_squared: 1.01544136884395,
 };
+
+/// Lower ROHF solution of triplet O2 at R = 2.282.
+pub(super) const O2_ROHF_FOLLOWED: FollowedReference = FollowedReference {
+    atoms: &[
+        ("O", [0.0, 0.0, -1.141]),
+        ("O", [0.0, 0.0, 1.141]),
+    ],
+    energy: -149.60825691252055,
+    s_squared: 2.0,
+};
+
+/// Lower ROHF solution of triplet O2 at R = 4.0.
+pub(super) const O2_STRETCHED_ROHF_FOLLOWED: FollowedReference = FollowedReference {
+    atoms: &[
+        ("O", [0.0, 0.0, -2.0]),
+        ("O", [0.0, 0.0, 2.0]),
+    ],
+    energy: -149.39966132883734,
+    s_squared: 2.0,
+};
+
+/// Lower ROHF solution of singlet N2 at R = 3.0.
+pub(super) const N2_STRETCHED_ROHF_FOLLOWED: FollowedReference = FollowedReference {
+    atoms: &[
+        ("N", [0.0, 0.0, -1.5]),
+        ("N", [0.0, 0.0, 1.5]),
+    ],
+    energy: -108.62130691454477,
+    s_squared: 0.0,
+};
