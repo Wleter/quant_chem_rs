@@ -28,6 +28,12 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
   fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
 
+- [ ] **qc_scf** `src/iterate.rs:562` (`test_half_filled_orbitals`) — fails deterministically, also at 9746cbe. With the level shift
+  the model stays in the configuration of its first orbitals, half-filled 2 and 4 after removing the shift (−87.6370 Eₕ),
+  without it reaches 2 and 3 (−87.7051). Looks like a wrong assumption of the test ("no orbitals swap their order"), not an
+  error of the shift, which passes for O2 with ROHF. Unknown why it was recorded as passing. Possible fix: weaker `b`, SAP guess
+  or a shift that starts later. (found: 9746cbe)
+
 ## Style / structure
 
 - [ ] **reference_scripts** `exact_integrals.py`, `one_electron_integrals.py`,

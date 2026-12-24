@@ -1,4 +1,4 @@
-<!-- synced: 9746cbe -->
+<!-- synced: 63a3714 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -41,6 +41,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   fields `damping`, `level_shift`, `None` by default (M5.5). Invalid factors/shifts panic.
 - `occupation` — `Occupation::{Aufbau, PerSymmetry(BTreeMap<species, count>)}` (M5.4), counts of
   occupied orbitals of one spin per species, a pair counted once; `OccupationError`.
+  `MoreBetaThanAlpha` is only returned by ROHF.
 - `sap` — crate-private `screening_potential(atoms)`, parses the bundled HelFEM data once.
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON (HelFEM non-relativistic, GRASP
   relativistic) and their licence, written by `reference_scripts/bse_data.py`. Only HelFEM is
