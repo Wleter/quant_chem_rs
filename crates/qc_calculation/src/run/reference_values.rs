@@ -56,3 +56,29 @@ pub(super) const OH_CC_PVDZ: EnergyReference = EnergyReference {
     },
     s_squared: 0.7545992199899265,
 };
+
+/// Triplet O2 at R = 2.282 bohr in cc-pVDZ, spherical functions, ROHF.
+pub(super) const O2_ROHF_CC_PVDZ: EnergyReference = EnergyReference {
+    total: -149.60806838928974,
+    components: EnergyComponents {
+        kinetic: 149.48236247663286,
+        nuclear_attraction: -411.0553056724421,
+        coulomb: 100.21166241585806,
+        exchange: -16.29236166718259,
+        nuclear_repulsion: 28.045574057843996,
+    },
+    s_squared: 2.0,
+};
+
+/// OH at R = 1.8324 bohr in cc-pVDZ, spherical functions, ROHF.
+pub(super) const OH_ROHF_CC_PVDZ: EnergyReference = EnergyReference {
+    total: -75.39001127551897,
+    components: EnergyComponents {
+        kinetic: 75.37352736037167,
+        nuclear_attraction: -188.11418036258738,
+        coulomb: 41.56310082635226,
+        exchange: -8.57831808241042,
+        nuclear_repulsion: 4.365858982754857,
+    },
+    s_squared: 0.75,
+};

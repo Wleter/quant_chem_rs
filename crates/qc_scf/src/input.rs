@@ -66,8 +66,7 @@ use crate::{
 /// The `scf` section of an input file: how the SCF iterations of a method are carried out.
 ///
 /// `O` is the form of the `occupation`: a map from symmetry species to numbers of orbitals for
-/// methods with the same orbitals for both spins, [`SpinOccupationInput`] for methods with separate
-/// ones.
+/// methods of closed shells, [`SpinOccupationInput`] for methods of open shells.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScfInput<O = BTreeMap<String, usize>> {
@@ -88,10 +87,11 @@ pub struct ScfInput<O = BTreeMap<String, usize>> {
     pub stability: StabilityInput,
     /// The number of occupied orbitals of each symmetry species, written as in the output (`"σg"`,
     /// `"πu"`, `"a′"`) or in ASCII (`"sigma_g"`, `"pi_u"`, `"a'"`); a `π` or `δ` species counts
-    /// both orbitals of a pair as one. Restricted methods take one map, whose counts must add up to
-    /// the electron pairs; unrestricted ones a map for each spin, `{ alpha: { … }, beta: { … } }`,
-    /// whose counts must add up to the electrons of that spin. Without it, the orbitals of lowest
-    /// energy are occupied (aufbau).
+    /// both orbitals of a pair as one. Closed-shell methods (`"rhf"`) take one map, whose counts
+    /// must add up to the electron pairs; open-shell ones (`"uhf"`, `"rohf"`) a map for each spin,
+    /// `{ alpha: { … }, beta: { … } }`, whose counts must add up to the electrons of that spin.
+    /// With `"rohf"`, no count of `beta` may be above that of `alpha`. Without it, the orbitals of
+    /// lowest energy are occupied (aufbau).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "O")]
     pub occupation: Option<O>,
@@ -124,8 +124,8 @@ impl<O> Default for ScfInput<O> {
     }
 }
 
-/// The `occupation` entry of the `scf` section for methods with separate orbitals for both spins,
-/// see [`SpinOccupation`].
+/// The `occupation` entry of the `scf` section for methods of open shells, see
+/// [`SpinOccupation`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SpinOccupationInput {
@@ -189,7 +189,7 @@ pub enum AccelerationInput {
 ///
 /// SCF iterations can also end in a saddle point, from which the energy decreases when the orbitals
 /// change in the right way. Examples are restricted solutions of stretched bonds. The analysis can
-/// take several times as long as the iterations.
+/// take several times as long as the iterations. It is not available for `"rohf"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityInput {
@@ -302,13 +302,13 @@ impl ScfInput {
 }
 
 impl ScfInput<SpinOccupationInput> {
-    /// Returns the settings of the SCF iterations of a method with separate orbitals for both
-    /// spins, with energies in Eₕ. Everything but the occupation is as in the restricted
+    /// Returns the settings of the SCF iterations of a method of open shells, with energies in Eₕ.
+    /// Everything but the occupation is as in the closed-shell
     /// [`to_settings`](ScfInput::to_settings).
     ///
     /// # Errors
     ///
-    /// Returns an [`ScfInputError`] in the same cases as the restricted one.
+    /// Returns an [`ScfInputError`] in the same cases as the closed-shell one.
     pub fn to_settings(&self) -> Result<ScfSettings<SpinOccupation>, ScfInputError> {
         self.settings_with(|occupation| {
             Ok(SpinOccupation {

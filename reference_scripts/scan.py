@@ -1,7 +1,7 @@
 """Reference total energies for the `qc_calculation` tests of scans, from PySCF.
 
 Hartree-Fock in spherical cc-pVDZ with the basis data of the `qc_basis` test fixtures, restricted for
-singlets and unrestricted otherwise, geometries in bohr:
+singlets and both unrestricted and restricted open-shell otherwise, geometries in bohr:
 
 - H2 at several distances `R`;
 - He and H2 (`r` = 1.4) in Jacobi coordinates: the distance `R` from the middle of H2 to He, and the
@@ -61,11 +61,11 @@ def total_energy(atoms: Atoms, basis_file: Path = CC_PVDZ_H_HE) -> float:
     return float(solve(atoms, basis_file).e_tot)
 
 
-def solve_unrestricted(
-    atoms: Atoms, multiplicity: int, basis_file: Path, symmetry: str | None = None
+def solve_open_shell(
+    atoms: Atoms, multiplicity: int, basis_file: Path, symmetry: str | None = None, restricted: bool = False
 ) -> tuple[float, float]:
-    """Returns the unrestricted Hartree-Fock energy and the expectation value of the squared total spin,
-    solved in the point group `symmetry` if given."""
+    """Returns the unrestricted Hartree-Fock energy, or the restricted open-shell one if `restricted`, and
+    the expectation value of the squared total spin, solved in the point group `symmetry` if given."""
     symbols = {symbol for symbol, _ in atoms}
     basis = {symbol: shells for symbol, shells in read_basis(basis_file).items() if symbol in symbols}
     mol = gto.M(
@@ -73,7 +73,7 @@ def solve_unrestricted(
     )
     if symmetry is not None:
         assert mol.groupname == symmetry, f"PySCF found {mol.groupname}"
-    mf = scf.UHF(mol)
+    mf = scf.ROHF(mol) if restricted else scf.UHF(mol)
     mf.conv_tol = 1e-12
     mf.conv_tol_grad = 1e-8
     mf.max_cycle = 200
@@ -105,7 +105,7 @@ def main() -> None:
     print(f"pub(super) const O2: [(f64, f64, f64); {len(O2_DISTANCES)}] = [")
     for r in O2_DISTANCES:
         o2: Atoms = [("O", (0.0, 0.0, -r / 2)), ("O", (0.0, 0.0, r / 2))]
-        energy, s_squared = solve_unrestricted(o2, 3, CC_PVDZ_HCNO, "Dooh")
+        energy, s_squared = solve_open_shell(o2, 3, CC_PVDZ_HCNO, "Dooh")
         print(f"    ({r}, {energy!r}, {s_squared!r}),")
     print("];")
     print()
@@ -114,8 +114,26 @@ def main() -> None:
     print(f"pub(super) const H_H2: [(f64, f64, f64, f64); {len(H_H2_ANGLES) * len(H_H2_DISTANCES)}] = [")
     for theta in H_H2_ANGLES:
         for distance in H_H2_DISTANCES:
-            energy, s_squared = solve_unrestricted(atom_h2("H", H_H2_BOND, distance, theta), 2, CC_PVDZ_H_HE)
+            energy, s_squared = solve_open_shell(atom_h2("H", H_H2_BOND, distance, theta), 2, CC_PVDZ_H_HE)
             print(f"    ({theta}, {distance}, {energy!r}, {s_squared!r}),")
+    print("];")
+    print()
+    print("/// The energies of `O2` from ROHF.")
+    print(f"pub(super) const O2_ROHF: [f64; {len(O2_DISTANCES)}] = [")
+    for r in O2_DISTANCES:
+        o2 = [("O", (0.0, 0.0, -r / 2)), ("O", (0.0, 0.0, r / 2))]
+        energy, _ = solve_open_shell(o2, 3, CC_PVDZ_HCNO, "Dooh", restricted=True)
+        print(f"    {energy!r},")
+    print("];")
+    print()
+    print("/// The energies of `H_H2` from ROHF.")
+    print(f"pub(super) const H_H2_ROHF: [f64; {len(H_H2_ANGLES) * len(H_H2_DISTANCES)}] = [")
+    for theta in H_H2_ANGLES:
+        for distance in H_H2_DISTANCES:
+            energy, _ = solve_open_shell(
+                atom_h2("H", H_H2_BOND, distance, theta), 2, CC_PVDZ_H_HE, restricted=True
+            )
+            print(f"    {energy!r},")
     print("];")
 
 

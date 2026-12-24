@@ -10,7 +10,10 @@ use qc_basis::{
     AoBasisError,
     BasisSet,
 };
-use qc_hartree_fock::UhfSettings;
+use qc_hartree_fock::{
+    RohfSettings,
+    UhfSettings,
+};
 use qc_molecule::Molecule;
 use qc_molecule::input::{
     MoleculeInput,
@@ -73,7 +76,7 @@ use crate::ResolvedScan;
 ///     system: true, orbitals: true, occupation_per_symmetry: true, dipole: true, charges: true,
 ///     timings: true, energy_components: false, history: false,
 ///   },
-///   method: "rhf",               // or "uhf"
+///   method: "rhf",               // or "uhf", "rohf"
 ///   scf: { /* see qc_scf::input */ },
 /// }
 /// ```
@@ -257,6 +260,14 @@ pub enum MethodInput {
         #[serde(default)]
         scf: ScfInput<SpinOccupationInput>,
     },
+    /// Restricted open-shell Hartree–Fock, with the same orbitals for both spins and all unpaired
+    /// electrons of spin up, for molecules with unpaired electrons. Unlike the unrestricted
+    /// solution, this one has a definite total spin. It has no stability analysis.
+    Rohf {
+        /// The SCF settings.
+        #[serde(default)]
+        scf: ScfInput<SpinOccupationInput>,
+    },
 }
 
 /// The method of a [`ResolvedInput`], with its settings converted from the input.
@@ -281,13 +292,22 @@ pub enum Method {
         /// What is done about the stability of the solution.
         stability: StabilityInput,
     },
+    /// Restricted open-shell Hartree–Fock.
+    Rohf {
+        /// The SCF settings.
+        settings: RohfSettings,
+        /// As for restricted Hartree–Fock.
+        overlap_threshold: f64,
+    },
 }
 
 impl Method {
     /// Returns the overlap eigenvalue below which combinations of basis functions are dropped.
     pub fn overlap_threshold(&self) -> f64 {
         match self {
-            Self::Rhf { overlap_threshold, .. } | Self::Uhf { overlap_threshold, .. } => *overlap_threshold,
+            Self::Rhf { overlap_threshold, .. }
+            | Self::Uhf { overlap_threshold, .. }
+            | Self::Rohf { overlap_threshold, .. } => *overlap_threshold,
         }
     }
 }
@@ -309,8 +329,8 @@ pub enum CalculationInputError {
     OccupationWithoutStart,
     /// Restricted Hartree–Fock is asked for a molecule with unpaired electrons.
     #[error(
-        "`method`: \"rhf\" needs a singlet, but the multiplicity of the `molecule` is {multiplicity}; use \"uhf\" for \
-         unpaired electrons"
+        "`method`: \"rhf\" needs a singlet, but the multiplicity of the `molecule` is {multiplicity}; use \"uhf\" or \
+         \"rohf\" for unpaired electrons"
     )]
     NotSinglet {
         /// The multiplicity of the molecule.
@@ -320,6 +340,9 @@ pub enum CalculationInputError {
     /// different orbitals for the two spins.
     #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\"; \"rhf\" can only \"check\"")]
     FollowNeedsUhf,
+    /// A stability analysis is asked for with restricted open-shell Hartree–Fock, which has none.
+    #[error("`scf`: `stability` is not available for the `method` \"rohf\"; leave it out or use \"uhf\"")]
+    NoRohfStability,
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -388,10 +411,9 @@ impl CalculationInput {
     pub fn difference(&self, other: &Self) -> Option<&'static str> {
         let (is_same_method, is_same_scf) = match (&self.method, &other.method) {
             (MethodInput::Rhf { scf }, MethodInput::Rhf { scf: other }) => (true, has_same_results(scf, other)),
-            (MethodInput::Uhf { scf }, MethodInput::Uhf { scf: other }) => (true, has_same_results(scf, other)),
-            (MethodInput::Rhf { .. }, MethodInput::Uhf { .. }) | (MethodInput::Uhf { .. }, MethodInput::Rhf { .. }) => {
-                (false, false)
-            }
+            (MethodInput::Uhf { scf }, MethodInput::Uhf { scf: other })
+            | (MethodInput::Rohf { scf }, MethodInput::Rohf { scf: other }) => (true, has_same_results(scf, other)),
+            (MethodInput::Rhf { .. } | MethodInput::Uhf { .. } | MethodInput::Rohf { .. }, _) => (false, false),
         };
         [
             ("molecule", self.molecule == other.molecule),
@@ -419,9 +441,10 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity or can't follow instabilities, invalid SCF settings or memory size, or,
-    /// without `memory`, an unknown physical memory size. In a scan, what is wrong with a geometry
-    /// is an error only if no point can be computed; otherwise the output of that point says it.
+    /// the multiplicity or the stability analysis asked for, invalid SCF settings or memory size,
+    /// or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
+    /// geometry is an error only if no point can be computed; otherwise the output of that point
+    /// says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -508,10 +531,14 @@ impl ResolvedInput {
         if let (MethodInput::Rhf { .. }, multiplicity @ 2..) = (&input.method, molecule.multiplicity()) {
             return Err(CalculationInputError::NotSinglet { multiplicity });
         }
-        if let MethodInput::Rhf { scf } = &input.method
-            && scf.stability == StabilityInput::Follow
-        {
-            return Err(CalculationInputError::FollowNeedsUhf);
+        match &input.method {
+            MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow => {
+                return Err(CalculationInputError::FollowNeedsUhf);
+            }
+            MethodInput::Rohf { scf } if scf.stability != StabilityInput::None => {
+                return Err(CalculationInputError::NoRohfStability);
+            }
+            _ => {}
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
@@ -525,6 +552,10 @@ impl ResolvedInput {
                 settings: scf.to_settings()?,
                 overlap_threshold: scf.overlap_threshold,
                 stability: scf.stability,
+            },
+            MethodInput::Rohf { scf } => Method::Rohf {
+                settings: scf.to_settings()?,
+                overlap_threshold: scf.overlap_threshold,
             },
         };
 
@@ -544,7 +575,7 @@ impl ResolvedInput {
     pub(crate) fn start_from(&mut self, density: Density) {
         match &mut self.method {
             Method::Rhf { settings, .. } => settings.guess = Guess::Density(density),
-            Method::Uhf { settings, .. } => settings.guess = Guess::Density(density),
+            Method::Uhf { settings, .. } | Method::Rohf { settings, .. } => settings.guess = Guess::Density(density),
         }
     }
 
@@ -781,6 +812,7 @@ pub(crate) mod tests {
             "{error:?}"
         );
         assert!(resolve(&triplet.replace("'rhf'", "'uhf'")).is_ok());
+        assert!(resolve(&triplet.replace("'rhf'", "'rohf'")).is_ok());
         let scan = "{ molecule: { charge: 0, multiplicity: 3 }, method: 'uhf',
             basis: { file: 'qc_basis/test_data/cc-pvdz_h_he.json' },
             scan: { coordinates: 'diatomic', atoms: ['H', 'H'],
@@ -799,6 +831,11 @@ pub(crate) mod tests {
         let error = resolve(&follow).unwrap_err();
         assert!(matches!(error, CalculationInputError::FollowNeedsUhf), "{error:?}");
         assert!(resolve(&follow.replace("'rhf'", "'uhf'")).is_ok());
+        for stability in ["check", "follow"] {
+            let input = water_input(&format!("scf: {{ stability: '{stability}' }}")).replace("'rhf'", "'rohf'");
+            let error = resolve(&input).unwrap_err();
+            assert!(matches!(error, CalculationInputError::NoRohfStability), "{error:?}");
+        }
 
         let mut input = parse(&water_input("")).unwrap();
         input.memory = Some(MemoryInput(0.0, MemoryUnit::GiB));
@@ -839,6 +876,13 @@ pub(crate) mod tests {
         assert_eq!(follow.difference(&unrestricted("scf: { stability: 'check' }")), Some("scf"));
         let occupied = unrestricted("scf: { occupation: { alpha: { a: 5 }, beta: { a: 5 } } }");
         assert_eq!(uhf.difference(&occupied), Some("scf"));
+        let restricted_open = |extra: &str| parse(&water_input(extra).replace("'rhf'", "'rohf'")).unwrap();
+        let rohf = restricted_open("");
+        for other in [&water, &uhf] {
+            assert_eq!(rohf.difference(other), Some("method"));
+            assert_eq!(other.difference(&rohf), Some("method"));
+        }
+        assert_eq!(rohf.difference(&restricted_open("scf: { guess: 'core' }")), None);
         let charged = parse(&water_input("").replace("charge: 0", "charge: 2")).unwrap();
         assert_eq!(water.difference(&charged), Some("molecule"));
         let other_basis = parse(&water_input("").replace("cc-pvdz_h_o", "sto-3g_h_o")).unwrap();
@@ -850,14 +894,22 @@ pub(crate) mod tests {
         let schema = serde_json::to_value(schemars::schema_for!(CalculationInput)).unwrap();
         assert_eq!(schema["properties"]["method"]["oneOf"][0]["const"], "rhf");
         assert_eq!(schema["properties"]["method"]["oneOf"][1]["const"], "uhf");
+        assert_eq!(schema["properties"]["method"]["oneOf"][2]["const"], "rohf");
         // The form of the occupation depends on the method.
         let (flat, per_spin) = (
             "scf: { occupation: { a: 5 } }",
             "scf: { occupation: { alpha: { a: 5 }, beta: { a: 5 } } }",
         );
-        let uhf = |extra: &str| water_input(extra).replace("'rhf'", "'uhf'");
-        assert!(parse(&water_input(flat)).is_ok() && parse(&uhf(per_spin)).is_ok());
-        assert!(violation_paths(&uhf(flat)).iter().all(|path| path == "scf.occupation"));
+        assert!(parse(&water_input(flat)).is_ok());
+        for method in ["'uhf'", "'rohf'"] {
+            let open_shell = |extra: &str| water_input(extra).replace("'rhf'", method);
+            assert!(parse(&open_shell(per_spin)).is_ok(), "{method}");
+            let paths = violation_paths(&open_shell(flat));
+            assert!(
+                !paths.is_empty() && paths.iter().all(|path| path == "scf.occupation"),
+                "{method}"
+            );
+        }
         assert_eq!(
             violation_paths(&water_input(per_spin)),
             ["scf.occupation.alpha", "scf.occupation.beta"]

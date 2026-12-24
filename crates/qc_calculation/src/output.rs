@@ -71,6 +71,7 @@ pub struct CalculationOutput {
     #[schemars(with = "Vec<IterationSummary>")]
     pub history: Option<Vec<IterationSummary>>,
     /// The expectation value of the squared total spin, if an unrestricted calculation converged.
+    /// The solutions of restricted methods have the definite spin of the input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SpinSquared")]
     pub spin_squared: Option<SpinSquared>,
@@ -307,10 +308,10 @@ pub struct FollowedSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum OccupationPerSymmetry {
-    /// Doubly occupied orbitals, of restricted methods.
-    Restricted(BTreeMap<String, usize>),
-    /// Orbitals of each spin, of unrestricted methods.
-    Unrestricted(SpinOccupationInput),
+    /// Doubly occupied orbitals, of restricted closed-shell methods.
+    ClosedShell(BTreeMap<String, usize>),
+    /// Orbitals occupied by the electrons of each spin, of methods for open shells.
+    PerSpin(SpinOccupationInput),
 }
 
 /// One orbital.

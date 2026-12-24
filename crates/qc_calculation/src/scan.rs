@@ -182,9 +182,11 @@ mod tests {
 
     use super::reference_values::{
         H_H2,
+        H_H2_ROHF,
         H2,
         HE_H2,
         O2,
+        O2_ROHF,
     };
     use super::*;
     use crate::input::tests::{
@@ -220,6 +222,11 @@ mod tests {
         input(scan, basis, extra)
             .replace("'rhf'", "'uhf'")
             .replace("multiplicity: 1", &format!("multiplicity: {multiplicity}"))
+    }
+
+    /// The `input` for ROHF with `multiplicity`.
+    fn rohf_input(scan: &str, multiplicity: u32, basis: &str, extra: &str) -> String {
+        uhf_input(scan, multiplicity, basis, extra).replace("'uhf'", "'rohf'")
     }
 
     /// A scan of two equal atoms with the bond lengths `values` in bohr.
@@ -345,6 +352,21 @@ mod tests {
     }
 
     #[test]
+    fn test_rohf_vs_pyscf() {
+        for start in ["previous_point", "independent"] {
+            let o2 = format!("{}, start: '{start}'", diatomic("O", &format!("{:?}", O2.map(|(r, ..)| r))));
+            let h_h2 = format!("{}, start: '{start}'", atom_h2("H", 1.8, "[0, 45, 90]", "[2.5, 3.5, 6]"));
+            for (name, input, references) in [
+                ("O2", rohf_input(&o2, 3, "cc-pvdz_h_c_n_o", ""), O2_ROHF.as_slice()),
+                ("H + H2", rohf_input(&h_h2, 2, "cc-pvdz_h_he", ""), &H_H2_ROHF),
+            ] {
+                let energies: Vec<f64> = run(&input).iter().map(energy).collect();
+                assert_approx_eq!(abs iter => energies, references, 1e-9, "{name}, {start}");
+            }
+        }
+    }
+
+    #[test]
     fn test_exchange_of_equal_atoms() {
         // θ and 180° − θ are the same geometry with the atoms of H2 exchanged.
         let outputs = run(&input(&atom_h2("He", 1.4, "[0, 30, 150, 180]", "[4]"), "cc-pvdz_h_he", ""));
@@ -408,12 +430,14 @@ mod tests {
         // The occupation of each spin is taken over from the files too.
         let h_h2 = format!("{}, occupation: 'previous_point'", atom_h2("H", 1.8, "[0, 30]", "[3, 4, 5]"));
         check_continued(&uhf_input(&h_h2, 2, "cc-pvdz_h_he", ""));
+        check_continued(&rohf_input(&h_h2, 2, "cc-pvdz_h_he", ""));
 
         // Scans with fewer basis functions, with fewer points, and with another method.
         for other in [
             input(&diatomic("H", "[1, 2, 3, 4, 5, 6]"), "cc-pvdz_h_he", ""),
             input(&atom_h2("He", 1.4, "[0]", "[4]"), "cc-pvdz_h_he", ""),
             he_h2.replace("'rhf'", "'uhf'"),
+            he_h2.replace("'rhf'", "'rohf'"),
         ] {
             let other = resolve(&other).unwrap();
             let saved = SavedPoint::read(&files[5]).unwrap();
@@ -488,7 +512,7 @@ mod tests {
         assert_eq!(occupation(&outputs[1]), Some(ground.clone()));
         assert_eq!(
             outputs[1].occupation_per_symmetry,
-            Some(OccupationPerSymmetry::Restricted(ground))
+            Some(OccupationPerSymmetry::ClosedShell(ground))
         );
 
         // The recorded input gives the same energy on its own.
@@ -507,7 +531,7 @@ mod tests {
             assert_eq!(output.status, Status::Converged, "{:?}", output.error);
             assert_eq!(
                 output.occupation_per_symmetry,
-                Some(OccupationPerSymmetry::Restricted(counts.clone()))
+                Some(OccupationPerSymmetry::ClosedShell(counts.clone()))
             );
         }
     }
@@ -531,7 +555,7 @@ mod tests {
         assert_eq!(scf.occupation, Some(ground.clone()));
         assert_eq!(
             outputs[1].occupation_per_symmetry,
-            Some(OccupationPerSymmetry::Unrestricted(ground))
+            Some(OccupationPerSymmetry::PerSpin(ground))
         );
     }
 

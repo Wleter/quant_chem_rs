@@ -1,7 +1,7 @@
 """Reference total energies, energy components and ⟨S²⟩ for the `qc_calculation` tests, from PySCF.
 
 Systems, all spherical cc-pVDZ with the basis data of the `qc_basis` test fixtures and geometries
-in bohr: water and N2 as in `rhf.py`, triplet O2 and OH as in `uhf.py`, solved by UHF.
+in bohr: water and N2 as in `rhf.py`, triplet O2 and OH as in `uhf.py`, solved by UHF and by ROHF.
 
 The components of the energy, with the density matrices `P_a` and `P_b` of the electrons of each
 spin and `P = P_a + P_b`:
@@ -36,15 +36,16 @@ def print_system(
     basis: dict[str, list[PyscfShell]],
     multiplicity: int = 1,
     symmetry: str | None = None,
+    restricted: bool = False,
 ) -> None:
-    """Prints the total energy of one system, its components and ⟨S²⟩, from RHF for a singlet and from
-    UHF otherwise, solved in the point group `symmetry` if given."""
+    """Prints the total energy of one system, its components and ⟨S²⟩, from RHF for a singlet and otherwise
+    from UHF, or ROHF if `restricted`, solved in the point group `symmetry` if given."""
     symbols = {symbol for symbol, _ in atoms}
     used_basis = {symbol: shells for symbol, shells in basis.items() if symbol in symbols}
     mol = gto.M(atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0)
     if symmetry is not None:
         assert mol.groupname == symmetry, f"{name}: PySCF found {mol.groupname}"
-    mf = scf.RHF(mol) if multiplicity == 1 else scf.UHF(mol)
+    mf = scf.RHF(mol) if multiplicity == 1 else scf.ROHF(mol) if restricted else scf.UHF(mol)
     mf.conv_tol = 1e-11
     # The errors of the components are linear in the gradient.
     mf.conv_tol_grad = 1e-10
@@ -92,6 +93,10 @@ def main() -> None:
     description = "Triplet O2 at R = 2.282 bohr in cc-pVDZ, spherical functions, UHF."
     print_system("O2_CC_PVDZ", description, O2, cc_pvdz, 3, "Dooh")
     print_system("OH_CC_PVDZ", "OH at R = 1.8324 bohr in cc-pVDZ, spherical functions, UHF.", OH, cc_pvdz, 2)
+    description = "Triplet O2 at R = 2.282 bohr in cc-pVDZ, spherical functions, ROHF."
+    print_system("O2_ROHF_CC_PVDZ", description, O2, cc_pvdz, 3, "Dooh", restricted=True)
+    description = "OH at R = 1.8324 bohr in cc-pVDZ, spherical functions, ROHF."
+    print_system("OH_ROHF_CC_PVDZ", description, OH, cc_pvdz, 2, restricted=True)
 
 
 if __name__ == "__main__":

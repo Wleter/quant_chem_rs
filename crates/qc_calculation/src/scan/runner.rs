@@ -59,15 +59,20 @@ impl<'a> ScanRunner<'a> {
     /// # Errors
     ///
     /// Returns [`SavedPointError::OtherScan`] if the scan has no such point, its basis another
-    /// number of functions, or one of the two is restricted and the other unrestricted.
+    /// number of functions, or only one of the two has an occupation for each spin. A point doesn't
+    /// tell which method for open shells it is from; compare the inputs of the scans for that
+    /// ([`CalculationInput::difference`]).
     pub fn start_from(&mut self, saved: SavedPoint) -> Result<(), SavedPointError> {
         let SavedPoint { index, solution } = saved;
-        let same_method = matches!(
+        let same_occupation_form = matches!(
             (&self.scan.input().method, &solution.occupation),
-            (MethodInput::Rhf { .. }, OccupationPerSymmetry::Restricted(_))
-                | (MethodInput::Uhf { .. }, OccupationPerSymmetry::Unrestricted(_))
+            (MethodInput::Rhf { .. }, OccupationPerSymmetry::ClosedShell(_))
+                | (
+                    MethodInput::Uhf { .. } | MethodInput::Rohf { .. },
+                    OccupationPerSymmetry::PerSpin(_)
+                )
         );
-        let fits = same_method
+        let fits = same_occupation_form
             && index < self.scan.n_points()
             && self
                 .scan
@@ -156,8 +161,10 @@ impl<'a> ScanRunner<'a> {
 /// Writes the occupation of `solution` into the settings of the method.
 fn set_occupation(input: &mut CalculationInput, solution: &Solution) {
     match (&mut input.method, &solution.occupation) {
-        (MethodInput::Rhf { scf }, OccupationPerSymmetry::Restricted(counts)) => scf.occupation = Some(counts.clone()),
-        (MethodInput::Uhf { scf }, OccupationPerSymmetry::Unrestricted(counts)) => scf.occupation = Some(counts.clone()),
+        (MethodInput::Rhf { scf }, OccupationPerSymmetry::ClosedShell(counts)) => scf.occupation = Some(counts.clone()),
+        (MethodInput::Uhf { scf } | MethodInput::Rohf { scf }, OccupationPerSymmetry::PerSpin(counts)) => {
+            scf.occupation = Some(counts.clone())
+        }
         _ => unreachable!("all points of a scan have the same method"),
     }
 }

@@ -85,8 +85,8 @@ impl std::fmt::Display for Occupation {
     }
 }
 
-/// Which orbitals the electrons of each spin occupy in every SCF iteration, for methods with
-/// separate orbitals for both spins.
+/// Which orbitals the electrons of each spin occupy in every SCF iteration, for methods of
+/// open shells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpinOccupation {
     /// The occupation of the spin-up orbitals.

@@ -22,7 +22,7 @@ use crate::run::Solution;
 /// has libraries in several languages: the length of the header (8 bytes, little-endian), the
 /// header in JSON, and the numbers. The file holds the density matrices in the basis functions as
 /// little-endian `f64`: the tensor `density_alpha` is `P^α` of the spin-up electrons, and
-/// `density_beta` is `P^β` of the spin-down electrons, absent for restricted methods, where it
+/// `density_beta` is `P^β` of the spin-down electrons, absent for closed-shell methods, where it
 /// equals `P^α`. The metadata are the `number` of the point (from 1) and its `occupation`, JSON
 /// text in the form of `scf.occupation` in the input.
 #[derive(Clone, Debug)]
@@ -51,7 +51,7 @@ struct Header {
     #[serde(rename = "__metadata__")]
     metadata: Metadata,
     density_alpha: Tensor,
-    /// Present if the occupation is unrestricted.
+    /// Present if the occupation is given for each spin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     density_beta: Option<Tensor>,
 }
@@ -124,8 +124,8 @@ impl SavedPoint {
         let Solution { density, occupation } = &self.solution;
         let alpha = density.alpha();
         let beta = match occupation {
-            OccupationPerSymmetry::Restricted(_) => None,
-            OccupationPerSymmetry::Unrestricted(_) => Some(density.beta()),
+            OccupationPerSymmetry::ClosedShell(_) => None,
+            OccupationPerSymmetry::PerSpin(_) => Some(density.beta()),
         };
         let density_alpha = Tensor::new(alpha, 0);
         let [_, alpha_end] = density_alpha.data_offsets;
@@ -174,8 +174,8 @@ impl SavedPoint {
         let occupation: OccupationPerSymmetry = serde_json::from_str(&metadata.occupation)?;
         let (alpha, alpha_end) = density_alpha.read(data, 0)?;
         let (density, end) = match (&occupation, density_beta) {
-            (OccupationPerSymmetry::Restricted(_), None) => (Density::from_closed_shell_alpha(alpha), alpha_end),
-            (OccupationPerSymmetry::Unrestricted(_), Some(density_beta)) => {
+            (OccupationPerSymmetry::ClosedShell(_), None) => (Density::from_closed_shell_alpha(alpha), alpha_end),
+            (OccupationPerSymmetry::PerSpin(_), Some(density_beta)) => {
                 let (beta, end) = density_beta.read(data, alpha_end)?;
                 if beta.nrows() != alpha.nrows() {
                     return Err(SavedPointError::Format("the densities of the spins have different sizes"));
@@ -209,7 +209,9 @@ mod tests {
                     2,
                     vec![0.1, -2.5e-300, -2.5e-300, 1.0 / 3.0],
                 )),
-                occupation: OccupationPerSymmetry::Restricted([("σg", 3), ("a′", 1)].map(|(s, n)| (s.to_owned(), n)).into()),
+                occupation: OccupationPerSymmetry::ClosedShell(
+                    [("σg", 3), ("a′", 1)].map(|(s, n)| (s.to_owned(), n)).into(),
+                ),
             },
         }
     }
@@ -224,7 +226,7 @@ mod tests {
                     Matrix::from_column_major(2, 2, vec![0.7, 0.2, 0.2, -0.0]),
                 ),
                 // Without spin-down electrons the map is empty.
-                occupation: OccupationPerSymmetry::Unrestricted(SpinOccupationInput {
+                occupation: OccupationPerSymmetry::PerSpin(SpinOccupationInput {
                     alpha: counts(&[("σg", 1)]),
                     beta: counts(&[]),
                 }),
