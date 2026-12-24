@@ -301,7 +301,7 @@ O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ l
 −149.2150, following its instability about −149.4639, so scan from the minimum outwards.
 1. [x] Orbitals with one electron of two in `qc_scf::iterate` (`FilledOrbitals`) and the level shift; RHF and UHF bit-identical. (done: 9746cbe)
 2. [x] `rohf` in the library vs. PySCF. Mixed occupations: aufbau for one spin follows the fixed counts of the other. (done: 63a3714)
-3. [ ] Input, output, schemas, scans.
+3. [x] Input, output, schemas, scans. No `spin_squared` in the output (definite spin). (done: ecc1052)
 4. [ ] Stability analysis of ROHF, with its own design.
 
 ### M9 Performance pass for HF
