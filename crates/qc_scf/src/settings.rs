@@ -179,8 +179,10 @@ impl Damping {
 ///
 /// The larger gaps between full, half-filled and empty orbitals keep them from swapping between
 /// iterations, and a large enough shift makes the energy fall in every iteration, at the price of
-/// slower convergence. It doesn't change the solution, and the orbital energies of the result
-/// are those without the shift.
+/// slower convergence. The solutions are the same as without the shift, and so are the orbital
+/// energies of the result. Which solution the iterations reach can differ: a large shift that
+/// stays active can hold the electrons in the orbitals they occupy first, even where others become
+/// lower, and so end in a configuration of higher energy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LevelShift {
     /// The shift in Eₕ, at least 0.

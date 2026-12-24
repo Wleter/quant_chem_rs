@@ -530,13 +530,14 @@ mod tests {
         let water = molecule(&[("O", [0.0; 3]), ("H", [0.0, 1.43, 1.11]), ("H", [0.0, -1.43, 1.11])], 0, 1);
         let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
         let system = ScfSystem::new(&water, &basis, &Symmetry::None, 1e-8).unwrap();
-        // Repulsion from the 2s function of the O atom, weak enough that no orbitals swap their
-        // order between iterations.
+        // Repulsion from the 2s function of the O atom. The third to fifth orbitals are close and
+        // change their order with it, so all three are half-filled. The gaps to the full and the
+        // empty ones are large enough that every path ends in the same configuration.
         let mut d = Matrix::zeros(7, 7);
         d[(1, 1)] = 1.0;
         let filled = FilledOrbitals {
             full: vec![0, 1],
-            half: vec![2, 3],
+            half: vec![2, 3, 4],
         };
         let mut method = Shared {
             system: &system,
