@@ -142,28 +142,29 @@ impl Orbitals {
         for (energy, &shifted) in energies.iter_mut().zip(&self.energies) {
             *energy += shifted;
         }
+        let (orbitals, order) = self.with_energies(&energies);
+        (orbitals, occupied.reordered(&order))
+    }
+
+    /// Returns the same orbitals with other `energies`, given in the present order, and for each
+    /// orbital of the result its present index.
+    ///
+    /// The result is in ascending order of the new energies, with the labels numbered accordingly.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is not one energy per orbital.
+    pub fn with_energies(&self, energies: &[f64]) -> (Self, Vec<usize>) {
+        assert_eq!(energies.len(), self.len(), "one energy per orbital");
         // Stable, so equal energies keep their order.
         let mut order: Vec<usize> = (0..self.len()).collect();
         order.sort_by(|&a, &b| energies[a].total_cmp(&energies[b]));
-        let mut position = vec![0; self.len()];
-        for (new, &old) in order.iter().enumerate() {
-            position[old] = new;
-        }
-        let moved = |indices: &[usize]| {
-            let mut moved: Vec<usize> = indices.iter().map(|&i| position[i]).collect();
-            moved.sort_unstable();
-            moved
-        };
-        let moved = FilledOrbitals {
-            full: moved(&occupied.full),
-            half: moved(&occupied.half),
-        };
         let orbitals = Self {
             energies: order.iter().map(|&i| energies[i]).collect(),
             coefficients: self.coefficients_of(&order),
             labels: numbered(order.iter().map(|&i| self.labels[i].symmetry)),
         };
-        (orbitals, moved)
+        (orbitals, order)
     }
 
     /// Returns the number of orbitals.

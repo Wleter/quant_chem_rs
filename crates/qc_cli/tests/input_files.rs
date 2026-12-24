@@ -154,6 +154,11 @@ fn test_he2_cation_uhf_vs_pyscf() {
 }
 
 #[test]
+fn test_he2_cation_rohf_vs_pyscf() {
+    compare_scan_with_pyscf("he2_cation_rohf", DipoleSign::Arbitrary);
+}
+
+#[test]
 fn test_he_h2_vs_pyscf() {
     compare_scan_with_pyscf("he_h2", DipoleSign::Definite);
 }

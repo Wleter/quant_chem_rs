@@ -73,6 +73,29 @@ impl FilledOrbitals {
         Self { full, half: Vec::new() }
     }
 
+    /// Returns the same orbitals with every index replaced by `new(index)`.
+    pub fn map_indices(&self, new: impl Fn(usize) -> usize) -> Self {
+        let map = |indices: &[usize]| {
+            let mut mapped: Vec<usize> = indices.iter().map(|&i| new(i)).collect();
+            mapped.sort_unstable();
+            mapped
+        };
+        Self {
+            full: map(&self.full),
+            half: map(&self.half),
+        }
+    }
+
+    /// Returns the indices of the same orbitals in a list whose `k`-th orbital is the present
+    /// `order[k]`, see [`Orbitals::with_energies`].
+    pub fn reordered(&self, order: &[usize]) -> Self {
+        let mut position = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            position[old] = new;
+        }
+        self.map_indices(|i| position[i])
+    }
+
     /// Returns the species of a degenerate pair of `orbitals` of which the electrons of one spin
     /// occupy only one orbital, or `None` if there is none.
     fn half_filled_pair(&self, orbitals: &Orbitals) -> Option<SymmetryLabel> {

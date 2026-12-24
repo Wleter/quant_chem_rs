@@ -1,0 +1,21 @@
+// Three points of the curve of He2+ (X 2Σu+) with restricted open-shell Hartree–Fock: one where the charge is
+// only partly on one atom, and two where it is so localised that the open orbital lies below the closed one.
+//
+// The localised solution doesn't have the g/u symmetry of the molecule. The calculation reaches it by
+// following the instability of the symmetric one, for which a plane has to be the only symmetry.
+{
+  molecule: { charge: 1, multiplicity: 2 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["He", "He"],
+    grid: { type: "points", name: "R", values: [3, 3.4, 6], unit: "bohr" },
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  symmetry: { plane: "xz" },
+
+  method: "rohf",
+  scf: { stability: "follow" },
+}

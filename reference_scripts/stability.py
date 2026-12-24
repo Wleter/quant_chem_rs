@@ -114,14 +114,20 @@ def restricted_open_hessian(mf: scf.rohf.ROHF) -> tuple[np.ndarray, np.ndarray]:
     return scale[:, None] * hessian * scale, scale
 
 
-def rotated_restricted_open_density(mf: scf.rohf.ROHF, rotation: np.ndarray) -> np.ndarray:
-    """Returns the density matrices of both spins after the orbitals are rotated by `rotation`, the elements
-    of the generator in the order of `restricted_open_hessian`."""
+def rotated_restricted_open_orbitals(mf: scf.rohf.ROHF, rotation: np.ndarray) -> np.ndarray:
+    """Returns the coefficients of the orbitals after they are rotated by `rotation`, the elements of the
+    generator in the order of `restricted_open_hessian`."""
     assert mf.mo_coeff is not None and mf.mo_occ is not None, "the orbitals must be converged"
     occupations = np.asarray(mf.mo_occ)
     generator = np.zeros((len(occupations), len(occupations)))
     generator[occupations[:, None] < occupations] = rotation
-    rotated = np.asarray(mf.mo_coeff) @ scipy.linalg.expm(generator - generator.T)
+    return np.asarray(mf.mo_coeff) @ scipy.linalg.expm(generator - generator.T)
+
+
+def rotated_restricted_open_density(mf: scf.rohf.ROHF, rotation: np.ndarray) -> np.ndarray:
+    """Returns the density matrices of both spins for `rotated_restricted_open_orbitals`."""
+    rotated = rotated_restricted_open_orbitals(mf, rotation)
+    occupations = np.asarray(mf.mo_occ)
     return np.array([rotated[:, occupations > spin] @ rotated[:, occupations > spin].T for spin in (0, 1)])
 
 

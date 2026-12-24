@@ -6,7 +6,9 @@ independently of the input files, in bohr:
 - Li2 in cc-pVTZ at several distances `R`: the singlet with RHF and with UHF, where the UHF solution is
   reached by following the instabilities of the RHF one, and the triplet with one 2s electron in a gerade and
   one in an ungerade orbital, with ROHF;
-- He2+ in aug-cc-pVTZ at several distances `R`, with UHF, following instabilities;
+- He2+ in aug-cc-pVTZ at several distances `R`, with UHF and with ROHF, following instabilities. For ROHF
+  the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
+  while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
 - He and H2 (`r` = 1.4) with RHF, and H and H2 with ROHF, in aug-cc-pVTZ, in Jacobi coordinates: the distance
   `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom and to the
   second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
@@ -27,7 +29,7 @@ import pyscf
 from pyscf import scf
 from rhf import Atoms
 from scan import HE_H2_BOND, atom_h2, converged_open_shell, solve
-from stability import diatomic, follow
+from stability import ZERO, diatomic, follow, restricted_open_hessian, rotated_restricted_open_orbitals
 
 BASIS_FILES = Path("basis_files")
 OUTPUT_DIR = Path("test_inputs/reference_output")
@@ -35,6 +37,7 @@ LI2_DISTANCES = [4.0, 5.25, 8.0]
 LI2_UHF_DISTANCES = [6.0, 8.0, 15.0]
 LI2_TRIPLET_DISTANCES = [5.0, 8.0, 12.0]
 HE2_CATION_DISTANCES = [2.0, 3.4, 6.0]
+HE2_CATION_ROHF_DISTANCES = [3.0, 3.4, 6.0]
 HE_H2_DISTANCES = [3.0, 9.0, 20.0]
 H_H2_DISTANCES = [2.0, 4.0, 10.0]
 N_ANGLES = 2
@@ -94,6 +97,32 @@ def he2_cation_points() -> list[Point]:
     return points
 
 
+def he2_cation_rohf_points() -> list[Point]:
+    """Returns the points of `test_inputs/he2_cation_rohf.json5`."""
+    points = []
+    for r in HE2_CATION_ROHF_DISTANCES:
+        mf = converged_open_shell(diatomic("He", r), 2, AUG_CC_PVTZ_H_HE, restricted=True, charge=1)
+        assert isinstance(mf, scf.rohf.ROHF)
+        while True:
+            hessian, scale = restricted_open_hessian(mf)
+            eigenvalues, eigenvectors = np.linalg.eigh(hessian)
+            if eigenvalues[0] > -ZERO:
+                break
+            previous = float(mf.e_tot)
+            rotated = rotated_restricted_open_orbitals(mf, scale * eigenvectors[:, 0])
+            occupations = np.asarray(mf.mo_occ)
+            solver = mf.newton()
+            assert isinstance(solver, scf.rohf.ROHF)
+            solver.conv_tol = 1e-11
+            # The solver doesn't get below 2e-7. The error of the energy is of the order of the square.
+            solver.conv_tol_grad = 5e-7
+            solver.kernel(rotated, occupations)
+            assert solver.converged and solver.e_tot < previous, f"He2+ at R = {r}"
+            mf = solver
+        points.append(point({"R": r}, mf))
+    return points
+
+
 def atom_h2_geometries(atom: str, distances: list[float]) -> list[tuple[dict[str, float], Atoms]]:
     """Returns the variables and the atoms of the points of a scan of `atom` and H2, `distances` for each angle."""
     nodes, _ = np.polynomial.legendre.leggauss(N_ANGLES)
@@ -128,6 +157,7 @@ def main() -> None:
         "li2_uhf": li2_uhf_points,
         "li2_triplet_rohf": li2_triplet_points,
         "he2_cation_uhf": he2_cation_points,
+        "he2_cation_rohf": he2_cation_rohf_points,
         "he_h2": he_h2_points,
         "h_h2_rohf": h_h2_points,
     }

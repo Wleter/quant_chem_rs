@@ -1,10 +1,13 @@
 //! Restricted open-shell Hartree–Fock for high-spin states.
 
+use std::collections::BTreeMap;
+
 use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
 use qc_scf::{
     Density,
     FilledOrbitals,
+    Guess,
     Occupation,
     OccupationError,
     Occupied,
@@ -18,6 +21,7 @@ use qc_scf::{
     SpinOccupation,
     iterate,
 };
+use qc_symmetry::SymmetryLabel;
 
 use crate::HartreeFockError;
 use crate::common::{
@@ -25,6 +29,12 @@ use crate::common::{
     energy_and_focks,
     occupied_by,
 };
+
+/// The least distance in Eₕ between the closed and the open orbitals of one symmetry in iterations
+/// that start from a density, see [`separation`].
+///
+/// He2⁺ with its charge on one atom, where the two cross, converges with 0.1 to 0.5 alike.
+const OPEN_SHELL_GAP: f64 = 0.2;
 
 /// The settings of [`rohf`], with an occupation for each spin.
 ///
@@ -97,6 +107,14 @@ impl RohfResult {
 /// The elements between the groups vanish when the energy is stationary. Those within the groups
 /// change neither the energy nor the density, only the orbitals within each group and their
 /// energies.
+///
+/// An open orbital can lie below a closed one of the same symmetry, for example where the unpaired
+/// electron is on another atom than the closed shell, as in He + He⁺. Orbitals chosen by energy
+/// alone never give such a solution. With [`Guess::Density`] the energies therefore only decide
+/// which orbitals are occupied and how many of each symmetry are closed. Which of them are closed
+/// is decided by the overlap with the density before, so such a solution is found from a density
+/// close to it. A density with other numbers of electrons in a symmetry, such as that of a closed
+/// shell, is no guide there, and the lowest orbitals are closed.
 ///
 /// In a linear molecule, a single electron or hole in a pair of `Λ > 0` orbitals (a Π state such as
 /// the ground state of OH) has no cylindrical density, which its symmetry cannot describe.
@@ -185,10 +203,19 @@ pub fn rohf(
         system,
         jk,
         occupation: &settings.occupation,
+        from_density: matches!(settings.guess, Guess::Density(_)),
+        previous: None,
     };
     let mut solution = iterate(system, &mut method, settings)?;
     let (Some(orbitals), Some(occupied)) = (solution.orbitals.pop(), solution.occupied.pop()) else {
         unreachable!("restricted open-shell Hartree–Fock has one set of orbitals");
+    };
+    let (orbitals, occupied) = match method.previous.and_then(|previous| previous.separation) {
+        Some(separation) => {
+            let (unshifted, order) = orbitals.with_energies(&energies_without(&orbitals, &separation));
+            (unshifted, occupied.reordered(&order))
+        }
+        None => (orbitals, occupied),
     };
     Ok(RohfResult {
         energy: solution.energy,
@@ -209,6 +236,17 @@ struct RestrictedOpen<'a> {
     system: &'a ScfSystem<'a>,
     jk: &'a mut dyn JkBuilder,
     occupation: &'a SpinOccupation,
+    /// Whether the iterations start from a density.
+    from_density: bool,
+    /// The last density evaluated, if the iterations start from a density.
+    previous: Option<Previous>,
+}
+
+/// What the next orbitals are compared with.
+struct Previous {
+    density: Density,
+    /// The matrix of [`separation`] that was added to the Fock matrix of `density`.
+    separation: Option<Matrix>,
 }
 
 impl ScfMethod for RestrictedOpen<'_> {
@@ -218,7 +256,23 @@ impl ScfMethod for RestrictedOpen<'_> {
 
     fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
         let orbitals = &orbitals[0];
-        let filled = closed_and_open(orbitals, self.occupation, self.system.n_alpha(), self.system.n_beta())?;
+        let by_energy =
+            |orbitals: &Orbitals| closed_and_open(orbitals, self.occupation, self.system.n_alpha(), self.system.n_beta());
+        let filled = match &self.previous {
+            Some(Previous {
+                density,
+                separation: None,
+            }) => closed_by_overlap(self.system, orbitals, &by_energy(orbitals)?, density),
+            Some(Previous {
+                density,
+                separation: Some(separation),
+            }) => {
+                let (unshifted, order) = orbitals.with_energies(&energies_without(orbitals, separation));
+                let filled = by_energy(&unshifted)?;
+                closed_by_overlap(self.system, &unshifted, &filled, density).map_indices(|i| order[i])
+            }
+            None => by_energy(orbitals)?,
+        };
         let alpha = [filled.full.as_slice(), &filled.half].concat();
         let density = Density::open_shell(
             orbitals.coefficients_of(&alpha).as_ref(),
@@ -232,7 +286,17 @@ impl ScfMethod for RestrictedOpen<'_> {
 
     fn evaluate(&mut self, density: &Density) -> ScfStep {
         let (electronic_energy, [alpha, beta]) = energy_and_focks(self.system, self.jk, density);
-        let fock = effective_fock(self.system.overlap(), density, &alpha, &beta);
+        let mut fock = effective_fock(self.system.overlap(), density, &alpha, &beta);
+        if self.from_density {
+            let separation = separation(self.system, &fock, density);
+            if let Some(separation) = &separation {
+                fock.add_scaled(1.0, separation);
+            }
+            self.previous = Some(Previous {
+                density: density.clone(),
+                separation,
+            });
+        }
         let mut half = Matrix::zeros(fock.nrows(), fock.ncols());
         half.add_scaled(0.5, &density.total());
         ScfStep {
@@ -288,6 +352,125 @@ fn closed_and_open(
         full: closed,
         half: open,
     })
+}
+
+/// Returns the occupied orbitals `filled` with the closed ones of each symmetry chosen anew: those
+/// that overlap most with the closed orbitals of `density`, as many as in `filled`.
+///
+/// A symmetry in which `density` has other numbers of electrons than `filled` is left as it is.
+fn closed_by_overlap(
+    system: &ScfSystem<'_>,
+    orbitals: &Orbitals,
+    filled: &FilledOrbitals,
+    density: &Density,
+) -> FilledOrbitals {
+    // cᵀ S P^σ S c is the number of electrons of spin σ that `density` has in the orbital c.
+    let electrons =
+        |of_spin: &Matrix| expectation_values(orbitals.coefficients(), &(system.overlap() * of_spin * system.overlap()));
+    let (alpha, beta) = (electrons(density.alpha()), electrons(density.beta()));
+    // The closed and the open orbitals of each symmetry.
+    let mut groups: BTreeMap<SymmetryLabel, FilledOrbitals> = BTreeMap::new();
+    for &i in &filled.full {
+        groups.entry(orbitals.labels()[i].symmetry).or_default().full.push(i);
+    }
+    for &i in &filled.half {
+        groups.entry(orbitals.labels()[i].symmetry).or_default().half.push(i);
+    }
+    let mut chosen = FilledOrbitals::default();
+    for (symmetry, FilledOrbitals { full, half }) in groups {
+        let n_closed = full.len();
+        let mut occupied = [full, half].concat();
+        // The electrons in a symmetry aren't an exact integer if `density` is of another geometry.
+        let has = |electrons: &[f64], n: usize| {
+            let sum: f64 = (0..orbitals.len())
+                .filter(|&i| orbitals.labels()[i].symmetry == symmetry)
+                .map(|i| electrons[i])
+                .sum();
+            (sum - n as f64).abs() < 0.5
+        };
+        if has(&beta, n_closed) && has(&alpha, occupied.len()) {
+            occupied.sort_by(|&i, &j| beta[j].total_cmp(&beta[i]));
+        }
+        chosen.half.extend(occupied.split_off(n_closed));
+        chosen.full.extend(occupied);
+    }
+    chosen.map_indices(|i| i)
+}
+
+/// Returns a matrix that raises the open orbitals of `density` where they are less than
+/// [`OPEN_SHELL_GAP`] above the closed ones of the same symmetry, or `None` if they are nowhere.
+///
+/// Closed and open orbitals of nearly equal energy in the effective Fock matrix `fock` would mix
+/// strongly in the next iteration, although their order means nothing. With `S c` for each open
+/// orbital `c`, the matrix is the sum of `shift S c cᵀ S`, with one shift per symmetry. It commutes
+/// with the density in the sense of the convergence test, so it doesn't change the solution.
+fn separation(system: &ScfSystem<'_>, fock: &Matrix, density: &Density) -> Option<Matrix> {
+    let s = system.overlap();
+    // The eigenvalues of P/2 are 1 for closed, ½ for open and 0 for empty orbitals. So large a
+    // multiple of it separates the three groups, and `fock` determines the orbitals within each.
+    let mut filling = Matrix::zeros(s.nrows(), s.ncols());
+    filling.add_scaled(0.5, &(s * density.total() * s));
+    let mut separated = fock.clone();
+    separated.add_scaled(-100.0 * fock.max_abs(), &filling);
+    // A matrix that can't be diagonalised makes the next orbitals fail, which gives the error.
+    let orbitals = Orbitals::of(system, &separated).ok()?;
+    let c = orbitals.coefficients();
+    let (energies, fillings) = (expectation_values(c, fock), expectation_values(c, &filling));
+
+    // The highest closed and the lowest open energy of each symmetry.
+    let mut edges: BTreeMap<SymmetryLabel, (f64, f64)> = BTreeMap::new();
+    let mut open = Vec::new();
+    for (i, (&energy, &filling)) in energies.iter().zip(&fillings).enumerate() {
+        let symmetry = orbitals.labels()[i].symmetry;
+        let (closed_top, open_bottom) = edges.entry(symmetry).or_insert((f64::NEG_INFINITY, f64::INFINITY));
+        if filling > 0.75 {
+            *closed_top = closed_top.max(energy);
+        } else if filling > 0.25 {
+            *open_bottom = open_bottom.min(energy);
+            open.push((i, symmetry));
+        }
+    }
+    let raised: Vec<(usize, f64)> = open
+        .into_iter()
+        .map(|(i, symmetry)| {
+            let (closed_top, open_bottom) = edges[&symmetry];
+            (i, closed_top + OPEN_SHELL_GAP - open_bottom)
+        })
+        .filter(|&(_, shift)| shift > 0.0)
+        .collect();
+    if raised.is_empty() {
+        return None;
+    }
+    let sc = s * c;
+    let scaled = Matrix::from_fn(sc.nrows(), raised.len(), |mu, k| {
+        let (i, shift) = raised[k];
+        shift.sqrt() * sc[(mu, i)]
+    });
+    Some(&scaled * scaled.transpose())
+}
+
+/// Returns the energies of `orbitals` without the matrix `separation` of [`separation`], which was
+/// added to their Fock matrix.
+fn energies_without(orbitals: &Orbitals, separation: &Matrix) -> Vec<f64> {
+    let shifts = expectation_values(orbitals.coefficients(), separation);
+    orbitals
+        .energies()
+        .iter()
+        .zip(shifts)
+        .map(|(energy, shift)| energy - shift)
+        .collect()
+}
+
+/// Returns `cᵀ M c` for each column `c` of `coefficients` and the matrix `M`.
+fn expectation_values(coefficients: &Matrix, matrix: &Matrix) -> Vec<f64> {
+    let product = matrix * coefficients;
+    (0..coefficients.ncols())
+        .map(|i| {
+            (0..coefficients.nrows())
+                .map(|mu| coefficients[(mu, i)] * product[(mu, i)])
+                .sum()
+        })
+        .collect()
 }
 
 /// Returns the effective Fock matrix described at [`rohf`], from the Fock matrices `alpha` and
@@ -347,6 +530,7 @@ mod tests {
     };
     use super::*;
     use crate::test_utils::{
+        CC_PVDZ_H_HE,
         CC_PVTZ_LI,
         PYSCF_TOLERANCE,
         SUGGESTED,
@@ -359,6 +543,7 @@ mod tests {
     use crate::{
         UhfSettings,
         rhf,
+        rohf_follow,
         uhf,
     };
 
@@ -580,6 +765,75 @@ mod tests {
         let restarted = rohf(&system, &mut jk, &settings).unwrap();
         assert_eq!(restarted.n_iterations, 2);
         assert_approx_eq!(abs => restarted.energy, CH2_CC_PVDZ.energy, PYSCF_TOLERANCE);
+    }
+
+    #[test]
+    fn test_density_with_other_occupation() {
+        // The singlet has an a′ orbital closed that the triplet half-fills, and a″ empty.
+        let (ch2, basis) = CH2_CC_PVDZ.system(CC_PVDZ_HCNO);
+        let singlet = molecule(CH2_CC_PVDZ.atoms, 0, 1);
+        let (system, mut jk) = setup(&singlet, &basis);
+        let closed_shell = rhf(&system, &mut jk, &ScfSettings::new(SUGGESTED)).unwrap();
+        let (system, mut jk) = setup(&ch2, &basis);
+        let settings = RohfSettings {
+            guess: Guess::Density(closed_shell.density),
+            ..RohfSettings::new(TIGHT)
+        };
+        CH2_CC_PVDZ.check("CH2", &rohf(&system, &mut jk, &settings).unwrap());
+    }
+
+    #[test]
+    fn test_open_orbital_below_closed_one() {
+        // He and He⁺ so far apart that they don't interact: the unpaired electron is bound more
+        // strongly than the pair.
+        let he2 = molecule(&[("He", [0.0, 0.0, -50.0]), ("He", [0.0, 0.0, 50.0])], 1, 2);
+        let basis = ao_basis(&he2, CC_PVDZ_H_HE, ShellKind::Spherical);
+        let mut separate = 0.0;
+        for (charge, multiplicity) in [(0, 1), (1, 2)] {
+            let atom = molecule(&[("He", [0.0; 3])], charge, multiplicity);
+            let basis = ao_basis(&atom, CC_PVDZ_H_HE, ShellKind::Spherical);
+            let (system, mut jk) = setup(&atom, &basis);
+            separate += rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap().energy;
+        }
+
+        // With the full symmetry the atoms share the charge.
+        let (system, mut jk) = setup(&he2, &basis);
+        let shared = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+        assert!(shared.energy > separate + 0.01);
+        for symmetry in [plane(), Symmetry::None] {
+            let (system, mut jk) = setup_with(&he2, &basis, &symmetry);
+            let settings = RohfSettings {
+                guess: Guess::Density(shared.density.clone()),
+                ..RohfSettings::new(TIGHT)
+            };
+            let shared = rohf(&system, &mut jk, &settings).unwrap();
+            let followed = rohf_follow(&system, &mut jk, shared, &settings);
+            assert!(
+                followed.failure.is_none() && followed.stability.unwrap().is_stable(),
+                "{symmetry:?}"
+            );
+            let localised = followed.solution;
+            // What is left is the polarisation of He, 1e-9.
+            assert_approx_eq!(abs => localised.energy, separate, 1e-8, "{symmetry:?}");
+            assert_eq!((&localised.open, &localised.closed), (&vec![0], &vec![1]), "{symmetry:?}");
+
+            // The orbital energies are those of the effective Fock matrix of the density, in order.
+            let energies = localised.orbitals.energies();
+            assert!(energies.is_sorted());
+            let (_, [alpha, beta]) = energy_and_focks(&system, &mut jk, &localised.density);
+            let fock = effective_fock(system.overlap(), &localised.density, &alpha, &beta);
+            let expected = expectation_values(localised.orbitals.coefficients(), &fock);
+            assert_approx_eq!(abs iter => energies, &expected, 1e-8, "{symmetry:?}");
+
+            // The solution is found again from its density.
+            let settings = RohfSettings {
+                guess: Guess::Density(localised.density),
+                ..settings
+            };
+            let again = rohf(&system, &mut jk, &settings).unwrap();
+            assert_eq!((again.n_iterations, again.open), (2, vec![0]), "{symmetry:?}");
+            assert_approx_eq!(abs => again.energy, localised.energy, 1e-10, "{symmetry:?}");
+        }
     }
 
     #[test]

@@ -173,7 +173,9 @@ pub enum ScanStart {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanOccupation {
-    /// The orbitals of lowest energy at every point, or those given in `scf.occupation`.
+    /// The orbitals of lowest energy at every point, or those given in `scf.occupation`. With
+    /// `rohf` and `start: "previous_point"`, the orbitals with two electrons among them are those
+    /// most similar to the ones at the point whose density is the start.
     #[default]
     Lowest,
     /// As many orbitals per symmetry species as at the point whose density is the start, so that

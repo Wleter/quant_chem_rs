@@ -15,6 +15,7 @@ use qc_symmetry::{
 };
 use qc_utils::memory::MemoryBudget;
 
+pub(crate) const CC_PVDZ_H_HE: &str = include_str!("../../qc_basis/test_data/cc-pvdz_h_he.json");
 pub(crate) const CC_PVTZ_LI: &str = include_str!("../../../basis_files/cc-pvtz_li.json");
 
 /// The errors of the orbital energies are several times the commutator.
