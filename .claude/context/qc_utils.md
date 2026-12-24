@@ -7,8 +7,8 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
 
 **Depends on (internal):** none · feature `input`: `serde`, `serde_json`, `schemars`,
 `jsonschema` (no default features, `resolve-file` only, so no HTTP stack), `thiserror`; feature
-`memory`: `thiserror`; feature `file-hash`: `sha2`, `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis` (`file-hash`), `qc_scf` (`input`), `qc_calculation` (`input`, `memory`, `file-hash`)
-(tests, `input`)
+`memory`: `thiserror`; feature `file-hash`: `sha2`, `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis` (`file-hash`), `qc_scf` (`input`), `qc_calculation` (`input`, `memory`, `file-hash`),
+`qc_scan` (`input`, `file-hash`), `qc_cli` (`input`); tests of the other crates
 
 ## Modules
 

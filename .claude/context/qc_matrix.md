@@ -6,8 +6,7 @@ The backend is faer 0.24, used only inside this crate through zero-copy views of
 Entry points: `Matrix`, `MatrixRef`, `MatrixMut`, `*`, `+`, `-`, `MatrixRef::symmetric_eigen`.
 
 **Depends on (internal):** none (dev: `qc_utils`) · external `faer`, `thiserror` · **Used by:**
-every numerical crate (`qc_shell`, `qc_integral`, `qc_operator`, `qc_jk`, `qc_iteration`, `qc_scf`,
-`qc_hartree_fock`)
+every numerical crate and `qc_calculation`
 
 ## Modules
 

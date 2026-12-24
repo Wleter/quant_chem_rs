@@ -57,11 +57,11 @@ changes are noted as `Deviation: <what and why>`.
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
-| D19 | Output formats | M6 | decided for single points: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans with D24 |
+| D19 | Output formats | M6 | decided: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans in D24 (2026-12-23) |
 | D20 | User interface (CLI, library, Python) | M6 | decided: CLI (`clap`) main for now, Python later; `qc_calculation` + `qc_cli` (2026-12-21) |
 | D21 | Error-handling policy | M0 | decided: proposal confirmed, `thiserror` in libraries + `anyhow` in applications (2026-12-14) |
 | D22 | Reuse from `coupled_chan_rs` | M0 | decided: `assert_approx_eq!` copied, `unit_systems` as pinned git dependency (2026-12-14); nothing further is taken from there (2026-12-23) |
-| D23 | Crate layout | M0 | partly decided: prefix `qc_`; `qc_integral` (owns `Shell`, `PointCharge`), `qc_utils`, `qc_molecule`, `qc_basis`, `qc_matrix`; `qc_scf` agreed for J/K (2026-12-14/15) |
+| D23 | Crate layout | M0 | decided up to M8 (crates in `workspace.md`); post-HF crates open |
 | D24 | PES scan specification and coordinates | M7 | decided: grid tree with quadrature; diatomic, Jacobi, formulas, geometry lists; shared input, index ranges `-i`; CSV via `collect` (2026-12-23) |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15); dev profile at `opt-level = 3` (2026-12-23) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
@@ -69,7 +69,7 @@ changes are noted as `Deviation: <what and why>`.
 
 | Milestone | Status |
 |-----------|--------|
-| M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); masses and D15 open |
+| M0 Workspace infrastructure | done in substance (covered by M1, M2, 2c6308c); D15 open |
 | M1 Molecule and basis sets | done (1f8f9fd) |
 | M2 One-electron integrals | done (98c1df3) |
 | M3 Two-electron integrals | done (7102457); no further optimisation for now (author, 2026-12-16) |
@@ -78,7 +78,7 @@ changes are noted as `Deviation: <what and why>`.
 | M6 Input, output, CLI | done (closed by the author 2026-12-23) |
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
-| M8 UHF / ROHF | UHF agreed (2026-12-23), done; stability analysis agreed (2026-12-23), done; ROHF agreed (2026-12-23), done with its stability analysis |
+| M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -89,15 +89,14 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M3 are agreed or done; M4 onwards are proposals, refined in each milestone's design step.
+M0–M8 are done; M9 onwards are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M0 Workspace infrastructure — done in substance (2026-12-15)
 Done inside M1/M2 when first needed: crate skeletons (D23), `.cargo/config.toml` and the
 `release-lto` profile (D25, 2c6308c), `assert_approx_eq!` in `qc_utils` and the `criterion`
 harness (D22, 7c45e56), constants via `unit_systems` and element data in `qc_molecule` (D6,
-e05aebe), `thiserror` error enums per library crate (D21; `anyhow` arrives with M6). Deferred:
-standard masses and isotopes (until properties or mass-weighted scans need them). Still open:
+e05aebe), `thiserror` error enums per library crate (D21). Isotope masses came with M7.2. Still open:
 D15, the rest of D23.
 
 ### M1 Molecule and basis sets — done (agreed 2026-12-14, done 1f8f9fd)
@@ -131,50 +130,12 @@ Deviations: PySCF's Cartesian normalisation differs from D4 for `l ≥ 2`, so re
 rescaled in the scripts; multipoles moved to F5; `qc_utils` created here instead of M0.
 
 ### M3 Two-electron integrals — done (agreed 2026-12-14/15, closed by the author 2026-12-16, 7102457)
-Design of increment 2 (author, 2026-12-15):
-- Storage: 8-fold packed (`ij = i(i+1)/2 + j`, `i ≥ j`, then the same over pair indices),
-  memory `~N⁴/8` doubles, reserved from a `MemoryBudget`. Quartet kernel crate-private.
-- Schwarz screening: `Q_ab = max √(ab|ab)` per shell pair, skip quartets with `Q_ab Q_cd < τ`,
-  default `τ = 1e-12`, configurable; element-by-element tests with `τ = 0`.
-- J/K: `J[D]_μν = Σ (μν|λσ) D_λσ`, `K[D]_μν = Σ (μλ|νσ) D_λσ`, linear in `D`, so independent
-  of D8. Trait in a new crate `qc_scf` (part of D23), sketch
-  `fn build(&mut self, densities: &[MatrixRef], request: JkRequest) -> Vec<Jk>` with `JkRequest
-  { J, K, JK }`, J and K separate, used as `&mut dyn`; first implementation in-core over the
-  packed tensor. Matrices at the interface are `qc_matrix` types (D26).
-- Not in M3.2: direct SCF, density fitting, parallelism (D15), fast kernel (increment 3).
-
-1. [x] ERI kernel for one shell quartet, reference path (crate-private
-   `two_electron::electron_repulsion_quartet`). (done: 9917bee)
-
-   Before 2a (author, 2026-12-15): [x] crate `qc_matrix` (D26), all crates migrated off faer
-   types. (done: 400296b)
-2a. [x] `qc_integral::EriTensor`: packed tensor, Schwarz screening, loop over unique quartets
-   with the M3.1 kernel; storage reserved from `qc_utils::memory::MemoryBudget` before any
-   integral is computed (author, 2026-12-15). Deviation: screening tested on a distant STO-3G
-   water dimer, because H2O cc-pVDZ has no quartet below 1e-3. (done: dadb258, cac283c)
-- [x] **Accuracy check** (agreed 2026-12-16; before 2b; done: ea645e5). Finding: the unexplained deviations (V
-   on an f–f diagonal, 2.2e-13 of −16.9 Eₕ; worst ERI element of H2O STO-3G, 9.2e-15 of 0.53)
-   are PySCF's error; ours are 2.7e-15 and 3.3e-16 (table in `qc_integral.md`). Deviation: the
-   mpmath evaluator (`reference_scripts/exact_integrals.py`) uses Rys polynomials with Boys
-   moments instead of McMurchie–Davidson, to be independent of our recurrences. Outcome (author,
-   2026-12-16): V and single ERI tensor elements are tested against mpmath values (5e-14,
-   5e-15), PySCF stays the reference elsewhere; `assert_approx_eq!` got an absolute form
-   (`abs =>`), replacing the local comparison helpers.
-2b. [x] Crate `qc_scf`: J/K trait `JkBuilder` and the in-core implementation `InCoreJk`, vs.
-   PySCF `get_jk` within 7.7e-14 Eₕ; benchmark in `qc_scf.md`. (done: c180ce5)
-3. [x] Shell-pair precomputation and optimised ERI path (`ShellPair`, `EriKernel`) tested against
-   increment 1, which is now compiled for tests only; `criterion` baseline vs. PySCF in
-   `qc_integral.md`. Finding: on par with PySCF per quartet class, 4–7 times slower for water in
-   cc-pVDZ. (done: 67f3dde)
-4. [x] General contractions (agreed 2026-12-16): shells with the same centre, `l` and kind that
-   share primitives are computed together (`ShellGroup`). H2O cc-pVDZ 16.1 → 4.2 ms (PySCF 3.7),
-   (H2O)3 917 → 250 ms (PySCF 126). (done: fdbf8c1)
-5. [x] Skip negligible primitive pairs by their Schwarz bounds, with a threshold of `τ/100`
-   (decided 2026-12-16, over a cutoff on the overlap exponent): (H2O)3 259 → 134 ms with default
-   τ (PySCF 126). `cargo flamegraph` works, profiles in `qc_integral.md`. (done: 9f9cf3d)
-6. [x] Evaluate 2, 4 or 8 ket primitives at once (`PrimitiveBatches`; agreed 2026-12-16): Boys,
-   recurrence and ket contraction. (H2O)3 with default τ 136 → 76 ms (PySCF 126), H2O 4.4 → 2.4
-   (PySCF 3.7). (done: 7102457)
+Delivered: packed `EriTensor` with Schwarz screening and `MemoryBudget`, fast kernel with shell pairs, general contractions,
+primitive cutoff and batches, tested against a simple reference kernel; matrices moved to `qc_matrix` (D26); J/K trait and
+in-core J/K. (H2O)3 cc-pVDZ with default τ 76 ms (PySCF 126). Numbers and pitfalls in `qc_integral.md`, `qc_jk.md`.
+- Accuracy check (ea645e5): deviations from PySCF were PySCF's. V and single ERI elements are tested against mpmath values with
+  a method independent of our recurrences (author, 2026-12-16); PySCF stays the reference elsewhere.
+- Screening is tested on a distant water dimer, because H2O cc-pVDZ has no quartet below 1e-3.
 
 ### M4 Minimal RHF — done (agreed 2026-12-16, done a309e41)
 `Orthogonalization` (D10), `Density`, `ScfSystem`, RHF iterations. `Convergence` has no `Default` in Rust (author).
@@ -184,13 +145,9 @@ shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees with us.
 ### M5 Robust SCF — done (agreed 2026-12-16, done 36f0f5d, closed by the author 2026-12-23)
 DIIS, SAP guess, orbital symmetry (`qc_symmetry`, linear and planar), occupations per symmetry, damping and level
 shift. Refactoring R1–R5 in between gave the crates `qc_shell`, `qc_operator`, `qc_jk`, `qc_iteration`,
-`qc_hartree_fock`. Kept for later:
-- The SCF loop moves from `qc_hartree_fock` into `qc_scf` when it becomes generic over spin (M8); `Diis` stays
-  matrix-only until CCSD needs more. Two-electron integrals in the style of R2: F34, F35. MOM: F36.
-- UHF: one table of occupations per spin; components of a `Λ > 0` pair separately only if M8 needs them.
-- N2 at 4.0 bohr from the core guess ends in another state than from SAP; damping and level shift don't help there
-  (todo: half-filled π pair).
-- Moved out (author): stability analysis to M8, charges and dipole to after M7.
+`qc_hartree_fock`. Kept for later: `Diis` stays matrix-only until CCSD needs more; two-electron integrals in the
+style of R2: F34, F35; MOM: F36.
+- N2 at 4.0 bohr from the core guess ends in another state than from SAP; damping and level shift don't help there.
 
 ### M6 Input, output, CLI — done (agreed 2026-12-21, done afc5c44, closed by the author 2026-12-23)
 `qc_calculation` and `qc_cli` with `run`, `check`, `schema`; decisions in D18–D20 and `workspace.md`, structure in the
@@ -229,105 +186,26 @@ Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈
 3. [x] Output switches `charges` and `dipole` (default on), schemas (done: 45c5fc7); `collect` adds the dipole components to the scan
    tables, charges stay in the files of the points. Dipole about the origin of the input coordinates.
    `surface.csv` keeps energies only; dipoles are in `surface.json` and `points.csv`.
-- Possible later (author): dipole about the centre of mass; needs masses in `qc_molecule`.
+- Possible later (author): dipole about the centre of mass (`qc_molecule` has isotope masses since M7.2).
 
-### M8 UHF / ROHF — UHF agreed 2026-12-23
-Pople–Nesbet equations (Szabo–Ostlund 3.8), `F^σ = h + J[P] − K[P^σ]` (D8), one J/K call for both densities. DIIS with
-common coefficients for both spins, threshold on the larger commutator, damping and level shift per spin. `⟨S²⟩` and
-`S(S+1)` in the output. Atomic spin populations left out. Decisions (author, 2026-12-23):
-- **Π states of linear molecules:** the true UHF solution, with only a plane as symmetry (`symmetry: { plane: "xz" }`, labels
-  `a′`/`a″`). A half-filled `Λ > 0` pair with full linear symmetry ends in an error that names this. Reason: its density
-  couples σ and δ, which the blocks ignore. PySCF cc-pVDZ `Coov` vs. no symmetry: CH 2.1 mEₕ too high (R = 2.116), OH and NO
-  (2.175) not converged; O2 triplet unaffected. Counts per species then suffice, components aren't needed. Rejected:
-  convergence only within blocks, averaging over the pair.
-- **Input:** `scf.occupation: { alpha: {…}, beta: {…} }` for UHF, RHF keeps the flat map; schema chosen by `method`.
-- **Broken-symmetry singlets:** with stability analysis (increment later), not by a mixing option. Until then a singlet
-  gives the RHF solution. H2 cc-pVDZ at 5 bohr: −0.8524 (RHF) vs. −0.9991 Eₕ; needs no g/u symmetry.
-- **Structure:** one loop in `qc_scf` behind the trait `ScfMethod`; RHF, UHF, ROHF supply what differs.
-- **Output:** one list of orbitals with a `spin` field; `occupation_per_symmetry` has the form of the input.
-
-References, PySCF cc-pVDZ (own basis copy, to be regenerated from our files), Eₕ and `⟨S²⟩`: H −0.4992784034, 0.75; Li
-−7.4324205276, 0.750001; O2 triplet R = 2.282 −149.6277429699, 2.033056; CH2 triplet (C 0; H 0, ±1.8693, 0.8154)
-−38.9268076154, 2.015564; OH R = 1.8324 without symmetry −75.3938468673, 0.754599.
-1. [x] Shared loop `qc_scf::iterate`, `Density` with β. (done: 3ece3e1) RHF bit-identical to 45c5fc7.
-2. [x] `uhf` in the library, `⟨S²⟩`, occupations per spin (`ScfSettings<SpinOccupation>`), the error for half-filled pairs, also
-   for RHF and for converged iterations. (done: 0ef4fc7)
-3. [x] Input and output: `method: "uhf"`, schemas, energy components, `spin_squared { expectation, exact }`, multiplicity
-   check in `resolve`. (done: a9d679c)
-4. [x] Scans: β density in the saved points; the files of RHF scans are unchanged. (done: 0dd3834) `⟨S²⟩` in the tables of
-   `collect`: todo, possible.
-
-#### Stability analysis (F11) — agreed 2026-12-23
-Lowest eigenvalue of the real orbital Hessian: RHF against RHF and UHF (singlet and triplet rotations), UHF against UHF.
-Complex and GHF solutions left out. Module `stability` in `qc_hartree_fock`. Decisions (author, 2026-12-23):
-- **Algorithm:** Davidson with one J/K build per step, so that it works with direct SCF and density fitting. The full Hessian only
-  in tests (one build per occupied–empty pair).
-- **Following only within the given symmetry:** otherwise a warning that names the fix, e.g. `symmetry: { plane: "xz" }`.
-  Rejected: lowering the symmetry automatically (labels would change within a scan).
-- **Input:** `scf.stability: "none" | "check" | "follow"`, default `"none"` (the check may cost as much as the SCF); `follow`
-  only for UHF at first.
-- **Fixed `occupation`:** only rotations that keep the counts are followed, a warning for the others.
-- **Output:** lowest eigenvalue, symmetry of its rotation, stable or not, steps followed. Eigenvalues that are zero count as
-  stable (singlet O2, −3e-12). Still unstable at the end: `converged` with a warning.
-- **Failed SCF after a rotation:** the unstable solution is kept, `converged` with a warning, so that a scan has no gap (author,
-  2026-12-23). Rejected: the run counts as `failed`.
-
-The search must cover every symmetry class: PySCF 2.15.1 `stability()` calls stretched H2 stable, although its full Hessian has a
-negative eigenvalue. References from that Hessian (`newton_ah.gen_g_hop_uhf`, its normalisation), cc-pVDZ, R in bohr:
-RHF energy, lowest eigenvalue → energy after following, `⟨S²⟩`:
-H2 2.2: −1.0683470724, 0.020763 (stable); 2.4: −1.0469593185, −0.025180 → −1.0480542269, 0.166075; 3.0: −0.9862998432, −0.133599
-→ −1.0155429723, 0.678226; 5.0: −0.8524243656, −0.323480 → −0.9990589141, 0.985445. N2 3.0: −108.6062258065, −0.273183 →
-−108.7902722684, 1.899309. O2 singlet 2.282: −149.5429153701, −0.128723 → (2 steps) −149.6013419966, 1.015441. O2 triplet
-2.282: 0.022787 (stable). Li2 cc-pVTZ RHF is unstable also near its minimum (5.05): 4.0 −0.030914, 5.05 −0.014869, 5.2 −0.013256
-(each twice), 8.0 −0.062856.
-1. [x] Davidson solver `qc_iteration::lowest_eigenpairs`. (done: 31632fe)
-2. [x] Hessian and stability check for RHF and UHF in the library: `rhf_stability`, `uhf_stability`, one Davidson run per symmetry
-   of the rotation (`Σg⁺`, `Σu⁻`, `Πu`, …). The cost is above the estimate of the design: 40–83 J/K calls, about 2–7 times the SCF
-   time (see `qc_hartree_fock.md`). (done: c4a2ea8)
-3. [x] Following in the library: `uhf_follow`, from a UHF solution (a singlet starts from the RHF one). Fixed occupations need no
-   separate rule: totally symmetric rotations, the only ones followed, keep the counts. Singlet O2 with a plane stops after the
-   first of its two steps (−149.5633, `A″` still unstable), the lower solution needs no symmetry. (done: f09f3e4)
-4. [x] Input, output, scans and schemas: `scf.stability`, `stability { stable, lowest, followed }`, `timings.stability`. `uhf_follow`
-   always returns its last solution, with the failure beside it. An analysis that doesn't converge is a warning too, no error.
-   `follow` with RHF is an error of `resolve`. (done: 86e36bd) Stability in the tables of `collect`: todo, with `⟨S²⟩`.
-
-#### ROHF (F8) — agreed 2026-12-23
-High spin only: closed orbitals with two electrons, open ones with one, all spin up. Open-shell singlets left out. One set of
-orbitals of Roothaan's effective Fock matrix (Rev. Mod. Phys. 32, 179 (1960), citation verified): blocks closed–open
-`F^β`, open–virtual `F^α`, closed–virtual `F^c = (F^α + F^β)/2`. Energy and J/K call as UHF. DIIS and the threshold use the
-commutator with `P/2`, which for a closed shell is that of RHF. On the orthonormal functions the virtual projector is
-`1 − P^α S`, so no `S⁻¹`. Π states of linear molecules need a plane, as in UHF. Decisions (author, 2026-12-23):
-- **Diagonal blocks:** `F^c` for all three (Guest–Saunders, as PySCF). Drawback: energies of the open orbitals are no
-  ionisation energies (OH −0.229, with `F^α` −0.630 Eₕ), a possible todo. Rejected: `F^α` for open and virtual (Davidson;
-  OH and CN didn't converge in a prototype), Roothaan's original coefficients.
-- **Input:** `scf.occupation: { alpha, beta }` as UHF; a count of β above that of α is an error.
-- **Stability analysis:** increment 4, against ROHF determinants only.
-
-References, PySCF cc-pVDZ (Li cc-pVTZ), geometries of `reference_scripts/uhf.py`, Eₕ (reproduced by `rohf.py`): H −0.4992784034;
-Li −7.4326788559; N −54.3884142370; O2 triplet −149.6080683893; CH2 −38.9215740575; OH −75.3900112755; CH −38.2687804545.
-O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ lower exists. O2 at R = 4: PySCF's default start gives
-−149.2150, following its instability about −149.4639; scanning outwards from the minimum doesn't avoid it (see 4).
-1. [x] Orbitals with one electron of two in `qc_scf::iterate` (`FilledOrbitals`) and the level shift; RHF and UHF bit-identical. (done: 9746cbe)
-2. [x] `rohf` in the library vs. PySCF. Mixed occupations: aufbau for one spin follows the fixed counts of the other. (done: 63a3714)
-3. [x] Input, output, schemas, scans. No `spin_squared` in the output (definite spin). (done: ecc1052)
-4. [x] Stability analysis of ROHF, agreed 2026-12-24. Decisions (author):
-   - Only against other ROHF determinants, for singlets too (so H2 at 5.0 is stable with `rohf`, unstable with `rhf`).
-   - `check` and `follow`; following keeps the given symmetry and ends in a minimum, not necessarily the lowest.
-   - Normalisation: closed→empty rotations count for both spins, so singlets have the singlet eigenvalues of `rhf_stability`.
-     Rejected: every rotation once (PySCF).
-   - New `RotationSpin::Restricted` (`restricted` in the output).
-   - One generic `Followed<S>` replaces `FollowedUhf`.
-
-   Increments: 4a. [x] `rohf_stability` vs. PySCF, 2–5 times the SCF time. (done: c0d5f51) 4b. [x] `Followed<S>`, the rotation `exp(θκ)` of three groups (also for UHF),
-   `rohf_follow`. (done: c0ad9b8) 4c. [x] Input, output, warnings, schemas, scans
-   instead of the error `NoRohfStability`. (done: f7cbe45)
-   Prototype (Python, no symmetry, cc-pVDZ, geometries of `uhf.py`): Hessian `½ Σ_σ (tr δP^σ δF^σ + tr F^σ [κ,[κ,P^σ]])` over
-   closed→open, closed→empty, open→empty; equal to PySCF's `newton_ah.gen_g_hop_rohf` and to finite differences of the energy.
-   Lowest eigenvalues, closed→empty counted for both spins as in `rhf_stability`: CH2 0.266955; OH, CH 0; O2 2.282 −0.011086
-   (twice, πu→πg) → −149.6082569125; N2 3.0 singlet −0.057824 (twice) → −108.6213069145; O2 4.0 −0.405669 (twice) →
-   −149.3996613288 (a minimum), but its third, −0.321988, → −149.4638587: following the lowest doesn't always reach the lowest solution.
-   Scanning O2 outwards from 2.282 with the previous density stays on the unstable solution (−149.2149966 at 4.0).
-   `F^α` between closed and empty orbitals isn't zero (0.03–0.07 Eₕ), so open-shell ROHF is no stationary point of UHF.
+### M8 UHF / ROHF, stability analysis — done (agreed 2026-12-23/24, done 061687c)
+Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`, reference energies in the
+`reference_values.rs` files written by `uhf.py`, `rohf.py` and `stability.py`. Reasons and rejected alternatives (author):
+- **UHF:** Pople–Nesbet (Szabo–Ostlund 3.8), DIIS with common coefficients for both spins. Atomic spin populations left out.
+- **Π states of linear molecules** use only a plane as symmetry: the density of a half-filled `Λ > 0` pair couples σ and δ, which
+  the blocks ignore (CH 2.1 mEₕ too high, OH and NO not converged). Rejected: convergence only within blocks, averaging over the pair.
+- **Broken-symmetry singlets** come from the stability analysis, not from a mixing option.
+- **Stability (F11):** complex and GHF solutions left out. Default `"none"`, since the check may cost as much as the SCF. Every
+  symmetry class is searched: PySCF 2.15.1 `stability()` calls stretched H2 stable, although its full Hessian has a negative
+  eigenvalue. Rejected: lowering the symmetry automatically (labels would change within a scan), a failed SCF after a rotation
+  counting as `failed` (gap in a scan).
+- **ROHF (F8):** high spin only, open-shell singlets left out. Effective Fock matrix of Roothaan (Rev. Mod. Phys. 32, 179 (1960)) with
+  `F^c = (F^α + F^β)/2` in the diagonal blocks (Guest–Saunders, as PySCF); energies of open orbitals are then no ionisation energies
+  (todo). Rejected: `F^α` for open and virtual (Davidson; OH and CN didn't converge), Roothaan's original coefficients.
+- **ROHF stability** only against ROHF determinants, for singlets too. Following ends in a minimum, not necessarily the lowest:
+  O2 at 4.0 bohr reaches −149.3997 Eₕ, a solution at −149.4639 exists. Scanning outwards with the previous density stays on the
+  unstable solution (−149.2150).
+- `⟨S²⟩` and stability in the tables of `collect`: todo, possible.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -427,61 +305,29 @@ same functions are dropped with and without symmetry and independent of the orie
 Rejected: accepting a possibly different drop near the threshold; no symmetry for Cartesian bases.
 
 ### D11 Initial guess — decided (2026-12-16)
-Superposition of atomic potentials (SAP) by default, in PES scans the previous point's density.
+Superposition of atomic potentials (SAP) by default, in PES scans the previous point's density. SAP replaces `−Z/r` by the
+screened potential `−Z_eff(r)/r` of the free atom, so the first orbitals of heavy atoms aren't too low and tight as from the
+core guess. It needs one diagonalisation and no two-electron integrals. It doesn't change the energy of a given state, but can
+decide which state is found.
 
-How it works: the core guess lets every electron see the bare charge `Z`, so the orbitals of heavy
-atoms come out too low and too tight and electrons pile up there. SAP replaces `−Z/r` by
-`−Z_eff(r)/r` of the free atom: `Z_eff = Z` at the nucleus and 0 far away, where the atom's own
-electrons screen it (O: 8, 4.6 at 0.3 bohr, 1.8 at 1, 0.3 at 4). The first orbitals are those of
-`T + Σ_atoms −Z_eff(r)/r`, one diagonalisation without two-electron integrals. The potential only
-starts the iterations and doesn't change the converged energy of a given state, but it can decide
-which state is found.
-
-Data: `Z_eff(r) = Z + Σ_k c_k erf(√α_k r)`, i.e. Gaussian-smeared charges `c_k` with `Σ c_k = −Z`,
-a few pairs `(α_k, c_k)` per element (O: 11 in the large fits). They come from fully numerical
-atomic calculations (Lehtola, Visscher, Engel, <https://doi.org/10.1063/5.0004046>) and don't
-depend on the orbital basis set or the molecule. The Basis Set Exchange has four fits for
-Z = 1–118: `sap_helfem_small/large` (non-relativistic) and `sap_grasp_small/large` (four-component
-relativistic, finite nuclei; for D27), 200–300 kB of JSON each. In the M5 prototype the fits
-differ by at most 5 plain and one DIIS iteration.
-
-Data source (author, 2026-12-16/17): `sap_helfem_large` and `sap_grasp_large` are bundled in
-`crates/qc_scf/data/sap/`, an exception to D5. The default guess then works without a file, and
-the data is a fixed table, not a choice that affects results like a basis set. The default is
-HelFEM; GRASP is for relativistic calculations (D27). The BSE library is BSD-3-Clause (the data
-has no separate statement), so its licence text lies next to the files and must accompany
-distributed binaries.
+Data (author, 2026-12-16/17): fits of numerical atomic calculations (Lehtola, Visscher, Engel,
+<https://doi.org/10.1063/5.0004046>), independent of basis set and molecule. `sap_helfem_large` (default) and
+`sap_grasp_large` (relativistic, for D27) are bundled in `crates/qc_scf/data/sap/`, an exception to D5: a fixed table,
+not a choice that affects results. The BSD-3-Clause licence text must accompany distributed binaries.
 
 ### D12 SCF convergence acceleration — decided (2026-12-16)
 DIIS first, then damping and level shifting. EDIIS/ADIIS and second-order SCF only if needed.
 
-### D13 Point-group symmetry — decided (2026-12-16)
-Needed because the author wants to follow specific electronic states along a PEC.
-- **Extent:** orbitals only for now: symmetry-adapted functions, Fock matrix per block, labels,
-  chosen occupations. Integrals and J/K stay as they are. Using symmetry for speed (integrals,
+### D13 Point-group symmetry — decided (2026-12-16, design 2026-12-18)
+Needed because the author wants to follow specific electronic states along a PEC. Implementation in `qc_symmetry.md`.
+- **Extent:** orbitals only for now (blocks, labels, chosen occupations). Using symmetry for speed (integrals,
   transformation, CC amplitudes) is a high-priority todo entry.
-- **Groups:** diatomics first: along z, spherical functions have a definite `m`, so blocks by
-  `|Λ|` are exact, plus g/u for equal nuclei. Then atom + diatom: every such geometry is planar
-  (C_s), so functions are even (`A′`) or odd (`A″`) under reflection in the plane. General groups
-  (D2h subgroups) are a todo entry; alone they don't suffice for diatomics, because σ_g and one
-  δ_g component are both A_g in D2h.
-- **For the design:** one abstraction, labelled blocks of symmetry-adapted functions, for all
-  groups. Labels are an own type, because spin-orbit coupling (D27) replaces `Λ`, `S` by `Ω`.
-  Labels along an atom + diatom scan stay `A′`/`A″`, also at collinear points (σ → `A′`, each π
-  and δ pair → `A′` + `A″`) and T-shaped ones with equal nuclei (C2v), so that they are
-  comparable between points. Cartesian d and higher functions have no definite `m` and need
-  combining.
-- **Design (author, 2026-12-18):**
-  - The user's frame is kept: symmetry is found in any orientation, orbitals stay in the input
-    frame (rejected: reorienting as PySCF, frame differs from the input).
-  - All linear molecules (D∞h, C∞v; an atom counts as linear about z) and all planar ones (Cs),
-    not only diatomics and atom + diatom.
-  - Explicit: `Symmetry::detect(&molecule, &basis)` passed to `ScfSystem`, `Symmetry::None` to
-    switch off, a lower symmetry may be passed on purpose. Default in the input file: detect.
-  - Method: per shell, rotate into a frame with z′ along the axis (or plane normal) with real
-    rotation matrices of the harmonics, Cartesian shells first split into `r^{2k}Y` (D10); labels
-    from `m` (`Λ = |m|`, cos/sin components as separate blocks), g/u pairs
-    `(φ_A ± (−1)^l φ_B)/√2`, Cs parity `(−1)^{l′+m}`. No projection operators (infinite groups).
+- **Groups:** all linear (D∞h, C∞v, atoms) and planar (Cs) molecules. General groups (D2h subgroups) are a todo entry; alone they
+  don't suffice for diatomics, because σ_g and one δ_g component are both A_g in D2h.
+- **Labels** are an own type, because spin-orbit coupling (D27) replaces `Λ`, `S` by `Ω`. Along an atom + diatom scan they stay
+  `A′`/`A″`, also at collinear and T-shaped points, so that points are comparable.
+- **Frame:** the user's is kept. Rejected: reorienting as PySCF (frame differs from the input).
+- **Explicit:** `Symmetry::detect` or `Symmetry::None`, a lower symmetry may be passed on purpose; input default: detect.
 
 ### D27 Relativistic Hamiltonian
 *What it is:* for heavy atoms the Schrödinger equation misses important effects: scalar ones
@@ -544,20 +390,13 @@ validation and completion. Physical values with explicit `unit_systems` units (`
 "unit"]`, one `unit` field for a geometry). Examples in `coupled_chan_rs/inputs/`, parsing in
 `coupled_chan_rs/crates/coupled_chan_cli/src/problem.rs`.
 
-### D19 Output formats — decided for single points (2026-12-21)
+### D19 Output formats — decided (2026-12-21, scans with D24 2026-12-23)
 Single points: one JSON file at a path given on the command line (default next to the input),
 with a generated JSON Schema. Values in atomic units, declared once in a top-level `units` entry.
 Written also when the run fails (`status`, diagnostics), as PES scans need it. Content selected
 by flags with defaults, overridable in the input. Large arrays (coefficients, densities) and
-Molden export (F25) later. Human-readable log on stderr only, `-v`/`-q` levels.
-
-Still open, for scans (M7, with D24):
-- **JSON Lines**: one line per point, appended as computed. Robust to crashes,
-  allows restart, same as `coupled_chan_rs`'s `DataSaver` (easy to feed PES into it).
-- **Arrow/Parquet** (pure-Rust crates). Pro: efficient for large grids, read directly by
-  pandas/polars. Con: binary, extra dependency.
-- **HDF5.** Common in science, but the Rust crate binds the C library (conflicts with
-  Principle 1 in spirit).
+Molden export (F25) later. Human-readable log on stderr only, `-v`/`-q` levels. Scans: a directory with
+one JSON file per point and tables by `collect` (D24).
 
 ### D20 User interface — decided (2026-12-21)
 Library-first; the CLI is the main interface for now, Python bindings (PyO3, F29) at some point.
@@ -574,42 +413,24 @@ library crates, `anyhow` in application crates.
 `assert_approx_eq!` copied into `qc_utils`; `unit_systems` as a pinned git dependency (D6). Nothing further is
 taken from there and it is no longer consulted: this project is mature enough (author, 2026-12-23).
 
-### D23 Crate layout — partly decided (2026-12-14/15)
-Decided: prefix `qc_`; `qc_integral` (owns `PointCharge`, no molecule dependency), `qc_utils`,
-`qc_molecule`, `qc_basis`, `qc_matrix` (D26), `qc_scf`. Agreed 2026-12-17: `qc_shell` (basis
-functions, below `qc_integral` and `qc_basis`), `qc_jk` (J/K, moved out of `qc_scf`) and
-`qc_operator` (one-electron operators, R2); all three exist. Agreed 2026-12-18 (R5): every crate
-has one precise intent; `qc_iteration` (DIIS), `qc_hartree_fock` (HF methods), `qc_scf` narrowed
-to the Hamiltonian-independent SCF procedure. Agreed 2026-12-18 (D13): `qc_symmetry`.
-Open: the other crates from M4 on. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC), `qc_pes`
-(scans, interaction energies), `qc_cli`. Alternative: fewer, larger crates (simpler at the
-start, longer compile times later).
+### D23 Crate layout — partly decided (2026-12-14 to 2026-12-23)
+Decided: prefix `qc_`; every crate has one precise intent (author, 2026-12-18). The existing crates are
+listed in `workspace.md`.
+Open: the crates of M10–M13. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC); a home for
+interaction energies (M13). Alternative: fewer, larger crates (simpler at the start, longer compile times later).
 
 ### D24 PES scan specification — decided (2026-12-23)
-- **Grid:** a tree of combinations as in the author's `coupled_chan_rs` (`cartesian`, `line` = advance
-  together, `sum` = one after the other; `linear`, `log`, `points`), extended by quadrature with the
-  crate `gauss-quad` (agreed). Each variable keeps its own weight.
-- **Coordinates:** `diatomic` (`R`); `jacobi`: `r` between the atoms of the diatom (first → second),
-  `R` from its centre of mass to the atom, `θ = 0` with the atom on the second one's side, masses of
-  the most abundant isotopes unless given; the convention must be written in the schema. General
-  systems: positions as formulas of named variables, and lists of geometries. No Z-matrix.
-- **Several processes:** they share one input; also array jobs with one point per process, so points
-  are selected by 1-based index: `-i 1-5`, `-i 1`.
-- **Start:** `start: "previous_point"` (default, D11) or `"independent"` (SAP at every point). The last
-  density is saved, so that a restart continues from it.
-- **Occupation:** the lowest orbitals at every point by default, keeping the previous point's
-  occupation per symmetry as an option.
-- **Failed points** are recorded and the scan goes on.
-- **Output:** JSON per point, `qc_cli collect` writes one CSV table.
-- `coupled_chan_rs` is not consulted for M7 (author).
-- **What a point starts from (author, 2026-12-23: this or the closest of all computed points, both fine):** the
-  previous converged point, or the first point of the current line if the atoms moved less from there. Two
-  densities are kept (a restart must save both). Reason, measured at 7434864: O + H2 singlet cc-pVDZ, `r` = 2, `θ` = 90°, `R` = 4 bohr:
-  SAP, previous `R` or same `R` at the previous `θ` give −75.7608 Eₕ, the density from `R` = 10 gives −75.7340 (a
-  higher solution). No start always finds the lowest (`r` = 1.4, `θ` = 0, `R` = 6: SAP −75.7946, previous `R` −75.7935);
-  trying both and keeping the lower one is a possible later option. N2 (1.6–8 bohr) doesn't depend on the start.
-- **Input (author, 2026-12-23):** `scan: { coordinates, …, start: "previous_point" | "independent", occupation: "lowest" |
-  "previous_point" }`; `molecule` then has only `charge` and `multiplicity`.
+Conventions in `workspace.md`, details in `qc_scan.md`, `qc_calculation.md` and `qc_cli.md`. Reasons and choices (author):
+- **Grid:** a tree of combinations as in `coupled_chan_rs`, with quadrature from `gauss-quad`; each variable keeps its own weight.
+- **Coordinates:** `diatomic`, `jacobi` (its convention must be written in the schema), formulas of named variables, lists of
+  geometries. No Z-matrix.
+- **Several processes** share one input, also array jobs with one point each, so points are selected by index (`-i 1-5`).
+- **Start:** `"previous_point"` (default) or `"independent"` (SAP). Occupation: lowest orbitals by default, optionally the previous
+  point's. Failed points are recorded and the scan goes on.
+- **Which previous point:** the last converged one, or the first of the current line if the atoms moved less from there. Reason,
+  measured at 7434864: O + H2 (`r` = 2, `θ` = 90°, `R` = 4 bohr) ends at −75.7608 Eₕ from a near point or SAP, but at −75.7340, a higher
+  solution, from the density at `R` = 10. No start always finds the lowest; trying two and keeping the lower is a possible later option.
+- **Output:** JSON per point; `collect` writes `surface.json` and `surface.csv` for a complete grid, otherwise `points.csv`.
 
 ### D25 Build profile and CPU targeting — decided (2026-12-15)
 `-C target-cpu=native` for all builds (`.cargo/config.toml`), so binaries may not run on other

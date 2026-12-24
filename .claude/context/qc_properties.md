@@ -15,8 +15,8 @@ comes from. Entry points: `dipole_moment`, `mulliken_charges`, `lowdin_charges`.
 
 ## Conventions and invariants
 
-- The origin is an argument, so that a centre-of-mass frame only needs masses in `qc_molecule` (author wants it as a
-  possible later feature). It is applied as `μ(O) = μ(0) − q O`, which assumes `tr(P S)` = number of electrons.
+- The origin is an argument, for a centre-of-mass frame as a possible later feature (author). It is applied as
+  `μ(O) = μ(0) − q O`, which assumes `tr(P S)` = number of electrons.
 - Löwdin: `S`, `P` over the functions of `SymmetryAdaptedBasis` without symmetry, orthonormal within each shell. Any
   such functions give the same charges; raw Cartesian ones would depend on the orientation.
 - Functions belong to the atom at exactly the shell's position; at a shared point to the nucleus, not the ghost.

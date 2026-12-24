@@ -8,7 +8,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
 instead; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk` (dev: `qc_hartree_fock`)
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`)
 
 ## Modules
 
@@ -146,24 +146,18 @@ the same one. Baseline there (2026-12-17, 1 / 3 primitives): ssss 123 µs / 0.49
 dddd 2.67 / 73 ms, ffff 14.4 / 512 ms, H2O 5.7 ms (default τ 5.9), (H2O)3 335 ms (198). Before the
 split of `qc_shell` the same within −9 to +2 %.
 
-- Batches of ket primitives (M3.6), before → after: pppp, 3 4.44 → 2.19 ms; dddd, 3 48.2 → 27.0;
-  ffff, 3 292 → 216; H2O 4.45 → 2.32; (H2O)3 263 → 135, default τ 136 → 76 ms. Single primitives
-  don't gain (ssss, 1 8 % and ffff, 1 4 % slower). Tried: at most 4 lanes (6 % slower for water,
-  slower for the 3-primitive classes), padding instead of a left-over primitive (ffff, 3 332 ms).
+- Batches of ket primitives halve the time of contracted classes; single primitives don't gain. Tried and slower: at most
+  4 lanes, padding instead of a left-over primitive.
 - Pitfalls found in the hot loops: `chunks_exact` with a runtime length costs an integer division
   per call, and a hand-written pairwise lane sum was vectorised with slow gathers (the plain
   `iter().sum()` is faster).
-- `ShellGroup` gave a factor of 3.8 (H2O) and 3.7 ((H2O)3); without it 16.1 and 917 ms.
-- Choice of the primitive cutoff, before batches: experiment (testing worktree, 2026-12-16, best of 8, τ = 0, all pairs kept: 263 ms), dropping
-  primitive pairs by overlap exponent `αβ/p R²` or by their own Schwarz bound `√(ab|ab)`:
-  exponent > 60: 178 ms, error 1e-17; > 40: 159 ms, 1e-16; bound < 1e-16: 151 ms, 2e-16;
-  < 1e-14: 135 ms, 2e-14; < 1e-12: 123 ms, 1.3e-12; < 1e-10: 106 ms, 8e-11. For a single H2O
-  the gain is at most 4 %.
+- `ShellGroup` gave a factor of 3.8 (H2O) and 3.7 ((H2O)3).
+- Primitive cutoff by Schwarz bound, chosen over one by overlap exponent: at 1e-14 half the time for (H2O)3 with an error
+  of 2e-14; for a single H2O the gain is at most 4 %.
 - Each `compute` builds a `BoysTable` (most of the 78 µs of ssss, 1, a third of pppp, 1),
   noticeable only for tiny systems.
 - Profile of (H2O)3 with default τ: `EriKernel::compute` (setup of the batches and contractions,
   inlined) 49 %, recurrence 21 %, Boys 12 %, clearing buffers 5 %, `EriTensor::compute` 5 %.
-  Before the batches: 41, 40, 12, –, 3 %.
 
 Boys (2026-12-16, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
 

@@ -7,7 +7,8 @@ or `.xyz` file) and its conversion to `Molecule`. Entry points: `Molecule::new`,
 `input::MoleculeInput::to_molecule`, `xyz::read_xyz`, `Element`.
 
 **Depends on (internal):** `qc_utils` (`file-hash`) · external `unit_systems`, `serde`, `schemars`,
-`thiserror` (dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** `qc_basis`, `qc_calculation`, `qc_scan`
+`thiserror` (dev: `qc_utils` with `input`, `json5`, `serde_json`) · **Used by:** `qc_basis`, `qc_operator`, `qc_symmetry`, `qc_scf`,
+`qc_properties`, `qc_scan`, `qc_calculation` (dev: `qc_hartree_fock`)
 
 ## Modules
 

@@ -6,7 +6,7 @@ element, how it is computed is hidden: `basis.matrix(&operator)` (extension trai
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (potentials only), `qc_molecule`
 (`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** `qc_scf`, `qc_properties`,
-`qc_basis` (tests only, so the two depend on each other in dev builds, which Cargo allows)
+`qc_calculation` (dev: `qc_symmetry`; `qc_basis`, so the two depend on each other in dev builds, which Cargo allows)
 
 ## Modules
 

@@ -33,3 +33,8 @@ Option texts as they were in the roadmap at `claude_config` commit `80f77e5`.
 
 Increment records, designs and deviations in full as they were in the roadmap at `claude_config` commit
 `be46b40`.
+
+### M3, M8, D11, D13, D19, D23, D24 (condensed 2026-12-24)
+
+Increment records, reference energies and option texts in full as they were in the roadmap at `claude_config` commit
+`bd2231c`. The same commit has the longer crate files (one-off checks, timings before and after optimisations).

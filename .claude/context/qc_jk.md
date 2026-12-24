@@ -6,7 +6,7 @@ out of `qc_scf` in roadmap R3, so that direct SCF and density fitting can be add
 touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk`.
 
 **Depends on (internal):** `qc_integral`, `qc_matrix`, `qc_shell` (dev: `qc_basis` with `test-utils`,
-`qc_utils`, `criterion`) · **Used by:** `qc_hartree_fock`
+`qc_utils`, `criterion`) · **Used by:** `qc_hartree_fock`, `qc_calculation` (dev: `qc_properties`)
 
 ## Modules
 

@@ -7,7 +7,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
-`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf`, `qc_calculation` (dev: `qc_hartree_fock`)
+`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf`, `qc_hartree_fock`, `qc_properties`, `qc_scan`, `qc_calculation`
 
 ## Modules
 

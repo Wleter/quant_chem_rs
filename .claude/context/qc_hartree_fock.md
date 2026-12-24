@@ -71,70 +71,32 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 
 ## Verification
 
-- Following vs. PySCF (own loop in `stability.py`), cc-pVDZ, energy (tested 1e-9) and `⟨S²⟩` (1e-7): H2 2.4, 5.0 and N2 3.0 without
-  symmetry and with a plane, singlet O2 without. H2 with D∞h stays at RHF; energy curvature along the eigenvectors vs. eigenvalues
-  (1e-3). Not tested: the halving of the angle, the limit of 10 steps, an SCF that ends higher.
-- Stability vs. PySCF's complete Hessian, cc-pVDZ, ten lowest eigenvalues (tested 1e-8): H2O, N2 (2.074, 3.0), H2 (2.2, 2.4, 5.0), O2
-  triplet, OH; with full symmetry (plane for OH) all symmetries together give the complete spectrum of the calculation without
-  symmetry; Davidson vs. complete per symmetry; tilted N2; default thresholds within 3e-8. Inconsistent signs within pairs
-  make four tests fail (checked once).
+All vs. PySCF 2.15.1, cc-pVDZ unless noted.
+- RHF, UHF, ROHF total and orbital energies (tested 1e-9 Eₕ; measured 4e-13 in the total energy), `⟨S²⟩` (1e-8). RHF: H2, H2O (also
+  STO-3G, Cartesian, stretched), HeH⁺, N2, CO, HNO. UHF and ROHF: H, Li (cc-pVTZ), N, O (UHF), CH2, O2, OH, CH, with and without symmetry.
+- Orbital symmetries of linear molecules vs. `Dooh`/`Coov`, HNO vs. `Cs`; tilted Cartesian N2 and HNO give the same energies (1e-10).
+- Identities: `CᵀSC = 1`, `tr(PS) = N`, idempotency, `FC = SCε`, energy sums, rigid motion, duplicated shell, ghost atom.
+- Fixed occupations: N2 at 4.0 bohr, ground and πu→πg, vs. `irrep_nelec`; damping and level shift, each and both.
+- SAP orbital energies vs. PySCF three-centre integrals (5e-12); N2, CO differ by up to 1.2e-11 (todo, test ignored).
+- Stability: ten lowest eigenvalues vs. PySCF's complete Hessian (1e-8), RHF, UHF and ROHF; all symmetries together give the
+  complete spectrum of the calculation without symmetry; energy curvature along the eigenvectors (1e-3).
+- Following vs. an own loop over PySCF (energy 1e-9). Not tested: the halving of the angle, the limit of 10 steps, an SCF
+  that ends higher.
+- He2⁺ ROHF: 100 bohr = He + He⁺ (1e-8); scan 3.0, 3.4, 6.0 in `test_inputs/he2_cation_rohf`.
 
-- Following ROHF vs. PySCF (own loop), energy (tested 1e-9), without symmetry and with a plane: O2 2.282, 4.0, singlet N2 3.0; D∞h
-  O2 takes no step (`Δu` stays); fixed occupation with a plane. Curvature test now for UHF and ROHF of N2, OH, CH2.
-- PySCF's SCF doesn't reliably converge to unstable solutions without symmetry (O2 4.0: rounding errors grow along the rotation), so
-  `stability.py` starts ROHF from the solution with symmetry.
-- He2⁺ ROHF: at 100 bohr He + He⁺ within 1e-8 (plane, none); scan 3.0, 3.4, 6.0 vs. PySCF's second-order solver (`test_inputs/he2_cation_rohf`, 1e-9). By hand: 2.6–8 bohr both
-  directions and from scratch, 7–14 iterations; OH, CH, O2, NH, CN, NO, O2⁺, N2⁺ scans with and without following: energies as before, 0–5 iterations more; O2⁺ at 5.0 followed converges now.
-- ROHF stability vs. PySCF's complete Hessian (`gen_g_hop_rohf`, rescaled), cc-pVDZ, ten lowest eigenvalues (tested 1e-8) with full
-  symmetry (plane for OH) and none: CH2, OH, O2 (2.282, 4.0), singlet N2 3.0; complete spectra with and without symmetry agree. O2 is
-  unstable at 2.282 (`Δu`, −0.0111). Without symmetry the SCF starts from the symmetric density.
-- ROHF vs. PySCF, total and orbital energies (tested 1e-9 Eₕ): the systems of UHF; O2 only with D∞h (a lower solution exists
-  without), CH2 with Cs and none, OH, CH with a plane and none. `F^σ` built anew vanish between the groups (1e-9), `⟨S²⟩` = 2 for
-  CH2, singlet = RHF with equal iteration count, start from UHF densities, shift with damping, all four kinds of occupation.
-- UHF vs. PySCF, total and orbital energies (tested 1e-9 Eₕ), `⟨S²⟩` (1e-8): H, N, O (fixed configuration), CH2, O2, OH, CH
-  cc-pVDZ, Li cc-pVTZ. O2, CH2 with full and no symmetry; OH, CH (²Π) with a plane and none; with linear symmetry they end in
-  `ScfError::HalfFilledPair`. H in even-tempered s functions: −½ Eₕ within 1e-6. Singlet = RHF, `tr(P^σ S)`, idempotency,
-  `F C = S C ε`, orbital-energy sum, damping with shift.
-- PySCF's `scf.UHF` for one electron is `HF1e`: empty orbitals of the core Hamiltonian, not of the UHF equations. The script uses
-  `scf.uhf.UHF`.
-- With DIIS the returned orbital energies can be off by much more than the commutator: H atom, tight basis, 3e-10 at 5e-12
-  (plain iterations 1e-12; a Fock matrix built from the final density gives 3e-12). Relevant for MP2/CC: rebuild F there.
-- Moving the loop to `qc_scf` (M8.1) left five runs bit-identical with 45c5fc7 in energy, orbitals and history: Li2 cc-pVTZ,
-  stretched H2O (plain, with damping and shift, 3 iterations), N2 at 4.0 with a fixed πg configuration and both aids.
-- RHF total and orbital energies vs. PySCF 2.15.1 (tested 1e-9 Eₕ): H2 and H2O STO-3G, HeH⁺ with
-  Szabo–Ostlund's exponents, H2O cc-pVDZ spherical and Cartesian, N2, CO and HNO cc-pVDZ. Measured for
-  spherical cc-pVDZ with plain iterations: 4e-13 Eₕ in the total energy. Stretched H2O STO-3G
-  also tested. Tests use the detected symmetry.
-- Orbital symmetries of H2, HeH⁺, N2, CO vs. PySCF `Dooh`/`Coov` and of HNO vs. `Cs` (labels
-  without x/y component, all orbitals in energy order). Water references have no labels: PySCF's
-  `Cs` for C2v water need not pick the molecular plane. Tilted Cartesian N2: D∞h, C∞v, a plane
-  through the axis and no symmetry give the same energy (1e-10), orbital energies (1e-9) and
-  density (1e-8); tilted Cartesian HNO with Cs likewise. Water tests now run with Cs; the
-  iteration-count bounds still hold.
-- Damping/level shift (M5.5): H2O and N2 cc-pVDZ total and orbital energies vs. PySCF (1e-9) with
-  each and both (so the shift is removed); stretched H2O STO-3G plain from core: none → 98 with
-  damping 0.5. With DIIS, aids always on slow it (14 → 25–27), limited to large commutators not.
-  Order per iteration: DIIS on raw F, damping with the previous unshifted matrix, then shift.
-- Fixed occupations (M5.4): N2 cc-pVDZ at R = 4.0, ground and πu→πg configurations, from core and
-  SAP guesses, vs. PySCF `irrep_nelec` (1e-9). Aufbau from the core guess doesn't converge there
-  in 100 iterations; from SAP it finds the ground state. Scan R = 2.074 … 6.0 passing density and
-  occupation stays in the ground configuration (so does aufbau with the previous density, measured).
-- SAP orbital energies of N2, CO vs. PySCF differ by up to 1.2e-11 (todo, test ignored).
-- SAP orbital energies vs. PySCF three-centre integrals (its `make_sap` fails for Cartesian
-  functions), tested 5e-12: the worst, 1.3e-12 (H2O cc-pVDZ, level 18), is PySCF's error. With
-  mpmath V and screening matrices ours is off by 4e-15; PySCF's screening matrix by 4.5e-13
-  (`Σ|c_k|` = 65 for O).
-- Core → SAP with DIIS at 1e-10/1e-7: H2O STO-3G 8 → 7, stretched 14 → 10, cc-pVDZ 12 → 10.
-  Density guess: 2 from the converged density, 6 from O shifted by 0.02 bohr (STO-3G).
-- From the core guess, iterations at the suggested thresholds 1e-10/1e-7, plain → DIIS(8) ("–"
-  none in 300): H2O STO-3G 19 → 8, cc-pVDZ 45 → 12; H2O stretched to 3.28 bohr STO-3G – → 14,
-  cc-pVDZ – → 14; O3 cc-pVDZ – → 14; OH⁻ cc-pVDZ 36 → 12. DIIS(5) is equal or up to 3 slower,
-  rarely one faster. All DIIS runs also reached 1e-11/1e-11, in at most 21 iterations.
-- RHF identities: `CᵀSC = 1`, `tr(PS) = N`, idempotency, `FC = SCε`, orbital-energy sum, rigid
-  motion, duplicated shell (3 dropped, same energy), ghost atom, every `HartreeFockError` except
-  `Eigen`. A J/K builder over a shifted basis of the same size panics.
+Pitfalls with PySCF references:
+- `scf.UHF` for one electron is `HF1e` (empty orbitals of the core Hamiltonian): use `scf.uhf.UHF`.
+- Its SCF doesn't reliably converge to unstable solutions without symmetry (O2 4.0), so `stability.py` starts ROHF from the
+  solution with symmetry. O2 at 2.282 has a lower ROHF solution without symmetry, so it is compared only with D∞h.
+- `make_sap` fails for Cartesian functions. `Cs` for C2v water need not pick the molecular plane, so water has no reference labels.
+
+Pitfall for MP2/CC: with DIIS the returned orbital energies can be off by much more than the commutator (H atom, tight basis:
+3e-10 at 5e-12). Rebuild F from the final density there.
 
 ## Performance
+
+- Iterations at 1e-10/1e-7 from the core guess, plain → DIIS(8): H2O cc-pVDZ 45 → 12, stretched – → 14, O3 – → 14 ("–": none in
+  300). DIIS(5) is equal or up to 3 slower. SAP instead of core: 12 → 10. Damping or shift always on slows DIIS (14 → 25–27).
 
 Stability check vs. SCF, release, symmetry detected, default thresholds (2026-12-23, one run, tests running beside it):
 
@@ -144,5 +106,4 @@ Stability check vs. SCF, release, symmetry detected, default thresholds (2026-12
 | N2 cc-pVDZ, R = 3.0 | 28 | 34 ms | 14 ms (8) | 107 ms (83) |
 | Li2 cc-pVTZ, R = 5.2 | 60 | 246 ms | 301 ms (9) | 1188 ms (66) |
 
-ROHF (2026-12-24, cc-pVDZ, same conditions but nothing beside it): CH2 (N = 24) SCF 5 ms (9), stability 10 ms (23 calls); O2 (N = 28)
-SCF 8 ms (8–9), stability 35 ms (44–47 calls, 10 symmetries).
+ROHF (2026-12-24, cc-pVDZ): CH2 (N = 24) SCF 5 ms, stability 10 ms (23 calls); O2 (N = 28) 8 ms, 35 ms (44–47 calls).
