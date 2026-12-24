@@ -215,7 +215,7 @@ processes and restartable, `qc_cli collect`. On request also `symmetry: { plane:
   `li2_triplet_scan` (ROHF), `he2_cation_scan` (UHF), `h_h2` (ROHF), with plots and README.
   Pitfalls: triplet Li2 needs a fixed occupation (else a half-filled πu, or with a plane a jump between states); UHF Li2 followed
   from 3.5 bohr changes solution between 5.25 and 5.5 (a real crossing: the inner one also breaks the axial symmetry; outward scans end at the
-  lower one, an inward scan stays on the upper one at 5.25); ROHF He2⁺ can't be followed from 3.4 bohr on (todo).
+  lower one, an inward scan stays on the upper one at 5.25); ROHF He2⁺ needed closed orbitals by overlap (see `qc_hartree_fock.md`).
   Results: UHF Li2 deepest point −0.203 eV against two atoms, RHF +1.95 eV at 15 bohr; He2⁺ minimum 2.0345 bohr, −4.93286805 Eₕ, 1.978 eV
   deep, charge localises from 3.3 bohr; H–H2 `V_2` has a bump at 2–2.5 bohr that is real (same stable solution from both directions).
 - The author's local, ignored `inputs/` and `analysis/` are the originals of these files; left untouched.

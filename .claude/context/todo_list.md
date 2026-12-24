@@ -28,11 +28,12 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
   fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
 
-- [ ] **qc_hartree_fock** `src/stability/follow.rs` (`rohf_follow`) — possible: the SCF after a rotation often doesn't converge for
-  He2⁺ (doublet, aug-cc-pVTZ, `symmetry: { plane: "xz" }`, `rohf`, `scf.stability: "follow"`), so the unstable symmetric solution is kept with
-  a warning. Scan 1.4 … 4.0 step 0.2, then to 10 bohr: following works at 2.8, 3.0 and 3.2 continue on the lower solution, from 3.4 on
-  everything is on the upper one (−4.87447 → −4.85946 Eₕ, a false step in the curve; 0.035 Eₕ above He + He⁺ at 10). `uhf` follows
-  at 3.4 without trouble. To find out: whether damping or a level shift after the rotation helps. (found: f7cbe45)
+- [ ] **qc_hartree_fock** `src/stability/follow.rs` — DIIS can climb back to the saddle point after a rotation: N2⁺ (doublet, cc-pVDZ, R = 2.1 bohr, plane, `rohf`,
+  `follow`), second step: −108.3759283 Eₕ in iteration 6, then back to the start, −108.3757455 (eigenvalue −3.4e-3), which is returned as unstable with a warning. Small
+  curvature, orbital order not involved. Possible: damping or no DIIS after a rotation when the first try doesn't end lower, or a second-order solver. (found: 9c3be1a)
+- [ ] **qc_hartree_fock** `src/rohf.rs` — a guess without a density (SAP, core) still closes the lowest orbitals, so ROHF doesn't converge where only
+  solutions with an open orbital below a closed one are near: He2⁺ cc-pVDZ at 100 bohr with a plane or no symmetry (with D∞h it converges, and following
+  from there works; at 8 bohr the plane works too). Same between symmetries: overlap decides only within one species, a fixed `occupation` is the way out. (found: 9c3be1a)
 
 ## Style / structure
 

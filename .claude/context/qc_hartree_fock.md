@@ -1,4 +1,4 @@
-<!-- synced: f7cbe45 -->
+<!-- synced: 061687c -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -17,6 +17,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - `rohf` — ROHF as a `ScfMethod` with one set, closed = `full`, open = `half`. Effective Fock matrix without `S⁻¹`:
   `F^c + ½(A + Aᵀ)`, `A = S P^s Δ (1 − P S)`, `Δ = F^α − F^β`; commutator with `P/2`. `RohfSettings` = `ScfSettings<SpinOccupation>`.
   `rohf/reference_values.rs` from `reference_scripts/rohf.py` (shares helpers with `uhf.py`).
+  From a density (following, scans): energies decide the occupied set and the counts per species, overlap with the previous density decides which of a
+  species are closed (`closed_by_overlap`; not if the density has other electron counts there), and `separation` raises open orbitals to `OPEN_SHELL_GAP` = 0.2 Eₕ above the closed ones of
+  their species. Counts use energies without it, so scans can still change configuration; it is removed from the final energies. Costs one more diagonalisation per iteration.
 - `stability` — lowest eigenvalue of the real orbital Hessian (`A + B`) per symmetry and `RotationSpin`; `stability/rotations`
   sorts the rotations by symmetry; `stability/follow` (`uhf_follow`, `rohf_follow` → `Followed<S>`, one loop over the private trait `Followable`) rotates along the lowest totally symmetric
   unstable eigenvector, `C exp(θκ)` from the eigenvectors of `−κ²`, and starts the SCF from that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
@@ -52,6 +55,10 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - ROHF occupation: aufbau for β closes the lowest orbitals of α, aufbau for α opens the lowest ones that aren't closed; with counts
   for both, more β than α in a species is `OccupationError::MoreBetaThanAlpha`. No `s_squared` field, the spin is definite.
 
+- ROHF with an open orbital below a closed one (author, 2026-12-24, option A; done: 061687c): He + He⁺, levels cross at 3.30 bohr (aug-cc-pVTZ). Aufbau swaps them in every iteration.
+  Rejected: `F^β` within the open orbitals (CH, NO, O2⁺, stretched OH, NH don't converge), damping, level shift, overlap without separation (3.3–3.4 bohr), a shift
+  across species (scans could no longer change configuration), overlap for everything.
+
 - Stability: in a linear molecule, rotations between two `Λ > 0` pairs are combined to definite `Λ` (Σ⁺, Σ⁻, |Λ − Λ'|, Λ + Λ'), which
   needs matching signs of the two orbitals of a pair (`Orbitals` guarantees them). Only the `cos` one of two degenerate
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
@@ -76,6 +83,8 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   O2 takes no step (`Δu` stays); fixed occupation with a plane. Curvature test now for UHF and ROHF of N2, OH, CH2.
 - PySCF's SCF doesn't reliably converge to unstable solutions without symmetry (O2 4.0: rounding errors grow along the rotation), so
   `stability.py` starts ROHF from the solution with symmetry.
+- He2⁺ ROHF: at 100 bohr He + He⁺ within 1e-8 (plane, none); scan 3.0, 3.4, 6.0 vs. PySCF's second-order solver (`test_inputs/he2_cation_rohf`, 1e-9). By hand: 2.6–8 bohr both
+  directions and from scratch, 7–14 iterations; OH, CH, O2, NH, CN, NO, O2⁺, N2⁺ scans with and without following: energies as before, 0–5 iterations more; O2⁺ at 5.0 followed converges now.
 - ROHF stability vs. PySCF's complete Hessian (`gen_g_hop_rohf`, rescaled), cc-pVDZ, ten lowest eigenvalues (tested 1e-8) with full
   symmetry (plane for OH) and none: CH2, OH, O2 (2.282, 4.0), singlet N2 3.0; complete spectra with and without symmetry agree. O2 is
   unstable at 2.282 (`Δu`, −0.0111). Without symmetry the SCF starts from the symmetric density.
