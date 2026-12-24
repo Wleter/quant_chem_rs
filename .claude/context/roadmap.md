@@ -298,11 +298,27 @@ commutator with `P/2`, which for a closed shell is that of RHF. On the orthonorm
 References, PySCF cc-pVDZ (Li cc-pVTZ), geometries of `reference_scripts/uhf.py`, Eₕ (reproduced by `rohf.py`): H −0.4992784034;
 Li −7.4326788559; N −54.3884142370; O2 triplet −149.6080683893; CH2 −38.9215740575; OH −75.3900112755; CH −38.2687804545.
 O2 at 2.282 is stable with D∞h, without symmetry a solution about 0.19 mEₕ lower exists. O2 at R = 4: PySCF's default start gives
-−149.2150, following its instability about −149.4639, so scan from the minimum outwards.
+−149.2150, following its instability about −149.4639; scanning outwards from the minimum doesn't avoid it (see 4).
 1. [x] Orbitals with one electron of two in `qc_scf::iterate` (`FilledOrbitals`) and the level shift; RHF and UHF bit-identical. (done: 9746cbe)
 2. [x] `rohf` in the library vs. PySCF. Mixed occupations: aufbau for one spin follows the fixed counts of the other. (done: 63a3714)
 3. [x] Input, output, schemas, scans. No `spin_squared` in the output (definite spin). (done: ecc1052)
-4. [ ] Stability analysis of ROHF, with its own design.
+4. [ ] Stability analysis of ROHF, agreed 2026-12-24. Decisions (author):
+   - Only against other ROHF determinants, for singlets too (so H2 at 5.0 is stable with `rohf`, unstable with `rhf`).
+   - `check` and `follow`; following keeps the given symmetry and ends in a minimum, not necessarily the lowest.
+   - Normalisation: closed→empty rotations count for both spins, so singlets have the singlet eigenvalues of `rhf_stability`.
+     Rejected: every rotation once (PySCF).
+   - New `RotationSpin::Restricted` (`restricted` in the output).
+   - One generic `Followed<S>` replaces `FollowedUhf`.
+
+   Increments: 4a. [x] `rohf_stability` vs. PySCF, 2–5 times the SCF time. (done: c0d5f51) 4b. [ ] `Followed<S>`, the rotation `exp(θκ)` of three groups (also for UHF),
+   `rohf_follow`. 4c. [ ] Input, output, warnings, schemas, scans instead of the error `NoRohfStability`.
+   Prototype (Python, no symmetry, cc-pVDZ, geometries of `uhf.py`): Hessian `½ Σ_σ (tr δP^σ δF^σ + tr F^σ [κ,[κ,P^σ]])` over
+   closed→open, closed→empty, open→empty; equal to PySCF's `newton_ah.gen_g_hop_rohf` and to finite differences of the energy.
+   Lowest eigenvalues, closed→empty counted for both spins as in `rhf_stability`: CH2 0.266955; OH, CH 0; O2 2.282 −0.011086
+   (twice, πu→πg) → −149.6082569125; N2 3.0 singlet −0.057824 (twice) → −108.6213069145; O2 4.0 −0.405669 (twice) →
+   −149.3996613288 (a minimum), but its third, −0.321988, → −149.4638587: following the lowest doesn't always reach the lowest solution.
+   Scanning O2 outwards from 2.282 with the previous density stays on the unstable solution (−149.2149966 at 4.0).
+   `F^α` between closed and empty orbitals isn't zero (0.03–0.07 Eₕ), so open-shell ROHF is no stationary point of UHF.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a

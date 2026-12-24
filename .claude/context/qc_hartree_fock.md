@@ -1,9 +1,9 @@
-<!-- synced: 90b526e -->
+<!-- synced: c0d5f51 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
 (M4, M5.1–2), unrestricted (M8.2) and high-spin restricted open-shell Hartree–Fock (M8). Entry points: `rhf`, `uhf`, `rohf`,
-`rhf_stability`, `uhf_stability`, `uhf_follow`, `HartreeFockError`.
+`rhf_stability`, `uhf_stability`, `rohf_stability`, `uhf_follow`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_symmetry` (dev: `qc_basis`,
 `qc_integral`, `qc_molecule`, `qc_shell`, `qc_utils`) · **Used by:** `qc_calculation`
@@ -20,6 +20,8 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - `stability` — lowest eigenvalue of the real orbital Hessian (`A + B`) per symmetry and `RotationSpin`; `stability/rotations`
   sorts the rotations by symmetry; `stability/follow` (`uhf_follow` → `FollowedUhf`) rotates along the lowest totally symmetric
   unstable eigenvector and calls `uhf` with that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
+- `stability/rohf` — `rohf_stability`, own Hessian (`RestrictedOpenHessian`) over three `OrbitalSet`s (closed→open, closed→empty,
+  open→empty), one J/K call for `F^σ` first. `lowest_rotations` (Davidson per symmetry) is shared by all methods.
 - `common` — system checks, the J/K call, `energy_and_focks` and `occupied_by` (UHF and ROHF); `test_utils` — fixtures of their tests.
 - `error` — `HartreeFockError`: unsuitable systems, and `Scf(ScfError)` for the iterations.
   `ScfError::Occupation` comes from `ScfSettings::occupation`, checked in the first
@@ -53,6 +55,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - Stability: in a linear molecule, rotations between two `Λ > 0` pairs are combined to definite `Λ` (Σ⁺, Σ⁻, |Λ − Λ'|, Λ + Λ'), which
   needs matching signs of the two orbitals of a pair (`Orbitals` guarantees them). Only the `cos` one of two degenerate
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
+- ROHF stability: only against ROHF determinants. No comparison with UHF, because an open-shell ROHF solution is no stationary point
+  there (`F^α` closed–empty 0.03–0.07 Eₕ). Normalised over electrons (closed→empty amplitudes times 1/√2), PySCF's operator is
+  normalised over orbitals. A closed shell gives the singlet eigenvalues of `rhf_stability`; triplet instabilities aren't seen.
 - Following: the largest principal angle is 45° (full mixing of two orbitals, right for a dissociated bond), both directions tried,
   halved until the energy decreases; at most 10 steps. An SCF that doesn't end lower is dropped and the solution before it returned.
   `uhf_follow` returns no `Result`: a failed SCF is in `FollowedUhf::failure`, a failed Davidson in `stability`, the solution is kept.
@@ -67,6 +72,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   symmetry; Davidson vs. complete per symmetry; tilted N2; default thresholds within 3e-8. Inconsistent signs within pairs
   make four tests fail (checked once).
 
+- ROHF stability vs. PySCF's complete Hessian (`gen_g_hop_rohf`, rescaled), cc-pVDZ, ten lowest eigenvalues (tested 1e-8) with full
+  symmetry (plane for OH) and none: CH2, OH, O2 (2.282, 4.0), singlet N2 3.0; complete spectra with and without symmetry agree. O2 is
+  unstable at 2.282 (`Δu`, −0.0111). Without symmetry the SCF starts from the symmetric density.
 - ROHF vs. PySCF, total and orbital energies (tested 1e-9 Eₕ): the systems of UHF; O2 only with D∞h (a lower solution exists
   without), CH2 with Cs and none, OH, CH with a plane and none. `F^σ` built anew vanish between the groups (1e-9), `⟨S²⟩` = 2 for
   CH2, singlet = RHF with equal iteration count, start from UHF densities, shift with damping, all four kinds of occupation.
@@ -122,3 +130,6 @@ Stability check vs. SCF, release, symmetry detected, default thresholds (2026-12
 | H2O cc-pVDZ | 24 | 15 ms | 11 ms (10) | 24 ms (40) |
 | N2 cc-pVDZ, R = 3.0 | 28 | 34 ms | 14 ms (8) | 107 ms (83) |
 | Li2 cc-pVTZ, R = 5.2 | 60 | 246 ms | 301 ms (9) | 1188 ms (66) |
+
+ROHF (2026-12-24, cc-pVDZ, same conditions but nothing beside it): CH2 (N = 24) SCF 5 ms (9), stability 10 ms (23 calls); O2 (N = 28)
+SCF 8 ms (8–9), stability 35 ms (44–47 calls, 10 symmetries).
