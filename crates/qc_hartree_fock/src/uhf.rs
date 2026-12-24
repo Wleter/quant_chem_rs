@@ -1,7 +1,6 @@
 //! Unrestricted Hartree–Fock for open shells.
 
 use qc_jk::JkBuilder;
-use qc_matrix::Matrix;
 use qc_scf::{
     Density,
     FilledOrbitals,
@@ -22,7 +21,8 @@ use qc_scf::{
 use crate::HartreeFockError;
 use crate::common::{
     check_system,
-    coulomb_exchange,
+    energy_and_focks,
+    occupied_by,
 };
 
 /// The settings of [`uhf`], with an occupation for each spin.
@@ -210,13 +210,7 @@ pub fn uhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &UhfSetting
 
 /// Returns the energy of the electrons in the determinant with `density`, in Eₕ.
 pub(crate) fn electronic_energy(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, density: &Density) -> f64 {
-    let mut method = Unrestricted {
-        system,
-        jk,
-        // Only used to fill orbitals.
-        occupation: &SpinOccupation::default(),
-    };
-    method.evaluate(density).electronic_energy
+    energy_and_focks(system, jk, density).0
 }
 
 /// Unrestricted Hartree–Fock as an [`ScfMethod`]: the orbitals of spin up and of spin down, each
@@ -233,14 +227,8 @@ impl ScfMethod for Unrestricted<'_> {
     }
 
     fn occupy(&self, orbitals: &[Orbitals]) -> Result<Occupied, OccupationError> {
-        let occupied = |spin, orbitals: &Orbitals, occupation, n| {
-            orbitals.occupied(occupation, n).map_err(|error| OccupationError::Spin {
-                spin,
-                source: Box::new(error),
-            })
-        };
-        let alpha = occupied(Spin::Alpha, &orbitals[0], &self.occupation.alpha, self.system.n_alpha())?;
-        let beta = occupied(Spin::Beta, &orbitals[1], &self.occupation.beta, self.system.n_beta())?;
+        let alpha = occupied_by(Spin::Alpha, &orbitals[0], &self.occupation.alpha, self.system.n_alpha())?;
+        let beta = occupied_by(Spin::Beta, &orbitals[1], &self.occupation.beta, self.system.n_beta())?;
         let density = Density::open_shell(
             orbitals[0].coefficients_of(&alpha).as_ref(),
             orbitals[1].coefficients_of(&beta).as_ref(),
@@ -252,27 +240,15 @@ impl ScfMethod for Unrestricted<'_> {
     }
 
     fn evaluate(&mut self, density: &Density) -> ScfStep {
-        let densities = [density.alpha(), density.beta()];
-        let core = self.system.core_hamiltonian();
-        let [(j_alpha, k_alpha), (j_beta, k_beta)] = coulomb_exchange(self.jk, densities);
-        // J[P] = J[P^α] + J[P^β].
-        let without_exchange = core.clone() + &j_alpha + &j_beta;
-        let focks = vec![without_exchange.clone() - &k_alpha, without_exchange - &k_beta];
-        let of_both = |energy: &dyn Fn(&Matrix, &Matrix) -> f64| -> f64 {
-            densities
-                .iter()
-                .zip(&focks)
-                .map(|(density, fock)| energy(density, fock))
-                .sum()
-        };
+        let (electronic_energy, focks) = energy_and_focks(self.system, self.jk, density);
         ScfStep {
-            electronic_energy: 0.5 * of_both(&|density, fock| density.elementwise_dot(core) + density.elementwise_dot(fock)),
-            commutators: densities
+            electronic_energy,
+            commutators: [density.alpha(), density.beta()]
                 .iter()
                 .zip(&focks)
                 .map(|(density, fock)| self.system.commutator(fock, density))
                 .collect(),
-            focks,
+            focks: focks.into(),
         }
     }
 }
@@ -291,6 +267,7 @@ mod tests {
         ao_basis,
         molecule,
     };
+    use qc_matrix::Matrix;
     use qc_molecule::Molecule;
     use qc_scf::{
         Active,
@@ -305,10 +282,7 @@ mod tests {
         Shell,
         ShellKind,
     };
-    use qc_symmetry::{
-        PlanarSymmetry,
-        Symmetry,
-    };
+    use qc_symmetry::Symmetry;
     use qc_utils::assert_approx_eq;
 
     use super::reference_values::{
@@ -322,17 +296,18 @@ mod tests {
         OH_CC_PVDZ,
     };
     use super::*;
+    use crate::common::coulomb_exchange;
     use crate::rhf;
     use crate::test_utils::{
+        CC_PVTZ_LI,
         PYSCF_TOLERANCE,
         SUGGESTED,
         TIGHT,
         per_symmetry,
+        plane,
         setup,
         setup_with,
     };
-
-    const CC_PVTZ_LI: &str = include_str!("../../../basis_files/cc-pvtz_li.json");
 
     /// Absolute tolerance for ⟨S²⟩ against PySCF. Its error is linear in that of the orbitals, and
     /// PySCF's gradient is converged to 1e-9.
@@ -368,11 +343,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// The plane x = 0 as the only symmetry of a molecule along z.
-    fn plane() -> Symmetry {
-        Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]))
     }
 
     #[test]

@@ -26,7 +26,7 @@ import pyscf
 from ao_basis import PyscfShell, read_basis
 from one_electron_integrals import rust_floats
 from pyscf import gto, scf
-from pyscf.scf import uhf_symm
+from pyscf.scf import hf, uhf_symm
 from rhf import CC_PVDZ_HCNO, Atoms, print_energies
 
 CC_PVTZ_LI = Path("basis_files/cc-pvtz_li.json")
@@ -40,6 +40,39 @@ CH: Atoms = [("C", ORIGIN), ("H", (0.0, 0.0, 2.116))]
 O_ELECTRONS = {"A1g": (2, 2), "A1u": (1, 1), "E1ux": (1, 0), "E1uy": (1, 0)}
 
 
+def build_molecule(
+    name: str, atoms: Atoms, basis: dict[str, list[PyscfShell]], multiplicity: int, symmetry: str | None = None
+) -> gto.Mole:
+    """Returns the molecule `name` with the point group `symmetry` if given."""
+    used_basis = {symbol: basis[symbol] for symbol, _ in atoms}
+    mol = gto.M(
+        atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0
+    )
+    if symmetry is not None:
+        assert mol.groupname == symmetry, f"{name}: PySCF found {mol.groupname}"
+    return mol
+
+
+def converge(name: str, mf: hf.SCF) -> float:
+    """Converges `mf` tightly and returns the total energy."""
+    mf.conv_tol = 1e-11
+    # The errors of the orbital energies are linear in the gradient.
+    mf.conv_tol_grad = 1e-9
+    mf.max_cycle = 200
+    energy = mf.kernel()
+    assert mf.converged, f"{name} did not converge"
+    assert isinstance(energy, float)
+    return float(energy)
+
+
+def print_atoms(atoms: Atoms) -> None:
+    """Prints the symbols and positions as a field of a reference system."""
+    print("    atoms: &[")
+    for symbol, position in atoms:
+        print(f'        ("{symbol}", [{rust_floats(position)}]),')
+    print("    ],")
+
+
 def print_system(
     name: str,
     description: str,
@@ -51,37 +84,24 @@ def print_system(
 ) -> None:
     """Prints one reference system, solved in the point group `symmetry` if given, with the α and β
     electrons per irrep `irrep_nelec` if given."""
-    used_basis = {symbol: basis[symbol] for symbol, _ in atoms}
-    mol = gto.M(
-        atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0
-    )
-    if symmetry is not None:
-        assert mol.groupname == symmetry, f"{name}: PySCF found {mol.groupname}"
+    mol = build_molecule(name, atoms, basis, multiplicity, symmetry)
     # For one electron, `scf.UHF` gives the orbitals of the core Hamiltonian, whose empty ones are not
     # those of the UHF equations.
     mf = scf.uhf.UHF(mol) if mol.nelectron == 1 else scf.UHF(mol)
     if irrep_nelec is not None:
         assert isinstance(mf, uhf_symm.SymAdaptedUHF), "electrons per irrep need a point group"
         mf.irrep_nelec = irrep_nelec
-    mf.conv_tol = 1e-11
-    # The errors of the orbital energies are linear in the gradient.
-    mf.conv_tol_grad = 1e-9
-    mf.max_cycle = 200
-    energy = mf.kernel()
-    assert mf.converged, f"{name} did not converge"
+    energy = converge(name, mf)
     orbital_energies = mf.mo_energy
-    assert isinstance(energy, float) and orbital_energies is not None
+    assert orbital_energies is not None
     alpha, beta = (np.asarray(energies) for energies in orbital_energies)
     s_squared = float(mf.spin_square()[0])
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: UhfReference = UhfReference {{")
-    print("    atoms: &[")
-    for symbol, position in atoms:
-        print(f'        ("{symbol}", [{rust_floats(position)}]),')
-    print("    ],")
+    print_atoms(atoms)
     print(f"    multiplicity: {multiplicity},")
-    print(f"    energy: {float(energy)!r},")
+    print(f"    energy: {energy!r},")
     print(f"    s_squared: {s_squared!r},")
     print_energies("alpha_energies", alpha)
     print_energies("beta_energies", beta)

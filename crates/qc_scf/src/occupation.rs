@@ -141,4 +141,17 @@ pub enum OccupationError {
     /// The occupation of one spin in a [`SpinOccupation`] doesn't fit.
     #[error("wrong occupation of the {spin} orbitals")]
     Spin { spin: Spin, source: Box<OccupationError> },
+    /// The spin-down electrons occupy more orbitals of a species than the spin-up ones, in a method
+    /// where both spins share the orbitals and only spin-up electrons are unpaired.
+    #[error(
+        "{beta} orbitals of symmetry {symmetry} are to be occupied by beta electrons, but only {alpha} by alpha \
+         electrons: with shared orbitals, every orbital with a beta electron also holds an alpha electron"
+    )]
+    MoreBetaThanAlpha {
+        symmetry: SymmetryLabel,
+        /// The count given for the species and spin up.
+        alpha: usize,
+        /// The count given for the species and spin down.
+        beta: usize,
+    },
 }

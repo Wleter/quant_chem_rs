@@ -9,8 +9,13 @@ use qc_scf::{
     ScfSystem,
 };
 use qc_shell::AoBasis;
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    PlanarSymmetry,
+    Symmetry,
+};
 use qc_utils::memory::MemoryBudget;
+
+pub(crate) const CC_PVTZ_LI: &str = include_str!("../../../basis_files/cc-pvtz_li.json");
 
 /// The errors of the orbital energies are several times the commutator.
 pub(crate) const TIGHT: Convergence = Convergence {
@@ -53,4 +58,9 @@ pub(crate) fn per_symmetry(system: &ScfSystem<'_>, counts: &[(&str, usize)]) -> 
             .unwrap_or_else(|| panic!("no species {name}"))
     };
     Occupation::PerSymmetry(counts.iter().map(|&(name, count)| (species(name), count)).collect())
+}
+
+/// The plane x = 0 as the only symmetry of a molecule along z.
+pub(crate) fn plane() -> Symmetry {
+    Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]))
 }

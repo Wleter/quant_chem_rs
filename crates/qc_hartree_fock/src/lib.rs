@@ -4,6 +4,8 @@
 //! - [`rhf`] iterates to the restricted Hartree–Fock solution of a closed-shell molecule.
 //! - [`uhf`] iterates to an unrestricted Hartree–Fock solution, with separate orbitals for the
 //!   electrons of each spin, for molecules with unpaired electrons.
+//! - [`rohf`] iterates to the restricted open-shell Hartree–Fock solution of a high-spin molecule,
+//!   in which the paired electrons share their orbitals and the total spin is definite.
 //! - [`rhf_stability`] and [`uhf_stability`] tell whether such a solution is a minimum of the
 //!   energy or whether a lower one is near.
 //! - [`uhf_follow`] goes from an unrestricted solution that is not a minimum to a lower one.
@@ -17,6 +19,7 @@
 mod common;
 mod error;
 mod rhf;
+mod rohf;
 mod stability;
 #[cfg(test)]
 mod test_utils;
@@ -26,6 +29,11 @@ pub use error::HartreeFockError;
 pub use rhf::{
     RhfResult,
     rhf,
+};
+pub use rohf::{
+    RohfResult,
+    RohfSettings,
+    rohf,
 };
 pub use stability::{
     FollowedRotation,

@@ -6,7 +6,14 @@ use qc_jk::{
     JkRequest,
 };
 use qc_matrix::Matrix;
-use qc_scf::ScfSystem;
+use qc_scf::{
+    Density,
+    Occupation,
+    OccupationError,
+    Orbitals,
+    ScfSystem,
+    Spin,
+};
 
 use crate::HartreeFockError;
 
@@ -37,5 +44,37 @@ pub(crate) fn coulomb_exchange<const N: usize>(jk: &mut dyn JkBuilder, densities
             panic!("a J/K builder returns both requested matrices for each density");
         };
         (j, k)
+    })
+}
+
+/// Returns the energy of the electrons in the determinant with `density`, and the Fock matrices
+/// `F^σ = h + J[P] − K[P^σ]` of spin up and spin down, all in Eₕ.
+pub(crate) fn energy_and_focks(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, density: &Density) -> (f64, [Matrix; 2]) {
+    let densities = [density.alpha(), density.beta()];
+    let core = system.core_hamiltonian();
+    let [(j_alpha, k_alpha), (j_beta, k_beta)] = coulomb_exchange(jk, densities);
+    // J[P] = J[P^α] + J[P^β].
+    let without_exchange = core.clone() + &j_alpha + &j_beta;
+    let focks = [without_exchange.clone() - &k_alpha, without_exchange - &k_beta];
+    // ½ Σ_σ tr(P^σ (h + F^σ)).
+    let twice_energy: f64 = densities
+        .iter()
+        .zip(&focks)
+        .map(|(density, fock)| density.elementwise_dot(core) + density.elementwise_dot(fock))
+        .sum();
+    (0.5 * twice_energy, focks)
+}
+
+/// Returns the indices of the `orbitals` that `n` electrons of `spin` occupy in `occupation`, see
+/// [`Orbitals::occupied`]. An error names the spin.
+pub(crate) fn occupied_by(
+    spin: Spin,
+    orbitals: &Orbitals,
+    occupation: &Occupation,
+    n: usize,
+) -> Result<Vec<usize>, OccupationError> {
+    orbitals.occupied(occupation, n).map_err(|error| OccupationError::Spin {
+        spin,
+        source: Box::new(error),
     })
 }

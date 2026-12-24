@@ -18,7 +18,6 @@ use qc_shell::{
 };
 use qc_symmetry::{
     Parity,
-    PlanarSymmetry,
     Reflection,
     Symmetry,
 };
@@ -45,6 +44,7 @@ use crate::test_utils::{
     SUGGESTED,
     TIGHT,
     per_symmetry,
+    plane,
     setup_with,
 };
 use crate::uhf::electronic_energy;
@@ -159,11 +159,6 @@ fn check_lowest(name: &str, stability: &Stability, spectra: &[Spectrum]) {
         assert_approx_eq!(abs => rotation.eigenvalue, spectrum.values[0], EIGENVALUE_TOLERANCE, "{message}");
     }
     assert!(stability.rotations.is_sorted_by_key(|rotation| rotation.eigenvalue));
-}
-
-/// The plane x = 0 as the only symmetry of a molecule along z.
-fn plane() -> Symmetry {
-    Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]))
 }
 
 /// Checks `reference` with the full symmetry, or a plane for a Π state, and without any.
