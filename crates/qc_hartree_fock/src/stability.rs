@@ -1,6 +1,7 @@
 //! Whether Hartree–Fock solutions are minima of the energy.
 
 mod follow;
+mod rohf;
 mod rotations;
 
 use qc_iteration::{
@@ -33,6 +34,7 @@ pub use follow::{
     FollowedUhf,
     uhf_follow,
 };
+pub use rohf::rohf_stability;
 pub use rotations::RotationSymmetry;
 
 use rotations::{
@@ -50,19 +52,20 @@ const ZERO: f64 = 1e-5;
 const RESIDUAL: f64 = 1e-5;
 const MAX_ITERATIONS: usize = 100;
 
-/// The curvature of the energy at a Hartree–Fock solution, see [`rhf_stability`] and
-/// [`uhf_stability`].
+/// The curvature of the energy at a Hartree–Fock solution, see [`rhf_stability`],
+/// [`uhf_stability`] and [`rohf_stability`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stability {
     /// The rotation of lowest curvature for each symmetry and [`RotationSpin`], in ascending
-    /// eigenvalue. It is empty if there are no empty orbitals.
+    /// eigenvalue. It is empty if there is nothing to rotate, because all orbitals are equally
+    /// occupied.
     pub rotations: Vec<LowestRotation>,
     /// The number of calls of the J/K builder.
     pub n_iterations: usize,
 }
 
-/// The rotation of the occupied orbitals into the empty ones along which the curvature of the
-/// energy is lowest, among those of one symmetry.
+/// The rotation between differently occupied orbitals along which the curvature of the energy is
+/// lowest, among those of one symmetry.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LowestRotation {
     /// The symmetry of the rotation.
@@ -86,10 +89,13 @@ pub enum RotationSpin {
     Triplet,
     /// Independent rotations for the two spins of an unrestricted solution.
     Unrestricted,
+    /// The same rotation for both spins of a restricted open-shell solution. A lower solution in
+    /// this direction is one of restricted open-shell Hartree–Fock too.
+    Restricted,
 }
 
 impl Stability {
-    /// Returns the rotation with the lowest eigenvalue, or `None` if there are no empty orbitals.
+    /// Returns the rotation with the lowest eigenvalue, or `None` if there is nothing to rotate.
     pub fn lowest(&self) -> Option<&LowestRotation> {
         self.rotations.first()
     }
@@ -176,23 +182,58 @@ fn spin_sets(solution: &UhfResult) -> [OrbitalSet<'_>; 2] {
     [&solution.alpha, &solution.beta].map(|set| OrbitalSet::new(&set.orbitals, &set.occupied))
 }
 
-/// Returns the stability of the solution with the orbitals `sets`, and the eigenvector of each of
-/// its rotations as the [`amplitudes`] of every set.
+/// Returns the stability of the restricted or unrestricted solution with the orbitals `sets`, and
+/// the eigenvector of each of its rotations as the [`amplitudes`] of every set.
 fn stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     sets: &[OrbitalSet<'_>],
     spins: &[RotationSpin],
 ) -> Result<(Stability, Vec<Vec<Matrix>>), DavidsonError> {
+    for set in sets {
+        check_bases(system, jk, &set.occupied_coefficients);
+    }
+    lowest_rotations(
+        sets,
+        spins,
+        |rotations| {
+            rotations
+                .iter()
+                .map(|rotation| sets[rotation.set].energy_difference(rotation))
+                .collect()
+        },
+        |spin, rotations, vectors| hessian_product(jk, sets, spin, rotations, vectors),
+    )
+}
+
+/// Checks that `system`, `jk` and the `coefficients` of a solution belong together.
+///
+/// # Panics
+///
+/// Panics if they don't.
+fn check_bases(system: &ScfSystem<'_>, jk: &dyn JkBuilder, coefficients: &Matrix) {
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"
     );
     assert!(
-        sets.iter()
-            .all(|set| set.occupied_coefficients.nrows() == system.n_functions()),
+        coefficients.nrows() == system.n_functions(),
         "the solution and the system have different numbers of basis functions"
     );
+}
+
+/// Returns the lowest rotation for each symmetry of the rotations of `sets` and each of `spins`,
+/// and their eigenvectors as the [`amplitudes`] of every set.
+///
+/// For the rotations of one symmetry, `diagonal` returns the approximate diagonal of the orbital
+/// Hessian, and `product` its product with each column of a matrix whose rows belong to them. The
+/// number of iterations is that of the calls of `product`.
+fn lowest_rotations(
+    sets: &[OrbitalSet<'_>],
+    spins: &[RotationSpin],
+    diagonal: impl Fn(&[Rotation]) -> Vec<f64>,
+    mut product: impl FnMut(RotationSpin, &[Rotation], MatrixRef<'_>) -> Matrix,
+) -> Result<(Stability, Vec<Vec<Matrix>>), DavidsonError> {
     let settings = DavidsonSettings {
         n_eigenvalues: 1,
         residual: RESIDUAL,
@@ -201,10 +242,10 @@ fn stability(
     let mut lowest_rotations = Vec::new();
     let mut n_iterations = 0;
     for (symmetry, rotations) in rotations_by_symmetry(sets) {
-        let differences: Vec<f64> = rotations.iter().map(|rotation| rotation.energy_difference).collect();
+        let diagonal = diagonal(&rotations);
         for &spin in spins {
-            let apply = |vectors: MatrixRef<'_>| hessian_product(jk, sets, spin, &rotations, vectors);
-            let lowest = lowest_eigenpairs(&differences, apply, &settings)?;
+            let apply = |vectors: MatrixRef<'_>| product(spin, &rotations, vectors);
+            let lowest = lowest_eigenpairs(&diagonal, apply, &settings)?;
             n_iterations += lowest.n_iterations;
             let rotation = LowestRotation {
                 symmetry,
@@ -237,8 +278,8 @@ fn amplitudes(set: &OrbitalSet<'_>, index: usize, rotations: &[Rotation], vector
     x
 }
 
-/// Returns the product of the orbital Hessian with each column of `vectors`, whose rows belong to
-/// `rotations`, all those of one symmetry.
+/// Returns the product of the orbital Hessian of a restricted or unrestricted solution with each
+/// column of `vectors`, whose rows belong to `rotations`, all those of one symmetry.
 fn hessian_product(
     jk: &mut dyn JkBuilder,
     sets: &[OrbitalSet<'_>],
@@ -260,6 +301,7 @@ fn hessian_product(
     let request = match spin {
         RotationSpin::Singlet | RotationSpin::Unrestricted => JkRequest::JK,
         RotationSpin::Triplet => JkRequest::K,
+        RotationSpin::Restricted => unreachable!("restricted open-shell solutions have their own Hessian"),
     };
     let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
     let built = jk.build(&densities, request);
@@ -289,7 +331,8 @@ fn hessian_product(
                 .iter()
                 .map(|term| term.coefficient * change[(term.empty, term.occupied)])
                 .sum();
-            products[(row, column)] = rotation.energy_difference * vectors[(row, column)] + coupling;
+            let difference = sets[rotation.set].energy_difference(rotation);
+            products[(row, column)] = difference * vectors[(row, column)] + coupling;
         }
     }
     products

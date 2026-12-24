@@ -129,6 +129,82 @@ pub(super) const OH_DOUBLET: StabilityReference = StabilityReference {
     ],
 };
 
+/// ROHF of triplet CH2.
+pub(super) const CH2_ROHF: StabilityReference = StabilityReference {
+    atoms: &[
+        ("C", [0.0, 0.0, 0.0]),
+        ("H", [0.0, 1.8693, 0.8154]),
+        ("H", [0.0, -1.8693, 0.8154]),
+    ],
+    multiplicity: 3,
+    energy: -38.921574057462365,
+    n_rotations: 101,
+    lowest: &[
+        0.2669553363637585, 0.2950013419636823, 0.302701947045728, 0.34829182672338405, 0.37612828390278125,
+        0.4269979632663574, 0.47334945504372183, 0.4893674253227257, 0.5440438175195431, 0.5566095936443795,
+    ],
+};
+
+/// ROHF of OH at R = 1.8324.
+pub(super) const OH_ROHF: StabilityReference = StabilityReference {
+    atoms: &[
+        ("O", [0.0, 0.0, 0.0]),
+        ("H", [0.0, 0.0, 1.8324]),
+    ],
+    multiplicity: 2,
+    energy: -75.390011275519,
+    n_rotations: 74,
+    lowest: &[
+        3.344291162389074e-12, 0.15762898272272274, 0.37549232478604944, 0.43059259810937406, 0.5443424323915674,
+        0.7140434664578479, 0.8809718468008625, 0.9692686271455659, 1.0258624849697475, 1.0701818340669618,
+    ],
+};
+
+/// ROHF of triplet O2 at R = 2.282.
+pub(super) const O2_ROHF: StabilityReference = StabilityReference {
+    atoms: &[
+        ("O", [0.0, 0.0, -1.141]),
+        ("O", [0.0, 0.0, 1.141]),
+    ],
+    multiplicity: 3,
+    energy: -149.60806838928968,
+    n_rotations: 185,
+    lowest: &[
+        -0.011085785280351867, -0.011085785280340175, 0.16709511526257798, 0.24435212905852643, 0.24435212905852668,
+        0.3145377158559689, 0.3877990471477003, 0.38779904714770896, 0.6232991616294964, 0.6232991616295053,
+    ],
+};
+
+/// ROHF of triplet O2 at R = 4.0.
+pub(super) const O2_STRETCHED_ROHF: StabilityReference = StabilityReference {
+    atoms: &[
+        ("O", [0.0, 0.0, -2.0]),
+        ("O", [0.0, 0.0, 2.0]),
+    ],
+    multiplicity: 3,
+    energy: -149.21499659002737,
+    n_rotations: 185,
+    lowest: &[
+        -0.4056686268587648, -0.4056686268587473, -0.3219883676776111, -0.15900740225305907, -0.15900740225301543,
+        0.04204688099237016, 0.06296238781145289, 0.06296238781146855, 0.10312497229059173, 0.1031249722906077,
+    ],
+};
+
+/// ROHF of singlet N2 at R = 3.0.
+pub(super) const N2_STRETCHED_ROHF: StabilityReference = StabilityReference {
+    atoms: &[
+        ("N", [0.0, 0.0, -1.5]),
+        ("N", [0.0, 0.0, 1.5]),
+    ],
+    multiplicity: 1,
+    energy: -108.60622580652752,
+    n_rotations: 147,
+    lowest: &[
+        -0.057824268746656395, -0.05782426874664548, 0.07198386066693613, 0.07198386066694411, 0.14607676766166922,
+        0.16237075151634586, 0.3527535497003263, 0.35275354970033684, 0.5925636779361663, 0.5925636779361821,
+    ],
+};
+
 /// UHF of H2 at R = 2.4.
 pub(super) const H2_UNSTABLE_FOLLOWED: FollowedReference = FollowedReference {
     atoms: &[

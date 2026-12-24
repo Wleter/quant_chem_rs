@@ -8,6 +8,7 @@ use qc_molecule::Molecule;
 use qc_scf::{
     Convergence,
     Density,
+    Guess,
     ScfError,
     ScfSettings,
     SpinOccupation,
@@ -25,6 +26,7 @@ use qc_utils::assert_approx_eq;
 
 use super::follow::PrincipalTurns;
 use super::reference_values::{
+    CH2_ROHF,
     H2_STABLE,
     H2_STRETCHED,
     H2_STRETCHED_FOLLOWED,
@@ -33,11 +35,16 @@ use super::reference_values::{
     N2,
     N2_STRETCHED,
     N2_STRETCHED_FOLLOWED,
+    N2_STRETCHED_ROHF,
+    O2_ROHF,
     O2_SINGLET_FOLLOWED,
+    O2_STRETCHED_ROHF,
     O2_TRIPLET,
     OH_DOUBLET,
+    OH_ROHF,
     WATER,
 };
+use super::rohf::RestrictedOpenHessian;
 use super::*;
 use crate::test_utils::{
     PYSCF_TOLERANCE,
@@ -50,8 +57,11 @@ use crate::test_utils::{
 use crate::uhf::electronic_energy;
 use crate::{
     HartreeFockError,
+    RohfResult,
+    RohfSettings,
     UhfSettings,
     rhf,
+    rohf,
     uhf,
 };
 
@@ -63,10 +73,11 @@ const EIGENVALUE_TOLERANCE: f64 = 1e-8;
 pub(super) struct StabilityReference {
     /// Symbols and positions in bohr.
     pub(super) atoms: &'static [(&'static str, [f64; 3])],
-    /// Singlets are solved by RHF, others by UHF.
+    /// The solution is that of ROHF if the name of the reference says so, otherwise that of RHF for
+    /// singlets and of UHF for others.
     pub(super) multiplicity: u32,
     pub(super) energy: f64,
-    /// The number of all eigenvalues, for rotations of both spins.
+    /// The number of all eigenvalues.
     pub(super) n_rotations: usize,
     pub(super) lowest: &'static [f64],
 }
@@ -116,12 +127,43 @@ fn analyse(
     }
 }
 
+/// As [`analyse`] by ROHF, starting from `guess`. Returns the solution instead of its energy.
+fn analyse_rohf(
+    system: &ScfSystem<'_>,
+    jk: &mut dyn JkBuilder,
+    guess: Guess,
+    convergence: Convergence,
+) -> (RohfResult, Stability, Vec<Spectrum>) {
+    let settings = RohfSettings {
+        guess,
+        ..RohfSettings::new(convergence)
+    };
+    let solution = rohf(system, jk, &settings).unwrap();
+    let stability = rohf_stability(system, jk, &solution).unwrap();
+    let hessian = RestrictedOpenHessian::new(system, jk, &solution);
+    let spectra = spectra_of(&hessian.sets, &[RotationSpin::Restricted], |_, rotations, vectors| {
+        hessian.product(jk, rotations, vectors)
+    });
+    (solution, stability, spectra)
+}
+
 fn complete_spectra(jk: &mut dyn JkBuilder, sets: &[OrbitalSet<'_>], spins: &[RotationSpin]) -> Vec<Spectrum> {
+    spectra_of(sets, spins, |spin, rotations, vectors| {
+        hessian_product(jk, sets, spin, rotations, vectors)
+    })
+}
+
+/// All eigenvalues of the Hessian whose products `product` returns.
+fn spectra_of(
+    sets: &[OrbitalSet<'_>],
+    spins: &[RotationSpin],
+    mut product: impl FnMut(RotationSpin, &[Rotation], MatrixRef<'_>) -> Matrix,
+) -> Vec<Spectrum> {
     let mut spectra = Vec::new();
     for (symmetry, rotations) in rotations_by_symmetry(sets) {
         for &spin in spins {
             let unit_vectors = Matrix::identity(rotations.len());
-            let hessian = hessian_product(jk, sets, spin, &rotations, unit_vectors.as_ref());
+            let hessian = product(spin, &rotations, unit_vectors.as_ref());
             assert_approx_eq!(abs mat => hessian, hessian.transpose(), 1e-12);
             spectra.push(Spectrum {
                 symmetry,
@@ -216,6 +258,83 @@ fn test_uhf_vs_pyscf() {
     check_vs_pyscf("O2", &O2_TRIPLET);
     // The unpaired π electron has no preferred direction, so an eigenvalue is zero.
     check_vs_pyscf("OH", &OH_DOUBLET);
+}
+
+#[test]
+fn test_rohf_vs_pyscf() {
+    for (name, reference) in [
+        ("CH2", &CH2_ROHF),
+        ("OH", &OH_ROHF),
+        ("O2, 2.282", &O2_ROHF),
+        ("O2, 4.0", &O2_STRETCHED_ROHF),
+        ("N2, 3.0", &N2_STRETCHED_ROHF),
+    ] {
+        let (molecule, basis) = reference.system();
+        let symmetry = if name == "OH" {
+            plane()
+        } else {
+            Symmetry::detect(&molecule, &basis)
+        };
+        // Without symmetry, the iterations can leave an unstable solution, so they start from the
+        // one with symmetry.
+        let mut guess = Guess::default();
+        let mut with_symmetry = Vec::new();
+        for symmetry in [symmetry, Symmetry::None] {
+            let name = format!("{name}, {symmetry:?}");
+            let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
+            let (solution, stability, spectra) = analyse_rohf(&system, &mut jk, guess, TIGHT);
+            assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
+            let values = all_values(&spectra);
+            assert_eq!(values.len(), reference.n_rotations, "{name}");
+            assert_approx_eq!(
+                abs iter => values[..reference.lowest.len()], reference.lowest, EIGENVALUE_TOLERANCE, "{name}"
+            );
+            if with_symmetry.is_empty() {
+                with_symmetry = values;
+            } else {
+                assert_approx_eq!(abs iter => values, with_symmetry, EIGENVALUE_TOLERANCE, "{name}");
+            }
+            check_lowest(&name, &stability, &spectra);
+            assert_eq!(stability.is_stable(), reference.lowest[0] > -1e-5, "{name}");
+            guess = Guess::Density(solution.density);
+        }
+    }
+}
+
+#[test]
+fn test_rohf_symmetry_of_instability() {
+    // From πu to πg.
+    let (o2, basis) = O2_ROHF.system();
+    let (system, mut jk) = setup_with(&o2, &basis, &Symmetry::detect(&o2, &basis));
+    let (_, stability, _) = analyse_rohf(&system, &mut jk, Guess::default(), SUGGESTED);
+    assert_eq!(unstable(&stability), [("Δu".to_owned(), RotationSpin::Restricted)]);
+    // The suggested thresholds suffice.
+    assert_approx_eq!(abs => stability.lowest().unwrap().eigenvalue, O2_ROHF.lowest[0], 1e-6);
+}
+
+#[test]
+fn test_rohf_of_closed_shell() {
+    // The rotations are the singlet ones of RHF.
+    let (n2, basis) = N2_STRETCHED.system();
+    let symmetry = Symmetry::detect(&n2, &basis);
+    let (system, mut jk) = setup_with(&n2, &basis, &symmetry);
+    let (_, _, mut singlet) = analyse(&n2, &basis, &symmetry, TIGHT);
+    singlet.retain(|spectrum| spectrum.spin == RotationSpin::Singlet);
+    let (_, _, open_shell) = analyse_rohf(&system, &mut jk, Guess::default(), TIGHT);
+    assert_approx_eq!(abs iter => all_values(&open_shell), all_values(&singlet), EIGENVALUE_TOLERANCE);
+}
+
+#[test]
+fn test_rohf_without_empty_orbitals() {
+    // With one function per atom, H2⁻ has a closed and an open orbital, triplet H2 two open ones.
+    for (charge, multiplicity, n_rotations) in [(-1, 2, 1), (0, 3, 0)] {
+        let molecule = molecule(&[("H", [0.0; 3]), ("H", [0.0, 0.0, 1.5])], charge, multiplicity);
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let (system, mut jk) = setup_with(&molecule, &basis, &Symmetry::None);
+        let (_, stability, spectra) = analyse_rohf(&system, &mut jk, Guess::default(), TIGHT);
+        assert_eq!(all_values(&spectra).len(), n_rotations);
+        check_lowest("H2", &stability, &spectra);
+    }
 }
 
 /// The unstable rotations by symmetry and spin, in ascending eigenvalue.

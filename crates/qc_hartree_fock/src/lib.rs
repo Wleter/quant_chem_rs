@@ -6,8 +6,8 @@
 //!   electrons of each spin, for molecules with unpaired electrons.
 //! - [`rohf`] iterates to the restricted open-shell Hartree–Fock solution of a high-spin molecule,
 //!   in which the paired electrons share their orbitals and the total spin is definite.
-//! - [`rhf_stability`] and [`uhf_stability`] tell whether such a solution is a minimum of the
-//!   energy or whether a lower one is near.
+//! - [`rhf_stability`], [`uhf_stability`] and [`rohf_stability`] tell whether such a solution is a
+//!   minimum of the energy or whether a lower one is near.
 //! - [`uhf_follow`] goes from an unrestricted solution that is not a minimum to a lower one.
 //!
 //! The Coulomb and exchange matrices come from a [`JkBuilder`](qc_jk::JkBuilder) over the basis of
@@ -43,6 +43,7 @@ pub use stability::{
     RotationSymmetry,
     Stability,
     rhf_stability,
+    rohf_stability,
     uhf_follow,
     uhf_stability,
 };

@@ -84,7 +84,11 @@ impl fmt::Display for RotationSymmetry {
     }
 }
 
-/// The orbitals of one spin, or of both in restricted Hartree–Fock, split into occupied and empty.
+/// Two groups of orbitals with rotations between them: the occupied and the empty ones of one spin,
+/// or of both in restricted Hartree–Fock.
+///
+/// In restricted open-shell Hartree–Fock, the open orbitals are the empty ones for rotations from
+/// the closed orbitals, and the occupied ones for rotations into the empty orbitals.
 pub(super) struct OrbitalSet<'a> {
     orbitals: &'a Orbitals,
     /// The indices of the occupied and of the empty orbitals.
@@ -98,13 +102,31 @@ pub(super) struct OrbitalSet<'a> {
 impl<'a> OrbitalSet<'a> {
     pub(super) fn new(orbitals: &'a Orbitals, occupied: &[usize]) -> Self {
         let empty: Vec<usize> = (0..orbitals.len()).filter(|i| !occupied.contains(i)).collect();
+        Self::between(orbitals, occupied, &empty)
+    }
+
+    /// Takes only the given ones of `orbitals`, by their indices.
+    pub(super) fn between(orbitals: &'a Orbitals, occupied: &[usize], empty: &[usize]) -> Self {
         Self {
             orbitals,
             occupied: occupied.to_vec(),
+            empty: empty.to_vec(),
             occupied_coefficients: orbitals.coefficients_of(occupied),
-            empty_coefficients: orbitals.coefficients_of(&empty),
-            empty,
+            empty_coefficients: orbitals.coefficients_of(empty),
         }
+    }
+
+    /// Returns the indices, among all orbitals, of the occupied and the empty orbital of `term`.
+    pub(super) fn orbitals_of(&self, term: &Term) -> (usize, usize) {
+        (self.occupied[term.occupied], self.empty[term.empty])
+    }
+
+    /// Returns the energy of the empty orbitals of `rotation` above the occupied ones, the same for
+    /// all its terms.
+    pub(super) fn energy_difference(&self, rotation: &Rotation) -> f64 {
+        let energies = self.orbitals.energies();
+        let (occupied, empty) = self.orbitals_of(&rotation.terms[0]);
+        energies[empty] - energies[occupied]
     }
 
     fn label(&self, orbital: usize) -> SymmetryLabel {
@@ -133,9 +155,8 @@ impl<'a> OrbitalSet<'a> {
 pub(super) struct Rotation {
     /// The index of the [`OrbitalSet`].
     pub(super) set: usize,
+    /// At least one term.
     pub(super) terms: Vec<Term>,
-    /// The energy of the empty orbitals above the occupied ones, the same for all terms.
-    pub(super) energy_difference: f64,
 }
 
 /// The rotation between one occupied and one empty orbital, by their positions among the occupied
@@ -154,15 +175,10 @@ pub(super) struct Term {
 pub(super) fn rotations_by_symmetry(sets: &[OrbitalSet<'_>]) -> BTreeMap<RotationSymmetry, Vec<Rotation>> {
     let mut rotations: BTreeMap<RotationSymmetry, Vec<Rotation>> = BTreeMap::new();
     for (index, set) in sets.iter().enumerate() {
-        let energies = set.orbitals.energies();
-        for (i, &occupied) in set.occupied.iter().enumerate() {
-            for (a, &empty) in set.empty.iter().enumerate() {
+        for i in 0..set.occupied.len() {
+            for a in 0..set.empty.len() {
                 for (symmetry, terms) in combinations(set, i, a) {
-                    rotations.entry(symmetry).or_default().push(Rotation {
-                        set: index,
-                        terms,
-                        energy_difference: energies[empty] - energies[occupied],
-                    });
+                    rotations.entry(symmetry).or_default().push(Rotation { set: index, terms });
                 }
             }
         }

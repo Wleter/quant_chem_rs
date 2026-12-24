@@ -103,7 +103,7 @@ fn instability_warning(rotation: &LowestRotation, entries: &[&str]) -> String {
     let spin = match rotation.spin {
         RotationSpin::Singlet => "singlet ",
         RotationSpin::Triplet => "triplet ",
-        RotationSpin::Unrestricted => "",
+        RotationSpin::Unrestricted | RotationSpin::Restricted => "",
     };
     let mut warning = format!(
         "the solution is not a minimum of the energy: a {spin}rotation of the orbitals with the symmetry {} lowers it \
