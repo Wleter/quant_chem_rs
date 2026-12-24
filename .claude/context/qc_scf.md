@@ -1,4 +1,4 @@
-<!-- synced: 63a3714 -->
+<!-- synced: 90b526e -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -65,6 +65,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   grows as 1/(smallest kept eigenvalue), up to about 1e-8 at the threshold 1e-8.
 - SAP: `ScfSystem::sap_hamiltonian` = core Hamiltonian + attraction to the screening charges
   `(c_k, α_k)`. Computed on demand, so `ScfSystem` keeps the atoms and the `AoBasis`. Ghosts have none.
+- A strong shift that stays active can hold the SCF in the configuration of its first orbitals (H2O model: shift 1 Eₕ ends 0.07 Eₕ higher).
 - `iterate`: order per iteration is DIIS on the raw Fock matrices, damping with the previous unshifted ones, then level shift.
   DIIS sees the matrices of all sets joined by columns, so with one set nothing changes. It ignores
   `ScfSettings::occupation`; `ScfMethod::occupy` applies it.
@@ -74,7 +75,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 - `iterate` with two sets: coupled one-electron model over H2, orbital energies vs. newly built Fock matrices (1e-8), equal
   energy with and without DIIS, damping, shift (1e-10). One set: by the RHF tests.
-- Half-filled orbitals: one-set model over H2O with 2 full and 2 half-filled orbitals, with and without DIIS and shift (energy
+- Half-filled orbitals: one-set model over H2O with 2 full and 3 half-filled orbitals, with and without DIIS and shift (energy
   1e-10, orbital energies vs. the unshifted Fock matrix 1e-8); shift and its removal for a mixed filling (1e-12); pairs filled by
   one or both spins in N2. RHF and UHF runs bit-identical to 86e36bd (H2O, O2, OH, following singlet O2; with and without aids).
 - Input (M6.1): empty section = `ScfSettings::new(suggested)`, partial convergence, full section
