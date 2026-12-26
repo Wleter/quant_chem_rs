@@ -1,6 +1,7 @@
 """Times PySCF's 8-fold packed electron-repulsion tensor on one thread, for the systems of the
 `eri_tensor` benchmark of `qc_integral`: six equal shells on different centres for each class of
-shell quartets, and water clusters in cc-pVDZ.
+shell quartets, and water clusters in cc-pVDZ. For the clusters it also times density fitting with
+cc-pVDZ-JKFIT.
 
 Usage (from the repository root):
     uv run reference_scripts/eri_timing.py
@@ -11,7 +12,7 @@ from functools import partial
 
 import pyscf
 from ao_basis import FIXTURE, H2O_ATOMS, read_basis
-from pyscf import gto, lib
+from pyscf import df, gto, lib
 
 REPEATS = 20
 
@@ -47,6 +48,12 @@ def best_time(mol: gto.Mole) -> float:
     return min(timeit.repeat(partial(mol.intor, "int2e", aosym="s8"), number=1, repeat=REPEATS))
 
 
+def best_fitting_time(mol: gto.Mole) -> float:
+    """Returns the shortest time in seconds of computing the density-fitting vectors."""
+    auxmol = df.addons.make_auxmol(mol, "cc-pvdz-jkfit")
+    return min(timeit.repeat(partial(df.incore.cholesky_eri, mol, auxmol=auxmol), number=1, repeat=REPEATS))
+
+
 def main() -> None:
     lib.num_threads(1)
     print(f"PySCF {pyscf.__version__}, {lib.num_threads()} thread, best of {REPEATS}")
@@ -58,7 +65,8 @@ def main() -> None:
             print(f"{name} {n_primitives}: {time * 1e6:10.1f} us, {time / n_quartets * 1e9:9.0f} ns per quartet")
     for n_molecules in (1, 3):
         mol = water_cluster(n_molecules)
-        print(f"(H2O){n_molecules} cc-pVDZ, N = {mol.nao}: {best_time(mol) * 1e3:.3f} ms")
+        print(f"(H2O){n_molecules} cc-pVDZ, N = {mol.nao}: {best_time(mol) * 1e3:.3f} ms, "
+              f"density fitting {best_fitting_time(mol) * 1e3:.3f} ms")
 
 
 if __name__ == "__main__":

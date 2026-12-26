@@ -8,10 +8,10 @@
 //! Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 //!
 //! All integrals are over the functions of an [`AoBasis`](qc_shell::AoBasis). [`EriTensor`] holds
-//! all electron-repulsion integrals in memory. [`nuclear_attraction`] (for a list of
-//! [`PointCharge`]s) and [`gaussian_charge_attraction`] (for [`GaussianCharge`]s) return the
-//! matrices of electrostatic potentials. The crate `qc_operator` builds on them and has the other
-//! one-electron operators.
+//! all electron-repulsion integrals in memory, [`EriFactors`] a compressed form of them.
+//! [`nuclear_attraction`] (for a list of [`PointCharge`]s) and [`gaussian_charge_attraction`] (for
+//! [`GaussianCharge`]s) return the matrices of electrostatic potentials. The crate `qc_operator`
+//! builds on them and has the other one-electron operators.
 
 pub mod boys;
 mod eri_factors;
@@ -29,7 +29,10 @@ pub(crate) mod test_utils;
 #[cfg(test)]
 mod two_electron;
 
-pub use eri_factors::EriFactors;
+pub use eri_factors::{
+    DensityFittingError,
+    EriFactors,
+};
 pub use eri_tensor::EriTensor;
 pub use one_electron::{
     GaussianCharge,

@@ -30,6 +30,11 @@ impl ScreenedPair {
         self.bound
     }
 
+    /// Returns the products of the functions, without the negligible primitives.
+    pub(crate) fn shell_pair(&self) -> &ShellPair {
+        &self.pair
+    }
+
     /// Returns the functions of `a` and of `b`, as ranges of basis-function indices.
     pub(crate) fn functions(&self) -> &[Range<usize>; 2] {
         &self.functions

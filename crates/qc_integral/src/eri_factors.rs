@@ -11,6 +11,9 @@ use qc_utils::memory::{
 use crate::eri_tensor::triangle_len;
 
 mod cholesky;
+mod density_fitting;
+
+pub use density_fitting::DensityFittingError;
 
 /// Approximate electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of an
 /// [`AoBasis`], held in memory as `M` vectors `L_P` over function pairs.
@@ -23,7 +26,8 @@ mod cholesky;
 /// than the `~N⁴/8` of an [`EriTensor`](crate::EriTensor), and Coulomb and exchange matrices become
 /// matrix products. Each vector is stored for the pairs `i ≥ j` only, at `i(i + 1)/2 + j`.
 ///
-/// [`EriFactors::cholesky`] computes the vectors to a given accuracy.
+/// [`EriFactors::cholesky`] computes the vectors to a given accuracy,
+/// [`EriFactors::density_fitting`] with an auxiliary basis, which fixes their number and accuracy.
 ///
 /// # Memory
 ///
@@ -104,14 +108,85 @@ impl<'a> EriFactors<'a> {
             threshold.is_finite() && threshold > 0.0,
             "the Cholesky threshold must be finite and positive, got {threshold}"
         );
-        let (values, reservation) = cholesky::decompose(basis, threshold, budget)?;
-        Ok(Self {
+        Ok(Self::new(basis, cholesky::decompose(basis, threshold, budget)?))
+    }
+
+    /// Computes the vectors by density fitting (resolution of the identity) with the functions of
+    /// `auxiliary`.
+    ///
+    /// Each product `φ_i φ_j` is replaced by the combination of auxiliary functions `P` closest to
+    /// it in the Coulomb norm `√(ρ|ρ)`, which gives
+    ///
+    /// `(ij|kl) ≈ Σ_PQ (ij|P) [V⁻¹]_PQ (Q|kl)` with `V_PQ = (P|Q)`
+    ///
+    /// and vectors `L_ij,P = Σ_Q (ij|Q) [V^{-1/2}]_QP`, up to a rotation among them. See B. I.
+    /// Dunlap, J. W. D. Connolly, J. R. Sabin, J. Chem. Phys. 71, 3396 (1979),
+    /// <https://doi.org/10.1063/1.438728>, and F. Weigend, Phys. Chem. Chem. Phys. 4, 4285 (2002),
+    /// <https://doi.org/10.1039/b204199p>, for exchange.
+    ///
+    /// The error depends only on how well `auxiliary` describes the products. It is not estimated
+    /// here, and basis sets are designed for a purpose: those for Coulomb and exchange matrices
+    /// ("JK-fit") are not accurate for correlation energies, those for Coulomb matrices alone
+    /// ("J-fit") not for exchange. Diagonal elements `(ij|ij)` are never overestimated.
+    ///
+    /// There is one vector per auxiliary function. Combinations of auxiliary functions that
+    /// nearly vanish (a linearly dependent `auxiliary`) are left out, so there can be fewer.
+    /// Products `φ_i φ_j` whose integrals are all below [`EriTensor::DEFAULT_SCREENING_THRESHOLD`](crate::EriTensor::DEFAULT_SCREENING_THRESHOLD)
+    /// are taken as zero.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DensityFittingError::Memory`] if the vectors don't fit in `budget` or can't be
+    /// allocated, before any integral with `basis` is computed, and
+    /// [`DensityFittingError::Metric`] if `V` can't be diagonalised.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_integral::{
+    ///     EriFactors,
+    ///     EriTensor,
+    /// };
+    /// use qc_shell::{
+    ///     AoBasis,
+    ///     Shell,
+    ///     ShellKind,
+    /// };
+    /// use qc_utils::memory::MemoryBudget;
+    ///
+    /// let s = |exponent| Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![exponent], vec![1.0]);
+    /// let basis = AoBasis::new(vec![s(0.8)?, s(0.3)?]);
+    /// // The products of two s functions on one centre are s functions with the sum of the exponents.
+    /// let auxiliary = AoBasis::new(vec![s(1.6)?, s(1.1)?, s(0.6)?]);
+    /// let budget = MemoryBudget::unlimited();
+    /// let factors = EriFactors::density_fitting(&basis, &auxiliary, &budget)?;
+    /// assert_eq!(factors.n_vectors(), 3);
+    ///
+    /// // (10|00) from the rows of the pairs 10 and 00.
+    /// let vectors = factors.vectors();
+    /// let integral: f64 = (0..3).map(|p| vectors[(1, p)] * vectors[(0, p)]).sum();
+    /// let exact = EriTensor::compute(&basis, 0.0, &budget)?.get(1, 0, 0, 0);
+    /// assert!((integral - exact).abs() < 1e-12);
+    ///
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn density_fitting(
+        basis: &'a AoBasis,
+        auxiliary: &AoBasis,
+        budget: &MemoryBudget,
+    ) -> Result<Self, DensityFittingError> {
+        Ok(Self::new(basis, density_fitting::fit(basis, auxiliary, budget)?))
+    }
+
+    /// Creates the factors from the vectors, one after another, and their share of the budget.
+    fn new(basis: &'a AoBasis, (values, reservation): (Vec<f64>, MemoryReservation)) -> Self {
+        Self {
             basis,
             // Without functions there are no pairs and no vectors.
             n_vectors: values.len().checked_div(triangle_len(basis.n_functions())).unwrap_or(0),
             values,
             _reservation: reservation,
-        })
+        }
     }
 
     /// Returns the basis whose functions the pairs refer to.
@@ -133,5 +208,48 @@ impl<'a> EriFactors<'a> {
     /// products are in Eₕ). The pair of the functions `i ≥ j` is row `i(i + 1)/2 + j`.
     pub fn vectors(&self) -> MatrixRef<'_> {
         MatrixRef::from_column_major_slice(&self.values, triangle_len(self.n_functions()), self.n_vectors)
+    }
+}
+
+#[cfg(test)]
+mod test_utils {
+    use qc_matrix::Matrix;
+    use qc_shell::{
+        Shell,
+        ShellKind,
+    };
+
+    use super::*;
+    use crate::EriTensor;
+    use crate::eri_tensor::symmetric_index;
+
+    pub(super) fn shell(center: [f64; 3], l: usize, exponents: &[f64], coefficients: &[f64]) -> Shell {
+        Shell::new(center, l, ShellKind::Spherical, exponents.to_vec(), coefficients.to_vec()).unwrap()
+    }
+
+    /// Two atoms with general contractions, polarisation and diffuse functions, `distance` bohr
+    /// apart.
+    pub(super) fn diatomic(distance: f64) -> AoBasis {
+        [[0.0; 3], [0.3, 0.0, distance]]
+            .into_iter()
+            .flat_map(|center| {
+                [
+                    shell(center, 0, &[230.0, 35.0, 7.8, 2.2, 0.67], &[0.003, 0.02, 0.1, 0.3, 0.6]),
+                    shell(center, 0, &[230.0, 35.0, 7.8, 2.2, 0.67], &[-0.001, -0.01, -0.05, -0.2, 0.7]),
+                    shell(center, 0, &[0.05], &[1.0]),
+                    shell(center, 1, &[5.0, 1.2, 0.3], &[0.1, 0.4, 0.6]),
+                    shell(center, 1, &[0.3], &[1.0]),
+                    shell(center, 2, &[0.9], &[1.0]),
+                ]
+            })
+            .collect()
+    }
+
+    /// Returns the exact integrals minus those of `factors`, over the unique function pairs.
+    pub(super) fn errors(factors: &EriFactors<'_>) -> Matrix {
+        let exact = EriTensor::compute(factors.basis(), 0.0, &MemoryBudget::unlimited()).unwrap();
+        let n_pairs = triangle_len(factors.n_functions());
+        let exact = Matrix::from_fn(n_pairs, n_pairs, |p, q| exact.as_slice()[symmetric_index(p, q)]);
+        exact - factors.vectors() * factors.vectors().transpose()
     }
 }

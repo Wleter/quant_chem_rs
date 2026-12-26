@@ -16,7 +16,7 @@ use crate::screened_pairs::ScreenedPairs;
 /// An integral changes by at most this factor times `τ (Q_ab + Q_cd)`, up to a negligible
 /// second-order term. The Schwarz bounds `Q` are largest for the 1s functions of heavy atoms, about
 /// `√(5Z/8)` (8 for `Z = 100`), so the change stays well below `τ`.
-const PRIMITIVE_THRESHOLD_FACTOR: f64 = 1e-2;
+pub(crate) const PRIMITIVE_THRESHOLD_FACTOR: f64 = 1e-2;
 
 /// All electron-repulsion integrals `(ij|kl)` (chemists' notation) over the functions of an
 /// [`AoBasis`], held in memory.

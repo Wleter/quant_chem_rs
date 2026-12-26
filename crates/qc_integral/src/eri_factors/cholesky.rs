@@ -241,50 +241,17 @@ fn factorise(mut residual: Matrix, columns: &[usize], diagonal: &mut [f64], smal
 
 #[cfg(test)]
 mod tests {
-    use qc_shell::{
-        Shell,
-        ShellKind,
-    };
-
     use super::*;
-    use crate::two_electron::mixed_shells;
-    use crate::{
-        EriFactors,
-        EriTensor,
+    use crate::EriFactors;
+    use crate::eri_factors::test_utils::{
+        diatomic,
+        errors,
+        shell,
     };
-
-    fn shell(center: [f64; 3], l: usize, exponents: &[f64], coefficients: &[f64]) -> Shell {
-        Shell::new(center, l, ShellKind::Spherical, exponents.to_vec(), coefficients.to_vec()).unwrap()
-    }
-
-    /// Two atoms with general contractions, polarisation and diffuse functions, `distance` bohr
-    /// apart.
-    fn diatomic(distance: f64) -> AoBasis {
-        [[0.0; 3], [0.3, 0.0, distance]]
-            .into_iter()
-            .flat_map(|center| {
-                [
-                    shell(center, 0, &[230.0, 35.0, 7.8, 2.2, 0.67], &[0.003, 0.02, 0.1, 0.3, 0.6]),
-                    shell(center, 0, &[230.0, 35.0, 7.8, 2.2, 0.67], &[-0.001, -0.01, -0.05, -0.2, 0.7]),
-                    shell(center, 0, &[0.05], &[1.0]),
-                    shell(center, 1, &[5.0, 1.2, 0.3], &[0.1, 0.4, 0.6]),
-                    shell(center, 1, &[0.3], &[1.0]),
-                    shell(center, 2, &[0.9], &[1.0]),
-                ]
-            })
-            .collect()
-    }
+    use crate::two_electron::mixed_shells;
 
     fn factors(basis: &AoBasis, threshold: f64) -> EriFactors<'_> {
         EriFactors::cholesky(basis, threshold, &MemoryBudget::unlimited()).unwrap()
-    }
-
-    /// Returns the exact integrals minus those of `factors`, over the unique function pairs.
-    fn errors(factors: &EriFactors<'_>) -> Matrix {
-        let exact = EriTensor::compute(factors.basis(), 0.0, &MemoryBudget::unlimited()).unwrap();
-        let n_pairs = triangle_len(factors.n_functions());
-        let exact = Matrix::from_fn(n_pairs, n_pairs, |p, q| exact.as_slice()[symmetric_index(p, q)]);
-        exact - factors.vectors() * factors.vectors().transpose()
     }
 
     fn check_errors(name: &str, basis: &AoBasis, thresholds: &[f64]) {

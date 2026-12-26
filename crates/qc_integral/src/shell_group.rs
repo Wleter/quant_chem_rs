@@ -41,6 +41,21 @@ impl ShellGroup {
         group
     }
 
+    /// Creates a group whose only function is the constant 1, an s function with exponent 0.
+    ///
+    /// Its product with a function is that function, so a [`ShellPair`](crate::shell_pair::ShellPair)
+    /// with this group describes single functions. The function doesn't depend on `center`.
+    pub(crate) fn one(center: [f64; 3]) -> Self {
+        Self {
+            center,
+            l: 0,
+            kind: ShellKind::Spherical,
+            n_shell_functions: 1,
+            exponents: vec![0.0],
+            contractions: vec![vec![1.0]],
+        }
+    }
+
     /// Splits `shells` into groups, keeping their order.
     ///
     /// A shell joins the group of the shell before it if they have the same centre, angular

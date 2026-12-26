@@ -1,5 +1,5 @@
 //! `EriTensor::compute` for single classes of shell quartets and for water clusters, and
-//! `EriFactors::cholesky` for the clusters.
+//! `EriFactors::cholesky` and `EriFactors::density_fitting` for the clusters.
 //!
 //! Run with `cargo bench -p qc_integral --bench eri_tensor`. `reference_scripts/eri_timing.py`
 //! times PySCF for the same systems. All times include the setup (Boys table, shell pairs,
@@ -83,19 +83,68 @@ const HYDROGEN: &[(usize, &[f64], &[f64])] = &[
     (1, &[0.727], &[1.0]),
 ];
 
-/// Returns the cc-pVDZ basis of `n_molecules` water molecules, 5.5 bohr apart along x.
-fn water_basis(n_molecules: usize) -> AoBasis {
+/// The exponents of the primitive shells of oxygen in cc-pVDZ-JKFIT (Basis Set Exchange), for each
+/// angular momentum from 0.
+const OXYGEN_AUXILIARY: &[&[f64]] = &[
+    &[
+        1517.8667506,
+        489.67952008,
+        176.72118665,
+        63.79223314,
+        25.36649913,
+        9.91354912,
+        4.46453066,
+        1.80177437,
+        0.80789711,
+        0.33864327,
+    ],
+    &[
+        120.16030921,
+        34.40962247,
+        12.58114861,
+        5.06638242,
+        2.03469271,
+        0.86092967,
+        0.36681357,
+    ],
+    &[19.04306281, 5.80603811, 2.18918416, 0.87794614, 0.35623647],
+    &[2.49391479, 0.82491479],
+];
+
+/// The exponents of hydrogen in cc-pVDZ-JKFIT.
+const HYDROGEN_AUXILIARY: &[&[f64]] = &[
+    &[9.53024933, 1.91745062, 0.68424049, 0.28413256],
+    &[2.9133232, 1.26212054, 0.50199776],
+    &[2.31353291, 0.71290724],
+];
+
+/// Returns the data for oxygen or hydrogen with the position in bohr for each atom of
+/// `n_molecules` water molecules, 5.5 bohr apart along x.
+fn water_atoms<T: Copy>(n_molecules: usize, oxygen: T, hydrogen: T) -> impl Iterator<Item = (T, [f64; 3])> {
     let molecule = [
-        (OXYGEN, [0.0, 0.0, 0.2217]),
-        (HYDROGEN, [0.0, 1.4309, -0.8867]),
-        (HYDROGEN, [0.0, -1.4309, -0.8867]),
+        (oxygen, [0.0, 0.0, 0.2217]),
+        (hydrogen, [0.0, 1.4309, -0.8867]),
+        (hydrogen, [0.0, -1.4309, -0.8867]),
     ];
-    (0..n_molecules)
-        .flat_map(|n| molecule.map(|(element, [x, y, z])| (element, [x + 5.5 * n as f64, y, z])))
+    (0..n_molecules).flat_map(move |n| molecule.map(|(element, [x, y, z])| (element, [x + 5.5 * n as f64, y, z])))
+}
+
+/// Returns the cc-pVDZ basis of the water molecules.
+fn water_basis(n_molecules: usize) -> AoBasis {
+    water_atoms(n_molecules, OXYGEN, HYDROGEN)
         .flat_map(|(element, center)| element.iter().map(move |shell| (center, shell)))
         .map(|(center, &(l, exponents, coefficients))| {
             Shell::new(center, l, ShellKind::Spherical, exponents.to_vec(), coefficients.to_vec()).unwrap()
         })
+        .collect()
+}
+
+/// Returns the cc-pVDZ-JKFIT auxiliary basis of the water molecules.
+fn water_auxiliary_basis(n_molecules: usize) -> AoBasis {
+    water_atoms(n_molecules, OXYGEN_AUXILIARY, HYDROGEN_AUXILIARY)
+        .flat_map(|(element, center)| element.iter().enumerate().map(move |(l, exponents)| (center, l, exponents)))
+        .flat_map(|(center, l, exponents)| exponents.iter().map(move |&exponent| (center, l, exponent)))
+        .map(|(center, l, exponent)| Shell::new(center, l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap())
         .collect()
 }
 
@@ -131,6 +180,10 @@ fn bench_water(c: &mut Criterion) {
                 b.iter(|| EriFactors::cholesky(black_box(&basis), threshold, &MemoryBudget::unlimited()).unwrap())
             });
         }
+        let auxiliary = water_auxiliary_basis(n_molecules);
+        group.bench_function(BenchmarkId::new("density_fitting", n_molecules), |b| {
+            b.iter(|| EriFactors::density_fitting(black_box(&basis), &auxiliary, &MemoryBudget::unlimited()).unwrap())
+        });
     }
     group.finish();
 }
