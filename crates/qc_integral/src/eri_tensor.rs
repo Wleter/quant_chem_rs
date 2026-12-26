@@ -1,21 +1,15 @@
 //! The in-core electron-repulsion tensor, stored once per 8-fold permutational symmetry class.
 
-use qc_shell::{
-    AoBasis,
-    function_offsets,
-};
+use std::ops::Range;
+
+use qc_shell::AoBasis;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
     MemoryReservation,
 };
 
-use crate::eri_kernel::{
-    EriKernel,
-    quartet_cost,
-};
-use crate::shell_group::ShellGroup;
-use crate::shell_pair::ShellPair;
+use crate::screened_pairs::ScreenedPairs;
 
 /// Ratio of the threshold for dropping primitive pairs to the screening threshold `τ`.
 ///
@@ -115,36 +109,19 @@ impl<'a> EriTensor<'a> {
         let n_functions = basis.n_functions();
         let (mut values, reservation) =
             budget.filled_vec(triangle_len(triangle_len(n_functions)), 0.0, "electron-repulsion tensor")?;
-        let groups = ShellGroup::split(basis.shells());
-        let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
-
-        // Pairs of groups a ≥ b in the order of their pair index a(a + 1)/2 + b.
-        let pairs: Vec<[usize; 2]> = (0..groups.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
-        let shell_pairs: Vec<ShellPair> = pairs.iter().map(|&[a, b]| ShellPair::new(&groups[a], &groups[b])).collect();
-        let mut kernel = EriKernel::new(shell_pairs.iter().map(ShellPair::l).max().unwrap_or(0));
-        let bounds: Vec<f64> = shell_pairs.iter().map(|pair| schwarz_bound(&mut kernel, pair)).collect();
-        let shell_pairs: Vec<ShellPair> = shell_pairs
-            .into_iter()
-            .map(|pair| drop_negligible_primitives(&mut kernel, pair, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold))
-            .collect();
-
-        for first in 0..pairs.len() {
+        let mut pairs = ScreenedPairs::new(basis, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
+        for first in 0..pairs.pairs().len() {
             for second in 0..=first {
-                if bounds[first] * bounds[second] < screening_threshold {
+                if pairs.pairs()[first].bound() * pairs.pairs()[second].bound() < screening_threshold {
                     continue;
                 }
-                let exchanged_cost = quartet_cost(&shell_pairs[second], &shell_pairs[first]);
-                let (bra, ket) = if exchanged_cost < quartet_cost(&shell_pairs[first], &shell_pairs[second]) {
+                let (bra, ket) = if pairs.is_exchange_cheaper(first, second) {
                     (second, first)
                 } else {
                     (first, second)
                 };
-                let block = kernel.compute(&shell_pairs[bra], &shell_pairs[ket]);
-                let ([a, b], [c, d]) = (pairs[bra], pairs[ket]);
-                let quartet = [a, b, c, d];
-                let starts = quartet.map(|g| offsets[g]);
-                let dims = quartet.map(|g| groups[g].n_functions());
-                store_block(&mut values, block, starts, dims, bra == ket);
+                let functions = [bra, ket].map(|index| pairs.pairs()[index].functions().clone());
+                store_block(&mut values, pairs.integrals(bra, ket), functions, bra == ket);
             }
         }
         Ok(Self {
@@ -185,70 +162,32 @@ impl<'a> EriTensor<'a> {
 }
 
 /// Returns the number of index pairs `i ≥ j` below `n`, `n(n + 1)/2`.
-fn triangle_len(n: usize) -> usize {
+pub(crate) fn triangle_len(n: usize) -> usize {
     n * (n + 1) / 2
 }
 
 /// Returns the position `i(i + 1)/2 + j` of the pair `{i, j}` with `i ≥ j` after ordering.
-fn symmetric_index(i: usize, j: usize) -> usize {
+pub(crate) fn symmetric_index(i: usize, j: usize) -> usize {
     let (high, low) = if i >= j { (i, j) } else { (j, i) };
     high * (high + 1) / 2 + low
 }
 
-/// Returns `Q_ab = max √(μν|μν)` over the function pairs `μν` of `pair`.
-fn schwarz_bound(kernel: &mut EriKernel, pair: &ShellPair) -> f64 {
-    let block = kernel.compute(pair, pair);
-    // The elements (μν|μν) are the diagonal of the block.
-    let diagonal = block.iter().step_by(pair.n_functions() + 1);
-    diagonal.copied().fold(0.0, f64::max).sqrt()
-}
-
-/// Returns `pair` without its smallest primitive pairs, as many as possible with the sum of their
-/// Schwarz bounds staying below `threshold`.
-///
-/// `√(μν|μν)` is a norm of the density `φ_μ φ_ν`, so by the triangle inequality the removed part of
-/// each density has a norm below `threshold`, and an integral with a second density of norm `Q`
-/// changes by less than `threshold · Q`. A threshold of 0 keeps every primitive pair.
-fn drop_negligible_primitives(kernel: &mut EriKernel, pair: ShellPair, threshold: f64) -> ShellPair {
-    if threshold == 0.0 {
-        return pair;
-    }
-    let mut bounds: Vec<(usize, f64)> = (0..pair.primitives().len())
-        .map(|index| (index, schwarz_bound(kernel, &pair.restricted_to(|i| i == index))))
-        .collect();
-    bounds.sort_by(|x, y| x.1.total_cmp(&y.1));
-
-    let mut keep = vec![true; bounds.len()];
-    let mut dropped = 0.0;
-    for (index, bound) in bounds {
-        dropped += bound;
-        if dropped >= threshold {
-            break;
-        }
-        keep[index] = false;
-    }
-    if keep.iter().all(|&keep| keep) {
-        pair
-    } else {
-        pair.restricted_to(|index| keep[index])
-    }
-}
-
 /// Copies the unique elements of a shell-quartet block (row-major, see
-/// [`EriKernel::compute`]) into `values`.
+/// [`ScreenedPairs::integrals`]) into `values`.
 ///
-/// `starts` and `dims` are the first function and the number of functions of the four shell
-/// groups. The groups must satisfy `a ≥ b` and `c ≥ d`, the pairs `ab` and `cd` may be in either
-/// order; `same_pair` says whether `ab = cd`. Within a quartet, an element is taken only in the
-/// orientation `i ≥ j`, `k ≥ l`, and for `ab = cd` only with `ij ≥ kl`, so each unique element is
-/// written by exactly one shell quartet and one block entry. For `ab ≠ cd` the function pairs can
-/// have `ij < kl`, hence the symmetric index.
-fn store_block(values: &mut [f64], block: &[f64], starts: [usize; 4], dims: [usize; 4], same_pair: bool) {
+/// `functions` are the functions of the groups `a` and `b` and of `c` and `d`. The groups must
+/// satisfy `a ≥ b` and `c ≥ d`, the pairs `ab` and `cd` may be in either order; `same_pair` says
+/// whether `ab = cd`. Within a quartet, an element is taken only in the orientation `i ≥ j`, `k ≥
+/// l`, and for `ab = cd` only with `ij ≥ kl`, so each unique element is written by exactly one
+/// shell quartet and one block entry. For `ab ≠ cd` the function pairs can have `ij < kl`, hence
+/// the symmetric index.
+fn store_block(values: &mut [f64], block: &[f64], functions: [[Range<usize>; 2]; 2], same_pair: bool) {
+    let [[a, b], [c, d]] = functions;
     let mut entries = block.iter();
-    for i in starts[0]..starts[0] + dims[0] {
-        for j in starts[1]..starts[1] + dims[1] {
-            for k in starts[2]..starts[2] + dims[2] {
-                for l in starts[3]..starts[3] + dims[3] {
+    for i in a.clone() {
+        for j in b.clone() {
+            for k in c.clone() {
+                for l in d.clone() {
                     let value = *entries.next().expect("block has one entry per function quartet");
                     if i < j || k < l {
                         continue;
@@ -286,6 +225,7 @@ mod tests {
         H2O_STO3G,
     };
     use super::*;
+    use crate::shell_group::ShellGroup;
     use crate::test_utils::EriTensorSystem;
     use crate::two_electron::electron_repulsion_quartet;
 
@@ -502,28 +442,6 @@ mod tests {
                 n_dropped > 0,
                 "τ = {threshold} should drop some elements of the distant dimer"
             );
-        }
-    }
-
-    #[test]
-    fn test_drop_negligible_primitives() {
-        // Contracted s functions 6 bohr apart. The bounds are dominated by exp(−αβ/p R²): e⁻³⁶⁰ for
-        // the exponents (20, 20), e⁻⁶⁵ = 3e-29 for (20, 2) and (2, 20), e⁻³⁶ = 2e-16 for (2, 2),
-        // and at least e⁻⁷ = 8e-4 for the five pairs with an exponent of 0.2.
-        let shell = |x: f64| {
-            let (exponents, coefficients) = (vec![20.0, 2.0, 0.2], vec![0.2, 0.5, 0.5]);
-            Shell::new([x, 0.0, 0.0], 0, ShellKind::Spherical, exponents, coefficients).unwrap()
-        };
-        let [a, b] = [0.0, 6.0].map(|x| ShellGroup::new(&shell(x)));
-        let mut kernel = EriKernel::new(0);
-        let full = || ShellPair::new(&a, &b);
-        for (threshold, n_kept) in [(0.0, 9), (1e-22, 6), (1e-12, 5), (1e-6, 5), (1e3, 0)] {
-            let reduced = drop_negligible_primitives(&mut kernel, full(), threshold);
-            assert_eq!(reduced.primitives().len(), n_kept, "threshold {threshold:e}");
-            // ‖ρ − ρ'‖ < threshold for the full density ρ and the reduced one ρ', so the norms
-            // √(ρ|ρ) and √(ρ'|ρ') differ by less.
-            let change = schwarz_bound(&mut kernel, &full()) - schwarz_bound(&mut kernel, &reduced);
-            assert!(change.abs() < threshold + 1e-15, "threshold {threshold:e}: {change:e}");
         }
     }
 

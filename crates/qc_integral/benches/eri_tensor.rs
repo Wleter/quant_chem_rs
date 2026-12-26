@@ -1,4 +1,5 @@
-//! `EriTensor::compute` for single classes of shell quartets and for water clusters.
+//! `EriTensor::compute` for single classes of shell quartets and for water clusters, and
+//! `EriFactors::cholesky` for the clusters.
 //!
 //! Run with `cargo bench -p qc_integral --bench eri_tensor`. `reference_scripts/eri_timing.py`
 //! times PySCF for the same systems. All times include the setup (Boys table, shell pairs,
@@ -14,7 +15,10 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
-use qc_integral::EriTensor;
+use qc_integral::{
+    EriFactors,
+    EriTensor,
+};
 use qc_shell::{
     AoBasis,
     Shell,
@@ -120,6 +124,12 @@ fn bench_water(c: &mut Criterion) {
         let basis = water_basis(n_molecules);
         for (name, threshold) in [("unscreened", 0.0), ("screened", EriTensor::DEFAULT_SCREENING_THRESHOLD)] {
             group.bench_function(BenchmarkId::new(name, n_molecules), |b| b.iter(|| compute(&basis, threshold)));
+        }
+        for threshold in [1e-4, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, 1e-8] {
+            let id = BenchmarkId::new(format!("cholesky_{threshold:e}"), n_molecules);
+            group.bench_function(id, |b| {
+                b.iter(|| EriFactors::cholesky(black_box(&basis), threshold, &MemoryBudget::unlimited()).unwrap())
+            });
         }
     }
     group.finish();

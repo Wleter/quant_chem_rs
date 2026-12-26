@@ -137,18 +137,55 @@ impl MemoryBudget {
         value: T,
         purpose: &str,
     ) -> Result<(Vec<T>, MemoryReservation), MemoryError> {
-        let bytes = len.checked_mul(size_of::<T>()).ok_or_else(|| MemoryError::SizeOverflow {
-            purpose: purpose.to_owned(),
-            len,
-        })?;
-        let reservation = self.reserve(bytes, purpose)?;
         let mut values = Vec::new();
-        values.try_reserve_exact(len).map_err(|_| MemoryError::AllocationFailed {
-            purpose: purpose.to_owned(),
-            requested: bytes,
-        })?;
-        values.resize(len, value);
+        let mut reservation = self.reserve(0, purpose)?;
+        self.grow_vec(&mut values, &mut reservation, len, value, purpose)?;
         Ok((values, reservation))
+    }
+
+    /// Appends `additional` copies of `value` to `values`, whose bytes are held by `reservation`,
+    /// and adds the new bytes to it.
+    ///
+    /// For data whose final size is known only while it is computed. `values` and `reservation` are
+    /// those returned by [`filled_vec`](Self::filled_vec) of the same budget. They are unchanged after
+    /// an error.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`filled_vec`](Self::filled_vec). `requested` in the error counts only the new
+    /// bytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `reservation` belongs to another budget.
+    pub fn grow_vec<T: Clone>(
+        &self,
+        values: &mut Vec<T>,
+        reservation: &mut MemoryReservation,
+        additional: usize,
+        value: T,
+        purpose: &str,
+    ) -> Result<(), MemoryError> {
+        assert!(
+            Arc::ptr_eq(&self.state, &reservation.budget.state),
+            "the reservation belongs to another memory budget"
+        );
+        let bytes = additional
+            .checked_mul(size_of::<T>())
+            .ok_or_else(|| MemoryError::SizeOverflow {
+                purpose: purpose.to_owned(),
+                len: additional,
+            })?;
+        let mut added = self.reserve(bytes, purpose)?;
+        values
+            .try_reserve_exact(additional)
+            .map_err(|_| MemoryError::AllocationFailed {
+                purpose: purpose.to_owned(),
+                requested: bytes,
+            })?;
+        values.resize(values.len() + additional, value);
+        reservation.bytes += std::mem::take(&mut added.bytes);
+        Ok(())
     }
 }
 
@@ -255,6 +292,29 @@ mod tests {
         let (values, reservation) = budget.filled_vec(16, 2.5_f64, "values").unwrap();
         assert_eq!(values, vec![2.5; 16]);
         assert_eq!((reservation.bytes(), budget.used()), (128, 128));
+    }
+
+    #[test]
+    fn test_grow_vec() {
+        let budget = MemoryBudget::new(100);
+        let (mut values, mut reservation) = budget.filled_vec(4, 1.0_f64, "values").unwrap();
+        budget.grow_vec(&mut values, &mut reservation, 3, 2.0, "values").unwrap();
+        assert_eq!(values, [1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0]);
+        assert_eq!((reservation.bytes(), budget.used()), (56, 56));
+
+        // 44 bytes are free, so 6 more elements don't fit and nothing changes.
+        let error = budget.grow_vec(&mut values, &mut reservation, 6, 3.0, "values").unwrap_err();
+        assert!(matches!(
+            error,
+            MemoryError::ExceedsBudget {
+                requested: 48,
+                available: 44,
+                ..
+            }
+        ));
+        assert_eq!((values.len(), reservation.bytes(), budget.used()), (7, 56, 56));
+        drop(reservation);
+        assert_eq!(budget.used(), 0);
     }
 
     #[test]

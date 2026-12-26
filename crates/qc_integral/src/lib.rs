@@ -14,11 +14,13 @@
 //! one-electron operators.
 
 pub mod boys;
+mod eri_factors;
 mod eri_kernel;
 mod eri_tensor;
 mod hermite;
 mod one_electron;
 mod primitive_batches;
+mod screened_pairs;
 mod shell_group;
 mod shell_pair;
 
@@ -27,6 +29,7 @@ pub(crate) mod test_utils;
 #[cfg(test)]
 mod two_electron;
 
+pub use eri_factors::EriFactors;
 pub use eri_tensor::EriTensor;
 pub use one_electron::{
     GaussianCharge,
