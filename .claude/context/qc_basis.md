@@ -1,11 +1,11 @@
-<!-- synced: 061687c -->
+<!-- synced: 4b604b8 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
 files (roadmap D5) and/or written inline in the `basis` input section, and placed on a molecule
 as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_json`,
 `input::BasisInput::to_basis_set`, `BasisSet::shells(element)`, `BasisSet::set_kind`,
-`BasisSet::ao_basis(&Molecule)`.
+`BasisSet::ao_basis(&Molecule)`, `BasisSet::autoaux` (auxiliary basis set for density fitting).
 
 **Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
 `serde_json`, `thiserror`, `qc_utils` (`file-hash`) (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`, `qc_calculation`
@@ -21,11 +21,13 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
 - `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`. Optional `file_sha256` (M6.2): checked before the file is read, an error without `file`.
 - `ao_basis` — `BasisSet::ao_basis` and `AoBasisError`; generated
   `reference_values.rs` (`reference_scripts/ao_basis.py`).
+- `autoaux` — `BasisSet::autoaux` → `BasisSet` (D30, F19); generated `reference_values.rs` (`reference_scripts/autoaux.py`). Other rules (F37) would be
+  further methods returning a `BasisSet`.
 - `test_utils` (feature `test-utils`, also under `cfg(test)`) — `STO_3G`, `CC_PVDZ`,
   `CC_PVDZ_HCNO` fixture strings, `molecule(atoms, charge, multiplicity)`, `ao_basis(molecule, json, kind)`: the single
   copy of the test helpers; other crates enable the feature in `dev-dependencies` only.
 - `test_data/` — STO-3G and cc-pVDZ for H, O, cc-pVDZ for H, C, N, O (linear molecules) and for H, He
-  (scans of `qc_calculation`), def2-SVP for H, I (ECP), from
+  (scans of `qc_calculation`), def2-SVP for H, I (ECP), x2c-SVPall for K, Fe, Yb (all-electron), from
   `reference_scripts/bse_data.py` (bse 0.12), with the library's licence.
 
 ## Conventions and invariants
@@ -46,8 +48,14 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
 - AO order (PySCF): atoms in molecule order (ghosts included), per atom stable sort by `l`,
   file order within equal `l`. Kind: declared or overridden; plain `gto` with `l ≤ 1` →
   Cartesian (same functions); plain `gto` with `l ≥ 2` and no override → `UndeclaredKind`.
+- AutoAux: per element, from the contracted shells; constants as in PySCF and the BSE library, which correct typos of the paper (`⟨r⟩` squared in eq. 9, factor 7
+  for p, min instead of max). `α_eff` is written as the exponent of the primitive with the same `⟨r⟩`, without the paper's gamma functions, and limited to the
+  largest exponent (cancelling primitives). Equal exponents are compared with 1e-10 tolerance: BSE adds a function by rounding there (H cc-pVDZ, d).
 
 ## Verification
+
+- AutoAux: exponents of 12 element/basis pairs (H to O, K, Fe, Yb; every branch in Z) vs. PySCF to 1e-13 rel., and PySCF vs. BSE in the script.
+  Energies with it are still to be checked (F19 increment 4).
 
 - Parsing: STO-3G fused sp split; cc-pVDZ layout [2s1p] H, [3s2p1d] O with general contractions
   split; def2-SVP I unsupported while H works; every error variant with element and shell index;

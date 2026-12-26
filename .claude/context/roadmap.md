@@ -68,6 +68,7 @@ changes are noted as `Deviation: <what and why>`.
 | D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
 | D28 | Compression of the ERIs: Cholesky or density fitting | F19 | decided: all three as options: Cholesky, auxiliary basis from a file, generated auxiliary basis (2026-12-26) |
 | D29 | Selecting compressed ERIs in the input, default and threshold | F19 | decided for Cholesky (2026-12-26); entries for the auxiliary basis open |
+| D30 | Rules for the generated auxiliary basis | F19 | decided: AutoAux (author, 2026-12-26); other rules are F37 |
 
 | Milestone | Status |
 |-----------|--------|
@@ -81,7 +82,7 @@ changes are noted as `Deviation: <what and why>`.
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
-| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 and 2 done (16afd93, c8f3907) |
+| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 to 3 done (16afd93, c8f3907, 4b604b8) |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -219,7 +220,7 @@ symmetric densities (those of the stability analysis are indefinite).
 1. [x] `EriFactors::cholesky` — pivoted decomposition by shell-pair columns. (done: 16afd93)
 2. [x] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type (done: c8f3907)
    factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
-3. [ ] Generated auxiliary basis; the rules (AutoAux or others) are the author's choice, to be explained first.
+3. [x] Generated auxiliary basis by the AutoAux rules (D30): `BasisSet::autoaux` in `qc_basis`. Verification: exponents vs. PySCF and the BSE library. (done: 4b604b8)
 4. [ ] J/K builder over `EriFactors` — matrix products. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
    vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
 5. [ ] Input entries (D29), number of vectors in the output, timings, He–H2 scan with every kind of integrals.
@@ -488,6 +489,19 @@ RHF errors against exact integrals, PySCF, 2026-12-26 (µEₕ; "difference" is t
 AutoAux is less accurate in cc-pVTZ (difference 2.0 for He–H2, 2.3 for He2). The HF well of He–H2 is below 1 cm⁻¹, so B is not
 accurate enough for it.
 
+### D30 Rules for the generated auxiliary basis — decided (2026-12-26): AutoAux; the others later as F37
+RHF errors of fitting, PySCF, aug-cc-pVTZ, µEₕ; "difference" is the error of E(near) − E(far): linear He–H2 R = 6 / 40, Li2 R = 5.05 / 12 bohr:
+
+| Rule | He–H2: M, total, difference | Li2: M, total, difference |
+|---|---|---|
+| def2-universal-jkfit (file) | 59, −25.1, 6.30 | 102, −3.9, 32.0 |
+| even-tempered, β = 2 (PySCF's fallback) | 175, −0.35, 0.079 | 202, −1.0, 4.94 |
+| AutoAux (PySCF's own code; the BSE one gives slightly other sizes) | 255, −0.019, 0.008 | 386, −0.62, 0.015 |
+| atomic Cholesky 1e-4 / 1e-5 / 1e-7, simplified | 472 / 534 / 612, −0.42 / −0.006 / −0.000, 0.076 / 0.0006 / 0.0003 | 872 / 932 / 1156, −0.12 / −0.043 / −0.001, 0.003 / −0.005 / −0.0001 |
+
+- **AutoAux** (Stoychev, Auer, Neese, <https://doi.org/10.1021/acs.jctc.6b01041>; its eq. 9 has a typo, `r_exp` must be squared, see BSE issue 317): chosen, `BasisSet::autoaux`.
+- **Atomic Cholesky** (Lehtola, <https://doi.org/10.1021/acs.jctc.1c00607>): one threshold, many functions, `l` up to 2 l_max, eigenvalues of `(P|Q)` down to 1e-12.
+
 ### D29 Selecting compressed ERIs — decided for Cholesky (2026-12-26)
 `integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, default `"exact"`. Open: the value of `storage` and the entries for
 an auxiliary basis from a file or generated (ask before increment 5).
@@ -537,6 +551,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F34 | Choice of the two-electron interaction | Range-separated DFT (`erf(ω r12)/r12`) | later | direction agreed (2026-12-17), when a method needs it |
 | F35 | Two-electron integrals as local rules (Rys quadrature) | Derivative integrals: gradients (F26), relativistic terms (D27) | later | direction agreed (2026-12-17), consider with F26 |
 | F36 | Maximum overlap method (MOM) | Follow a configuration without symmetry, or through crossings within one symmetry | later | recorded by the author (2026-12-21), not scheduled |
+| F37 | Other rules for generated auxiliary basis sets | Fitting errors controlled by a threshold (atomic Cholesky), or fewer functions; numbers in D30 | later | noted by the author (2026-12-26), not scheduled |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution

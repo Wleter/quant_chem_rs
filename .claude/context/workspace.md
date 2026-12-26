@@ -1,4 +1,4 @@
-<!-- synced: 16afd93 -->
+<!-- synced: 4b604b8 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -73,6 +73,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   `&mut dyn`), so direct SCF and density fitting can be added later.
 - Compressed ERIs (F19; author, 2026-12-26): Cholesky, an auxiliary basis from a file and a generated one, all as options beside the exact tensor, which stays the
   default; input `integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, entries for the auxiliary basis open.
+  Generated auxiliary basis: AutoAux (author, 2026-12-26, D30), from the orbital `BasisSet`, always spherical.
 - Data computed for a basis (`EriTensor`, J/K builders, `ScfSystem`) borrows its `AoBasis` and
   exposes it (author, R3), so consumers check they use the same basis, not only the same size.
 - HF variants (D9): RHF → UHF → ROHF, all through the loop `qc_scf::iterate` and its trait `ScfMethod`.
