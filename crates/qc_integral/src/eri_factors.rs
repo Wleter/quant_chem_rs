@@ -63,9 +63,7 @@ impl<'a> EriFactors<'a> {
     /// vectors.
     ///
     /// Products that are equivalent by the symmetry of the molecule are not chosen together, so the
-    /// approximate integrals have this symmetry only to within `threshold`. The commutator of a
-    /// self-consistent field restricted to that symmetry can't fall below a value of about this
-    /// size.
+    /// approximate integrals have this symmetry only to within `threshold`.
     ///
     /// The chosen products depend on the geometry. A potential energy curve therefore has small
     /// steps, of the size of the error of the energy.

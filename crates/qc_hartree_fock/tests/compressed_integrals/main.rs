@@ -115,30 +115,18 @@ fn test_cholesky_converges_to_exact_integrals() {
     for (method, reference) in SYSTEMS {
         let (molecule, basis) = reference.system();
         let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
-        // The Cholesky vectors have the symmetry of the molecule only to within the threshold.
-        let symmetry = Symmetry::None;
-        let exact = energy(method, &molecule, &basis, &symmetry, &mut InCoreJk::new(eri));
+        let detected = Symmetry::detect(&molecule, &basis);
+        let exact = energy(method, &molecule, &basis, &detected, &mut InCoreJk::new(eri));
         assert_approx_eq!(abs => exact, reference.exact, 1e-9, "{method:?}, exact");
         for threshold in [1e-4, 1e-6, 1e-8] {
             let factors = EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap();
-            let energy = energy(method, &molecule, &basis, &symmetry, &mut FactorizedJk::new(factors));
-            assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "{method:?}, threshold {threshold:e}");
+            let mut jk = FactorizedJk::new(factors);
+            // The vectors have the symmetry of the molecule only to within the threshold, but the
+            // iterations must converge with it too.
+            for symmetry in [&detected, &Symmetry::None] {
+                let energy = energy(method, &molecule, &basis, symmetry, &mut jk);
+                assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "{method:?}, {threshold:e}, {symmetry:?}");
+            }
         }
     }
-}
-
-#[test]
-#[ignore = "todo: Cholesky vectors break the molecular symmetry, the commutator of O2 stays at 1.8e-7"]
-fn test_cholesky_with_symmetry_at_default_thresholds() {
-    let (molecule, basis) = O2_UHF.system();
-    let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
-    let factors = EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap();
-    let system = ScfSystem::new(&molecule, &basis, &Symmetry::detect(&molecule, &basis), 1e-8).unwrap();
-    // The default thresholds of an input file.
-    let settings = UhfSettings::new(Convergence {
-        energy: 1e-10,
-        commutator: 1e-7,
-        max_iterations: 100,
-    });
-    assert!(uhf(&system, &mut FactorizedJk::new(factors), &settings).is_ok());
 }

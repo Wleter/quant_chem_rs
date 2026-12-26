@@ -31,8 +31,8 @@ fn product(a: MatrixRef<'_>, b: MatrixRef<'_>) -> Matrix {
     result
 }
 
-/// Computes `factor · a · b` by faer's matrix multiplication with faer's global parallelism
-/// setting, and writes it to `target` or adds it, as `accum` says. The shapes must match.
+/// Computes `factor · a · b` by faer's matrix multiplication on one thread, and writes it to
+/// `target` or adds it, as `accum` says. The shapes must match.
 fn multiply_into(target: &mut Matrix, accum: faer::Accum, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
     faer::linalg::matmul::matmul(
         target.as_mut().into_faer(),
@@ -40,7 +40,7 @@ fn multiply_into(target: &mut Matrix, accum: faer::Accum, factor: f64, a: Matrix
         a.to_faer(),
         b.to_faer(),
         factor,
-        faer::get_global_parallelism(),
+        faer::Par::Seq,
     );
 }
 
@@ -151,7 +151,7 @@ impl Matrix {
             a.to_faer(),
             BlockStructure::Rectangular,
             factor,
-            faer::get_global_parallelism(),
+            faer::Par::Seq,
         );
         for j in 0..n {
             for i in j + 1..n {

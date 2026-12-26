@@ -35,7 +35,7 @@ impl MatrixRef<'_> {
     /// Returns the eigenvalues and orthonormal eigenvectors of this symmetric matrix.
     ///
     /// Only the elements on and below the diagonal are read, so the matrix is taken to be
-    /// symmetric without a check. The computation uses faer's global parallelism setting.
+    /// symmetric without a check. The computation runs on one thread.
     ///
     /// # Errors
     ///

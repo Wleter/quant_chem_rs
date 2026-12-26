@@ -144,7 +144,8 @@ pub struct ConvergenceInput {
     #[schemars(transform = positive_quantity)]
     pub energy: Scalar<Energy>,
     /// The largest element of the commutator of the Fock and density matrices in the
-    /// orthogonalised basis must be below this.
+    /// orthogonalised basis must be below this. Elements between functions of different symmetry
+    /// don't count.
     #[schemars(transform = positive_quantity)]
     pub commutator: Scalar<Energy>,
     /// The largest number of iterations (builds of the Fock matrix).

@@ -24,7 +24,9 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-faer = "0.24"
+# Without the feature `rayon`, so that matrix operations run on one thread: threads slow down the
+# many small ones of present calculations.
+faer = { version = "0.24", default-features = false, features = ["std", "linalg"] }
 thiserror = "2"
 anyhow = "1"
 log = "0.4"

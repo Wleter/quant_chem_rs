@@ -125,13 +125,26 @@ impl<'a> ScfSystem<'a> {
     /// Returns the commutator `Xᵀ (F P^σ S − S P^σ F) X` of the Fock matrix and the density matrix
     /// of the electrons of one spin, in Eₕ, with `X` the [`orthogonalization`](Self::orthogonalization).
     ///
-    /// It vanishes exactly when `F` doesn't mix the occupied orbitals with the empty ones.
+    /// Elements between the symmetry blocks of `X` are set to zero. The commutator then vanishes
+    /// exactly when `F` doesn't mix occupied orbitals with empty ones of the same symmetry, which
+    /// is all that orbitals restricted to the symmetry can achieve. If `F` and `P^σ` have the
+    /// symmetry, the elements between blocks are zero anyway. A Fock matrix from approximate
+    /// integrals can have it only approximately, as with those of a Cholesky decomposition.
     pub fn commutator(&self, fock: &Matrix, density: &Matrix) -> Matrix {
         let x = self.orthogonalization.matrix();
         // S P F is the transpose of F P S.
         let product = x.transpose() * (fock * density * &self.overlap) * x;
         let transposed = product.transpose().to_owned();
-        product - transposed
+        let mut commutator = product - transposed;
+        for block in self.orthogonalization.blocks() {
+            let functions = block.functions();
+            for j in functions.clone() {
+                for i in (0..commutator.nrows()).filter(|i| !functions.contains(i)) {
+                    commutator[(i, j)] = 0.0;
+                }
+            }
+        }
+        commutator
     }
 
     /// Returns the nuclear repulsion energy in Eₕ.
@@ -191,8 +204,10 @@ mod tests {
     };
     use qc_molecule::Element;
     use qc_shell::ShellKind;
+    use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::Orbitals;
 
     const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
 
@@ -202,6 +217,35 @@ mod tests {
         let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Cartesian);
         let system = ScfSystem::new(&n2, &basis, &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
         assert_eq!(system.orthogonalization().blocks().len(), 10);
+    }
+
+    #[test]
+    fn test_commutator_within_blocks() {
+        // A Fock matrix coupling all functions, with a density of the lowest orbital of each block.
+        let n2 = molecule(&N2, 0, 1);
+        let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let n = basis.n_functions();
+        let fock = Matrix::from_fn(n, n, |i, j| ((i + j) as f64 + 0.3 * (i * j) as f64).sin());
+        let system = |symmetry| ScfSystem::new(&n2, &basis, &symmetry, 1e-8).unwrap();
+        let (symmetric, plain) = (system(Symmetry::detect(&n2, &basis)), system(Symmetry::None));
+        let orbitals = Orbitals::of(&symmetric, &fock).unwrap();
+        let lowest: Vec<usize> = (0..orbitals.len()).filter(|&i| orbitals.labels()[i].number == 1).collect();
+        let occupied = orbitals.coefficients_of(&lowest);
+        let density = &occupied * occupied.transpose();
+
+        // The orbitals solve the problem within the blocks, but not that without symmetry.
+        // Rounding errors are about 3e-13 per term, for elements up to 8 in X and 19 in the
+        // density.
+        assert!(symmetric.commutator(&fock, &density).max_abs() < 1e-11);
+        assert!(plain.commutator(&fock, &density).max_abs() > 0.1);
+
+        // Within the blocks nothing is left out.
+        let other = symmetric.core_hamiltonian();
+        let x = symmetric.orthogonalization().matrix();
+        let product = x.transpose() * (other * &density * symmetric.overlap()) * x;
+        let expected = Matrix::from_fn(x.ncols(), x.ncols(), |i, j| product[(i, j)] - product[(j, i)]);
+        assert!(expected.max_abs() > 0.1);
+        assert_approx_eq!(abs mat => symmetric.commutator(other, &density), expected, 1e-12);
     }
 
     #[test]
