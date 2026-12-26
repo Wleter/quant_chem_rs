@@ -1,4 +1,4 @@
-<!-- synced: 061687c -->
+<!-- synced: 7503a62 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -14,6 +14,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 - `input` — `CalculationInput` and its sections; `resolve(base_dir)` fills hashes, memory and other defaults and builds molecule,
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
+- `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
+  input or scan) or `AoBasis` (per geometry), `compute` → `Box<dyn JkBuilder>` and the `IntegralsSummary` of the output (always written once computed).
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
 - `scan/saved_point` — `SavedPoint`: densities and occupation as `safetensors`, own minimal reader and writer, so no dependency.
@@ -40,7 +42,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Scans: an occupation taken over is written into `scf.occupation` of the point's recorded input; the start
   density is only named (`point.start_point`), so a rerun of that input starts from `scf.guess`.
   `resolve` fails for what is wrong at every point; else the failure is in the point's output.
-- Warnings: dropped linear dependencies; an unstable solution, a failed stability analysis, a failed SCF after a rotation (all `converged`). A half-filled degenerate pair is an error of the SCF (`failed`, with `history`).
+- Warnings: dropped linear dependencies, of the auxiliary basis too; an unstable solution, a failed stability analysis, a failed SCF after a rotation (all `converged`). A half-filled degenerate pair is an error of the SCF (`failed`, with `history`).
 - `serde_json` has `float_roundtrip` (workspace), so that a recorded input re-reads bit-identically.
 
 - Paths in the resolved input stay as written (relative to the input's directory), with SHA-256
@@ -48,6 +50,9 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
 - Physical memory ignores cgroup limits (todo).
+
+- `auxiliary_basis` flattens `BasisInput`, so it has the entries of `basis`. Thresholds are `Option` and only that of the chosen storage is filled in, so inputs and
+  outputs recorded before `storage` existed still read as `exact` and compare equal.
 
 ## Verification
 
@@ -58,6 +63,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   at commutator 1e-10 (1e-8), `⟨S²⟩` (1e-6). Every output is validated against the schema and read back.
 - Stability vs. PySCF: H2 at 5.0 bohr (RHF, UHF), O2 (ROHF), checked and followed, with a plane and D∞h (energy 1e-9, eigenvalue
   1e-6); too few iterations after the rotation keep the first solution.
+- Compressed integrals through the input: H2O, O2 (UHF, ROHF) fitted vs. PySCF (1e-9); O2 UHF, D∞h, Cholesky at all default thresholds (1e-5 to the exact energy).
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
 - Scans vs. PySCF cc-pVDZ (1e-9) with both starts: H2, He–H2 (RHF), O2, H + H2 (UHF, ROHF); followed scans of H2 and O2 give the same
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.

@@ -1,4 +1,4 @@
-<!-- synced: 1cd1005 -->
+<!-- synced: 7503a62 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON

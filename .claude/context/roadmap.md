@@ -67,7 +67,7 @@ changes are noted as `Deviation: <what and why>`.
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
 | D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
 | D28 | Compression of the ERIs: Cholesky or density fitting | F19 | decided: all three as options: Cholesky, auxiliary basis from a file, generated auxiliary basis (2026-12-26) |
-| D29 | Selecting compressed ERIs in the input, default and threshold | F19 | decided for Cholesky (2026-12-26); entries for the auxiliary basis open |
+| D29 | Selecting compressed ERIs in the input, default and threshold | F19 | decided: `integrals.storage` with `cholesky_threshold` or `auxiliary_basis: { generate or file }` (2026-12-26) |
 | D30 | Rules for the generated auxiliary basis | F19 | decided: AutoAux (author, 2026-12-26); other rules are F37 |
 
 | Milestone | Status |
@@ -224,7 +224,8 @@ symmetric densities (those of the stability analysis are indefinite).
 4. [x] J/K builder over `EriFactors` (`FactorizedJk`) — matrix products. (done: 1cd1005) Then: commutator within symmetry blocks, so that Cholesky
    converges with symmetry (option A, fallback B in `qc_hartree_fock.md`); matrix operations on one thread (f2b7646). Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
    vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
-5. [ ] Input entries (D29), number of vectors in the output, timings, He–H2 scan with every kind of integrals.
+5. a. [x] Input entries (D29), `integrals` part of the output. (done: 7503a62)
+   b. [ ] He–H2 comparison with four kinds of integrals (exact, Cholesky, AutoAux, def2-universal-JKFIT; author, 2026-12-26): error of the interaction energy along R, timings.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -503,9 +504,10 @@ RHF errors of fitting, PySCF, aug-cc-pVTZ, µEₕ; "difference" is the error of 
 - **AutoAux** (Stoychev, Auer, Neese, <https://doi.org/10.1021/acs.jctc.6b01041>; its eq. 9 has a typo, `r_exp` must be squared, see BSE issue 317): chosen, `BasisSet::autoaux`.
 - **Atomic Cholesky** (Lehtola, <https://doi.org/10.1021/acs.jctc.1c00607>): one threshold, many functions, `l` up to 2 l_max, eigenvalues of `(P|Q)` down to 1e-12.
 
-### D29 Selecting compressed ERIs — decided for Cholesky (2026-12-26)
-`integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, default `"exact"`. Open: the value of `storage` and the entries for
-an auxiliary basis from a file or generated (ask before increment 5).
+### D29 Selecting compressed ERIs — decided (2026-12-26)
+`integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, default `"exact"`. Third value `"density_fitting"` with
+`auxiliary_basis: { generate: "autoaux" }` or the entries of `basis` (`file`, …); left out it is AutoAux, written into the resolved input. An entry that belongs to
+another storage is an error. Rejected: no `generate` entry (the rule stays invisible, F37 needs one anyway); a word or a section (error paths get lost).
 
 ---
 
