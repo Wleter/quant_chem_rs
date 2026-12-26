@@ -34,14 +34,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_hartree_fock** `src/rohf.rs` — a guess without a density (SAP, core) still closes the lowest orbitals, so ROHF doesn't converge where only
   solutions with an open orbital below a closed one are near: He2⁺ cc-pVDZ at 100 bohr with a plane or no symmetry (with D∞h it converges, and following
   from there works; at 8 bohr the plane works too). Same between symmetries: overlap decides only within one species, a fixed `occupation` is the way out. (found: 9c3be1a)
-- [ ] **qc_integral / qc_scf** `src/eri_factors/cholesky.rs`, `ScfSystem::commutator` — an SCF with Cholesky integrals and detected symmetry may never converge: the
-  vectors have the symmetry only to within the threshold, and orbitals restricted to it can't remove the rest of the commutator. O2 UHF cc-pVDZ, D∞h: the commutator stays
-  at 1.1e-5, 1.0e-6, 1.9e-6, 1.8e-7, 3.9e-8 for thresholds 1e-3 to 1e-7, so the defaults (1e-6, commutator 1e-7) fail; without symmetry all converge. Fitting is not affected.
-  Possible: only the commutator within the symmetry blocks as criterion; or pivots chosen in complete symmetry-equivalent sets. Test
-  `test_cholesky_with_symmetry_at_default_thresholds` is `#[ignore]`d. (found: 4b604b8)
-- [ ] **qc_matrix** (`faer::get_global_parallelism()`) — threads slow small calculations down: SCF of Li2 cc-pVTZ (N = 60) 45–48 ms with
-  `RAYON_NUM_THREADS=1`, 112–228 ms with all 12; He–H2 aug-cc-pVTZ (N = 69) 59–76 vs. 122–182 ms (i7-9750H, release, three runs each,
-  other load on the machine). Density-fitting vectors of (H2O)3 cc-pVDZ: 104 ms with one thread, 160 ms with 12. `FactorizedJk` J+K (many small products): N = 24, 50, 100 0.22, 2.7, 24 ms with one thread, 5, 95, 223 ms with 12 (load 8 beside it). Which operation is not profiled (products, eigensolver). Possible: one thread below a size, part of D15/M9. (found: 061687c)
 
 ## Style / structure
 
@@ -51,6 +43,12 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 
 ## Planned work (author's requests)
+
+- [ ] **qc_matrix** — profile threads in matrix operations (author, 2026-12-26). They run on one thread for now (faer without its feature `rayon`), because faer's
+  default of all threads was usually slower. Measured with 12 threads vs. one (i7-9750H, other load on the machine): SCF of Li2 cc-pVTZ (N = 60) 112–228 vs. 45–48 ms;
+  He–H2 aug-cc-pVTZ (N = 69) 122–182 vs. 59–76 ms; fitting vectors of (H2O)3 cc-pVDZ 160 vs. 104 ms; `FactorizedJk` J+K 5, 95, 223 vs. 0.22, 2.7, 24 ms at N = 24, 50, 100.
+  To find out: which operations (products, eigensolver) gain from threads and from which size, on an idle machine; then a size limit, or threads over larger
+  tasks (D15, M9). (added: 1cd1005)
 
 - [ ] **HIGH PRIORITY, workspace** — use symmetry for speed (author, 2026-12-16; roadmap D13, F18):
   only symmetry-unique shell quartets, symmetry-blocked J/K, integral transformation and CC

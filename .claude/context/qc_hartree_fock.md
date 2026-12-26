@@ -1,4 +1,4 @@
-<!-- synced: 1cd1005 -->
+<!-- synced: f2b7646 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -77,7 +77,11 @@ All vs. PySCF 2.15.1, cc-pVDZ unless noted.
 - Orbital symmetries of linear molecules vs. `Dooh`/`Coov`, HNO vs. `Cs`; tilted Cartesian N2 and HNO give the same energies (1e-10).
 - Compressed integrals (F19, `tests/compressed_integrals/`, `compressed_integrals.py`): H2O RHF, O2 UHF and ROHF, fitted with def2-universal-JKFIT and
   AutoAux, vs. PySCF: ≤ 1e-12 (tested 1e-9). The fit itself is off by 3.3e-5 / −5.8e-6 (H2O) and 1.5e-4 / 3.0e-4 Eₕ (O2). Cholesky without symmetry, error
-  at 1e-4, 1e-6, 1e-8: H2O 5.5e-7, −1.5e-7, 2.8e-9; O2 −3.9e-6, 1.2e-6, 4.4e-9. With symmetry O2 doesn't converge (todo, test ignored).
+  at 1e-4, 1e-6, 1e-8: H2O 5.5e-7, −1.5e-7, 2.8e-9; O2 −3.9e-6, 1.2e-6, 4.4e-9. The same with detected symmetry.
+- Cholesky with symmetry (author, 2026-12-26, option A): the vectors have the molecular symmetry only to within the threshold, so the full commutator of O2 (D∞h) stopped
+  at 1.8e-7 for threshold 1e-6, above the default 1e-7. `ScfSystem::commutator` therefore counts only elements within symmetry blocks; O2 converges to 1e-9 for thresholds
+  1e-4 to 1e-8. Fallback if this isn't enough (e.g. split degenerate levels, stability analysis, scans): option B, pivots chosen in complete symmetry-equivalent
+  sets in `EriFactors::cholesky`, which keeps the integrals symmetric but needs more vectors. Cost of A: a Fock matrix without the given symmetry no longer shows in the commutator.
 - Identities: `CᵀSC = 1`, `tr(PS) = N`, idempotency, `FC = SCε`, energy sums, rigid motion, duplicated shell, ghost atom.
 - Fixed occupations: N2 at 4.0 bohr, ground and πu→πg, vs. `irrep_nelec`; damping and level shift, each and both.
 - SAP orbital energies vs. PySCF three-centre integrals (5e-12); N2, CO differ by up to 1.2e-11 (todo, test ignored).

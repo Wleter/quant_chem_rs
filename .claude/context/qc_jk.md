@@ -1,4 +1,4 @@
-<!-- synced: 1cd1005 -->
+<!-- synced: f2b7646 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -68,5 +68,5 @@ M = 5N vectors, N/5 occupied orbitals, ms, this crate / PySCF (best of 20):
 | 50 | 3.10 / 3.63 | 0.85 / 0.20 | 2.37 / 1.70 | 2.66 / 2.05 |
 | 100 | 31.5 / 59.8 | 5.10 / 2.05 | 27.6 (15 in another run) / 20.7 | 24.3 / 39.7 |
 
-With faer's default threads (12) JK is 20 to 35 times slower at N = 24 and 50, 9 times at 100 (todo, qc_matrix). J is slower than PySCF's from N = 50, not profiled.
+Serial faer (feature `rayon` off), later run: JK 0.158, 1.47, 15.8 ms. With 12 threads it was 9 to 35 times slower (todo, qc_matrix). J is slower than PySCF's from N = 50, not profiled.
 K at N = 100: about a third of the build is unpacking the vectors, the rest products.

@@ -53,7 +53,7 @@ changes are noted as `Deviation: <what and why>`.
 | D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
 | D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16); design 2026-12-18: user frame kept, all linear and planar molecules, explicit `Symmetry` (default detect) |
 | D14 | Tensor storage for post-HF | M10 | open |
-| D15 | Parallelism model | M0 | open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
+| D15 | Parallelism model | M0 | open, one thread for now (author, 2026-12-26); direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | open |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
@@ -221,7 +221,8 @@ symmetric densities (those of the stability analysis are indefinite).
 2. [x] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type (done: c8f3907)
    factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
 3. [x] Generated auxiliary basis by the AutoAux rules (D30): `BasisSet::autoaux` in `qc_basis`. Verification: exponents vs. PySCF and the BSE library. (done: 4b604b8)
-4. [x] J/K builder over `EriFactors` (`FactorizedJk`) — matrix products. (done: 1cd1005) Open: Cholesky with symmetry and threads (todo list), to settle before 5. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
+4. [x] J/K builder over `EriFactors` (`FactorizedJk`) — matrix products. (done: 1cd1005) Then: commutator within symmetry blocks, so that Cholesky
+   converges with symmetry (option A, fallback B in `qc_hartree_fock.md`); matrix operations on one thread (f2b7646). Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
    vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
 5. [ ] Input entries (D29), number of vectors in the output, timings, He–H2 scan with every kind of integrals.
 

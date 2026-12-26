@@ -1,4 +1,4 @@
-<!-- synced: 4b604b8 -->
+<!-- synced: f2b7646 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -24,7 +24,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
-| `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, in-core `InCoreJk` |
+| `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `FactorizedJk` (compressed ERIs) |
 | `qc_iteration` | Iterative numerical methods: `Diis`, Davidson's `lowest_eigenpairs` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis |

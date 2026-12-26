@@ -1,4 +1,4 @@
-<!-- synced: 061687c -->
+<!-- synced: f2b7646 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -13,7 +13,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 ## Modules
 
 - `orthogonalization` — `Orthogonalization`: `X = U diag(X_b)` with `XᵀSX = 1`, D10 rule per symmetry block.
-- `system` — `ScfSystem`: S, h = T + V, `X`, nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent.
+- `system` — `ScfSystem` (`commutator` keeps only elements within symmetry blocks, see qc_hartree_fock.md, Cholesky): S, h = T + V, `X`, nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent.
 - `density` — `Density` (D8); a closed shell stores one matrix. Equality compares both spins, not the storage.
 - `iterate` — the loop of all SCF methods over the trait `ScfMethod` (one or two sets of orbitals), `ScfSolution`, `ScfError`.
   `FilledOrbitals { full, half }`: `half` holds one electron of two (open shell of ROHF), empty for RHF and UHF.
