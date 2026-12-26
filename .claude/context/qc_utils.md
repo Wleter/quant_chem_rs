@@ -1,4 +1,4 @@
-<!-- synced: ee84fda -->
+<!-- synced: 16afd93 -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -20,7 +20,7 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   (`method` + its subsections, M6). `positive_quantity`, `non_negative_quantity`: field transforms
   bounding the number of a `[value, "unit"]` quantity (`prefixItems[0]`, also beside a `$ref`).
 - `file_hash` (feature `file-hash`, dependency `sha2`) — `file_sha256(path)` (64 lowercase hex digits), `check_file_sha256(path, expected)` (either case), `FileHashError::{Read, Mismatch}`, `SHA256_PATTERN` for schemas. Test file `test_data/abc.txt` (FIPS 180-2 example).
-- `memory` — `MemoryBudget`, `MemoryReservation`, `MemoryError`. With `input`:
+- `memory` — `MemoryBudget` (`grow_vec` for data of unknown final size), `MemoryReservation`, `MemoryError`. With `input`:
   `memory/input.rs`, `MemoryInput(f64, MemoryUnit)` (`[8, "GiB"]`, binary units only), `bytes()`
   (rounded down), `from_bytes` (largest unit ≥ 1, exact below 2⁵³ B, for resolved inputs).
 

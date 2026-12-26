@@ -34,6 +34,9 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_hartree_fock** `src/rohf.rs` — a guess without a density (SAP, core) still closes the lowest orbitals, so ROHF doesn't converge where only
   solutions with an open orbital below a closed one are near: He2⁺ cc-pVDZ at 100 bohr with a plane or no symmetry (with D∞h it converges, and following
   from there works; at 8 bohr the plane works too). Same between symmetries: overlap decides only within one species, a fixed `occupation` is the way out. (found: 9c3be1a)
+- [ ] **qc_matrix** (`faer::get_global_parallelism()`) — threads slow small calculations down: SCF of Li2 cc-pVTZ (N = 60) 45–48 ms with
+  `RAYON_NUM_THREADS=1`, 112–228 ms with all 12; He–H2 aug-cc-pVTZ (N = 69) 59–76 vs. 122–182 ms (i7-9750H, release, three runs each,
+  other load on the machine). Which operation is not profiled (products, eigensolver). Possible: one thread below a size, part of D15/M9. (found: 061687c)
 
 ## Style / structure
 

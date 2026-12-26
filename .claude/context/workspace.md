@@ -1,4 +1,4 @@
-<!-- synced: 061687c -->
+<!-- synced: 16afd93 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -19,7 +19,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_utils` | `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
-| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor` |
+| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
@@ -71,6 +71,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   screening (default `τ = 1e-12`, tests use `τ = 0`). SCF reaches the integrals only through the
   J/K trait in crate `qc_jk` (several symmetric densities in, J and/or K out, used as
   `&mut dyn`), so direct SCF and density fitting can be added later.
+- Compressed ERIs (F19; author, 2026-12-26): Cholesky, an auxiliary basis from a file and a generated one, all as options beside the exact tensor, which stays the
+  default; input `integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, entries for the auxiliary basis open.
 - Data computed for a basis (`EriTensor`, J/K builders, `ScfSystem`) borrows its `AoBasis` and
   exposes it (author, R3), so consumers check they use the same basis, not only the same size.
 - HF variants (D9): RHF → UHF → ROHF, all through the loop `qc_scf::iterate` and its trait `ScfMethod`.

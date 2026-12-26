@@ -66,6 +66,8 @@ changes are noted as `Deviation: <what and why>`.
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15); dev profile at `opt-level = 3` (2026-12-23) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
 | D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
+| D28 | Compression of the ERIs: Cholesky or density fitting | F19 | decided: all three as options: Cholesky, auxiliary basis from a file, generated auxiliary basis (2026-12-26) |
+| D29 | Selecting compressed ERIs in the input, default and threshold | F19 | decided for Cholesky (2026-12-26); entries for the auxiliary basis open |
 
 | Milestone | Status |
 |-----------|--------|
@@ -79,6 +81,7 @@ changes are noted as `Deviation: <what and why>`.
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
+| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increment 1 done 16afd93 |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -206,6 +209,20 @@ Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`
   O2 at 4.0 bohr reaches −149.3997 Eₕ, a solution at −149.4639 exists. Scanning outwards with the previous density stays on the
   unstable solution (−149.2150).
 - `⟨S²⟩` and stability in the tables of `collect`: todo, possible.
+
+### F19 Compressed electron-repulsion integrals — agreed (2026-12-26), before M9 (author); D28, D29
+Goal: HF (RHF, UHF, ROHF, stability) without the `N⁴/8` tensor, through a second `JkBuilder`; the SCF code stays unchanged. Left out:
+direct SCF, parallelism (D15), use of the vectors in MP2/CC (M10 onwards, but the type should serve them).
+All methods give vectors `(ij|kl) ≈ Σ_P L_ij,P L_kl,P`, so there is one type `qc_integral::EriFactors` with a constructor per method and one
+builder in `qc_jk`. K needs factors of the density: `D = Σ ± c cᵀ` from `symmetric_eigen` inside the builder, so the trait keeps taking plain
+symmetric densities (those of the stability analysis are indefinite).
+1. [x] `EriFactors::cholesky` — pivoted decomposition by shell-pair columns. (done: 16afd93)
+2. [ ] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type
+   factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
+3. [ ] Generated auxiliary basis; the rules (AutoAux or others) are the author's choice, to be explained first.
+4. [ ] J/K builder over `EriFactors` — matrix products. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
+   vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
+5. [ ] Input entries (D29), number of vectors in the output, timings, He–H2 scan with every kind of integrals.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -445,6 +462,36 @@ columns may be padded); faer does heavy operations through zero-copy views. `f64
 (generic element type in the todo list). Owned `Matrix` plus borrowed `MatrixRef`/`MatrixMut`.
 Rejected: faer types in the public API of numerical crates.
 
+### D28 Compression of the ERIs — decided (2026-12-26)
+All three below, selectable by the user (author); order: A, then B and C, then the J/K builder, then input and output.
+Both write `(ij|kl) ≈ Σ_P L_ij,P L_kl,P` with `M` vectors instead of the `N⁴/8` tensor. `M` is a few `N`, so memory is `M N²/2`.
+- **A. Cholesky:** the vectors are picked from the products `φ_i φ_j` themselves until every remaining diagonal `(ij|ij)` is below a
+  threshold (Beebe, Linderberg, <https://doi.org/10.1002/qua.560120408>; Koch et al., <https://doi.org/10.1063/1.1578621>).
+  + One number controls the error; any element and basis; no second basis set; existing kernel; vectors can serve MP2 and CC.
+  − More vectors than fitting; the chosen products change with the geometry, so curves are smooth only to about the error.
+- **B. Density fitting (RI-JK):** products expanded in an auxiliary basis from a file. + Fewest integrals, standard, smooth along a PES.
+  − Error fixed by the auxiliary basis; other sets needed for MP2/CC; sets missing for some elements (cc-pvtz-jkfit in PySCF has
+  no He, Li); new three-centre integrals.
+- **C. Density fitting with a generated auxiliary basis** (AutoAux): as B, any element, generation rules to implement.
+
+RHF errors against exact integrals, PySCF, 2026-12-26 (µEₕ; "difference" is the error of `E(R) − E(far)`; 1 µEₕ = 0.22 cm⁻¹):
+
+| System, aug-cc-pVTZ | Method | M | total | difference |
+|---|---|---|---|---|
+| He–H2, R = 6 bohr (N = 69) | def2-universal-jkfit | 59 | −25.1 | 6.30 |
+| | AutoAux | 253 | −0.019 | 0.008 |
+| | Cholesky 1e-4 / 1e-5 / 1e-6 | 293 / 367 / 460 | −22.7 / −0.51 / −0.070 | −2.44 / 0.24 / −0.026 |
+| Li2, R = 5.05 (N = 92) | def2-universal-jkfit | 102 | −3.9 | 8.98 |
+| | AutoAux | 368 | −0.62 | 0.001 |
+| | Cholesky 1e-5 / 1e-6 | 462 / 582 | 0.066 / 0.041 | 0.046 / 0.014 |
+
+AutoAux is less accurate in cc-pVTZ (difference 2.0 for He–H2, 2.3 for He2). The HF well of He–H2 is below 1 cm⁻¹, so B is not
+accurate enough for it.
+
+### D29 Selecting compressed ERIs — decided for Cholesky (2026-12-26)
+`integrals: { storage: "exact" | "cholesky", cholesky_threshold: 1e-6 }`, default `"exact"`. Open: the value of `storage` and the entries for
+an auxiliary basis from a file or generated (ask before increment 5).
+
 ---
 
 ## Feature catalogue
@@ -472,7 +519,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
-| F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | later | open |
+| F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | next, before M9 (author, 2026-12-26) |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
 | F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |
