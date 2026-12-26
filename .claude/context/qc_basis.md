@@ -1,4 +1,4 @@
-<!-- synced: 4b604b8 -->
+<!-- synced: 1cd1005 -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
@@ -27,7 +27,7 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
   `CC_PVDZ_HCNO` fixture strings, `molecule(atoms, charge, multiplicity)`, `ao_basis(molecule, json, kind)`: the single
   copy of the test helpers; other crates enable the feature in `dev-dependencies` only.
 - `test_data/` — STO-3G and cc-pVDZ for H, O, cc-pVDZ for H, C, N, O (linear molecules) and for H, He
-  (scans of `qc_calculation`), def2-SVP for H, I (ECP), x2c-SVPall for K, Fe, Yb (all-electron), from
+  (scans of `qc_calculation`), def2-universal-JKFIT for H, O (`DEF2_UNIVERSAL_JKFIT`), def2-SVP for H, I (ECP), x2c-SVPall for K, Fe, Yb (all-electron), from
   `reference_scripts/bse_data.py` (bse 0.12), with the library's licence.
 
 ## Conventions and invariants
@@ -55,7 +55,7 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
 ## Verification
 
 - AutoAux: exponents of 12 element/basis pairs (H to O, K, Fe, Yb; every branch in Z) vs. PySCF to 1e-13 rel., and PySCF vs. BSE in the script.
-  Energies with it are still to be checked (F19 increment 4).
+  RHF/UHF/ROHF energies fitted with it vs. PySCF: `qc_hartree_fock/tests/compressed_integrals`.
 
 - Parsing: STO-3G fused sp split; cc-pVDZ layout [2s1p] H, [3s2p1d] O with general contractions
   split; def2-SVP I unsupported while H works; every error variant with element and shell index;

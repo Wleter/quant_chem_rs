@@ -82,7 +82,7 @@ changes are noted as `Deviation: <what and why>`.
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
-| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 to 3 done (16afd93, c8f3907, 4b604b8) |
+| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 to 4 done (16afd93, c8f3907, 4b604b8, 1cd1005) |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -221,7 +221,7 @@ symmetric densities (those of the stability analysis are indefinite).
 2. [x] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type (done: c8f3907)
    factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
 3. [x] Generated auxiliary basis by the AutoAux rules (D30): `BasisSet::autoaux` in `qc_basis`. Verification: exponents vs. PySCF and the BSE library. (done: 4b604b8)
-4. [ ] J/K builder over `EriFactors` — matrix products. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
+4. [x] J/K builder over `EriFactors` (`FactorizedJk`) — matrix products. (done: 1cd1005) Open: Cholesky with symmetry and threads (todo list), to settle before 5. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
    vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
 5. [ ] Input entries (D29), number of vectors in the output, timings, He–H2 scan with every kind of integrals.
 

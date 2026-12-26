@@ -1,4 +1,4 @@
-<!-- synced: c8f3907 -->
+<!-- synced: 1cd1005 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -68,7 +68,8 @@ instead; overlap and kinetic energy are in `qc_operator` only.
   until drop, so `EriTensor` is not `Clone`. Serial for now.
 - Cholesky (`EriFactors::cholesky`): batches of about 64 columns from the shell pairs with the largest residual diagonal; pivots down to `SPAN` = 1e-3 of
   the largest one. A block is neglected (residual set to zero) when `√(D_ab D_cd)` of the residual diagonals is below 0.01 of the threshold, primitives
-  likewise. The size is unknown beforehand, so the memory grows through `MemoryBudget::grow_vec`. Matrix products use faer's threads (todo: slow when small).
+  likewise. Equivalent products are not pivoted together, so the vectors have the molecular symmetry only to within the threshold (todo: SCF with
+  symmetry doesn't converge). The size is unknown beforehand, so the memory grows through `MemoryBudget::grow_vec`. Matrix products use faer's threads (todo: slow when small).
 - Density fitting: an auxiliary function is a `ShellPair` with `ShellGroup::one` (exponent 0), so `(ij|Q)` and `(P|Q)` use `EriKernel` unchanged.
   `L = B W`, `W` from the eigenvectors of `(P|Q)` scaled to a unit diagonal; eigenvalues below 1e-10 are dropped. Only whole pairs `ij` (and primitives)
   are screened, never single `(ij|Q)`: fitting is a projection in the Coulomb norm, so the error stays below the screening threshold, while errors of
