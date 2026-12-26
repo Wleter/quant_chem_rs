@@ -36,7 +36,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   from there works; at 8 bohr the plane works too). Same between symmetries: overlap decides only within one species, a fixed `occupation` is the way out. (found: 9c3be1a)
 - [ ] **qc_matrix** (`faer::get_global_parallelism()`) — threads slow small calculations down: SCF of Li2 cc-pVTZ (N = 60) 45–48 ms with
   `RAYON_NUM_THREADS=1`, 112–228 ms with all 12; He–H2 aug-cc-pVTZ (N = 69) 59–76 vs. 122–182 ms (i7-9750H, release, three runs each,
-  other load on the machine). Which operation is not profiled (products, eigensolver). Possible: one thread below a size, part of D15/M9. (found: 061687c)
+  other load on the machine). Density-fitting vectors of (H2O)3 cc-pVDZ: 104 ms with one thread, 160 ms with 12. Which operation is not profiled (products, eigensolver). Possible: one thread below a size, part of D15/M9. (found: 061687c)
 
 ## Style / structure
 

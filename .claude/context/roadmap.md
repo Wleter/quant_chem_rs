@@ -81,7 +81,7 @@ changes are noted as `Deviation: <what and why>`.
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
-| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increment 1 done 16afd93 |
+| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 and 2 done (16afd93, c8f3907) |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -217,7 +217,7 @@ All methods give vectors `(ij|kl) ≈ Σ_P L_ij,P L_kl,P`, so there is one type 
 builder in `qc_jk`. K needs factors of the density: `D = Σ ± c cᵀ` from `symmetric_eigen` inside the builder, so the trait keeps taking plain
 symmetric densities (those of the stability analysis are indefinite).
 1. [x] `EriFactors::cholesky` — pivoted decomposition by shell-pair columns. (done: 16afd93)
-2. [ ] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type
+2. [x] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type (done: c8f3907)
    factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
 3. [ ] Generated auxiliary basis; the rules (AutoAux or others) are the author's choice, to be explained first.
 4. [ ] J/K builder over `EriFactors` — matrix products. Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
