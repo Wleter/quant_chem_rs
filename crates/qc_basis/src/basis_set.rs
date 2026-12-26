@@ -73,6 +73,17 @@ pub struct ContractedShell {
 }
 
 impl ContractedShell {
+    /// Creates a shell from its fields. There must be a coefficient for every exponent.
+    pub(crate) fn new(l: usize, kind: Option<ShellKind>, exponents: Vec<f64>, coefficients: Vec<f64>) -> Self {
+        debug_assert_eq!(exponents.len(), coefficients.len(), "one coefficient per exponent");
+        Self {
+            l,
+            kind,
+            exponents,
+            coefficients,
+        }
+    }
+
     /// Returns the angular momentum `l`.
     pub fn l(&self) -> usize {
         self.l
@@ -260,6 +271,23 @@ impl BasisSet {
     /// Sets the data of `element`, replacing any previous data.
     pub(crate) fn set_element(&mut self, element: Element, entry: ElementEntry) {
         self.elements.insert(element, entry);
+    }
+
+    /// Returns a basis set called `name` with the shells that `f` returns for those of each
+    /// element. Elements without usable shells stay so.
+    pub(crate) fn map_shells(&self, name: String, f: impl Fn(Element, &[ContractedShell]) -> Vec<ContractedShell>) -> Self {
+        let elements = self.elements.iter().map(|(&element, entry)| {
+            let entry = match entry {
+                ElementEntry::Shells(shells) => ElementEntry::Shells(f(element, shells)),
+                unusable => unusable.clone(),
+            };
+            (element, entry)
+        });
+        Self {
+            name,
+            version: self.version.clone(),
+            elements: elements.collect(),
+        }
     }
 
     /// Declares the functions of every shell Cartesian or spherical, replacing what the basis

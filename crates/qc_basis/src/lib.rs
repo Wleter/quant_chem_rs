@@ -9,9 +9,11 @@
 //!
 //! The [`input`] module holds the `basis` section of input files: a BSE file, shells written
 //! inline per element, or both. [`BasisSet::ao_basis`] places the shells on the atoms of
-//! a molecule, giving the [`AoBasis`](qc_shell::AoBasis) of the calculation.
+//! a molecule, giving the [`AoBasis`](qc_shell::AoBasis) of the calculation. [`BasisSet::autoaux`]
+//! generates an auxiliary basis set for density fitting.
 
 mod ao_basis;
+mod autoaux;
 mod basis_set;
 mod bse;
 pub mod input;
