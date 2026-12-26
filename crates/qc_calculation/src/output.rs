@@ -17,6 +17,7 @@ use serde::{
 
 use crate::{
     CalculationInput,
+    IntegralsSummary,
     SystemSummary,
 };
 
@@ -53,6 +54,10 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SystemSummary")]
     pub system: Option<SystemSummary>,
+    /// The electron-repulsion integrals, once they were computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "IntegralsSummary")]
+    pub integrals: Option<IntegralsSummary>,
     /// The energy, if the calculation converged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Energies")]
@@ -389,6 +394,7 @@ impl CalculationOutput {
             input,
             point: None,
             system: None,
+            integrals: None,
             energy: None,
             energy_components: None,
             convergence: None,

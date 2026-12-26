@@ -52,6 +52,7 @@
 //! ```
 
 mod input;
+mod integrals;
 mod output;
 mod run;
 mod scan;
@@ -60,7 +61,6 @@ mod summary;
 pub use input::{
     CalculationInput,
     CalculationInputError,
-    IntegralsInput,
     Method,
     MethodInput,
     OutputInput,
@@ -69,6 +69,14 @@ pub use input::{
     ScanOccupation,
     ScanSection,
     ScanStart,
+};
+pub use integrals::{
+    AuxiliaryBasisInput,
+    GeneratedAuxiliaryBasis,
+    IntegralStorage,
+    IntegralsInput,
+    IntegralsInputError,
+    IntegralsSummary,
 };
 pub use output::{
     AtomicCharges,

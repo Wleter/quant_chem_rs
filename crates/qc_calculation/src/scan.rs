@@ -14,6 +14,7 @@ use qc_scan::{
 use qc_symmetry::input::SymmetryInput;
 use qc_utils::memory::MemoryBudget;
 
+use crate::integrals::Integrals;
 use crate::{
     CalculationInput,
     CalculationInputError,
@@ -44,6 +45,7 @@ pub struct ResolvedScan {
     start: ScanStart,
     occupation: ScanOccupation,
     basis_set: BasisSet,
+    integrals: Integrals<BasisSet>,
     memory: MemoryBudget,
 }
 
@@ -56,6 +58,7 @@ impl ResolvedScan {
         start: ScanStart,
         occupation: ScanOccupation,
         basis_set: BasisSet,
+        integrals: Integrals<BasisSet>,
         memory: MemoryBudget,
     ) -> Result<Self, CalculationInputError> {
         let resolved = Self {
@@ -64,6 +67,7 @@ impl ResolvedScan {
             start,
             occupation,
             basis_set,
+            integrals,
             memory,
         };
         // An error at every point, such as an element without basis functions, is in the input
@@ -147,9 +151,15 @@ impl ResolvedScan {
         input
     }
 
-    /// Resolves the `input` of a point, which names no files but that of the basis set.
+    /// Resolves the `input` of a point, which names no files but those of the basis sets.
     fn resolve_point(&self, input: CalculationInput) -> Result<ResolvedInput, CalculationInputError> {
-        ResolvedInput::new(input, Path::new(""), self.basis_set.clone(), self.memory.clone())
+        ResolvedInput::new(
+            input,
+            Path::new(""),
+            self.basis_set.clone(),
+            &self.integrals,
+            self.memory.clone(),
+        )
     }
 
     fn point_summary(&self, index: usize, start_point: Option<usize>) -> PointSummary {

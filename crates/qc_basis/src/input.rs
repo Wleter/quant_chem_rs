@@ -65,7 +65,7 @@ use crate::{
 };
 
 /// The `basis` section of an input file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BasisInput {
     /// Path of a Basis Set Exchange "complete" JSON file, relative to the input file.

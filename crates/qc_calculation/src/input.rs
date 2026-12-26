@@ -58,7 +58,12 @@ use sysinfo::{
 };
 use thiserror::Error;
 
-use crate::ResolvedScan;
+use crate::integrals::Integrals;
+use crate::{
+    IntegralsInput,
+    IntegralsInputError,
+    ResolvedScan,
+};
 
 /// The input file of a calculation.
 ///
@@ -71,7 +76,7 @@ use crate::ResolvedScan;
 ///   basis: { file: "cc-pvdz.json" },
 ///   symmetry: "detect",          // or "none", or { plane: "xz" }
 ///   memory: [8, "GiB"],          // default: half of the physical memory
-///   integrals: { schwarz_threshold: 1e-12 },
+///   integrals: { storage: "exact", schwarz_threshold: 1e-12 },  // see IntegralsInput
 ///   output: {
 ///     system: true, orbitals: true, occupation_per_symmetry: true, dipole: true, charges: true,
 ///     timings: true, energy_components: false, history: false,
@@ -127,7 +132,7 @@ pub struct CalculationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryInput")]
     pub memory: Option<MemoryInput>,
-    /// How the integrals are computed.
+    /// How the electron-repulsion integrals are held in memory.
     #[serde(default)]
     pub integrals: IntegralsInput,
     /// Which results are written to the output file.
@@ -183,25 +188,6 @@ pub enum ScanOccupation {
     /// see `symmetry`, and `start: "previous_point"`. The first point has the orbitals of lowest
     /// energy, or those given in `scf.occupation`.
     PreviousPoint,
-}
-
-/// The `integrals` section of an input file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct IntegralsInput {
-    /// Electron-repulsion integrals whose Schwarz bound `√(ij|ij) √(kl|kl)` is below this are
-    /// neither computed nor stored; `0` keeps all of them.
-    #[schemars(range(min = 0))]
-    pub schwarz_threshold: f64,
-}
-
-impl Default for IntegralsInput {
-    /// Returns a Schwarz threshold of `1e-12`, small enough for energies to about `1e-10` Eₕ.
-    fn default() -> Self {
-        Self {
-            schwarz_threshold: 1e-12,
-        }
-    }
 }
 
 /// The `output` section of an input file: the optional parts of a
@@ -350,6 +336,9 @@ pub enum CalculationInputError {
     /// The basis set doesn't fit the molecule, e.g. it has no functions for one of its elements.
     #[error("`basis`: {0}")]
     AoBasis(#[from] AoBasisError),
+    /// The `integrals` section is invalid, or its auxiliary basis set doesn't fit the molecule.
+    #[error("`integrals`: {0}")]
+    Integrals(#[from] IntegralsInputError),
     /// The molecule doesn't have the given symmetry.
     #[error("`symmetry`: {0}")]
     Symmetry(#[from] SymmetryInputError),
@@ -396,6 +385,7 @@ pub struct ResolvedInput {
     basis_set: BasisSet,
     ao_basis: AoBasis,
     symmetry: Symmetry,
+    integrals: Integrals<AoBasis>,
     memory: MemoryBudget,
     method: Method,
 }
@@ -456,6 +446,7 @@ impl CalculationInput {
             let hash = file_sha256(&base_dir.join(path)).map_err(BasisInputError::from)?;
             self.basis.file_sha256 = Some(hash);
         }
+        self.integrals.fill_defaults(base_dir)?;
         let scan = match &mut self.scan {
             None => None,
             Some(section) => {
@@ -478,6 +469,7 @@ impl CalculationInput {
             }
         };
         let basis_set = self.basis.to_basis_set(base_dir)?;
+        let integrals = self.integrals.to_integrals(base_dir, &basis_set)?;
         let memory = match self.memory {
             Some(memory) => memory,
             None => *self.memory.insert(default_memory()?),
@@ -485,10 +477,10 @@ impl CalculationInput {
         let memory = MemoryBudget::new(memory.bytes()?);
 
         Ok(match scan {
-            None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, memory)?),
-            Some((scan, start, occupation)) => {
-                ResolvedCalculation::Scan(ResolvedScan::new(self, scan, start, occupation, basis_set, memory)?)
-            }
+            None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, &integrals, memory)?),
+            Some((scan, start, occupation)) => ResolvedCalculation::Scan(ResolvedScan::new(
+                self, scan, start, occupation, basis_set, integrals, memory,
+            )?),
         })
     }
 }
@@ -526,6 +518,7 @@ impl ResolvedInput {
         input: CalculationInput,
         base_dir: &Path,
         basis_set: BasisSet,
+        integrals: &Integrals<BasisSet>,
         memory: MemoryBudget,
     ) -> Result<Self, CalculationInputError> {
         let molecule = input.molecule.to_molecule(base_dir)?;
@@ -536,6 +529,7 @@ impl ResolvedInput {
             return Err(CalculationInputError::FollowWithRhf);
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
+        let integrals = integrals.on_molecule(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
         let method = match &input.method {
             MethodInput::Rhf { scf } => Method::Rhf {
@@ -561,6 +555,7 @@ impl ResolvedInput {
             basis_set,
             ao_basis,
             symmetry,
+            integrals,
             memory,
             method,
         })
@@ -602,6 +597,11 @@ impl ResolvedInput {
         &self.symmetry
     }
 
+    /// Returns the electron-repulsion integrals to compute.
+    pub(crate) fn integrals(&self) -> &Integrals<AoBasis> {
+        &self.integrals
+    }
+
     /// Returns the memory budget the large arrays of the calculation are reserved from.
     pub fn memory(&self) -> &MemoryBudget {
         &self.memory
@@ -626,6 +626,7 @@ pub(crate) mod tests {
     use qc_utils::memory::MemoryUnit;
 
     use super::*;
+    use crate::IntegralStorage;
 
     /// SHA-256 of `qc_molecule/test_data/h2o.xyz` and `qc_basis/test_data/cc-pvdz_h_o.json`,
     /// from `sha256sum`.
@@ -684,7 +685,8 @@ pub(crate) mod tests {
         assert_eq!(input.molecule.xyz_file_sha256.as_deref(), Some(H2O_XYZ_SHA256));
         assert_eq!(input.basis.file_sha256.as_deref(), Some(CC_PVDZ_SHA256));
         assert_eq!(input.symmetry, SymmetryInput::Detect);
-        assert_eq!(input.integrals.schwarz_threshold, 1e-12);
+        assert_eq!(input.integrals.storage, IntegralStorage::Exact);
+        assert_eq!(input.integrals.schwarz_threshold, Some(1e-12));
         assert_eq!(input.output, OutputInput::default());
         assert_eq!(
             input.method,

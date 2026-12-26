@@ -164,6 +164,11 @@ fn test_he_h2_vs_pyscf() {
 }
 
 #[test]
+fn test_he_h2_density_fitting_vs_pyscf() {
+    compare_scan_with_pyscf("he_h2_density_fitting", DipoleSign::Definite);
+}
+
+#[test]
 fn test_h_h2_rohf_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf", DipoleSign::Definite);
 }

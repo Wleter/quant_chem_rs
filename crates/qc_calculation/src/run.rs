@@ -29,10 +29,8 @@ use qc_hartree_fock::{
     uhf_follow,
     uhf_stability,
 };
-use qc_integral::EriTensor;
 use qc_iteration::DavidsonError;
 use qc_jk::{
-    InCoreJk,
     Jk,
     JkBuilder,
     JkRequest,
@@ -250,12 +248,13 @@ impl ResolvedInput {
             ));
         }
 
-        let eri = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            EriTensor::compute(self.ao_basis(), self.input().integrals.schwarz_threshold, self.memory())
+        let (mut jk, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
+            self.integrals().compute(self.ao_basis(), self.memory())
         })?;
-        let mut jk = InCoreJk::new(eri);
+        output.warnings.extend(integrals.warning());
+        output.integrals = Some(integrals);
 
-        let result = solve(&system, &mut jk, timings);
+        let result = solve(&system, &mut *jk, timings);
         let history = match &result {
             Ok(result) => result.history.as_slice(),
             Err(HartreeFockError::Scf(
@@ -287,7 +286,7 @@ impl ResolvedInput {
             output.warnings.extend(warnings);
         }
         if switches.energy_components {
-            output.energy_components = Some(energy_components(self.molecule(), &mut jk, &result.density));
+            output.energy_components = Some(energy_components(self.molecule(), &mut *jk, &result.density));
         }
         if switches.orbitals {
             output.orbitals = Some(result.orbitals);
@@ -524,6 +523,7 @@ pub(crate) mod tests {
     };
     use crate::{
         CalculationInput,
+        IntegralStorage,
         Units,
     };
 
@@ -806,6 +806,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_compressed_integrals() {
+        // PySCF energies as in `qc_hartree_fock/tests/compressed_integrals/reference_values.rs`,
+        // with the sizes from the auxiliary basis sets.
+        let jkfit = "integrals: { storage: 'density_fitting',
+            auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' } }";
+        let autoaux = "integrals: { storage: 'density_fitting' }";
+        for (name, input, energy) in [
+            ("H2O, JKFIT", input(H2O, "cc-pvdz_h_o", jkfit), -75.9897627445662),
+            ("H2O, AutoAux", input(H2O, "cc-pvdz_h_o", autoaux), -75.98980166174594),
+            ("O2, UHF, AutoAux", uhf_input(O2, 3, autoaux), -149.6274437700835),
+            ("O2, ROHF, JKFIT", rohf_input(O2, 3, jkfit), -149.60792333229247),
+        ] {
+            let output = run(&input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            assert_eq!(output.warnings, [""; 0], "{name}");
+            assert_approx_eq!(abs => output.energy.unwrap().total, energy, 1e-9, "{name}");
+            let integrals = output.integrals.unwrap();
+            assert_eq!(integrals.storage, IntegralStorage::DensityFitting, "{name}");
+            assert_eq!(integrals.n_vectors, integrals.n_auxiliary_functions, "{name}");
+            // Numbers of 8 bytes for the pairs of 24 or 28 functions.
+            let n_pairs = if name.starts_with("H2O") { 300 } else { 406 };
+            assert_eq!(integrals.memory_bytes, 8 * n_pairs * integrals.n_vectors.unwrap(), "{name}");
+        }
+
+        // With all default thresholds and the full symmetry of O2.
+        let output = run(&uhf_input(O2, 3, "integrals: { storage: 'cholesky' }"));
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        assert_approx_eq!(abs => output.energy.unwrap().total, O2_CC_PVDZ.total, 1e-5);
+        let integrals = output.integrals.unwrap();
+        assert_eq!(integrals.storage, IntegralStorage::Cholesky);
+        assert_eq!(integrals.n_auxiliary_functions, None);
+        assert_eq!(integrals.memory_bytes, 8 * 406 * integrals.n_vectors.unwrap());
+
+        // 300 · 301 / 2 numbers for the pairs of pairs.
+        let exact = run(&input(H2O, "cc-pvdz_h_o", "")).integrals.unwrap();
+        assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None));
+        assert_eq!(exact.memory_bytes, 8 * 300 * 301 / 2);
+    }
+
+    #[test]
+    fn test_compressed_integrals_memory_error() {
+        for storage in ["cholesky", "density_fitting"] {
+            let extra = format!("memory: [1, 'KiB'], integrals: {{ storage: '{storage}' }}");
+            let output = run(&input(H2O, "cc-pvdz_h_o", &extra));
+            assert_eq!((output.status, &output.integrals), (Status::Failed, &None), "{storage}");
+            assert!(output.error.unwrap().contains("memory"), "{storage}");
+        }
+    }
+
+    #[test]
     fn test_rohf_orbitals_and_occupation() {
         let output = run(&rohf_input(O2, 3, ""));
         let orbitals = output.orbitals.unwrap();
@@ -864,6 +914,7 @@ pub(crate) mod tests {
             "convergence",
             "energy",
             "input",
+            "integrals",
             "program",
             "run",
             "status",
@@ -949,6 +1000,7 @@ pub(crate) mod tests {
                 "error",
                 "history",
                 "input",
+                "integrals",
                 "program",
                 "run",
                 "status",
