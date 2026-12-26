@@ -1,4 +1,4 @@
-<!-- synced: f2b7646 -->
+<!-- synced: e682dfa -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -30,6 +30,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 ## Conventions and invariants
 
+- `ScfSystem::new` panics for molecules with replaced core electrons until ECPs are implemented (F20, increment 4).
 - `ScfSystem` borrows its `AoBasis` like `EriTensor` (R3). It panics if `UᵀhU` couples blocks above 1e-8 relative (symmetry
   of another molecule).
 - `Orthogonalization`: the overlap threshold is absolute and an explicit argument (no default).

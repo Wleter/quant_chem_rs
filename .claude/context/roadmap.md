@@ -52,9 +52,9 @@ changes are noted as `Deviation: <what and why>`.
 | D11 | Initial guess | M5 | decided: SAP by default, the previous point's density in PES scans; SAP data bundled (2026-12-16) |
 | D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
 | D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16); design 2026-12-18: user frame kept, all linear and planar molecules, explicit `Symmetry` (default detect) |
-| D14 | Tensor storage for post-HF | M10 | open |
+| D14 | Tensor storage for post-HF | M10 | decided: own thin tensor type, contractions as `qc_matrix` products (2026-12-26) |
 | D15 | Parallelism model | M0 | open, one thread for now (author, 2026-12-26); direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
-| D16 | Coupled-cluster formulation | M11 | open |
+| D16 | Coupled-cluster formulation | M11 | decided: all, in the order spin-orbital → closed-shell spin-adapted → open-shell (2026-12-26) |
 | D17 | Frozen core | M10 | open |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
 | D19 | Output formats | M6 | decided: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans in D24 (2026-12-23) |
@@ -65,10 +65,14 @@ changes are noted as `Deviation: <what and why>`.
 | D24 | PES scan specification and coordinates | M7 | decided: grid tree with quadrature; diatomic, Jacobi, formulas, geometry lists; shared input, index ranges `-i`; CSV via `collect` (2026-12-23) |
 | D25 | Build profile and CPU targeting | M0 | decided: `target-cpu=native` in `.cargo/config.toml`; extra profile `release-lto` (fat LTO, 1 codegen unit), gain vs. `release` to be measured (2026-12-15); dev profile at `opt-level = 3` (2026-12-23) |
 | D26 | Dense matrix type and backend | M3 | decided: own `qc_matrix` types (owned `Vec<f64>`, column-major, `f64`, owned + views), faer only inside (2026-12-15) |
-| D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | open; raised by the author 2026-12-16 |
+| D27 | Relativistic Hamiltonian (scalar, spin-orbit) | later | ECPs first (F20, author 2026-12-26); the others open |
 | D28 | Compression of the ERIs: Cholesky or density fitting | F19 | decided: all three as options: Cholesky, auxiliary basis from a file, generated auxiliary basis (2026-12-26) |
 | D29 | Selecting compressed ERIs in the input, default and threshold | F19 | decided: `integrals.storage` with `cholesky_threshold` or `auxiliary_basis: { generate or file }` (2026-12-26) |
 | D30 | Rules for the generated auxiliary basis | F19 | decided: AutoAux (author, 2026-12-26); other rules are F37 |
+| D31 | Integrals of the semi-local part of ECPs | F20 | decided: quadrature per pair of shells (2026-12-26) |
+| D32 | Where the replaced core electrons are counted | F20 | decided: in `Molecule`, one effective charge (2026-12-26) |
+| D33 | ECPs in the input | F20 | decided: from the basis file automatically; inline in the BSE layout (2026-12-26) |
+| D34 | Initial guess with ECPs | F20 | decided: SAP with the outer screening only (2026-12-26) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -219,20 +223,45 @@ Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`
 - Result (`qc_jk.md`): AutoAux and Cholesky are accurate enough for the He–H2 tail, def2-universal-JKFIT is not.
 - Left out: direct SCF, parallelism (D15), use of the vectors in MP2/CC (from M10). Not tested: stability analysis with Cholesky integrals.
 
+### F20 Effective core potentials — agreed 2026-12-26; D31, D32, D33, D34
+Started before M9 and M10 (author, 2026-12-26). An ECP replaces the core electrons of a heavy atom by
+`U(r) = U_L(r) + Σ_{l<L} Σ_m |lm⟩ (U_l(r) − U_L(r)) ⟨lm|`, a local part and semi-local ones that act on one `l` around the atom, each a sum
+of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the largest `l` is the local part, the others already hold the difference).
+- **Scope:** scalar ECPs in RHF/UHF/ROHF, scans and properties. Left out: spin-orbit parts (the BSE JSON has none; F32), core-polarisation
+  potentials (wanted with large cores, e.g. one-electron Rb; would be a feature of their own), gradients.
+- **Data facts (BSE 0.12, surveyed 2026-12-26):** only `scalar_ecp`; semi-local up to `l = 4`. Nine families checked further: core counts even. def2: `n = 2`. dhf, cc-pVnZ-PP:
+  `n = 2, 4`, zero local part. Stuttgart RSC/RLC: `n = 2`, zero local part. LANL2DZ, SBKJC, CRENBL: also `n = 0, 1`, in the local part too.
+- **Placement:** new crate `qc_core_potential` (type `CorePotential` and its integrals; needs `qc_shell`, `qc_matrix`, `qc_integral`), read by
+  `qc_basis` (`BasisSet::core_potential(element)`), an `Operator` in `qc_operator`, a further argument of `ScfSystem::new`. Output: energy component
+  `core_potential` beside `nuclear_attraction`.
+- **Verification:** matrices vs. PySCF `ECPscalar` (local and semi-local parts separately: `type1_by_shell`, `type2_by_shell`), sampled elements vs. mpmath,
+  because PySCF is itself a quadrature; rotation and translation invariance. RHF def2-SVP, PySCF 2.15.1, bohr: HI (3.04) −297.2315333600 Eₕ, Sr
+  −30.3387820937, RbHe⁺ (6.0) −26.5183174802, Rb2 (8.0) −47.5981245170; UHF Rb −23.8023740174.
+- **Performance:** not a hot spot (once per geometry; PySCF 57 ms for Rb2, N = 48), but it is repeated at each scan point. Benchmark: Rb2 def2-SVP.
+- **Increments:**
+  1. [x] Data: `CorePotential`, read from BSE files and inline elements; core electrons in `Molecule` (D32). (done: e682dfa) Until increment 5 a calculation with an ECP basis ends
+     with an error.
+  2. [ ] Semi-local integrals (D31).
+  3. [ ] Local part with `n = 2`: overlaps of three Gaussians, closed form. Other `n` are an error until increment 6.
+  4. [ ] SCF with ECPs and the SAP guess (D34): energies vs. PySCF.
+  5. [ ] Input, output, scans, dipole and charges (D33); an example such as RbHe⁺.
+  6. [ ] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL).
+
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
-### M10 AO→MO transformation and MP2 — needs D14, D17
+### M10 AO→MO transformation and MP2 — needs D17
 1. Four-index transformation as successive quarter transformations (`N^5`, matrix products).
    Verification: MO integrals vs. PySCF `ao2mo` (invariants only, because orbital phases are
    arbitrary).
 2. RHF-MP2 (and UHF-MP2). Verification: H2O cc-pVDZ vs. PySCF, Crawford project 4.
 
-### M11 CCSD — needs D16
-1. Amplitude equations and intermediates per D16, iterative solver with DIIS.
+### M11 CCSD (formulations in the order of D16)
+1. Spin-orbital amplitude equations and intermediates, iterative solver with DIIS.
    Verification: H2O STO-3G (Crawford project 5), cc-pVDZ vs. PySCF, H2 CCSD = full CI.
-2. Performance of contractions as matrix products (GEMM), memory layout.
+2. Closed-shell spin-adapted CCSD, checked against 1.; performance of contractions as matrix products (GEMM), memory layout.
+3. Open-shell CCSD, after the closed-shell one (F17). Its split and its place relative to M12 are to be designed.
 
 ### M12 CCSD(T)
 1. Perturbative triples. Verification: H2O vs. PySCF/Crawford project 6.
@@ -244,7 +273,7 @@ Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`
    Verification: He2 or Ar2 interaction energies vs. literature.
 
 ### Later (not planned yet, see feature catalogue)
-Density fitting, effective core potentials, open-shell CCSD(T), analytic gradients and geometry
+Open-shell CCSD(T), analytic gradients and geometry
 optimisation, DFT, EOM-CCSD for excited states, a faster Obara–Saika / Head-Gordon–Pople
 integral engine (F30).
 
@@ -291,7 +320,7 @@ Geometry input has one explicit, required `unit` for all atoms; `.xyz` files are
 Chemists' notation `(ij|kl) = ∫∫ φ_i(1) φ_j(1) r₁₂⁻¹ φ_k(2) φ_l(2)`. In-core 8-fold packed
 first (`~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500), but SCF goes through a J/K
 abstraction so direct SCF and density fitting (F19) can be added without touching SCF code.
-Whether CC uses physicists' `⟨ij|kl⟩` internally is left to D16.
+Whether CC uses physicists' `⟨ij|kl⟩` internally is asked with M11.
 
 ### D8 Density-matrix convention — decided (2026-12-16)
 A density counts electrons: `P^σ = C^σ_occ C^σ_occᵀ` with `tr(P^σ S) = N_σ`, and
@@ -358,13 +387,9 @@ Symmetry with spin-orbit coupling: spin and space no longer rotate separately. D
 replace point groups, for a diatomic `Ω = Λ + Σ` (plus g/u) replaces `Λ` and `S`, and time
 reversal pairs the spinors (Kramers pairs) when the electron number is odd.
 
-### D14 Tensor storage for post-HF
-MP2/CC work with 4-index tensors (`t_ij^ab`, `(ia|jb)`, …). Options: own small dense tensor
-type over `Vec<f64>` with explicit index layouts and contractions mapped to matrix multiplies
-through `qc_matrix` (full control, the usual approach in hand-written CC codes); `ndarray`
-(general n-dimensional arrays, contractions still have to be mapped to GEMM by hand, and it
-adds a second array library); a tensor-contraction crate (convenient, but performance and
-maintenance unknown). Recommendation: own thin tensor type + `qc_matrix` GEMM.
+### D14 Tensor storage for post-HF — decided (2026-12-26)
+Own thin dense tensor type over `Vec<f64>` with explicit index layouts, contractions mapped to matrix products of `qc_matrix`. Full control of layout, no
+second array library. Rejected: `ndarray`, a tensor-contraction crate. Its design should allow symmetry blocks (todo, high priority).
 
 ### D15 Parallelism
 Shared-memory threading with `rayon` (standard in Rust). Coarse-grained parallelism (over
@@ -377,18 +402,10 @@ as GPU acceleration are wanted eventually, so distributed memory is in scope. De
 algebra already goes through `qc_matrix` (D26); how distributed/GPU matrices fit in is in the
 todo list. The concrete model (rayon split, MPI library, GPU API) is still open.
 
-### D16 Coupled-cluster formulation
-- **Spin-orbital CCSD** (Stanton–Gauss–Watts–Bartlett, <https://doi.org/10.1063/1.460620>; the
-  Crawford projects follow it). Pro: simplest equations, works for any reference (RHF, UHF), easy
-  to verify. Con: much more memory and time (spin orbitals double every index, `16×` memory
-  for 4-index tensors). Fine up to ~100 basis functions.
-- **Closed-shell spin-adapted CCSD** (RHF reference). Pro: fastest, production standard.
-  Con: more complex equations, closed shell only.
-- **Open-shell: UHF-CCSD(T) or RHF-based RCCSD(T)** (Knowles–Hampel–Werner,
-  <https://doi.org/10.1063/1.465990>, the Molpro method widely used for atom–molecule PES).
-  Pro: needed for radicals and open-shell PES. Con: largest implementation effort.
-- Possible route: spin-orbital first as a correctness reference, then closed-shell
-  spin-adapted as the fast path, open-shell later.
+### D16 Coupled-cluster formulation — decided (2026-12-26)
+All of them, in this order: spin-orbital CCSD (<https://doi.org/10.1063/1.460620>; any reference, simplest, stays the correctness reference), closed-shell
+spin-adapted CCSD (fast path), then open-shell UHF-CCSD(T) and RHF-based RCCSD(T) (<https://doi.org/10.1063/1.465990>).
+Still to ask with M11: whether CC uses physicists' `⟨ij|kl⟩` internally (D7).
 
 ### D17 Frozen core
 Excluding core orbitals from correlation (standard for valence basis sets like cc-pVXZ; core
@@ -501,6 +518,21 @@ RHF errors of fitting, PySCF, aug-cc-pVTZ, µEₕ; "difference" is the error of 
 `auxiliary_basis: { generate: "autoaux" }` or the entries of `basis` (`file`, …); left out it is AutoAux, written into the resolved input. An entry that belongs to
 another storage is an error. Rejected: no `generate` entry (the rule stays invisible, F37 needs one anyway); a word or a section (error paths get lost).
 
+### D31 Integrals of the semi-local part of ECPs — decided (2026-12-26)
+Quadrature of the radial integral for each pair of shells, refined until converged (Flores-Moreno et al., <https://doi.org/10.1002/jcc.20410>, as PySCF): published, adapts
+to each pair. Rejected: one radial grid per ECP atom (tight functions of a neighbour need extra points), analytical recurrences.
+
+### D32 Where the replaced core electrons are counted — decided (2026-12-26)
+In `Molecule`: `Atom::core_electrons`, and `Atom::effective_charge` = `Z − N_core` is the only nuclear charge there is, so nothing can use the wrong one.
+
+### D33 ECPs in the input — decided (2026-12-26)
+Taken from the basis file whenever it has one, reported in log and output; inline elements take `ecp_electrons` and `ecp_potentials` in the BSE layout. An inline element that
+replaces one with an ECP must state its ECP or `ecp_electrons: 0`. A separate ECP file can be added later.
+
+### D34 Initial guess with ECPs — decided (2026-12-26)
+SAP without the tightest screening charges, `N_core` in total, as those of the core. A heuristic of ours without a citation: in a PySCF probe (RHF def2-SVP) 5–13
+iterations against 6–13 from the core guess, poorer start for AgH and AuH. Rejected: core Hamiltonian, SAD (needs an atomic SCF).
+
 ---
 
 ## Feature catalogue
@@ -529,7 +561,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
-| F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
+| F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | agreed (2026-12-26), in progress |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
 | F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |
 | F23 | CBS extrapolation | Basis-set-limit interaction energies | recommended | open |

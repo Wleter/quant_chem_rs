@@ -1,4 +1,4 @@
-<!-- synced: 7503a62 -->
+<!-- synced: e682dfa -->
 # qc_basis
 
 Gaussian basis sets per element, read from user-provided Basis Set Exchange "complete" JSON
@@ -7,7 +7,7 @@ as a `qc_shell::AoBasis`. Entry points: `BasisSet::read_bse_json` / `from_bse_js
 `input::BasisInput::to_basis_set`, `BasisSet::shells(element)`, `BasisSet::set_kind`,
 `BasisSet::ao_basis(&Molecule)`, `BasisSet::autoaux` (auxiliary basis set for density fitting).
 
-**Depends on (internal):** `qc_shell`, `qc_molecule` · external `schemars`, `serde`,
+**Depends on (internal):** `qc_shell`, `qc_molecule`, `qc_core_potential` · external `schemars`, `serde`,
 `serde_json`, `thiserror`, `qc_utils` (`file-hash`) (dev: `json5`, `qc_operator`, `qc_utils` with `input`) · **Used by:** `qc_scf`, `qc_calculation`
 (dev: `qc_scf`, `qc_jk`, `qc_hartree_fock`, `qc_symmetry`, `qc_operator`, `qc_properties`). `qc_scf` reads the SAP
 data with it, whose "shells" are charges, so it relies on coefficients kept as in the file.
@@ -16,7 +16,8 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
 
 - `bse` (private) — strict serde types for the BSE schema 0.1; public `FunctionType` (shared
   with inline shells).
-- `basis_set` — `BasisSet`, `ContractedShell`, per-element entries (usable, ECP, Slater), the
+- `core_potential` — `BasisSet::core_potential`, `core_electrons`; conversion of `ecp_electrons`/`ecp_potentials` shared by file and inline input, errors.
+- `basis_set` — `BasisSet`, `ContractedShell`, per-element entries (usable, Slater), the
   shell conversion shared by file and inline shells, errors.
 - `input` — `BasisInput` (`file`, `function_type` override, inline `elements`), `InlineNumber`. Optional `file_sha256` (M6.2): checked before the file is read, an error without `file`.
 - `ao_basis` — `BasisSet::ao_basis` and `AoBasisError`; generated
@@ -40,8 +41,11 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
 - Numbers parsed with `str::parse::<f64>` (correctly rounded), must be finite, exponents > 0, in
   bohr⁻². Coefficients are for normalised primitives; primitives with coefficient exactly 0 are
   dropped.
-- `sto` or ECP data make only that element unsupported (error on lookup), not the file (author,
-  2026-12-15). File elements with only `references` count as missing.
+- `sto` data make only that element unsupported (error on lookup), not the file (author, 2026-12-15). File elements with only `references` count as missing.
+- ECPs (D33): read with the shells; the entry with the highest `l` is the local part; terms with coefficient 0 are dropped; only `scalar_ecp`. An inline element over one
+  with an ECP must state its own or `ecp_electrons: 0`. An element may have an ECP and no shells (files with ECPs only); `elements()` leaves it out.
+- `ao_basis` is an error if an atom's `core_electrons` differ from those of the basis set's ECP. That keeps ECP shells from being used without the ECP. A molecule with replaced electrons
+  and a basis without ECP is accepted there, because of auxiliary basis sets; the orbital basis has to be checked where the potentials are used (increment 4).
 - Inline shells: BSE layout, numbers as JSON numbers or strings, keys as symbols (case ignored)
   or atomic numbers; an inline element replaces the file's shells entirely (author,
   2026-12-15). Errors name the input path (`elements.H.electron_shells.0`).
@@ -50,16 +54,17 @@ data with it, whose "shells" are charges, so it relies on coefficients kept as i
   Cartesian (same functions); plain `gto` with `l ≥ 2` and no override → `UndeclaredKind`.
 - AutoAux: per element, from the contracted shells; constants as in PySCF and the BSE library, which correct typos of the paper (`⟨r⟩` squared in eq. 9, factor 7
   for p, min instead of max). `α_eff` is written as the exponent of the primitive with the same `⟨r⟩`, without the paper's gamma functions, and limited to the
-  largest exponent (cancelling primitives). Equal exponents are compared with 1e-10 tolerance: BSE adds a function by rounding there (H cc-pVDZ, d).
+  largest exponent (cancelling primitives). Equal exponents are compared with 1e-10 tolerance: BSE adds a function by rounding there (H cc-pVDZ, d). `Z` is the atomic number also with an ECP, as in both codes.
 
 ## Verification
 
-- AutoAux: exponents of 12 element/basis pairs (H to O, K, Fe, Yb; every branch in Z) vs. PySCF to 1e-13 rel., and PySCF vs. BSE in the script.
+- AutoAux: exponents of 14 element/basis pairs (H to O, K, Fe, I with ECP, Yb; every branch in Z) vs. PySCF to 1e-13 rel., and PySCF vs. BSE in the script.
   RHF/UHF/ROHF energies fitted with it vs. PySCF: `qc_hartree_fock/tests/compressed_integrals`.
 
 - Parsing: STO-3G fused sp split; cc-pVDZ layout [2s1p] H, [3s2p1d] O with general contractions
-  split; def2-SVP I unsupported while H works; every error variant with element and shell index;
+  split; every error variant with element and shell index;
   schema violations.
+- ECPs: def2-SVP I vs. the numbers of the file, every error. One-off (2026-12-26): all 3093 potentials of BSE 0.12 (90 different sets) equal PySCF's conversion exactly.
 - Input: file + inline (mixed number styles, fused sp) + Cartesian override; a pasted cc-pVDZ O
   block equals the file's shells; every `BasisInputError` variant; serialisation round trip.
 - Molecule shells: H2O cc-pVDZ `(atom, l)` order and full overlap matrix vs. PySCF (fed the

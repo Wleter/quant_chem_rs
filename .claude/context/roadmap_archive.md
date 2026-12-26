@@ -39,6 +39,52 @@ Increment records, designs and deviations in full as they were in the roadmap at
 Increment records, reference energies and option texts in full as they were in the roadmap at `claude_config` commit
 `bd2231c`. The same commit has the longer crate files (one-off checks, timings before and after optimisations).
 
+### D14, D16 (decided 2026-12-26)
+
+Option texts as they were in the roadmap at `claude_config` commit `3dd0a25`.
+
+### D31, D32, D33, D34 (decided 2026-12-26)
+
+Option texts as proposed (never committed in the roadmap):
+
+#### D31 Integrals of the semi-local part of ECPs
+Projection on `|lm⟩` around the ECP atom leaves a radial integral without a simple closed form.
+- **A. One radial grid per ECP atom, shared by all functions (recommended).** Tabulate `⟨lm|φ_μ⟩(r_k)` for all functions once, then
+  `V = Σ_l A_l diag(w_k r_k² U_l(r_k)) A_lᵀ`, a matrix product. Pro: simple, fast, error controlled by one grid. Con: tight functions of a neighbour
+  need extra points around its distance. Probe (s functions, Cs def2-ECP, Python): 200 points give 1e-10 or better at 4.3 and 7 bohr, but with an
+  exponent of 1e5 at 2 bohr 800 points still leave 8e-6, so the grid must be refined around neighbours.
+- **B. Quadrature per pair of shells** (Flores-Moreno et al., <https://doi.org/10.1002/jcc.20410>; PySCF is of this kind). Pro: published, adapts to each pair.
+  Con: more code, the same tables recomputed for every pair.
+- **C. Analytical recurrences** (McMurchie, Davidson, <https://doi.org/10.1016/0021-9991(81)90053-X>). Pro: no grid. Con: many special cases, delicate numerically.
+
+#### D32 Where the replaced core electrons are counted
+The electron number, nuclear repulsion, attraction, dipole moment and charges must all use `Z − N_core`.
+- **A. In `Molecule` (recommended):** each atom has its number of core electrons (0 without ECP), and one method gives the effective charge that all of
+  these use. Pro: nothing can use the wrong charge. Con: a molecule is then built after the basis set is known.
+- **B. `Molecule` keeps all electrons,** `ScfSystem` and the properties subtract. Pro: geometry independent of the basis. Con: every use has to remember it.
+
+#### D33 ECPs in the input
+- **A. Taken from the basis file whenever it has one (recommended),** reported in the log and the output; inline elements take `ecp_electrons` and
+  `ecp_potentials` in the BSE layout. An inline element that replaces one with an ECP must state its ECP or `ecp_electrons: 0`, otherwise an error. Pro: a
+  basis fitted to an ECP is meaningless without it.
+- **B. As A, plus a separate file** `basis.ecp_file`, for combining a basis and an ECP from different sources. Can be added to A later.
+- **C. Only when asked for,** an error otherwise. Pro: explicit. Con: an entry that has only one sensible value.
+
+#### D34 Initial guess with ECPs
+The bundled SAP data (D11) screen the nucleus with all electrons, so they can't be added to an ECP as they are. PySCF RHF def2-SVP, SCF iterations to 1e-10 and
+energy of the starting density above the converged one (Eₕ):
+
+| | HI | Sr | Rb2 | RbHe⁺ | SrF⁺ | I2 | AgH | AuH |
+|---|---|---|---|---|---|---|---|---|
+| A, outer screening | 8, 0.26 | 5, 0.03 | 9, 0.38 | 6, 0.24 | 9, 0.11 | 8, 0.57 | 13, 7.9 | 12, 2.8 |
+| B, core guess | 9, 13 | 9, 0.74 | 9, 2.2 | 6, 0.77 | 13, 7.2 | 9, 22 | 13, 6.4 | 13, 6.6 |
+| PySCF default (`minao`) | 9, 26 | 7, 58 | 9, 5.1 | 6, 2.4 | 10, 58 | 8, 52 | 10, 10 | 10, 9.5 |
+
+- **A. SAP with the outer screening only (recommended).** Leave out the tightest screening charges, `N_core` in total, as those of the core. Con: a heuristic
+  of ours without a citation; poorer where d electrons lie close to the core (Ag, Au).
+- **B. Core Hamiltonian** for molecules with ECPs. Pro: trivial. Con: poor start.
+- **C. Densities of free atoms** computed with the ECP (SAD). Pro: physical. Con: needs an atomic SCF with fractional occupations.
+
 ### F19 (closed 2026-12-26)
 
 Design and increment records in full as they were in the roadmap at `claude_config` commit `bd784c8`.

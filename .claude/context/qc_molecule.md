@@ -1,4 +1,4 @@
-<!-- synced: 7434864 -->
+<!-- synced: e682dfa -->
 # qc_molecule
 
 Elements, atoms (including ghost atoms) and validated molecules with charge, multiplicity and
@@ -25,6 +25,8 @@ or `.xyz` file) and its conversion to `Molecule`. Entry points: `Molecule::new`,
 - Positions in bohr; atoms kept in input order and orientation (no recentring). Ghost atoms: no
   charge, no electrons, may coincide with nuclei; two real nuclei at exactly equal positions are
   an error.
+- Electrons replaced by an ECP (D32): `Atom::core_electrons`, set by `Molecule::with_core_electrons(|element| …)` once the basis set is known. `Atom::effective_charge` is
+  the only nuclear charge offered; electron counts, repulsion, attraction, dipole and atomic charges use it. The bare `Z` is `element.atomic_number()`.
 - `Molecule` invariants are established in `new` only (no mutable access). `n_alpha`/`n_beta`
   use `M_S = S`.
 - Element deserialisation is ASCII case-insensitive, but the schema lists the 118 canonical

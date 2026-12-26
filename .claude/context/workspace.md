@@ -1,4 +1,4 @@
-<!-- synced: 07c8800 -->
+<!-- synced: e682dfa -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -22,6 +22,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
+| `qc_core_potential` | Effective core potentials: `CorePotential` (integrals to come, F20) |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `FactorizedJk` (compressed ERIs) |
@@ -38,7 +39,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 ## Dependency layers
 
 From the bottom, each crate depends only on earlier ones (exact lists in the crate files):
-1. `qc_utils`, `qc_matrix`
+1. `qc_utils`, `qc_matrix`, `qc_core_potential` (moves up with its integrals)
 2. `qc_molecule`, `qc_shell`, `qc_iteration`
 3. `qc_integral`, `qc_basis`, `qc_symmetry`
 4. `qc_operator`, `qc_jk`, `qc_scan`
@@ -65,7 +66,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - AO order: atoms in input order, per atom shells by `l` ascending, file order within equal `l`
   (PySCF). Molecules kept as given; ghost atoms have basis functions, no charge.
 - Basis sets (D5): user-provided BSE "complete" JSON, strict serde types, no bundled library;
-  inline shells in the input; ECP/`sto` elements are an error only when used. Details in
+  inline shells in the input; `sto` elements are an error only when used. Details in
   `qc_basis.md`.
 - ERIs (D7, M3.2): chemists' `(ij|kl)`; in-core 8-fold packed `EriTensor` with Schwarz
   screening (default `τ = 1e-12`, tests use `τ = 0`). SCF reaches the integrals only through the
@@ -145,6 +146,10 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Properties (author, 2026-12-23): own crate `qc_properties`, from any `Density`. Dipole in e a₀ about the origin of the
   input coordinates (centre of mass maybe later), from − to +. Löwdin charges in the normalised `r^{2k}Y` functions of
   Cartesian shells (as D10), so they don't depend on the orientation.
+- Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
+- Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
+- ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
+  charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
 - Parallelism (D15 open): shared-memory and distributed CPU plus GPU wanted eventually.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
