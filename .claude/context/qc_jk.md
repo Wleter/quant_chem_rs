@@ -1,4 +1,4 @@
-<!-- synced: f2b7646 -->
+<!-- synced: 07c8800 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -70,3 +70,18 @@ M = 5N vectors, N/5 occupied orbitals, ms, this crate / PySCF (best of 20):
 
 Serial faer (feature `rayon` off), later run: JK 0.158, 1.47, 15.8 ms. With 12 threads it was 9 to 35 times slower (todo, qc_matrix). J is slower than PySCF's from N = 50, not profiled.
 K at N = 100: about a third of the build is unpacking the vectors, the rest products.
+
+He–H2 comparison (F19 increment 5b, 2026-12-26): 156 points of `example_inputs/he_h2*.json5`, N = 69, RHF/aug-cc-pVTZ. Errors against the exact
+integrals in cm⁻¹, largest over the grid. Times: medians per point in ms of two runs (the second in reverse order, load 3 to 5).
+
+| Integrals | vectors | MB | ERI | SCF | total | total energy | interaction | interaction, R ≥ 7 |
+|---|---|---|---|---|---|---|---|---|
+| exact | – | 23.3 | 77 / 91 | 38 / 45 | 121 / 143 | – | – | – |
+| Cholesky 1e-6 | 428–499 | ≤ 9.6 | 98 / 119 | 25 / 32 | 128 / 158 | 0.002 | 0.0017 | 0.0011 |
+| AutoAux | 253 | 4.9 | 44 / 57 | 17 / 22 | 66 / 86 | 0.044 | 0.050 | 0.006 |
+| def2-universal-JKFIT | 59 | 1.1 | 10 / 13 | 7 / 10 | 22 / 28 | 6.8 | 7.0 | 1.0 |
+
+- Cholesky has jumps of up to about 1e-3 cm⁻¹ between neighbouring distances; the AutoAux error is smooth and vanishes in the tail.
+- JKFIT is unusable in the tail: its error exceeds the interaction (at most 0.33 cm⁻¹ from R = 9) and decreases about as 1/R. The fit does not conserve
+  the charge (PySCF: He −0.0050, H2 +0.0036 electrons; AutoAux about 1e-5), and `−δq δq'/R` gives 3.9 cm⁻¹ bohr, about three quarters of the
+  error at 12 bohr. Not from missing diffuse functions: the error is the same with cc-pVTZ. A charge constraint would be a new feature (not planned).

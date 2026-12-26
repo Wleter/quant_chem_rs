@@ -38,3 +38,7 @@ Increment records, designs and deviations in full as they were in the roadmap at
 
 Increment records, reference energies and option texts in full as they were in the roadmap at `claude_config` commit
 `bd2231c`. The same commit has the longer crate files (one-off checks, timings before and after optimisations).
+
+### F19 (closed 2026-12-26)
+
+Design and increment records in full as they were in the roadmap at `claude_config` commit `bd784c8`.

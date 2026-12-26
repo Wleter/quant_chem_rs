@@ -82,7 +82,7 @@ changes are noted as `Deviation: <what and why>`.
 | M7 PES scans | done (closed by the author 2026-12-23) |
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
-| F19 Compressed ERIs (Cholesky / density fitting) | agreed 2026-12-26, before M9 (author); increments 1 to 4 done (16afd93, c8f3907, 4b604b8, 1cd1005) |
+| F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed |
 | M10 AO→MO transformation and MP2 | proposed |
 | M11 CCSD | proposed |
@@ -211,21 +211,13 @@ Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`
   unstable solution (−149.2150).
 - `⟨S²⟩` and stability in the tables of `collect`: todo, possible.
 
-### F19 Compressed electron-repulsion integrals — agreed (2026-12-26), before M9 (author); D28, D29
-Goal: HF (RHF, UHF, ROHF, stability) without the `N⁴/8` tensor, through a second `JkBuilder`; the SCF code stays unchanged. Left out:
-direct SCF, parallelism (D15), use of the vectors in MP2/CC (M10 onwards, but the type should serve them).
-All methods give vectors `(ij|kl) ≈ Σ_P L_ij,P L_kl,P`, so there is one type `qc_integral::EriFactors` with a constructor per method and one
-builder in `qc_jk`. K needs factors of the density: `D = Σ ± c cᵀ` from `symmetric_eigen` inside the builder, so the trait keeps taking plain
-symmetric densities (those of the stability analysis are indefinite).
-1. [x] `EriFactors::cholesky` — pivoted decomposition by shell-pair columns. (done: 16afd93)
-2. [x] Fitting with an auxiliary basis given as `AoBasis` — three- and two-centre integrals from `EriKernel`, `L = (ij|Q) V^{-1/2}`-type (done: c8f3907)
-   factor, linear dependencies of the auxiliary basis. Verification: vs. PySCF `df`.
-3. [x] Generated auxiliary basis by the AutoAux rules (D30): `BasisSet::autoaux` in `qc_basis`. Verification: exponents vs. PySCF and the BSE library. (done: 4b604b8)
-4. [x] J/K builder over `EriFactors` (`FactorizedJk`) — matrix products. (done: 1cd1005) Then: commutator within symmetry blocks, so that Cholesky
-   converges with symmetry (option A, fallback B in `qc_hartree_fock.md`); matrix operations on one thread (f2b7646). Verification: vs. `InCoreJk` with definite and indefinite densities; RHF/UHF/ROHF energies
-   vs. PySCF with fitting, and converging to the exact ones with the Cholesky threshold; benchmark vs. `InCoreJk` at N = 24, 50, 100.
-5. a. [x] Input entries (D29), `integrals` part of the output. (done: 7503a62)
-   b. [ ] He–H2 comparison with four kinds of integrals (exact, Cholesky, AutoAux, def2-universal-JKFIT; author, 2026-12-26): error of the interaction energy along R, timings.
+### F19 Compressed electron-repulsion integrals — done 07c8800 (closed by the author 2026-12-26); D28, D29, D30
+- `qc_integral::EriFactors` (one type, a constructor per method: Cholesky 16afd93, density fitting c8f3907), `BasisSet::autoaux` (4b604b8),
+  `qc_jk::FactorizedJk` (1cd1005), input entries `integrals` (7503a62), He–H2 comparison `example_analysis/he_h2_integrals.py` (07c8800).
+- Deviations: commutator within symmetry blocks, so that Cholesky converges with symmetry (option A, fallback B in `qc_hartree_fock.md`);
+  matrix operations on one thread (f2b7646).
+- Result (`qc_jk.md`): AutoAux and Cholesky are accurate enough for the He–H2 tail, def2-universal-JKFIT is not.
+- Left out: direct SCF, parallelism (D15), use of the vectors in MP2/CC (from M10). Not tested: stability analysis with Cholesky integrals.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -536,7 +528,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
-| F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | next, before M9 (author, 2026-12-26) |
+| F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | open |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
 | F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |

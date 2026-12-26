@@ -1,4 +1,4 @@
-<!-- synced: 7503a62 -->
+<!-- synced: 07c8800 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes

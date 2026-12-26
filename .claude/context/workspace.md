@@ -1,4 +1,4 @@
-<!-- synced: 7503a62 -->
+<!-- synced: 07c8800 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
