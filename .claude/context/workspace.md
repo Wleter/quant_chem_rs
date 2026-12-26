@@ -1,4 +1,4 @@
-<!-- synced: e682dfa -->
+<!-- synced: 1aa4f0a -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -22,7 +22,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
-| `qc_core_potential` | Effective core potentials: `CorePotential` (integrals to come, F20) |
+| `qc_core_potential` | Effective core potentials: `CorePotential`, integrals of the semi-local part (F20) |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `FactorizedJk` (compressed ERIs) |
@@ -39,9 +39,9 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 ## Dependency layers
 
 From the bottom, each crate depends only on earlier ones (exact lists in the crate files):
-1. `qc_utils`, `qc_matrix`, `qc_core_potential` (moves up with its integrals)
+1. `qc_utils`, `qc_matrix`
 2. `qc_molecule`, `qc_shell`, `qc_iteration`
-3. `qc_integral`, `qc_basis`, `qc_symmetry`
+3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis`
 4. `qc_operator`, `qc_jk`, `qc_scan`
 5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`
 6. `qc_calculation`, then `qc_cli`
