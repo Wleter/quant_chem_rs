@@ -18,6 +18,8 @@ Basis sets for the input files in `example_inputs/` and `test_inputs/`, in `basi
 
 - `cc-pvtz_li.json`: cc-pVTZ for Li.
 - `aug-cc-pvtz_h_he.json`: aug-cc-pVTZ for H and He.
+- `def2-universal-jkfit_h_he.json`: def2-universal-JKFIT for H and He, an auxiliary basis for density
+  fitting of Coulomb and exchange matrices.
 
 Atomic potentials for the superposition-of-atomic-potentials (SAP) initial guess, for the elements
 1 to 118, in `crates/qc_scf/data/sap/` (Lehtola, Visscher, Engel,
@@ -58,6 +60,7 @@ BASIS_FILE_DIR = Path("basis_files")
 BASIS_FILES = {
     "cc-pvtz_li.json": ("cc-pvtz", [3]),
     "aug-cc-pvtz_h_he.json": ("aug-cc-pvtz", [1, 2]),
+    "def2-universal-jkfit_h_he.json": ("def2-universal-jkfit", [1, 2]),
 }
 
 SAP_DIR = Path("crates/qc_scf/data/sap")

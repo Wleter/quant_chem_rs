@@ -1,0 +1,41 @@
+// The He + H2 surface of `he_h2.json5` with a Cholesky decomposition of the electron-repulsion
+// integrals. The decomposition depends on the geometry, so the energy has small steps between the
+// points.
+//
+// How to run it and plot the errors: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "He",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        // The atoms of H2 are equal, so 0 to 90 degrees is the whole surface. The nodes and weights
+        // integrate over cos(theta), for the expansion in (even) Legendre polynomials.
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 6, unit: "deg" },
+        {
+          type: "sum",
+          components: [
+            { type: "linear", name: "R", start: 3, end: 8, n: 21, unit: "bohr" },
+            { type: "linear", name: "R", start: 8, end: 12, n: 5, unit: "bohr" },
+            // Far enough to be the energy of the separate He and H2.
+            { type: "points", name: "R", values: [20], unit: "bohr" },
+          ],
+        },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  integrals: { storage: "cholesky", cholesky_threshold: 1e-6 },
+
+  method: "rhf",
+}
