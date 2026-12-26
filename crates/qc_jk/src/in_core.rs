@@ -7,15 +7,16 @@ use qc_matrix::{
 };
 use qc_shell::AoBasis;
 
+use crate::symmetric::{
+    packed_density,
+    symmetrised,
+    unpacked,
+};
 use crate::{
     Jk,
     JkBuilder,
     JkRequest,
 };
-
-/// Largest accepted `|D_μν − D_νμ|` relative to the largest element of `D`. It leaves room for
-/// the rounding errors of a density computed as a matrix product.
-const SYMMETRY_TOLERANCE: f64 = 1e-10;
 
 /// A [`JkBuilder`] that contracts the densities with a stored [`EriTensor`].
 ///
@@ -105,44 +106,18 @@ impl JkBuilder for InCoreJk<'_> {
             .into_iter()
             .zip(exchange)
             .map(|(coulomb, exchange)| Jk {
-                j: coulomb.map(|coulomb| coulomb.into_matrix(n)),
+                j: coulomb.map(|coulomb| unpacked(&coulomb.values, n)),
                 k: exchange.map(Exchange::into_matrix),
             })
             .collect()
     }
 }
 
-/// Returns `(D + Dᵀ)/2`.
-///
-/// # Panics
-///
-/// Panics if `density` is not `n × n` or not symmetric within [`SYMMETRY_TOLERANCE`].
-fn symmetrised(density: MatrixRef<'_>, n: usize) -> Matrix {
-    assert_eq!(
-        (density.nrows(), density.ncols()),
-        (n, n),
-        "the density must be a square matrix over the {n} basis functions"
-    );
-    let mut largest = 0.0_f64;
-    let mut asymmetry = 0.0_f64;
-    let symmetric = Matrix::from_fn(n, n, |i, j| {
-        let (x, y) = (density[(i, j)], density[(j, i)]);
-        largest = largest.max(x.abs());
-        asymmetry = asymmetry.max((x - y).abs());
-        0.5 * (x + y)
-    });
-    assert!(
-        asymmetry <= SYMMETRY_TOLERANCE * largest,
-        "the density must be symmetric, but elements differ from their transposes by up to {asymmetry:e}"
-    );
-    symmetric
-}
-
 /// Accumulates the Coulomb matrix of one density from the rows of the packed tensor.
 ///
-/// Matrices over function pairs `kl` (`k ≥ l`) are stored packed, at `k(k + 1)/2 + l`.
+/// Both matrices are packed over the function pairs `kl` with `k ≥ l`.
 struct Coulomb {
-    /// `D_kl + D_lk` for `k > l` and `D_kk`, so that a sum over `k ≥ l` covers all `k, l`.
+    /// The density as given by [`packed_density`].
     density: Vec<f64>,
     /// `J_kl`.
     values: Vec<f64>,
@@ -150,10 +125,7 @@ struct Coulomb {
 
 impl Coulomb {
     fn new(density: &Matrix) -> Self {
-        let n = density.nrows();
-        let density: Vec<f64> = (0..n)
-            .flat_map(|k| (0..=k).map(move |l| if k == l { density[(k, k)] } else { 2.0 * density[(k, l)] }))
-            .collect();
+        let density = packed_density(density);
         Self {
             values: vec![0.0; density.len()],
             density,
@@ -165,13 +137,6 @@ impl Coulomb {
     fn add_row(&mut self, ij: usize, row: &[f64]) {
         let sum = dot_axpy(&row[..ij], &self.density[..ij], self.density[ij], &mut self.values[..ij]);
         self.values[ij] += sum + row[ij] * self.density[ij];
-    }
-
-    fn into_matrix(self, n: usize) -> Matrix {
-        Matrix::from_fn(n, n, |i, j| {
-            let (high, low) = (i.max(j), i.min(j));
-            self.values[high * (high + 1) / 2 + low]
-        })
     }
 }
 
@@ -291,6 +256,11 @@ mod tests {
         HIGH_L_SPHERICAL,
     };
     use super::*;
+    use crate::test_utils::{
+        build_jk,
+        four_s,
+        symmetric_matrix,
+    };
     use qc_basis::test_utils::{
         CC_PVDZ,
         ao_basis,
@@ -340,31 +310,6 @@ mod tests {
                 Shell::new(center, l, kind, exponents.to_vec(), coefficients.to_vec()).unwrap()
             })
             .collect()
-    }
-
-    /// Four s functions at positions without symmetry, so that all unique integrals differ.
-    fn four_s() -> AoBasis {
-        [
-            ([0.0, 0.0, 0.0], 1.1),
-            ([0.9, 0.2, -0.3], 0.6),
-            ([-0.4, 1.3, 0.5], 0.8),
-            ([0.3, -0.7, 1.6], 0.4),
-        ]
-        .into_iter()
-        .map(|(center, exponent)| Shell::new(center, 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap())
-        .collect()
-    }
-
-    /// A symmetric matrix without structure, different for each `seed`.
-    fn symmetric_matrix(n: usize, seed: usize) -> Matrix {
-        Matrix::from_fn(n, n, |i, j| {
-            ((seed + 1) as f64 * 1.7 + (i * j) as f64 * 2.3 + (i + j) as f64).sin()
-        })
-    }
-
-    fn build_jk(builder: &mut InCoreJk, density: &Matrix) -> (Matrix, Matrix) {
-        let jk = builder.build(&[density.as_ref()], JkRequest::JK).pop().unwrap();
-        (jk.j.unwrap(), jk.k.unwrap())
     }
 
     fn check_vs_pyscf(name: &str, basis: &AoBasis, reference: &JkReference) {

@@ -14,5 +14,5 @@ qc_basis = { workspace = true, features = ["test-utils"] }
 qc_utils = { workspace = true, features = ["memory"] }
 
 [[bench]]
-name = "in_core_jk"
+name = "jk_builders"
 harness = false

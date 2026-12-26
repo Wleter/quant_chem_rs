@@ -23,6 +23,10 @@ pub const CC_PVDZ_HCNO: &str = include_str!("../test_data/cc-pvdz_h_c_n_o.json")
 /// The STO-3G basis set of H and O in Basis Set Exchange JSON.
 pub const STO_3G: &str = include_str!("../test_data/sto-3g_h_o.json");
 
+/// The def2-universal-JKFIT auxiliary basis set of H and O in Basis Set Exchange JSON, for density
+/// fitting of Coulomb and exchange matrices.
+pub const DEF2_UNIVERSAL_JKFIT: &str = include_str!("../test_data/def2-universal-jkfit_h_o.json");
+
 /// Returns the molecule with the given `atoms`, symbols and positions in bohr.
 ///
 /// # Panics

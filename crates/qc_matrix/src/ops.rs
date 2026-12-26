@@ -119,6 +119,47 @@ impl Matrix {
         multiply_into(self, faer::Accum::Add, factor, a, b);
     }
 
+    /// Adds `factor · aᵀ · a` to this symmetric matrix, in about half the operations of
+    /// [`add_product`](Self::add_product).
+    ///
+    /// Only the elements on and below the diagonal are computed and then copied to those above it,
+    /// so the result is exactly symmetric. Elements above the diagonal are not read.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this matrix is not `a.ncols() × a.ncols()`.
+    pub fn add_gram(&mut self, factor: f64, a: MatrixRef<'_>) {
+        use faer::linalg::matmul::triangular::{
+            BlockStructure,
+            matmul,
+        };
+
+        let n = a.ncols();
+        assert_eq!(
+            (self.nrows(), self.ncols()),
+            (n, n),
+            "cannot add the {n} × {n} products of columns to a {} × {} matrix",
+            self.nrows(),
+            self.ncols()
+        );
+        matmul(
+            self.as_mut().into_faer(),
+            BlockStructure::TriangularLower,
+            faer::Accum::Add,
+            a.transpose().to_faer(),
+            BlockStructure::Rectangular,
+            a.to_faer(),
+            BlockStructure::Rectangular,
+            factor,
+            faer::get_global_parallelism(),
+        );
+        for j in 0..n {
+            for i in j + 1..n {
+                self[(j, i)] = self[(i, j)];
+            }
+        }
+    }
+
     /// Applies `f` to each pair of elements of `self` and `other`, in place.
     fn zip_apply(mut self, other: &Matrix, operation: &str, f: impl Fn(f64, f64) -> f64) -> Matrix {
         assert_eq!(
@@ -184,6 +225,30 @@ mod tests {
         Matrix::from_fn(a.nrows(), b.ncols(), |i, j| {
             (0..a.ncols()).map(|k| a[(i, k)] * b[(k, j)]).sum()
         })
+    }
+
+    #[test]
+    fn test_add_gram() {
+        // Small integers, so equality is exact. The sizes cover the recursion of the backend; the
+        // rows of `a` are stored contiguously or not.
+        for (nrows, n) in [(3, 1), (1, 5), (4, 7), (20, 33), (0, 3)] {
+            let a = Matrix::from_fn(nrows, n, |i, j| ((3 * i + 5 * j) % 7) as f64 - 3.0);
+            let start = Matrix::from_fn(n, n, |i, j| (i + j) as f64);
+            let mut expected = start.clone();
+            expected.add_scaled(-2.0, &naive_product(a.transpose(), a.as_ref()));
+            let transposed = a.transpose().to_owned();
+            for view in [a.as_ref(), transposed.transpose()] {
+                let mut computed = start.clone();
+                computed.add_gram(-2.0, view);
+                assert_eq!(computed, expected, "{nrows} × {n}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot add the 3 × 3 products of columns to a 2 × 2 matrix")]
+    fn test_add_gram_wrong_shape_panics() {
+        Matrix::zeros(2, 2).add_gram(1.0, Matrix::zeros(2, 3).as_ref());
     }
 
     #[test]

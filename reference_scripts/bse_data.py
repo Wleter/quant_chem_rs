@@ -11,6 +11,8 @@ Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc
 - `cc-pvdz_h_he.json`: cc-pVDZ for H and He (scans of H2 and He-H2).
 - `def2-svp_h_i.json`: def2-SVP for H and I (I carries an effective core potential).
 - `x2c-svpall_k_fe_yb.json`: x2c-SVPall for K, Fe and Yb (all-electron, occupied d and f shells).
+- `def2-universal-jkfit_h_o.json`: def2-universal-JKFIT for H and O, an auxiliary basis for density
+  fitting of Coulomb and exchange matrices.
 
 Basis sets for the input files in `example_inputs/` and `test_inputs/`, in `basis_files/`:
 
@@ -49,6 +51,7 @@ FIXTURES = {
     "cc-pvdz_h_he.json": ("cc-pvdz", [1, 2]),
     "def2-svp_h_i.json": ("def2-svp", [1, 53]),
     "x2c-svpall_k_fe_yb.json": ("x2c-svpall", [19, 26, 70]),
+    "def2-universal-jkfit_h_o.json": ("def2-universal-jkfit", [1, 8]),
 }
 
 BASIS_FILE_DIR = Path("basis_files")

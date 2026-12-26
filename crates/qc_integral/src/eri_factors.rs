@@ -62,6 +62,11 @@ impl<'a> EriFactors<'a> {
     /// accuracy to about `1e-13` relative to the largest integral, so smaller thresholds only add
     /// vectors.
     ///
+    /// Products that are equivalent by the symmetry of the molecule are not chosen together, so the
+    /// approximate integrals have this symmetry only to within `threshold`. The commutator of a
+    /// self-consistent field restricted to that symmetry can't fall below a value of about this
+    /// size.
+    ///
     /// The chosen products depend on the geometry. A potential energy curve therefore has small
     /// steps, of the size of the error of the energy.
     ///
@@ -209,6 +214,17 @@ impl<'a> EriFactors<'a> {
     pub fn vectors(&self) -> MatrixRef<'_> {
         MatrixRef::from_column_major_slice(&self.values, triangle_len(self.n_functions()), self.n_vectors)
     }
+
+    /// Returns the vector `L_p`, column `p` of [`vectors`](Self::vectors).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `p` is not less than [`n_vectors`](Self::n_vectors).
+    pub fn vector(&self, p: usize) -> &[f64] {
+        assert!(p < self.n_vectors, "vector {p} out of range for {} vectors", self.n_vectors);
+        let n_pairs = triangle_len(self.n_functions());
+        &self.values[p * n_pairs..][..n_pairs]
+    }
 }
 
 #[cfg(test)]
@@ -251,5 +267,31 @@ mod test_utils {
         let n_pairs = triangle_len(factors.n_functions());
         let exact = Matrix::from_fn(n_pairs, n_pairs, |p, q| exact.as_slice()[symmetric_index(p, q)]);
         exact - factors.vectors() * factors.vectors().transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_utils::diatomic;
+    use super::*;
+
+    #[test]
+    fn test_vector_is_a_column() {
+        let basis = diatomic(1.5);
+        let factors = EriFactors::cholesky(&basis, 1e-2, &MemoryBudget::unlimited()).unwrap();
+        let vectors = factors.vectors();
+        assert!(factors.n_vectors() > 1);
+        for p in 0..factors.n_vectors() {
+            let column: Vec<f64> = (0..vectors.nrows()).map(|ij| vectors[(ij, p)]).collect();
+            assert_eq!(factors.vector(p), column, "vector {p}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn test_vector_out_of_range_panics() {
+        let basis = AoBasis::new(Vec::new());
+        let factors = EriFactors::cholesky(&basis, 1e-2, &MemoryBudget::unlimited()).unwrap();
+        factors.vector(0);
     }
 }
