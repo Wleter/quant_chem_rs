@@ -16,15 +16,19 @@ pub struct Atom {
     pub position: [f64; 3],
     /// Whether this is a ghost atom.
     pub ghost: bool,
+    /// The number of electrons replaced by an effective core potential, 0 if all are computed. It
+    /// must be less than the atomic number, and has no meaning for a ghost atom.
+    pub core_electrons: u32,
 }
 
 impl Atom {
-    /// Creates a real (non-ghost) atom at `position` in bohr.
+    /// Creates a real (non-ghost) atom with all its electrons at `position` in bohr.
     pub fn new(element: Element, position: [f64; 3]) -> Self {
         Self {
             element,
             position,
             ghost: false,
+            core_electrons: 0,
         }
     }
 
@@ -34,15 +38,20 @@ impl Atom {
             element,
             position,
             ghost: true,
+            core_electrons: 0,
         }
     }
 
-    /// Returns the nuclear charge: the atomic number, or 0 for a ghost atom.
-    pub fn nuclear_charge(&self) -> u32 {
+    /// Returns the charge of the nucleus together with the replaced
+    /// [`core_electrons`](Self::core_electrons), or 0 for a ghost atom.
+    ///
+    /// This is the charge that attracts the computed electrons and repels the other nuclei. It is
+    /// the atomic number unless an effective core potential replaces electrons.
+    pub fn effective_charge(&self) -> u32 {
         if self.ghost {
             0
         } else {
-            u32::from(self.element.atomic_number())
+            u32::from(self.element.atomic_number()).saturating_sub(self.core_electrons)
         }
     }
 }
@@ -52,8 +61,11 @@ impl Atom {
 /// The atoms are kept in the given order and orientation (no recentring or reorientation).
 ///
 /// Invariants checked by [`Molecule::new`]: at least one atom, finite positions, no two non-ghost
-/// atoms at the same position, a non-negative electron count, and a multiplicity that is
-/// possible for that electron count.
+/// atoms at the same position, a nuclear charge left on every non-ghost atom, a non-negative
+/// electron count, and a multiplicity that is possible for that electron count.
+///
+/// Electrons replaced by an effective core potential are not counted as electrons of the molecule,
+/// but as part of the nuclei, see [`Atom::effective_charge`] and [`Molecule::with_core_electrons`].
 ///
 /// # Examples
 ///
@@ -97,9 +109,18 @@ pub enum MoleculeError {
     /// Two non-ghost atoms are at exactly the same position, so the nuclear repulsion is infinite.
     #[error("non-ghost atoms at indices {first} and {second} are at the same position")]
     CoincidentNuclei { first: usize, second: usize },
-    /// The charge is larger than the total nuclear charge, which would leave a negative number
-    /// of electrons.
-    #[error("charge {charge} exceeds the total nuclear charge {nuclear_charge}")]
+    /// An effective core potential replaces all electrons of a neutral atom, or more.
+    #[error(
+        "atom at index {index} ({element}) has {core_electrons} replaced core electrons, as many as the neutral atom or more"
+    )]
+    TooManyCoreElectrons {
+        index: usize,
+        element: Element,
+        core_electrons: u32,
+    },
+    /// The charge is larger than the total charge of the nuclei, without that of replaced core
+    /// electrons, which would leave a negative number of electrons.
+    #[error("charge {charge} exceeds the total nuclear charge {nuclear_charge}, not counting replaced core electrons")]
     ChargeTooLarge { charge: i32, nuclear_charge: u32 },
     /// The multiplicity is 0; it must be `2S + 1 ≥ 1`.
     #[error("multiplicity must be at least 1 (it is 2S + 1)")]
@@ -132,6 +153,15 @@ impl Molecule {
                 });
             }
         }
+        for (index, atom) in atoms.iter().enumerate() {
+            if !atom.ghost && atom.effective_charge() == 0 {
+                return Err(MoleculeError::TooManyCoreElectrons {
+                    index,
+                    element: atom.element,
+                    core_electrons: atom.core_electrons,
+                });
+            }
+        }
         for (first, a) in atoms.iter().enumerate() {
             for (second, b) in atoms.iter().enumerate().skip(first + 1) {
                 if !a.ghost && !b.ghost && a.position == b.position {
@@ -140,7 +170,7 @@ impl Molecule {
             }
         }
 
-        let nuclear_charge: u32 = atoms.iter().map(Atom::nuclear_charge).sum();
+        let nuclear_charge: u32 = atoms.iter().map(Atom::effective_charge).sum();
         let n_electrons = i64::from(nuclear_charge) - i64::from(charge);
         let n_electrons =
             u32::try_from(n_electrons).map_err(|_| MoleculeError::ChargeTooLarge { charge, nuclear_charge })?;
@@ -161,6 +191,37 @@ impl Molecule {
         })
     }
 
+    /// Returns this molecule with `core_electrons(element)` electrons of every non-ghost atom
+    /// replaced by an effective core potential. Charge and multiplicity stay the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MoleculeError`] if an atom keeps no nuclear charge, or if the electrons that are
+    /// left don't allow the charge or the multiplicity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_molecule::{
+    ///     Atom,
+    ///     Element,
+    ///     Molecule,
+    /// };
+    ///
+    /// // Rubidium with a potential for the 28 electrons of its shells up to 3d.
+    /// let rb = Element::from_symbol("Rb").unwrap();
+    /// let atom = Molecule::new(vec![Atom::new(rb, [0.0; 3])], 0, 2)?.with_core_electrons(|_| 28)?;
+    /// assert_eq!(atom.n_electrons(), 9);
+    /// # Ok::<(), qc_molecule::MoleculeError>(())
+    /// ```
+    pub fn with_core_electrons(self, core_electrons: impl Fn(Element) -> u32) -> Result<Self, MoleculeError> {
+        let mut atoms = self.atoms;
+        for atom in atoms.iter_mut().filter(|atom| !atom.ghost) {
+            atom.core_electrons = core_electrons(atom.element);
+        }
+        Self::new(atoms, self.charge, self.multiplicity)
+    }
+
     /// Returns the atoms in input order.
     pub fn atoms(&self) -> &[Atom] {
         &self.atoms
@@ -176,8 +237,8 @@ impl Molecule {
         self.multiplicity
     }
 
-    /// Returns the number of electrons: the nuclear charge of the non-ghost atoms minus the
-    /// charge.
+    /// Returns the number of electrons, without replaced core electrons: the sum of the
+    /// [effective charges](Atom::effective_charge) minus the charge.
     pub fn n_electrons(&self) -> u32 {
         self.n_electrons
     }
@@ -192,18 +253,19 @@ impl Molecule {
         self.n_electrons - self.n_alpha()
     }
 
-    /// Returns the nuclear repulsion energy `Σ_{A<B} Z_A Z_B / |R_A − R_B|` in Eₕ.
+    /// Returns the nuclear repulsion energy `Σ_{A<B} Z_A Z_B / |R_A − R_B|` in Eₕ, with `Z` the
+    /// [effective charges](Atom::effective_charge).
     ///
     /// Ghost atoms have no nuclear charge and don't contribute.
     pub fn nuclear_repulsion(&self) -> f64 {
         let mut energy = 0.0;
         for (i, a) in self.atoms.iter().enumerate() {
-            let z_a = a.nuclear_charge();
+            let z_a = a.effective_charge();
             if z_a == 0 {
                 continue;
             }
             for b in &self.atoms[i + 1..] {
-                let z_b = b.nuclear_charge();
+                let z_b = b.effective_charge();
                 if z_b == 0 {
                     continue;
                 }
@@ -359,6 +421,48 @@ mod tests {
             Err(MoleculeError::InconsistentMultiplicity {
                 multiplicity: 5,
                 n_electrons: 2
+            })
+        );
+    }
+
+    #[test]
+    fn replaced_core_electrons_belong_to_the_nuclei() {
+        let core = |element: Element| if element.symbol() == "I" { 28 } else { 0 };
+        let atoms = atoms(&[("H", [0.0; 3]), ("I", [0.0, 0.0, 3.0]), ("ghost-I", [0.0, 4.0, 0.0])]);
+        let hi = Molecule::new(atoms, 0, 1).unwrap();
+        assert_eq!(hi.n_electrons(), 54);
+
+        let hi = hi.with_core_electrons(core).unwrap();
+        assert_eq!(hi.atoms().iter().map(Atom::effective_charge).collect::<Vec<_>>(), [1, 25, 0]);
+        assert_eq!((hi.n_electrons(), hi.n_alpha(), hi.n_beta()), (26, 13, 13));
+        assert_approx_eq!(hi.nuclear_repulsion(), 25.0 / 3.0, 1e-15);
+
+        assert_eq!(
+            hi.clone().with_core_electrons(|_| 1),
+            Err(MoleculeError::TooManyCoreElectrons {
+                index: 0,
+                element: element("H"),
+                core_electrons: 1
+            })
+        );
+        // The replaced electrons can't be removed or unpaired.
+        let rb = |charge, multiplicity| {
+            let atom = Molecule::new(vec![Atom::new(element("Rb"), [0.0; 3])], charge, multiplicity).unwrap();
+            atom.with_core_electrons(|_| 28)
+        };
+        assert_eq!(rb(9, 1).unwrap().n_electrons(), 0);
+        assert_eq!(
+            rb(10, 2),
+            Err(MoleculeError::ChargeTooLarge {
+                charge: 10,
+                nuclear_charge: 9
+            })
+        );
+        assert_eq!(
+            rb(0, 12),
+            Err(MoleculeError::InconsistentMultiplicity {
+                multiplicity: 12,
+                n_electrons: 9
             })
         );
     }

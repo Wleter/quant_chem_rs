@@ -1,0 +1,6 @@
+[package]
+name = "qc_core_potential"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

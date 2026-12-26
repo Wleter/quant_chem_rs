@@ -7,18 +7,25 @@ use std::path::{
     PathBuf,
 };
 
+use qc_core_potential::CorePotential;
 use qc_molecule::Element;
 use qc_shell::ShellKind;
 use thiserror::Error;
 
+use crate::CorePotentialDataError;
 use crate::bse::{
-    BseElement,
     BseFile,
+    BsePotential,
     BseShell,
     FunctionType,
 };
+use crate::core_potential::{
+    PotentialEntry,
+    convert_core_potential,
+};
 
-/// A basis set: contracted shells for each element it defines.
+/// A basis set: contracted shells for each element it defines, and the effective core potentials
+/// they are made for.
 ///
 /// Read from a Basis Set Exchange (BSE) "complete" JSON file with [`BasisSet::from_bse_json`]
 /// or [`BasisSet::read_bse_json`], or built from the `basis` input section with
@@ -26,8 +33,9 @@ use crate::bse::{
 /// general contractions of the file are split into one [`ContractedShell`] per angular momentum and
 /// contracted function, kept in file order.
 ///
-/// Elements with an effective core potential or Slater-type functions are accepted when
-/// reading, but [`BasisSet::shells`] returns an error for them, since neither is supported yet.
+/// Shells made for an effective core potential must be used with it, see
+/// [`BasisSet::core_potential`]. Elements with Slater-type functions are accepted when reading, but
+/// [`BasisSet::shells`] returns an error for them, since these functions are not supported.
 ///
 /// # Examples
 ///
@@ -49,12 +57,12 @@ pub struct BasisSet {
     name: String,
     version: String,
     elements: BTreeMap<Element, ElementEntry>,
+    pub(crate) core_potentials: BTreeMap<Element, CorePotential>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ElementEntry {
     Shells(Vec<ContractedShell>),
-    EffectiveCorePotential,
     SlaterFunctions,
 }
 
@@ -125,6 +133,12 @@ pub enum BseParseError {
         shell: usize,
         error: ShellDataError,
     },
+    /// The data of an effective core potential is inconsistent.
+    #[error("{element}: {error}")]
+    CorePotential {
+        element: Element,
+        error: CorePotentialDataError,
+    },
 }
 
 /// Inconsistent data in one shell entry of a BSE file or of inline input, see
@@ -173,9 +187,6 @@ pub enum ElementLookupError {
     /// The basis set has no data for the element.
     #[error("basis set `{basis}` has no functions for {element}")]
     Missing { basis: String, element: Element },
-    /// The basis set uses an effective core potential for the element.
-    #[error("basis set `{basis}` uses an effective core potential for {element}, which is not supported yet")]
-    EffectiveCorePotential { basis: String, element: Element },
     /// The basis set uses Slater-type functions for the element.
     #[error("basis set `{basis}` uses Slater-type functions for {element}, which are not supported")]
     SlaterFunctions { basis: String, element: Element },
@@ -187,26 +198,37 @@ impl BasisSet {
     /// # Errors
     ///
     /// Returns a [`BseParseError`] if the text does not follow the BSE schema, an element key is
-    /// not an atomic number, or a shell entry is inconsistent (see [`ShellDataError`]).
-    /// Elements with an effective core potential or Slater-type functions are not checked
+    /// not an atomic number, or a shell entry or effective core potential is inconsistent (see
+    /// [`ShellDataError`] and [`CorePotentialDataError`]). Slater-type functions are not checked
     /// beyond the schema; they are only rejected by [`BasisSet::shells`].
     pub fn from_bse_json(text: &str) -> Result<Self, BseParseError> {
         let file: BseFile = serde_json::from_str(text).map_err(BseParseError::Json)?;
         let mut elements = BTreeMap::new();
+        let mut core_potentials = BTreeMap::new();
         for (key, data) in &file.elements {
             let element = key
                 .parse()
                 .ok()
                 .and_then(Element::from_atomic_number)
                 .ok_or_else(|| BseParseError::ElementKey { key: key.clone() })?;
-            if let Some(entry) = element_entry(element, data)? {
+            if let Some(shells) = &data.electron_shells {
+                let entries: Vec<_> = shells.iter().map(BseShell::entry).collect();
+                let entry =
+                    convert_shells(&entries).map_err(|(shell, error)| BseParseError::Shell { element, shell, error })?;
                 elements.insert(element, entry);
+            }
+            let potentials: Vec<_> = data.ecp_potentials.iter().flatten().map(BsePotential::entry).collect();
+            let potential = convert_core_potential(element, data.ecp_electrons, &potentials)
+                .map_err(|error| BseParseError::CorePotential { element, error })?;
+            if let Some(potential) = potential {
+                core_potentials.insert(element, potential);
             }
         }
         Ok(Self {
             name: file.name,
             version: file.version,
             elements,
+            core_potentials,
         })
     }
 
@@ -237,8 +259,8 @@ impl BasisSet {
         &self.version
     }
 
-    /// Returns the elements the file has data for, including unsupported ones, in order of
-    /// atomic number.
+    /// Returns the elements the basis set has functions for, including Slater-type ones, which are
+    /// not supported, in order of atomic number.
     pub fn elements(&self) -> impl Iterator<Item = Element> + '_ {
         self.elements.keys().copied()
     }
@@ -247,13 +269,12 @@ impl BasisSet {
     ///
     /// # Errors
     ///
-    /// Returns an [`ElementLookupError`] if the basis set has no data for `element` or uses an
-    /// effective core potential or Slater-type functions for it.
+    /// Returns an [`ElementLookupError`] if the basis set has no functions for `element` or uses
+    /// Slater-type functions for it.
     pub fn shells(&self, element: Element) -> Result<&[ContractedShell], ElementLookupError> {
         let basis = self.name.clone();
         match self.elements.get(&element) {
             Some(ElementEntry::Shells(shells)) => Ok(shells),
-            Some(ElementEntry::EffectiveCorePotential) => Err(ElementLookupError::EffectiveCorePotential { basis, element }),
             Some(ElementEntry::SlaterFunctions) => Err(ElementLookupError::SlaterFunctions { basis, element }),
             None => Err(ElementLookupError::Missing { basis, element }),
         }
@@ -265,16 +286,21 @@ impl BasisSet {
             name,
             version,
             elements: BTreeMap::new(),
+            core_potentials: BTreeMap::new(),
         }
     }
 
-    /// Sets the data of `element`, replacing any previous data.
-    pub(crate) fn set_element(&mut self, element: Element, entry: ElementEntry) {
+    /// Sets the shells and the effective core potential of `element`, replacing any previous ones.
+    pub(crate) fn set_element(&mut self, element: Element, entry: ElementEntry, potential: Option<CorePotential>) {
         self.elements.insert(element, entry);
+        match potential {
+            Some(potential) => self.core_potentials.insert(element, potential),
+            None => self.core_potentials.remove(&element),
+        };
     }
 
     /// Returns a basis set called `name` with the shells that `f` returns for those of each
-    /// element. Elements without usable shells stay so.
+    /// element, and without effective core potentials. Elements without usable shells stay so.
     pub(crate) fn map_shells(&self, name: String, f: impl Fn(Element, &[ContractedShell]) -> Vec<ContractedShell>) -> Self {
         let elements = self.elements.iter().map(|(&element, entry)| {
             let entry = match entry {
@@ -287,6 +313,7 @@ impl BasisSet {
             name,
             version: self.version.clone(),
             elements: elements.collect(),
+            core_potentials: BTreeMap::new(),
         }
     }
 
@@ -301,22 +328,7 @@ impl BasisSet {
     }
 }
 
-/// Converts the data of one element, or returns `None` if it has no electron shells and no
-/// effective core potential (only references), which the schema allows.
-fn element_entry(element: Element, data: &BseElement) -> Result<Option<ElementEntry>, BseParseError> {
-    if data.ecp_electrons.is_some() || data.ecp_potentials.is_some() {
-        return Ok(Some(ElementEntry::EffectiveCorePotential));
-    }
-    let Some(bse_shells) = &data.electron_shells else {
-        return Ok(None);
-    };
-    let entries: Vec<ShellEntry<'_, String>> = bse_shells.iter().map(BseShell::entry).collect();
-    convert_shells(&entries)
-        .map(Some)
-        .map_err(|(shell, error)| BseParseError::Shell { element, shell, error })
-}
-
-/// A number of a shell entry before conversion to `f64`.
+/// A number of a shell entry or an effective core potential before conversion to `f64`.
 pub(crate) trait ShellNumber {
     /// Returns the value, or [`ShellDataError::InvalidNumber`] if it is not a finite number.
     fn to_f64(&self) -> Result<f64, ShellDataError>;
@@ -342,6 +354,17 @@ impl BseShell {
             function_type: self.function_type,
             angular_momentum: &self.angular_momentum,
             exponents: &self.exponents,
+            coefficients: &self.coefficients,
+        }
+    }
+}
+
+impl BsePotential {
+    fn entry(&self) -> PotentialEntry<'_, String> {
+        PotentialEntry {
+            angular_momentum: &self.angular_momentum,
+            r_exponents: &self.r_exponents,
+            gaussian_exponents: &self.gaussian_exponents,
             coefficients: &self.coefficients,
         }
     }
@@ -444,8 +467,6 @@ mod tests {
         STO_3G,
     };
 
-    const DEF2_SVP: &str = include_str!("../test_data/def2-svp_h_i.json");
-
     fn element(symbol: &str) -> Element {
         Element::from_symbol(symbol).unwrap()
     }
@@ -529,18 +550,6 @@ mod tests {
 
     #[test]
     fn test_unsupported_elements() {
-        // def2-SVP uses an effective core potential for iodine; hydrogen stays usable.
-        let basis = BasisSet::from_bse_json(DEF2_SVP).unwrap();
-        assert_eq!(basis.elements().collect::<Vec<_>>(), [element("H"), element("I")]);
-        assert!(basis.shells(element("H")).is_ok());
-        assert_eq!(
-            basis.shells(element("I")),
-            Err(ElementLookupError::EffectiveCorePotential {
-                basis: "def2-SVP".into(),
-                element: element("I")
-            })
-        );
-
         // A Slater-type shell makes only its element unusable; its data is not checked further.
         let sto = CC_PVDZ.replacen("\"function_type\": \"gto\"", "\"function_type\": \"sto\"", 1);
         let basis = BasisSet::from_bse_json(&sto).unwrap();

@@ -59,15 +59,21 @@ impl<'a> ScfSystem<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if `overlap_threshold` is not positive and finite, or if `symmetry` doesn't fit the
-    /// basis (see [`SymmetryAdaptedBasis::new`]) or the molecule: the core Hamiltonian must have no
-    /// elements between symmetry blocks above 1e-8 of its largest element.
+    /// Panics if electrons of an atom are replaced by an effective core potential, whose integrals
+    /// are not implemented. Also panics if `overlap_threshold` is not positive and finite, or if
+    /// `symmetry` doesn't fit the basis (see [`SymmetryAdaptedBasis::new`]) or the molecule: the
+    /// core Hamiltonian must have no elements between symmetry blocks above 1e-8 of its largest
+    /// element.
     pub fn new(
         molecule: &Molecule,
         basis: &'a AoBasis,
         symmetry: &Symmetry,
         overlap_threshold: f64,
     ) -> Result<Self, EigenError> {
+        assert!(
+            molecule.atoms().iter().all(|atom| atom.core_electrons == 0),
+            "effective core potentials are not implemented"
+        );
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let core_hamiltonian = basis.matrix(&(kinetic() + Potential::nuclei(molecule)));
         assert_block_diagonal(&core_hamiltonian, &adapted);

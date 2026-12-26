@@ -26,6 +26,11 @@
 //! (atomic-number key, numbers as strings, `references` and `region` included) works unchanged.
 //! Keys can also be element symbols and numbers can also be JSON numbers.
 //!
+//! An effective core potential in the file is used with the shells of its element. An inline
+//! element has its own `ecp_electrons` and `ecp_potentials`, again as in BSE files. If it replaces
+//! an element of the file that has a potential, it must give one too, or `ecp_electrons: 0` for
+//! shells that describe all electrons.
+//!
 //! Deserialise the section with `qc_utils::input::deserialize_validated` to get every schema
 //! violation with its location (e.g. `elements.H.electron_shells.0.exponents.1`), then call
 //! [`BasisInput::to_basis_set`].
@@ -57,10 +62,16 @@ use crate::basis_set::{
     convert_shells,
     parse_number,
 };
+use crate::core_potential::{
+    PotentialEntry,
+    convert_core_potential,
+};
 use crate::{
     BasisFileError,
     BasisSet,
+    CorePotentialDataError,
     FunctionType,
+    PotentialType,
     ShellDataError,
 };
 
@@ -80,8 +91,8 @@ pub struct BasisInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ShellKindInput")]
     pub function_type: Option<ShellKindInput>,
-    /// Shells per element, keyed by element symbol (`"O"`) or atomic number (`"8"`). They
-    /// replace the file's shells for these elements.
+    /// Shells and effective core potentials per element, keyed by element symbol (`"O"`) or atomic
+    /// number (`"8"`). They replace those of the file for these elements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elements: Option<BTreeMap<String, InlineElement>>,
 }
@@ -105,8 +116,8 @@ impl From<ShellKindInput> for ShellKind {
     }
 }
 
-/// The inline shells of one element in [`BasisInput::elements`], laid out like an element of a
-/// BSE file.
+/// The inline shells and effective core potential of one element in [`BasisInput::elements`], laid
+/// out like an element of a BSE file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InlineElement {
@@ -115,6 +126,18 @@ pub struct InlineElement {
     pub references: Option<Value>,
     /// The shell entries, in the BSE layout.
     pub electron_shells: Vec<InlineShell>,
+    /// The number of electrons replaced by the effective core potential. 0 or left out if the
+    /// shells describe all electrons; it can't be left out if `file` has a potential for the
+    /// element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u32")]
+    pub ecp_electrons: Option<u32>,
+    /// The effective core potential, one entry per angular momentum, in the BSE layout. The entry
+    /// with the highest angular momentum acts on all functions, the others are added to it for
+    /// functions of their angular momentum around the atom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<InlinePotential>")]
+    pub ecp_potentials: Option<Vec<InlinePotential>>,
 }
 
 /// One inline shell entry, laid out like a shell entry of a BSE file.
@@ -138,8 +161,25 @@ pub struct InlineShell {
     pub coefficients: Vec<Vec<InlineNumber>>,
 }
 
-/// A number of an inline shell, written as a JSON number (`0.5`) or as a string (`"0.5"`, the
-/// BSE style).
+/// One part of an inline effective core potential, laid out like an entry of `ecp_potentials` in a
+/// BSE file: the sum of the terms `c r^(n−2) exp(−ζ r²)` in Eₕ, with `r` in bohr.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InlinePotential {
+    /// The type of the potential.
+    pub ecp_type: PotentialType,
+    /// The angular momentum, a list with one entry.
+    pub angular_momentum: Vec<usize>,
+    /// The number `n` of each term.
+    pub r_exponents: Vec<u32>,
+    /// The exponent `ζ` of each term in bohr⁻².
+    pub gaussian_exponents: Vec<InlineNumber>,
+    /// One row with the coefficient `c` of each term.
+    pub coefficients: Vec<Vec<InlineNumber>>,
+}
+
+/// A number of an inline shell or effective core potential, written as a JSON number (`0.5`) or as
+/// a string (`"0.5"`, the BSE style).
 ///
 /// Any other JSON value is accepted by deserialisation but rejected by the schema and by
 /// [`BasisInput::to_basis_set`].
@@ -166,6 +206,17 @@ impl InlineShell {
             function_type: self.function_type,
             angular_momentum: &self.angular_momentum,
             exponents: &self.exponents,
+            coefficients: &self.coefficients,
+        }
+    }
+}
+
+impl InlinePotential {
+    fn entry(&self) -> PotentialEntry<'_, InlineNumber> {
+        PotentialEntry {
+            angular_momentum: &self.angular_momentum,
+            r_exponents: &self.r_exponents,
+            gaussian_exponents: &self.gaussian_exponents,
             coefficients: &self.coefficients,
         }
     }
@@ -203,6 +254,15 @@ pub enum BasisInputError {
         shell: usize,
         error: ShellDataError,
     },
+    /// The effective core potential of an inline element is inconsistent.
+    #[error("`elements.{key}`: {error}")]
+    CorePotential { key: String, error: CorePotentialDataError },
+    /// An inline element replaces one that has an effective core potential in the `file`, but
+    /// doesn't say whether its shells are for a potential, too.
+    #[error(
+        "`elements.{key}` replaces shells made for an effective core potential: give `ecp_electrons` and `ecp_potentials`, or `ecp_electrons: 0` if the new shells describe all electrons"
+    )]
+    UnstatedCorePotential { key: String },
 }
 
 impl BasisInput {
@@ -217,8 +277,9 @@ impl BasisInput {
     ///
     /// Returns a [`BasisInputError`] if neither `file` nor `elements` is given, the file can't
     /// be read or parsed or has another hash, `file_sha256` is given without `file`, an element key
-    /// is invalid or repeated, or an inline shell entry is inconsistent (see
-    /// [`ShellDataError`]).
+    /// is invalid or repeated, an inline shell entry or effective core potential is inconsistent
+    /// (see [`ShellDataError`] and [`CorePotentialDataError`]), or an inline element leaves open
+    /// whether it has a potential like the one it replaces.
     pub fn to_basis_set(&self, base_dir: &Path) -> Result<BasisSet, BasisInputError> {
         let mut basis = match (&self.file, &self.elements) {
             (None, None) => return Err(BasisInputError::NoBasis),
@@ -251,7 +312,13 @@ impl BasisInput {
                 shell,
                 error,
             })?;
-            basis.set_element(element, entry);
+            if data.ecp_electrons.is_none() && data.ecp_potentials.is_none() && basis.core_potential(element).is_some() {
+                return Err(BasisInputError::UnstatedCorePotential { key: key.clone() });
+            }
+            let potentials: Vec<_> = data.ecp_potentials.iter().flatten().map(InlinePotential::entry).collect();
+            let potential = convert_core_potential(element, data.ecp_electrons, &potentials)
+                .map_err(|error| BasisInputError::CorePotential { key: key.clone(), error })?;
+            basis.set_element(element, entry, potential);
         }
 
         if let Some(kind) = self.function_type {
@@ -354,6 +421,37 @@ mod tests {
             basis.shells(element("O")).unwrap(),
             BasisSet::from_bse_json(CC_PVDZ).unwrap().shells(element("O")).unwrap()
         );
+    }
+
+    #[test]
+    fn test_effective_core_potentials() {
+        let file = to_basis_set("{ file: 'def2-svp_h_i.json' }").unwrap();
+        let potential = file.core_potential(element("I"));
+        assert!(potential.is_some());
+
+        // An element block of a BSE file, which has a potential, gives the same as the file.
+        let text = include_str!("../test_data/def2-svp_h_i.json");
+        let mut block = serde_json::from_str::<Value>(text).unwrap()["elements"]["53"].take();
+        let input = |block: &Value| -> BasisInput {
+            let input = json!({ "file": "def2-svp_h_i.json", "elements": { "I": block } });
+            let input: BasisInput = deserialize_validated(input).unwrap();
+            let round_trip = serde_json::to_value(&input).unwrap();
+            assert_eq!(deserialize_validated::<BasisInput>(round_trip).unwrap(), input);
+            input
+        };
+        assert_eq!(input(&block).to_basis_set(&test_data()).unwrap(), file);
+
+        // Shells alone don't say whether the potential of the file still belongs to them.
+        block.as_object_mut().unwrap().remove("ecp_electrons");
+        block.as_object_mut().unwrap().remove("ecp_potentials");
+        assert!(matches!(
+            input(&block).to_basis_set(&test_data()),
+            Err(BasisInputError::UnstatedCorePotential { key }) if key == "I"
+        ));
+        block["ecp_electrons"] = json!(0);
+        let all_electrons = input(&block).to_basis_set(&test_data()).unwrap();
+        assert_eq!(all_electrons.core_potential(element("I")), None);
+        assert_eq!(all_electrons.shells(element("I")), file.shells(element("I")));
     }
 
     #[test]

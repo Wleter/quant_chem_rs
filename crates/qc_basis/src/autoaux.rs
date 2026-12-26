@@ -41,7 +41,8 @@ impl BasisSet {
     /// The result depends only on the basis set, not on a molecule, so it is the same along a
     /// potential energy curve. It is meant for Coulomb and exchange matrices and for correlation
     /// energies. The functions are spherical, whatever the kind of the orbital ones, and the name
-    /// has `-AutoAux` appended.
+    /// has `-AutoAux` appended. An effective core potential changes nothing and is not part of the
+    /// result.
     ///
     /// Elements that this basis set can't provide (see [`BasisSet::shells`]) can't be provided by
     /// the result either, for the same reason.
@@ -299,15 +300,14 @@ mod tests {
     }
 
     #[test]
-    fn test_name_and_unsupported_elements() {
+    fn test_name_and_core_potentials() {
         let basis = BasisSet::from_bse_json(include_str!("../test_data/def2-svp_h_i.json")).unwrap();
         let auxiliary = basis.autoaux();
         assert_eq!((auxiliary.name(), auxiliary.version()), ("def2-SVP-AutoAux", basis.version()));
         let [h, i] = ["H", "I"].map(|symbol| Element::from_symbol(symbol).unwrap());
-        assert!(auxiliary.shells(h).is_ok());
-        assert!(matches!(
-            auxiliary.shells(i),
-            Err(crate::ElementLookupError::EffectiveCorePotential { element, .. }) if element == i
-        ));
+        // The functions of I depend on its shells only; the potential belongs to the orbital basis.
+        assert!([h, i].iter().all(|&element| auxiliary.shells(element).is_ok()));
+        assert!(basis.core_potential(i).is_some());
+        assert_eq!(auxiliary.core_potential(i), None);
     }
 }

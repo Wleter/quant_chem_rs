@@ -5,6 +5,7 @@ members = [
     "crates/qc_shell",
     "crates/qc_integral",
     "crates/qc_molecule",
+    "crates/qc_core_potential",
     "crates/qc_operator",
     "crates/qc_basis",
     "crates/qc_symmetry",
@@ -56,6 +57,7 @@ qc_shell = { path = "crates/qc_shell" }
 qc_integral = { path = "crates/qc_integral" }
 qc_operator = { path = "crates/qc_operator" }
 qc_molecule = { path = "crates/qc_molecule" }
+qc_core_potential = { path = "crates/qc_core_potential" }
 qc_basis = { path = "crates/qc_basis" }
 qc_symmetry = { path = "crates/qc_symmetry" }
 qc_jk = { path = "crates/qc_jk" }

@@ -1365,6 +1365,7 @@ name = "qc_basis"
 version = "0.1.0"
 dependencies = [
  "json5",
+ "qc_core_potential",
  "qc_molecule",
  "qc_operator",
  "qc_shell",
@@ -1421,6 +1422,10 @@ dependencies = [
  "serde_json",
  "toml",
 ]
+
+[[package]]
+name = "qc_core_potential"
+version = "0.1.0"
 
 [[package]]
 name = "qc_hartree_fock"

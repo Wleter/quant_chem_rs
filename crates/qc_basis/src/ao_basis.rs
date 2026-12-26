@@ -25,6 +25,19 @@ pub enum AoBasisError {
     /// The basis set can't provide shells for the element of an atom.
     #[error("atom {atom}: {error}")]
     Element { atom: usize, error: ElementLookupError },
+    /// The shells of an atom are made for an effective core potential that replaces another number
+    /// of electrons than the molecule has replaced, see
+    /// [`Molecule::with_core_electrons`].
+    #[error(
+        "atom {atom}: the functions of basis set `{basis}` for {element} need an effective core potential for {expected} electrons, but {found} electrons of the atom are replaced"
+    )]
+    CoreElectrons {
+        atom: usize,
+        basis: String,
+        element: Element,
+        expected: u32,
+        found: u32,
+    },
     /// A shell with `l ≥ 2` is plain `gto`, so it is unknown whether its functions are Cartesian
     /// or spherical, and no kind was set for the whole basis.
     #[error(
@@ -52,11 +65,16 @@ impl BasisSet {
     /// `gto` s or p shell becomes [`ShellKind::Cartesian`], which for `l ≤ 1` gives the same
     /// functions as [`ShellKind::Spherical`].
     ///
+    /// If the basis set has an effective core potential for an atom, the molecule must have
+    /// replaced as many electrons. The opposite is not checked: auxiliary basis sets have no
+    /// potentials.
+    ///
     /// # Errors
     ///
     /// Returns a [`AoBasisError`] if the basis set has no usable data for an element of
-    /// the molecule (missing, effective core potential or Slater-type functions), a `gto` shell
-    /// with `l ≥ 2` has no declared kind, or a shell can't be built (see [`ShellError`]).
+    /// the molecule (missing or Slater-type functions), the replaced electrons of an atom don't
+    /// fit its shells, a `gto` shell with `l ≥ 2` has no declared kind, or a shell can't be built
+    /// (see [`ShellError`]).
     ///
     /// # Examples
     ///
@@ -87,6 +105,16 @@ impl BasisSet {
             let element_shells = self
                 .shells(element)
                 .map_err(|error| AoBasisError::Element { atom: index, error })?;
+            let expected = self.core_electrons(element);
+            if !atom.ghost && self.core_potential(element).is_some() && atom.core_electrons != expected {
+                return Err(AoBasisError::CoreElectrons {
+                    atom: index,
+                    basis: self.name().to_owned(),
+                    element,
+                    expected,
+                    found: atom.core_electrons,
+                });
+            }
             let mut sorted: Vec<&ContractedShell> = element_shells.iter().collect();
             // Stable, so file order is kept within equal `l`.
             sorted.sort_by_key(|shell| shell.l());
@@ -280,13 +308,23 @@ mod tests {
         .unwrap();
         assert_eq!(
             def2_svp.ao_basis(&molecule),
-            Err(AoBasisError::Element {
+            Err(AoBasisError::CoreElectrons {
                 atom: 1,
-                error: ElementLookupError::EffectiveCorePotential {
-                    basis: "def2-SVP".into(),
-                    element: element("I")
-                },
+                basis: "def2-SVP".into(),
+                element: element("I"),
+                expected: 28,
+                found: 0
             })
+        );
+        let n_functions = |molecule: &Molecule| def2_svp.ao_basis(molecule).unwrap().n_functions();
+        let with_core = molecule.with_core_electrons(|e| def2_svp.core_electrons(e)).unwrap();
+        assert_eq!(n_functions(&with_core), 31);
+        // The auxiliary basis has no potentials of its own; a ghost atom has no electrons.
+        assert!(def2_svp.autoaux().ao_basis(&with_core).is_ok());
+        let ghost = Atom::ghost(element("I"), [0.0, 0.0, 3.0]);
+        assert_eq!(
+            n_functions(&Molecule::new(vec![Atom::new(element("H"), [0.0; 3]), ghost], 0, 2).unwrap()),
+            31
         );
         assert!(matches!(
             def2_svp.ao_basis(&one_atom("Li")),

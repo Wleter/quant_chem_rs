@@ -127,4 +127,24 @@ pub(super) const AUTOAUX: &[AutoAuxReference] = &[
             (6, 10, 0.5640999999999999, 1.8),
         ],
     },
+    AutoAuxReference {
+        file: "crates/qc_basis/test_data/def2-svp_h_i.json",
+        atomic_number: 1,
+        series: &[
+            (0, 9, 0.24389924, 1.8),
+            (1, 2, 0.92194962, 2.0),
+            (2, 1, 1.6, 2.2),
+        ],
+    },
+    AutoAuxReference {
+        file: "crates/qc_basis/test_data/def2-svp_h_i.json",
+        atomic_number: 53,
+        series: &[
+            (0, 12, 0.22269027626, 1.8),
+            (1, 10, 0.22269027626, 1.8),
+            (2, 9, 0.22269027626, 1.8),
+            (3, 8, 0.42034513812999996, 1.8),
+            (4, 7, 0.618, 1.8),
+        ],
+    },
 ];

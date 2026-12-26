@@ -3,13 +3,11 @@
 //! The types follow the BSE JSON Schema (`complete-schema.json` and `common-definitions.json`
 //! in the `basis_set_exchange` repository, schema version 0.1): every required field must be
 //! present and unknown fields are rejected. Metadata that no calculation uses (descriptions,
-//! references, tags, …) is checked for presence and type only. Effective core potentials are
-//! not supported yet, so their contents are skipped without validation.
+//! references, tags, …) is checked for presence and type only.
 
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::de::IgnoredAny;
 use serde::{
     Deserialize,
     Serialize,
@@ -76,7 +74,7 @@ pub(crate) struct BseElement {
     pub(crate) references: Vec<Reference>,
     pub(crate) electron_shells: Option<Vec<BseShell>>,
     pub(crate) ecp_electrons: Option<u32>,
-    pub(crate) ecp_potentials: Option<Vec<IgnoredAny>>,
+    pub(crate) ecp_potentials: Option<Vec<BsePotential>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +98,31 @@ pub(crate) struct BseShell {
     pub(crate) angular_momentum: Vec<usize>,
     pub(crate) exponents: Vec<String>,
     pub(crate) coefficients: Vec<Vec<String>>,
+}
+
+/// One part of an effective core potential: the terms `c r^{n−2} exp(−ζ r²)` for one angular
+/// momentum, with `n` from `r_exponents`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BsePotential {
+    #[allow(dead_code, reason = "only its value is checked, by deserialisation")]
+    pub(crate) ecp_type: PotentialType,
+    pub(crate) angular_momentum: Vec<usize>,
+    pub(crate) r_exponents: Vec<u32>,
+    pub(crate) gaussian_exponents: Vec<String>,
+    pub(crate) coefficients: Vec<Vec<String>>,
+}
+
+/// The type of an effective core potential, as named in BSE files.
+///
+/// Used in basis-set files and in inline potentials of the input (see
+/// [`InlinePotential`](crate::input::InlinePotential)). Spin-orbit potentials (`spinorbit_ecp`) are
+/// not supported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PotentialType {
+    /// A potential without spin-orbit coupling (`scalar_ecp`).
+    ScalarEcp,
 }
 
 /// The type of the functions of a shell entry, as named in BSE files.

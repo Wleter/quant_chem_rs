@@ -77,7 +77,7 @@ pub fn dipole_moment(molecule: &Molecule, basis: &AoBasis, density: &Density, or
         let nuclei: f64 = molecule
             .atoms()
             .iter()
-            .map(|atom| f64::from(atom.nuclear_charge()) * atom.position[k])
+            .map(|atom| f64::from(atom.effective_charge()) * atom.position[k])
             .sum();
         let electrons = total.elementwise_dot(&basis.matrix(&position(k)));
         nuclei - electrons - charge * origin[k]

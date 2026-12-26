@@ -150,7 +150,7 @@ fn assert_sizes(basis: &AoBasis, overlap: &Matrix, density: &Matrix) {
 /// Returns the nuclear charges minus the `populations` of the basis functions on each atom.
 fn charges(molecule: &Molecule, basis: &AoBasis, populations: impl Iterator<Item = f64>) -> Vec<f64> {
     let atoms = molecule.atoms();
-    let mut charges: Vec<f64> = atoms.iter().map(|atom| f64::from(atom.nuclear_charge())).collect();
+    let mut charges: Vec<f64> = atoms.iter().map(|atom| f64::from(atom.effective_charge())).collect();
     let mut populations = populations;
     for (index, shell) in basis.shells().iter().enumerate() {
         let here = |ghost| {

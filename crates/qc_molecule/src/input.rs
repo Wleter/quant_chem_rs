@@ -174,6 +174,7 @@ impl AtomInput {
             element: self.element,
             position: self.position.map(|x| x * to_bohr),
             ghost: self.ghost,
+            core_electrons: 0,
         }
     }
 }

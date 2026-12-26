@@ -68,9 +68,9 @@ impl Potential {
     /// Returns the attraction `−Σ_C Z_C / |r − C|` of an electron to the nuclei of `molecule`, in
     /// Eₕ. Ghost atoms have no charge.
     pub fn nuclei(molecule: &Molecule) -> Self {
-        let nuclei = molecule.atoms().iter().filter(|atom| atom.nuclear_charge() > 0);
+        let nuclei = molecule.atoms().iter().filter(|atom| atom.effective_charge() > 0);
         nuclei
-            .map(|atom| -f64::from(atom.nuclear_charge()) * inverse_distance(atom.position))
+            .map(|atom| -f64::from(atom.effective_charge()) * inverse_distance(atom.position))
             .sum()
     }
 }

@@ -130,6 +130,7 @@ impl Coordinates {
                     element: atom.element,
                     position: atom.position.each_ref().map(|formula| formula.evaluate(&variables) * to_bohr),
                     ghost: atom.ghost,
+                    core_electrons: 0,
                 };
                 Geometry {
                     atoms: atoms.iter().map(atom).collect(),

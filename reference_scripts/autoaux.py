@@ -2,7 +2,8 @@
 algorithm (Stoychev, Auer, Neese, <https://doi.org/10.1021/acs.jctc.6b01041>) of PySCF.
 
 The orbital basis sets are JSON files of this repository, so all codes use the same numbers. They
-cover every branch of the rules that depends on the element (Z up to 2, 18, 20, 56 and above).
+cover every branch of the rules that depends on the element (Z up to 2, 18, 20, 56 and above). I has an
+effective core potential, which neither code takes into account.
 The implementation of the Basis Set Exchange library, which rounds the exponents to 7 digits, must
 give the same functions, with one exception: if there is only one product, the smallest and the
 largest exponent are equal, and its series can get a second function by a rounding error.
@@ -31,6 +32,7 @@ FILES = [
     Path("basis_files/aug-cc-pvtz_h_he.json"),
     Path("basis_files/cc-pvtz_li.json"),
     TEST_DATA / "x2c-svpall_k_fe_yb.json",
+    TEST_DATA / "def2-svp_h_i.json",
 ]
 
 
