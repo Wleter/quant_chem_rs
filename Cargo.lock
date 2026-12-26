@@ -1426,6 +1426,14 @@ dependencies = [
 [[package]]
 name = "qc_core_potential"
 version = "0.1.0"
+dependencies = [
+ "criterion",
+ "qc_basis",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_shell",
+ "qc_utils",
+]
 
 [[package]]
 name = "qc_hartree_fock"

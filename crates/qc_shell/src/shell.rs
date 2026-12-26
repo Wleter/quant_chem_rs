@@ -274,7 +274,7 @@ fn axial_norm(l: usize, s: f64) -> f64 {
 }
 
 /// Returns `(2n − 1)!! = 1 · 3 ⋯ (2n − 1)`, with `(−1)!! = 1` for `n = 0`.
-pub(crate) fn odd_double_factorial(n: usize) -> f64 {
+pub fn odd_double_factorial(n: usize) -> f64 {
     (1..2 * n).step_by(2).map(|k| k as f64).product()
 }
 

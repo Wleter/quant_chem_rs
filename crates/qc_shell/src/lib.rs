@@ -28,8 +28,10 @@ pub use shell::{
     cartesian_components,
     cartesian_index,
     n_cartesian,
+    odd_double_factorial,
 };
 pub use spherical::{
+    binomial,
     cartesian_overlaps,
     cartesian_to_spherical,
     solid_harmonics,

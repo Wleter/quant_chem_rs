@@ -151,7 +151,8 @@ fn component_overlap(l: usize, a: [usize; 3], b: [usize; 3]) -> f64 {
     value
 }
 
-fn binomial(n: usize, k: usize) -> f64 {
+/// Returns the binomial coefficient `n! / (k! (n − k)!)`, 0 for `k > n`.
+pub fn binomial(n: usize, k: usize) -> f64 {
     (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64)
 }
 
