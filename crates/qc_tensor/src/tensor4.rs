@@ -84,6 +84,23 @@ impl Tensor4 {
     pub fn as_mut_slice(&mut self) -> &mut [f64] {
         &mut self.values
     }
+
+    /// Returns the elements `T_pqrs` of all `p` for the given `[q, r, s]`, which are contiguous.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is not below its dimension.
+    pub fn column(&self, index: [usize; 3]) -> &[f64] {
+        let [n_p, dims @ ..] = self.dims;
+        assert!(
+            index.iter().zip(&dims).all(|(i, dim)| i < dim),
+            "column {index:?} out of range for a tensor of the dimensions {:?}",
+            self.dims
+        );
+        let [q, r, s] = index;
+        let [n_q, n_r, _] = dims;
+        &self.values[n_p * (q + n_q * (r + n_r * s))..][..n_p]
+    }
 }
 
 impl Index<[usize; 4]> for Tensor4 {
@@ -122,6 +139,8 @@ mod tests {
         for s in 0..5 {
             for r in 0..4 {
                 for q in 0..3 {
+                    let column = [position as f64, position as f64 + 1.0];
+                    assert_eq!(tensor.column([q, r, s]), column, "[{q}, {r}, {s}]");
                     for p in 0..2 {
                         assert_eq!(tensor[[p, q, r, s]], position as f64, "[{p}, {q}, {r}, {s}]");
                         position += 1;
@@ -161,5 +180,12 @@ mod tests {
         // The position 6 exists, but belongs to [0, 0, 1, 0].
         let tensor = Tensor4::zeros([2, 3, 4, 5], &MemoryBudget::unlimited(), "test").unwrap();
         let _ = tensor[[0, 3, 0, 0]];
+    }
+
+    #[test]
+    #[should_panic(expected = "column [3, 0, 0] out of range")]
+    fn test_column_out_of_range_panics() {
+        let tensor = Tensor4::zeros([2, 3, 4, 5], &MemoryBudget::unlimited(), "test").unwrap();
+        let _ = tensor.column([3, 0, 0]);
     }
 }

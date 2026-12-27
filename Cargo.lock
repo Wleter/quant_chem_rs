@@ -1514,6 +1514,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_mp2"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "qc_basis",
+ "qc_hartree_fock",
+ "qc_integral",
+ "qc_jk",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_operator",
+ "qc_orbital_integrals",
+ "qc_scf",
+ "qc_shell",
+ "qc_symmetry",
+ "qc_tensor",
+ "qc_utils",
+]
+
+[[package]]
 name = "qc_operator"
 version = "0.1.0"
 dependencies = [
