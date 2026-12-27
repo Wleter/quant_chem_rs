@@ -1,4 +1,4 @@
-<!-- synced: d636dc6 -->
+<!-- synced: e8457e5 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the

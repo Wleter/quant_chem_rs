@@ -1,8 +1,8 @@
-<!-- synced: d636dc6 -->
+<!-- synced: e8457e5 -->
 # qc_mp2
 
-MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, both return `Mp2Energy` (same-spin and
-opposite-spin parts).
+MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
+(same-spin, opposite-spin and singles parts; singles only for ROHF).
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
 `qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** `qc_calculation`
@@ -15,7 +15,7 @@ opposite-spin parts).
 
 ## Conventions and invariants
 
-- The functions take `RhfResult` / `UhfResult`, so an ROHF solution can't be passed (D37).
+- `rohf_mp2` (RMP2, D37) takes `SemicanonicalOrbitals` with the Fock matrices, because `F_ia` is needed after the frozen core is taken out (rotated orbitals).
 - Orbital energies are those of the SCF result, not of a Fock matrix rebuilt from the final density (see the pitfall in `qc_hartree_fock.md`): the tests
   converge the commutator to 1e-11. Error of the MP2 energy, measured in M10.5 (H2O, N2, Li2, He–H2, OH, O2): at most
   0.4 of the final commutator; thresholds 1e-6 / 1e-7 (default) / 1e-8 give up to 8e-8 / 1e-8 / 1e-9 Eₕ, HF below 1e-11. The default is enough for weak interactions
@@ -30,6 +30,7 @@ opposite-spin parts).
   threshold for 1e-4, 1e-6, 1e-8; larger measurements in roadmap D38.
 - Frozen core, both ways, 1e-9: H2O, N2, OH (UHF), HI with ECP, RbHe⁺ at 10 bohr, at 4 bohr rotated only (canonical is the error). Canonical is PySCF's frozen-core MP2, rotated
   is computed in `mp2.py` with numpy from PySCF's atomic HF.
+- ROHF: Li cc-pVTZ, CH2, O2 (also D∞h), OH cc-pVDZ vs. PySCF `ROMP2`, all three parts (1e-9), all electrons and 1s frozen both ways; OH fitted; closed shell = RHF.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 

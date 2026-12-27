@@ -1,4 +1,4 @@
-<!-- synced: 8c0cf80 -->
+<!-- synced: e8457e5 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -18,6 +18,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `iterate` — the loop of all SCF methods over the trait `ScfMethod` (one or two sets of orbitals), `ScfSolution`, `ScfError`.
   `FilledOrbitals { full, half }`: `half` holds one electron of two (open shell of ROHF), empty for RHF and UHF.
 - `orbitals` — `Orbitals`: diagonalisation per block, merged in ascending energy, labels such as `1σg`.
+  `semicanonical` diagonalises a Fock matrix within occupied and empty orbitals, per symmetry (ROHF-MP2).
 - `convergence` — `Convergence` (no `Default`, author's choice), `ScfIteration`, the record of one iteration.
 - `settings` — `ScfSettings<O>` (`O` = `SpinOccupation` for methods with orbitals per spin), `Guess`, `Acceleration`, `Damping`,
   `LevelShift`, `Active` (when an aid is on, decided per iteration).

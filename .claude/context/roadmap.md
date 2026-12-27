@@ -75,7 +75,7 @@ changes are noted as `Deviation: <what and why>`.
 | D34 | Initial guess with ECPs | F20 | decided: SAP with the outer screening only (2026-12-26) |
 | D35 | Separating the frozen core | M10 | decided: whole canonical orbitals (default) or rotated ones (2026-12-27) |
 | D36 | Correlation in the input | M10 | decided: `correlation` section beside the Hartree–Fock method (2026-12-27) |
-| D37 | MP2 for ROHF references | M10 | decided: an error for now (2026-12-27) |
+| D37 | MP2 for ROHF references | M10 | decided: RMP2, semi-canonical orbitals with singles (2026-12-27) |
 | D38 | Integrals for MP2 | M10 | decided: all storages, vectors of the SCF (2026-12-27) |
 
 | Milestone | Status |
@@ -92,7 +92,7 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–5 done |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–6 done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -256,7 +256,7 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
 ### M10 AO→MO transformation and MP2 — agreed 2026-12-27, started before M9 (needs an idle computer); D17, D35–D38
-RHF-MP2 and UHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: ROHF-MP2, gradients, MP2 densities, threads.
+RHF-, UHF- and ROHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: gradients, MP2 densities, threads.
 Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
 1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
 2. **Done 992eba5:** `qc_mp2::rhf_mp2` and `uhf_mp2` from `RhfResult`, `UhfResult` and the exact tensor; ROHF is excluded by the types (D37). Verified as planned.
@@ -266,6 +266,8 @@ Same-spin and opposite-spin energies are reported separately. Comparison of spee
 4b. **Done 8c0cf80:** Core orbitals from atomic HF instead of SAP (author, 2026-12-27): `qc_hartree_fock::free_atom`, spherically averaged, configurations of Lehtola 2020.
 5. **Done d636dc6:** `correlation` section (D36), output, tables of `collect`, log, `he_h2_mp2` test and example (well −9.5 cm⁻¹ at 6.5 bohr, no counterpoise
    correction). SCF convergence: the default commutator 1e-7 Eₕ gives MP2 to 1e-8 Eₕ, so it stays.
+6. **Done e8457e5:** ROHF-MP2 (D37) in the libraries: `RohfResult::semicanonical`, `qc_mp2::rohf_mp2`, `Mp2Energy::singles`.
+7. ROHF-MP2 in the input (removes `CorrelationWithRohf`), `singles` in the output, a scan against PySCF.
 
 ### M11 CCSD (formulations in the order of D16)
 1. Spin-orbital amplitude equations and intermediates, iterative solver with DIIS.
@@ -594,8 +596,12 @@ N2 E(1.8) − E(3.0) −1.7 / −18; Li2 E(4) − E(7) −2.4 / 21; K2 E(6) − 
 A section beside the Hartree–Fock method: `method: "rhf", scf: {…}, correlation: { method: "mp2", frozen_core: "none" }`, so the SCF part stays unchanged and CCSD
 fits in. Output: `energy.total` includes the correlation, with `hartree_fock` and `correlation` beside it. Rejected: `method: "mp2"` with `reference`.
 
-### D37 MP2 for ROHF references — decided (2026-12-27)
-A clear error for now, because there are several competing definitions. To be decided with open-shell CCSD (M11.3).
+### D37 MP2 for ROHF references — decided (author, 2026-12-27)
+RMP2 (Knowles et al., Chem. Phys. Lett. 186, 130 (1991)): semi-canonical orbitals for each spin, pairs as UHF-MP2, plus single excitations `Σ |F_ia|² / (ε_i − ε_a)`.
+In PySCF as `ROMP2`, and the orbitals are a start for open-shell CCSD. Rejected: the same without singles, a true second-order term; ZAPT2 (one set of orbitals, not in PySCF).
+Probe (PySCF 2.15.1, all electrons). Total minus CCSD(T), mEₕ, UMP2 / RMP2 / without singles, cc-pVDZ: OH 16.3 / 16.1 / 18.9; CN (UHF ⟨S²⟩ 1.15) 53.4 / 23.2 / 25.8;
+O2 12.9 / −1.7 / 10.4. Interaction, cm⁻¹, UMP2 / RMP2 / without singles / CCSD(T): H–H2 linear, aug-cc-pVTZ, 4.0 bohr 843 / 857 / 891 / 712, 6.5 bohr
+−8.10 / −8.06 / −7.86 / −17.6; Li2 triplet, cc-pVTZ, 8.0 bohr −15.5 / −15.8 / −15.9 / −364.
 
 ### D38 Integrals for MP2 — decided (2026-12-27)
 All storages, with the vectors of the SCF. Errors of the MP2 energy with exact SCF orbitals (PySCF, cm⁻¹), H2O cc-pVDZ total / He–H2 aug-cc-pVTZ E(6) − E(20 bohr):
