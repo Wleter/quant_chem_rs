@@ -1,15 +1,15 @@
-<!-- synced: b85c9bf -->
+<!-- synced: 550b03b -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, both return `Mp2Energy` (same-spin and
 opposite-spin parts).
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_scf`, `qc_tensor`, `qc_matrix`, `qc_utils` (dev: `qc_basis`, `qc_integral`, `qc_jk`,
+**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
 `qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** none yet (`qc_calculation` in M10.5)
 
 ## Modules
 
-- `energy` — everything. Private `CorrelatedOrbitals` (occupied and empty orbitals of one spin with energies) is where the frozen core will enter.
+- `energy` — everything. Both functions take a `FrozenCore` (`FrozenCore::none()` for all electrons); `Mp2Error` is a `FrozenCoreError` or `MemoryError`.
 - `tests/energies` — all tests; `reference_values.rs` from `uv run reference_scripts/mp2.py`.
 - `benches/mp2.rs` — criterion, water and three waters in cc-pVDZ.
 
@@ -26,6 +26,8 @@ opposite-spin parts).
 - vs. PySCF 2.15.1, both spin parts (tested 1e-9 Eₕ): H2O STO-3G and cc-pVDZ; Li cc-pVTZ, CH2, O2, OH cc-pVDZ. O2 also with D∞h.
 - Fitted in def2-universal-JKFIT, SCF and MP2: H2O RHF and OH UHF vs. PySCF with fitted integrals in memory (1e-9). Cholesky vs. exact, both spin parts within the
   threshold for 1e-4, 1e-6, 1e-8; larger measurements in roadmap D38.
+- Frozen core, both ways, 1e-9: H2O, N2, OH (UHF), HI with ECP, RbHe⁺ at 10 bohr, at 4 bohr rotated only (canonical is the error). Canonical is PySCF's frozen-core MP2, rotated
+  is computed in `mp2.py` with numpy.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 

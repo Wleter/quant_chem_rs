@@ -1,4 +1,4 @@
-<!-- synced: f3ca31b -->
+<!-- synced: 550b03b -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -8,12 +8,13 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 **Depends on (internal):** `qc_basis` (parses the SAP data), `qc_iteration`, `qc_operator`, `qc_matrix`,
 `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils` (`input`) (dev: `qc_basis` with `test-utils`) ·
-**Used by:** `qc_hartree_fock`, `qc_properties`, `qc_calculation`
+**Used by:** `qc_hartree_fock`, `qc_properties`, `qc_orbital_integrals`, `qc_calculation`
 
 ## Modules
 
 - `orthogonalization` — `Orthogonalization`: `X = U diag(X_b)` with `XᵀSX = 1`, D10 rule per symmetry block.
 - `system` — `ScfSystem` (`commutator` keeps only elements within symmetry blocks, see qc_hartree_fock.md, Cholesky): S, h = T + V, `X`, nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent.
+- `free_atom` — `ScfSystem::free_atom_levels`: SAP orbitals of one atom alone in its own functions, grouped by degeneracy (`AtomicLevel`); for the frozen core.
 - `density` — `Density` (D8); a closed shell stores one matrix. Equality compares both spins, not the storage.
 - `iterate` — the loop of all SCF methods over the trait `ScfMethod` (one or two sets of orbitals), `ScfSolution`, `ScfError`.
   `FilledOrbitals { full, half }`: `half` holds one electron of two (open shell of ROHF), empty for RHF and UHF.

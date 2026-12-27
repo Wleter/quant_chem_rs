@@ -1,4 +1,4 @@
-<!-- synced: b85c9bf -->
+<!-- synced: 550b03b -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -27,7 +27,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `FactorizedJk` (compressed ERIs) |
-| `qc_orbital_integrals` | Electron-repulsion integrals over molecular orbitals: `transform` (M10) |
+| `qc_orbital_integrals` | What correlated methods start from: ERIs over orbitals (`transform`), occupied and empty orbitals without the frozen core (M10) |
 | `qc_iteration` | Iterative numerical methods: `Diis`, Davidson's `lowest_eigenpairs` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis |
@@ -45,8 +45,8 @@ From the bottom, each crate depends only on earlier ones (exact lists in the cra
 1. `qc_utils`, `qc_matrix`
 2. `qc_molecule`, `qc_shell`, `qc_iteration`, `qc_tensor`
 3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis`
-4. `qc_operator`, `qc_jk`, `qc_orbital_integrals`, `qc_scan`
-5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`, then `qc_mp2`
+4. `qc_operator`, `qc_jk`, `qc_scan`
+5. `qc_scf`, then `qc_hartree_fock`, `qc_properties` and `qc_orbital_integrals`, then `qc_mp2`
 6. `qc_calculation`, then `qc_cli`
 
 Constraints on external crates (versions and features in the root `Cargo.toml`): `faer` only in `qc_matrix`; `gauss-quad`
@@ -152,7 +152,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
-  Whole canonical orbitals by default, rotated ones as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
+  Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
 - MP2 (author, 2026-12-27, D36–D38): `correlation: { method: "mp2", frozen_core }` beside the Hartree–Fock method, `energy.total` includes the correlation; ROHF is an
   error for now; all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
