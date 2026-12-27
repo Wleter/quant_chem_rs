@@ -239,12 +239,11 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
   −30.3387820937, RbHe⁺ (6.0) −26.5183174802, Rb2 (8.0) −47.5981245170; UHF Rb −23.8023740174.
 - **Performance:** not a hot spot (once per geometry; PySCF 57 ms for Rb2, N = 48), but it is repeated at each scan point. Benchmark: Rb2 def2-SVP.
 - **Increments:**
-  1. [x] Data: `CorePotential`, read from BSE files and inline elements; core electrons in `Molecule` (D32). (done: e682dfa) Until increment 5 a calculation with an ECP basis ends
-     with an error.
+  1. [x] Data: `CorePotential`, read from BSE files and inline elements; core electrons in `Molecule` (D32). (done: e682dfa) 
   2. [x] Semi-local integrals (D31): `CorePotential::semilocal_matrix`. (done: 1aa4f0a)
   3. [x] Local part with `n = 2`: `CorePotential::local_matrix`, overlaps of three Gaussians. Other `n` are the error `UnsupportedLocalPower` until increment 6. (done: ae2d040)
-  4. [x] SCF with ECPs (`qc_operator::CorePotentials`, argument of `ScfSystem::new`) and the SAP guess (D34): energies vs. PySCF. `qc_calculation` still passes none. (done: f3ca31b)
-  5. [ ] Input, output, scans, dipole and charges (D33); an example such as RbHe⁺.
+  4. [x] SCF with ECPs (`qc_operator::CorePotentials`, argument of `ScfSystem::new`) and the SAP guess (D34): energies vs. PySCF. (done: f3ca31b)
+  5. [x] Input, output, scans, dipole and charges (D33); RbHe⁺ example with counterpoise correction by ghost scans. (done: e922d0a)
   6. [ ] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL).
 
 ### M9 Performance pass for HF

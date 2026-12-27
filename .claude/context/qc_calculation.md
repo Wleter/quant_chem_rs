@@ -1,4 +1,4 @@
-<!-- synced: 7503a62 -->
+<!-- synced: e922d0a -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -6,7 +6,7 @@ data a method needs (`ResolvedInput`), the system summary for `check` and the `s
 run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::run`,
 `CalculationOutput`, `SystemSummary`.
 
-**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_properties`, `qc_scf`,
+**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_properties`, `qc_scf`,
 `qc_shell`, `qc_symmetry`, `qc_utils` (`input`, `memory`, `file-hash`); `sysinfo` (feature
 `system` only) (dev: `json5`, `jsonschema`) · **Used by:** `qc_cli`
 
@@ -34,6 +34,9 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
 - `occupation_per_symmetry` has the form of `scf.occupation`: `OccupationPerSymmetry`, untagged, `ClosedShell` (flat) for RHF, `PerSpin`
   (`{ alpha, beta }`, both required) for UHF and ROHF. ROHF orbitals have occupation 2, 1 or 0, no `spin`, no `spin_squared`. UHF orbitals are one list in ascending energy with `spin`, absent for RHF, as is `spin_squared`.
+- ECPs (D33): `ResolvedInput::new` takes them from the basis set (`Molecule::with_core_electrons`, `core_potentials()`), so scans get them per
+  point. The recorded input stays that of the whole molecule. Reported as `system.elements[].core_electrons`, `energy_components.core_potential`
+  (both absent without ECPs) and an `info` log line per element.
 - `rhf` with a multiplicity above 1 is an error of `resolve` (`NotSinglet`), `scf.stability: "follow"` with `rhf` too (`FollowWithRhf`).
 - `ScanRunner::start_from` can't tell a UHF from an ROHF point (same file form); `qc_cli` compares the inputs first (`difference`).
 - After following, everything in the output (`convergence`, `history` included) is that of the last solution; `timings.stability`
@@ -64,6 +67,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Stability vs. PySCF: H2 at 5.0 bohr (RHF, UHF), O2 (ROHF), checked and followed, with a plane and D∞h (energy 1e-9, eigenvalue
   1e-6); too few iterations after the rotation keep the first solution.
 - Compressed integrals through the input: H2O, O2 (UHF, ROHF) fitted vs. PySCF (1e-9); O2 UHF, D∞h, Cholesky at all default thresholds (1e-5 to the exact energy).
+- ECPs vs. PySCF def2-SVP: RbHe⁺ (RHF), Rb (UHF, ROHF), total 1e-9, components 1e-8.
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
 - Scans vs. PySCF cc-pVDZ (1e-9) with both starts: H2, He–H2 (RHF), O2, H + H2 (UHF, ROHF); followed scans of H2 and O2 give the same
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.

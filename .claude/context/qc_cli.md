@@ -1,4 +1,4 @@
-<!-- synced: 07c8800 -->
+<!-- synced: e922d0a -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -45,6 +45,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   file in `example_inputs/`. UHF and ROHF inputs: energy ≤ 4.4e-13, dipole ≤ 7.3e-7, `⟨S²⟩` ≤ 2.2e-8 (tested 1e-6). `⟨S²⟩` of
   broken-symmetry Li2 is off by 1.6e-6 at commutator 1e-7 (2.3e-9 at 1e-9), so `li2_uhf` uses 1e-9. The dipole of He2⁺ is
   compared up to its sign: the charge may localise on either atom. `tests/common/` has the helpers of both test files.
+- `rbhe_cation`: def2-QZVPPD with an ECP. The example curve agrees with PySCF to 1e-13 Eₕ. Its tail needs the counterpoise correction: without it
+  `-2 R⁴ V` goes to 1.4–1.5 bohr³ instead of 1.32, because He uses the diffuse functions of Rb (hence the two ghost scans).
 - `he_h2_density_fitting`: the points of `he_h2` with AutoAux vs. PySCF, same tolerances. `test_inputs.py` rewrites all references with noise in the last
   digits: keep only the new ones.
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested

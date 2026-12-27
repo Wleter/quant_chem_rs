@@ -1,4 +1,4 @@
-<!-- synced: 45c5fc7 -->
+<!-- synced: e922d0a -->
 # qc_properties
 
 Properties of a molecule from its one-electron density (F5, F12), independent of the method the density
@@ -27,6 +27,7 @@ comes from. Entry points: `dipole_moment`, `mulliken_charges`, `lowdin_charges`.
 ## Verification
 
 - Dipole vs. PySCF (tested 1e-8), cc-pVDZ: H2O spherical and Cartesian, H2O + ghost H, CO, HNO, OH⁻ away from the origin.
+- Dipole and charges of RbHe⁺ (def2-SVP, ECP) vs. PySCF (1e-8).
 - Charges vs. PySCF densities (tested 1e-8), the same molecules and H2O with a ghost H; sum = molecular charge (1e-11), N2
   zero, Cartesian H2O turned by 0.6 rad, doubled (singular) basis, two s functions in closed form (doctest).
 - Dipole: N2 zero, cyclic turn of HNO, moved origin = moved molecule (H2O, OH⁻), ghost atom, density of the wrong size.

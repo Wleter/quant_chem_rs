@@ -1,4 +1,4 @@
-<!-- synced: f3ca31b -->
+<!-- synced: e922d0a -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -22,7 +22,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
-| `qc_core_potential` | Effective core potentials: `CorePotential`, integrals of the semi-local part (F20) |
+| `qc_core_potential` | Effective core potentials: `CorePotential`, integrals of the semi-local and local parts (F20) |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
 | `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `FactorizedJk` (compressed ERIs) |
