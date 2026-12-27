@@ -73,6 +73,10 @@ changes are noted as `Deviation: <what and why>`.
 | D32 | Where the replaced core electrons are counted | F20 | decided: in `Molecule`, one effective charge (2026-12-26) |
 | D33 | ECPs in the input | F20 | decided: from the basis file automatically; inline in the BSE layout (2026-12-26) |
 | D34 | Initial guess with ECPs | F20 | decided: SAP with the outer screening only (2026-12-26) |
+| D35 | Separating the frozen core | M10 | decided: whole canonical orbitals (default) or rotated ones (2026-12-27) |
+| D36 | Correlation in the input | M10 | decided: `correlation` section beside the Hartree–Fock method (2026-12-27) |
+| D37 | MP2 for ROHF references | M10 | decided: an error for now (2026-12-27) |
+| D38 | Integrals for MP2 | M10 | decided: all storages, vectors of the SCF (2026-12-27) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -87,8 +91,8 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance pass for HF | proposed |
-| M10 AO→MO transformation and MP2 | proposed |
+| M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increment 1 done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -97,7 +101,7 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M8 are done; M9 onwards are proposals, refined in each milestone's design step.
+M0–M8 are done, M10 is in progress; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M0 Workspace infrastructure — done in substance (2026-12-15)
@@ -251,12 +255,15 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
-### M10 AO→MO transformation and MP2 — proposed; D17
-The transformation can leave out frozen orbitals from the start (D17). How to assign orbitals to atoms, also when equal atoms share them, is part of the design.
-1. Four-index transformation as successive quarter transformations (`N^5`, matrix products).
-   Verification: MO integrals vs. PySCF `ao2mo` (invariants only, because orbital phases are
-   arbitrary).
-2. RHF-MP2 (and UHF-MP2). Verification: H2O cc-pVDZ vs. PySCF, Crawford project 4.
+### M10 AO→MO transformation and MP2 — agreed 2026-12-27, started before M9 (needs an idle computer); D17, D35–D38
+RHF-MP2 and UHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: ROHF-MP2, gradients, MP2 densities, threads.
+Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
+1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
+2. RHF- and UHF-MP2 in `qc_mp2`. Verification: PySCF, Crawford project 4, UHF = RHF for closed shells, two distant He atoms = twice one.
+3. Transformation from `EriFactors` (`B_ia,P = C_oᵀ L_P C_v`); the source of the integrals becomes an enum. Verification: against 1. and PySCF.
+4. Frozen core: both ways of D35, table of `"standard"` (D17), errors for a partly frozen p shell and an unclear core.
+   The free atom's orbitals are planned from its SAP Hamiltonian; the probes used PySCF's atomic HF, so check that both separate equally well.
+5. Input, output, scans, log, example scan. Check how tight the SCF must converge: MP2 is linear in the orbital error, the HF energy quadratic.
 
 ### M11 CCSD (formulations in the order of D16)
 1. Spin-orbital amplitude equations and intermediates, iterative solver with DIIS.
@@ -470,7 +477,7 @@ taken from there and it is no longer consulted: this project is mature enough (a
 ### D23 Crate layout — partly decided (2026-12-14 to 2026-12-23)
 Decided: prefix `qc_`; every crate has one precise intent (author, 2026-12-18). The existing crates are
 listed in `workspace.md`.
-Open: the crates of M10–M13. First proposal (to be discussed): `qc_post_hf` (transformation, MP2, CC); a home for
+M10 (2026-12-27): `qc_tensor`, `qc_orbital_integrals` (transformation, frozen core), `qc_mp2`; coupled cluster gets its own crate. Open: a home for
 interaction energies (M13). Alternative: fewer, larger crates (simpler at the start, longer compile times later).
 
 ### D24 PES scan specification — decided (2026-12-23)
@@ -565,6 +572,29 @@ replaces one with an ECP must state its ECP or `ecp_electrons: 0`. A separate EC
 SAP without the tightest screening charges, `N_core` in total, as those of the core. A heuristic of ours without a citation: in a PySCF probe (RHF def2-SVP) 5–13
 iterations against 6–13 from the core guess, poorer start for AgH and AuH. Rejected: core Hamiltonian, SAD (needs an atomic SCF).
 
+### D35 Separating the frozen core — decided (author, 2026-12-27)
+The core of an atom is spanned by the lowest orbitals of the free atom; both ways are options (names to be chosen in increment 4 of M10):
+- **Whole canonical orbitals (default)** with the largest weight in that space. Same numbers as other programs. Meaningless where core and valence orbitals mix.
+- **Rotated:** the occupied orbitals are rotated so that the core separates, then the Fock matrix is diagonalised in the rest. Smooth where they mix.
+
+PySCF probe, RbHe⁺ (Rb def2-SVPD, He def2-TZVPPD), Rb 4s4p frozen, MP2 `E₂(R) − E₂(20)` in cm⁻¹, nothing frozen / whole / rotated: 3 bohr −1307 / 3312 / 352;
+5 bohr −270 / 510 / 1.2; 8 bohr −16 / 0.6 / −4.2. He 1s and Rb 4p mix (weights 0.62 and 0.39 at 3 bohr). In H2O, N2, Li2, HCl (cc-pVTZ) with their usual cores the
+weights are above 0.9999 and the two ways differ by 0.6–3.1 cm⁻¹ in the total energy.
+Whole orbitals are the default because the `"standard"` cores don't mix and the numbers agree with other programs; freezing Rb 4s4p is wrong either way.
+An unclear core (weights) is an error that names the rotated way.
+
+### D36 Correlation in the input — decided (2026-12-27)
+A section beside the Hartree–Fock method: `method: "rhf", scf: {…}, correlation: { method: "mp2", frozen_core: "none" }`, so the SCF part stays unchanged and CCSD
+fits in. Output: `energy.total` includes the correlation, with `hartree_fock` and `correlation` beside it. Rejected: `method: "mp2"` with `reference`.
+
+### D37 MP2 for ROHF references — decided (2026-12-27)
+A clear error for now, because there are several competing definitions. To be decided with open-shell CCSD (M11.3).
+
+### D38 Integrals for MP2 — decided (2026-12-27)
+All storages, with the vectors of the SCF. Errors of the MP2 energy with exact SCF orbitals (PySCF, cm⁻¹), H2O cc-pVDZ total / He–H2 aug-cc-pVTZ E(6) − E(20 bohr):
+Cholesky 1e-6 0.01 / 0.0004, Cholesky 1e-4 1.9 / 0.02, AutoAux −0.9 / −0.02, cc-pVDZ-JKFIT 6.2 / –. The documentation recommends Cholesky 1e-6 for weak
+interactions and warns that JK fitting sets aren't made for MP2.
+
 ---
 
 ## Feature catalogue
@@ -586,7 +616,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | done: SAP (M5), previous point (M7); SAD not chosen (D11) |
 | F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
 | F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
-| F13 | AO→MO transformation | All correlated methods | core | open |
+| F13 | AO→MO transformation | All correlated methods | core | exact integrals done (M10.1), compressed ones M10.3 |
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | open |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |

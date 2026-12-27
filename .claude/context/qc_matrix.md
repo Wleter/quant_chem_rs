@@ -1,4 +1,4 @@
-<!-- synced: f2b7646 -->
+<!-- synced: 43b7286 -->
 # qc_matrix
 
 Dense real (`f64`) matrices for the workspace, hiding the linear-algebra backend (roadmap D26).
@@ -16,6 +16,7 @@ every numerical crate and `qc_calculation`
   crate-private conversions to faer views.
 - `ops` — `Matrix::add_product`, `Matrix::add_gram` (`± aᵀa`, lower triangle computed, then mirrored; both in place); `Mul` for every pair of `Matrix`/`&Matrix`/`MatrixRef` (private `Operand` trait and a
   macro), `Add`/`Sub` for `Matrix ± Matrix`/`&Matrix`.
+- `packed` — `unpack_symmetric`, several packed symmetric matrices into one block for products; used by `FactorizedJk` and `transform`.
 - `eigen` — `symmetric_eigen` (ascending eigenvalues), `SymmetricEigen`, `EigenError`.
 
 ## Conventions and invariants

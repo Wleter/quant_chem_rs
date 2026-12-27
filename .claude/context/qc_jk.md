@@ -1,4 +1,4 @@
-<!-- synced: 07c8800 -->
+<!-- synced: 43b7286 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
