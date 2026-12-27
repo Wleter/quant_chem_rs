@@ -4,6 +4,7 @@
 use qc_basis::test_utils::{
     CC_PVDZ,
     CC_PVDZ_HCNO,
+    DEF2_UNIVERSAL_JKFIT,
     STO_3G,
     ao_basis,
     molecule,
@@ -15,8 +16,14 @@ use qc_hartree_fock::{
     rhf,
     uhf,
 };
-use qc_integral::EriTensor;
-use qc_jk::InCoreJk;
+use qc_integral::{
+    EriFactors,
+    EriTensor,
+};
+use qc_jk::{
+    FactorizedJk,
+    InCoreJk,
+};
 use qc_molecule::Molecule;
 use qc_mp2::{
     Mp2Energy,
@@ -48,10 +55,12 @@ mod reference_values;
 use reference_values::{
     CH2_CC_PVDZ,
     H2O_CC_PVDZ,
+    H2O_FITTED,
     H2O_STO_3G,
     LI_CC_PVTZ,
     O2_CC_PVDZ,
     OH_CC_PVDZ,
+    OH_FITTED,
 };
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
@@ -107,6 +116,21 @@ fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (S
     (system, InCoreJk::new(eri))
 }
 
+/// The Hartree–Fock energy and the correlation energy with the integrals of `factors` in both, RHF
+/// for a singlet and UHF otherwise.
+fn factorized(molecule: &Molecule, basis: &AoBasis, factors: EriFactors<'_>) -> (f64, Mp2Energy) {
+    let budget = MemoryBudget::unlimited();
+    let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
+    let mut jk = FactorizedJk::new(factors);
+    if molecule.multiplicity() == 1 {
+        let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
+        (reference.energy, rhf_mp2(&reference, jk.factors(), &budget).unwrap())
+    } else {
+        let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+        (reference.energy, uhf_mp2(&reference, jk.factors(), &budget).unwrap())
+    }
+}
+
 /// The tightly converged RHF solution and its correlation energy.
 fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (RhfResult, Mp2Energy) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
@@ -144,6 +168,34 @@ fn test_open_shells_vs_pyscf() {
         let (molecule, basis) = reference.system(basis_json);
         let (scf, correlation) = unrestricted(&molecule, &basis, &Symmetry::None);
         reference.check(name, scf.energy, correlation);
+    }
+}
+
+#[test]
+fn test_density_fitting_vs_pyscf() {
+    for (name, reference) in [("H2O fitted", &H2O_FITTED), ("OH fitted", &OH_FITTED)] {
+        let (molecule, basis) = reference.system(CC_PVDZ);
+        let auxiliary = ao_basis(&molecule, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+        let factors = EriFactors::density_fitting(&basis, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+        let (hartree_fock, correlation) = factorized(&molecule, &basis, factors);
+        reference.check(name, hartree_fock, correlation);
+    }
+}
+
+#[test]
+fn test_cholesky_converges_to_exact_integrals() {
+    for (name, reference) in [("H2O", &H2O_CC_PVDZ), ("OH", &OH_CC_PVDZ)] {
+        let (molecule, basis) = reference.system(CC_PVDZ);
+        for threshold in [1e-4, 1e-6, 1e-8] {
+            let factors = EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap();
+            let (_, correlation) = factorized(&molecule, &basis, factors);
+            for (part, computed, expected) in [
+                ("same spin", correlation.same_spin, reference.same_spin),
+                ("opposite spin", correlation.opposite_spin, reference.opposite_spin),
+            ] {
+                assert_approx_eq!(abs => computed, expected, threshold, "{name}, {part}, {threshold:e}");
+            }
+        }
     }
 }
 

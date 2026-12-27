@@ -4,9 +4,11 @@ use qc_hartree_fock::{
     RhfResult,
     UhfResult,
 };
-use qc_integral::EriTensor;
 use qc_matrix::Matrix;
-use qc_orbital_integrals::transform;
+use qc_orbital_integrals::{
+    EriSource,
+    transform,
+};
 use qc_scf::Orbitals;
 use qc_tensor::Tensor4;
 use qc_utils::memory::{
@@ -40,13 +42,20 @@ impl Mp2Energy {
 /// - equal spins: `Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D`.
 ///
 /// All electrons are correlated. `eri` must have the integrals over the basis functions of
-/// `reference`.
+/// `reference`, normally those of its Hartree–Fock calculation.
 ///
 /// # Accuracy
 ///
 /// The error of the correlation energy is linear in that of the orbitals, while the error of the
 /// Hartree–Fock energy is quadratic. `reference` therefore has to be converged to a smaller
 /// commutator than the Hartree–Fock energy alone needs.
+///
+/// With vectors of a Cholesky decomposition or density fitting as `eri`, the energy also has their
+/// error. For weak interactions, a Cholesky decomposition with a threshold of `1e-6` Eₕ is
+/// recommended: it changes the correlation energy of water in cc-pVDZ by about 1e-6 Eₕ and the
+/// interaction energy of He and H2 by less than 1e-8 Eₕ. Auxiliary basis sets for Coulomb and
+/// exchange matrices ("JK-fit") are not made for MP2; def2-universal-JKFIT changes the correlation
+/// energy of water by 3e-5 Eₕ.
 ///
 /// Perturbation theory assumes that the occupied orbitals lie well below the empty ones. Where they
 /// come close, as in stretched bonds, `D` approaches zero and the energy diverges. It is not finite
@@ -132,7 +141,12 @@ impl Mp2Energy {
 /// assert_eq!(correlation.same_spin, 0.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn rhf_mp2(reference: &RhfResult, eri: &EriTensor<'_>, budget: &MemoryBudget) -> Result<Mp2Energy, MemoryError> {
+pub fn rhf_mp2<'a>(
+    reference: &RhfResult,
+    eri: impl Into<EriSource<'a>>,
+    budget: &MemoryBudget,
+) -> Result<Mp2Energy, MemoryError> {
+    let eri = eri.into();
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied);
     let integrals = orbitals.integrals(&orbitals, eri, budget)?;
     Ok(Mp2Energy {
@@ -159,8 +173,8 @@ pub fn rhf_mp2(reference: &RhfResult, eri: &EriTensor<'_>, budget: &MemoryBudget
 /// # Accuracy
 ///
 /// As for [`rhf_mp2`]: `reference` has to be converged to a smaller commutator than the
-/// Hartree–Fock energy alone needs, and the energy diverges where occupied and empty orbitals come
-/// close.
+/// Hartree–Fock energy alone needs, approximate integrals add their error, and the energy diverges
+/// where occupied and empty orbitals come close.
 ///
 /// # Memory
 ///
@@ -175,7 +189,12 @@ pub fn rhf_mp2(reference: &RhfResult, eri: &EriTensor<'_>, budget: &MemoryBudget
 /// # Panics
 ///
 /// Panics if `eri` and `reference` have different numbers of basis functions.
-pub fn uhf_mp2(reference: &UhfResult, eri: &EriTensor<'_>, budget: &MemoryBudget) -> Result<Mp2Energy, MemoryError> {
+pub fn uhf_mp2<'a>(
+    reference: &UhfResult,
+    eri: impl Into<EriSource<'a>>,
+    budget: &MemoryBudget,
+) -> Result<Mp2Energy, MemoryError> {
+    let eri = eri.into();
     let [alpha, beta] = [&reference.alpha, &reference.beta].map(|set| CorrelatedOrbitals::new(&set.orbitals, &set.occupied));
     let mut same_spin = 0.0;
     for orbitals in [&alpha, &beta] {
@@ -214,7 +233,7 @@ impl CorrelatedOrbitals {
     }
 
     /// Returns `(ia|jb)` with `i`, `a` from these orbitals and `j`, `b` from `second`.
-    fn integrals(&self, second: &Self, eri: &EriTensor<'_>, budget: &MemoryBudget) -> Result<Tensor4, MemoryError> {
+    fn integrals(&self, second: &Self, eri: EriSource<'_>, budget: &MemoryBudget) -> Result<Tensor4, MemoryError> {
         transform(eri, [&self.occupied, &self.empty, &second.occupied, &second.empty], budget)
     }
 }

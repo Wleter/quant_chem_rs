@@ -8,6 +8,7 @@ use std::ops::{
 
 use crate::{
     Matrix,
+    MatrixMut,
     MatrixRef,
 };
 
@@ -27,21 +28,14 @@ fn product(a: MatrixRef<'_>, b: MatrixRef<'_>) -> Matrix {
         b.ncols()
     );
     let mut result = Matrix::zeros(a.nrows(), b.ncols());
-    multiply_into(&mut result, faer::Accum::Replace, 1.0, a, b);
+    multiply_into(result.as_mut(), faer::Accum::Replace, 1.0, a, b);
     result
 }
 
 /// Computes `factor · a · b` by faer's matrix multiplication on one thread, and writes it to
 /// `target` or adds it, as `accum` says. The shapes must match.
-fn multiply_into(target: &mut Matrix, accum: faer::Accum, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
-    faer::linalg::matmul::matmul(
-        target.as_mut().into_faer(),
-        accum,
-        a.to_faer(),
-        b.to_faer(),
-        factor,
-        faer::Par::Seq,
-    );
+fn multiply_into(target: MatrixMut<'_>, accum: faer::Accum, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+    faer::linalg::matmul::matmul(target.into_faer(), accum, a.to_faer(), b.to_faer(), factor, faer::Par::Seq);
 }
 
 /// An operand of a matrix product: anything that can be viewed as a [`MatrixRef`].
@@ -105,6 +99,43 @@ impl Matrix {
     ///
     /// Panics if the inner dimensions differ or the product has another shape than this matrix.
     pub fn add_product(&mut self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+        self.as_mut().add_product(factor, a, b);
+    }
+
+    /// Adds `factor · aᵀ · a` to this symmetric matrix, in about half the operations of
+    /// [`add_product`](Self::add_product).
+    ///
+    /// Only the elements on and below the diagonal are computed and then copied to those above it,
+    /// so the result is exactly symmetric. Elements above the diagonal are not read.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this matrix is not `a.ncols() × a.ncols()`.
+    pub fn add_gram(&mut self, factor: f64, a: MatrixRef<'_>) {
+        self.as_mut().add_gram(factor, a);
+    }
+
+    /// Applies `f` to each pair of elements of `self` and `other`, in place.
+    fn zip_apply(mut self, other: &Matrix, operation: &str, f: impl Fn(f64, f64) -> f64) -> Matrix {
+        assert_eq!(
+            (self.nrows(), self.ncols()),
+            (other.nrows(), other.ncols()),
+            "cannot {operation} matrices of different shapes"
+        );
+        for (x, &y) in self.as_mut_slice().iter_mut().zip(other.as_slice()) {
+            *x = f(*x, y);
+        }
+        self
+    }
+}
+
+impl MatrixMut<'_> {
+    /// Adds `factor · a · b` to the viewed elements, see [`Matrix::add_product`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner dimensions differ or the product has another shape than this view.
+    pub fn add_product(self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         assert_eq!(
             (a.nrows(), a.ncols(), b.ncols()),
             (self.nrows(), b.nrows(), self.ncols()),
@@ -119,16 +150,12 @@ impl Matrix {
         multiply_into(self, faer::Accum::Add, factor, a, b);
     }
 
-    /// Adds `factor · aᵀ · a` to this symmetric matrix, in about half the operations of
-    /// [`add_product`](Self::add_product).
-    ///
-    /// Only the elements on and below the diagonal are computed and then copied to those above it,
-    /// so the result is exactly symmetric. Elements above the diagonal are not read.
+    /// Adds `factor · aᵀ · a` to the viewed symmetric matrix, see [`Matrix::add_gram`].
     ///
     /// # Panics
     ///
-    /// Panics if this matrix is not `a.ncols() × a.ncols()`.
-    pub fn add_gram(&mut self, factor: f64, a: MatrixRef<'_>) {
+    /// Panics if this view is not `a.ncols() × a.ncols()`.
+    pub fn add_gram(mut self, factor: f64, a: MatrixRef<'_>) {
         use faer::linalg::matmul::triangular::{
             BlockStructure,
             matmul,
@@ -143,7 +170,7 @@ impl Matrix {
             self.ncols()
         );
         matmul(
-            self.as_mut().into_faer(),
+            self.reborrow().into_faer(),
             BlockStructure::TriangularLower,
             faer::Accum::Add,
             a.transpose().to_faer(),
@@ -158,19 +185,6 @@ impl Matrix {
                 self[(j, i)] = self[(i, j)];
             }
         }
-    }
-
-    /// Applies `f` to each pair of elements of `self` and `other`, in place.
-    fn zip_apply(mut self, other: &Matrix, operation: &str, f: impl Fn(f64, f64) -> f64) -> Matrix {
-        assert_eq!(
-            (self.nrows(), self.ncols()),
-            (other.nrows(), other.ncols()),
-            "cannot {operation} matrices of different shapes"
-        );
-        for (x, &y) in self.as_mut_slice().iter_mut().zip(other.as_slice()) {
-            *x = f(*x, y);
-        }
-        self
     }
 }
 
@@ -298,6 +312,26 @@ mod tests {
         sum.clone_from(&start);
         sum.add_product(1.0, Matrix::zeros(3, 0).as_ref(), Matrix::zeros(0, 2).as_ref());
         assert_eq!(sum, start);
+    }
+
+    #[test]
+    fn test_sums_into_a_block() {
+        // Only the viewed block of a larger matrix changes.
+        let a = Matrix::from_fn(4, 2, |i, j| (i as f64) - 2.0 * (j as f64));
+        let start = Matrix::from_fn(5, 4, |i, j| (i + 2 * j) as f64);
+        let mut by_gram = start.clone();
+        // The block itself has to be symmetric.
+        by_gram.submatrix_mut(1, 2, 2, 2).copy_from(Matrix::zeros(2, 2).as_ref());
+        let mut by_product = by_gram.clone();
+        let mut expected = by_gram.clone();
+        let gram = naive_product(a.transpose(), a.as_ref());
+        expected.submatrix_mut(1, 2, 2, 2).copy_from(gram.as_ref());
+        by_gram.submatrix_mut(1, 2, 2, 2).add_gram(1.0, a.as_ref());
+        by_product
+            .submatrix_mut(1, 2, 2, 2)
+            .add_product(1.0, a.transpose(), a.as_ref());
+        assert_eq!(by_gram, expected);
+        assert_eq!(by_product, expected);
     }
 
     #[test]

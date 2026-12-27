@@ -1,4 +1,5 @@
-//! `rhf_mp2` and `uhf_mp2` for clusters of water molecules in cc-pVDZ.
+//! `rhf_mp2` and `uhf_mp2` for clusters of water molecules in cc-pVDZ, with exact integrals and
+//! with the vectors of a Cholesky decomposition.
 //!
 //! Run with `cargo bench -p qc_mp2 --bench mp2`.
 
@@ -20,7 +21,10 @@ use qc_hartree_fock::{
     rhf,
     uhf,
 };
-use qc_integral::EriTensor;
+use qc_integral::{
+    EriFactors,
+    EriTensor,
+};
 use qc_jk::InCoreJk;
 use qc_mp2::{
     rhf_mp2,
@@ -64,6 +68,15 @@ fn bench_mp2(c: &mut Criterion) {
         let mut jk = InCoreJk::new(EriTensor::compute(&basis, 1e-12, &budget).unwrap());
         let restricted = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
         let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
+        let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
+        let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
+        println!("{} functions, {} vectors", basis.n_functions(), factors.n_vectors());
+        group.bench_function(BenchmarkId::new("rhf_cholesky", n_molecules), |b| {
+            b.iter(|| rhf_mp2(black_box(&restricted), &factors, &budget).unwrap())
+        });
+        group.bench_function(BenchmarkId::new("uhf_cholesky", n_molecules), |b| {
+            b.iter(|| uhf_mp2(black_box(&unrestricted), &factors, &budget).unwrap())
+        });
         group.bench_function(BenchmarkId::new("rhf", n_molecules), |b| {
             b.iter(|| rhf_mp2(black_box(&restricted), jk.eri(), &budget).unwrap())
         });

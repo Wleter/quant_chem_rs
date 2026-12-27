@@ -143,6 +143,17 @@ impl<'a> MatrixMut<'a> {
         }
     }
 
+    /// Returns a view of the same elements that borrows this one, so that this one can be used
+    /// again after it.
+    pub(crate) fn reborrow(&mut self) -> MatrixMut<'_> {
+        MatrixMut {
+            data: &mut *self.data,
+            nrows: self.nrows,
+            ncols: self.ncols,
+            col_stride: self.col_stride,
+        }
+    }
+
     /// Returns the view of the `nrows × ncols` block whose top-left element is `(row, col)`.
     ///
     /// # Panics

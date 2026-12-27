@@ -5,6 +5,8 @@ Geometries in bohr, spherical functions, all electrons correlated:
 - `H2O_STO_3G`, `H2O_CC_PVDZ`: RHF-MP2 of water at the geometry of `rhf.py`, with the basis data of
   the `qc_basis` test fixtures.
 - `LI_CC_PVTZ`, `CH2_CC_PVDZ`, `O2_CC_PVDZ`, `OH_CC_PVDZ`: UHF-MP2 of the systems of `uhf.py`.
+- `H2O_FITTED`, `OH_FITTED`: the same calculations of water and OH in cc-pVDZ with integrals fitted in
+  def2-universal-JKFIT, from the `qc_basis` test fixture, for Hartree–Fock and MP2.
 
 Each system is printed with its Hartree–Fock energy and the contributions of electron pairs with
 equal and with opposite spins to the correlation energy.
@@ -17,10 +19,12 @@ Usage (from the repository root):
     uv run reference_scripts/mp2.py > crates/qc_mp2/tests/energies/reference_values.rs
 """
 
+import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
-from pyscf import gto, mp, scf
+from compressed_integrals import JKFIT
+from pyscf import ao2mo, df, gto, mp, scf
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, H2O, STO_3G, Atoms
 from uhf import CC_PVTZ_LI, CH2, O2, OH, ORIGIN, build_molecule, converge, print_atoms
@@ -54,6 +58,15 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms) -> None:
     print("};")
 
 
+def with_fitted_integrals(mf: hf.SCF) -> hf.SCF:
+    """Returns `mf` with fitted instead of exact integrals in memory, which PySCF then uses everywhere."""
+    auxiliary = {symbol: shells for symbol, shells in read_basis(JKFIT).items() if symbol in mf.mol.elements}
+    vectors = df.incore.cholesky_eri(mf.mol, auxmol=df.addons.make_auxmol(mf.mol, auxiliary))
+    assert isinstance(vectors, np.ndarray)
+    mf._eri = ao2mo.restore(8, vectors.T @ vectors, mf.mol.nao)
+    return mf
+
+
 def check_published_energy() -> None:
     """Checks PySCF against the energy published for water in STO-3G."""
     mf = scf.RHF(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
@@ -82,6 +95,11 @@ def main() -> None:
         ("OH_CC_PVDZ", "OH (²Π) in cc-pVDZ, UHF.", OH, CC_PVDZ_HCNO, 2),
     ]:
         print_system(name, description, scf.UHF(build_molecule(name, atoms, read_basis(path), multiplicity)), atoms)
+    description = "with integrals fitted in def2-universal-JKFIT"
+    mf = scf.RHF(build_molecule("H2O_FITTED", H2O, read_basis(CC_PVDZ), 1))
+    print_system("H2O_FITTED", f"Water in cc-pVDZ, RHF, {description}.", with_fitted_integrals(mf), H2O)
+    mf = scf.UHF(build_molecule("OH_FITTED", OH, read_basis(CC_PVDZ), 2))
+    print_system("OH_FITTED", f"OH (²Π) in cc-pVDZ, UHF, {description}.", with_fitted_integrals(mf), OH)
 
 
 if __name__ == "__main__":

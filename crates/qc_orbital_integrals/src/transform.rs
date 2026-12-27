@@ -2,12 +2,17 @@
 
 use std::ops::Range;
 
-use qc_integral::EriTensor;
+use qc_integral::{
+    EriFactors,
+    EriTensor,
+};
 use qc_matrix::{
     Matrix,
+    MatrixMut,
     MatrixRef,
     unpack_symmetric,
 };
+use qc_shell::AoBasis;
 use qc_tensor::Tensor4;
 use qc_utils::memory::{
     MemoryBudget,
@@ -20,10 +25,45 @@ use qc_utils::memory::{
 /// no longer fit in the cache.
 const BATCH_SIZE: usize = 16;
 
+/// The integrals over basis functions that [`transform`] starts from.
+///
+/// References to an [`EriTensor`] and to [`EriFactors`] convert to it, so both can be passed
+/// directly to functions that take `impl Into<EriSource>`.
+#[derive(Clone, Copy, Debug)]
+pub enum EriSource<'a> {
+    /// All integrals.
+    Exact(&'a EriTensor<'a>),
+    /// Integrals approximated by products of vectors, from a Cholesky decomposition or density
+    /// fitting.
+    Factorized(&'a EriFactors<'a>),
+}
+
+impl<'a> EriSource<'a> {
+    /// Returns the basis whose functions the integrals refer to.
+    pub fn basis(&self) -> &'a AoBasis {
+        match self {
+            Self::Exact(eri) => eri.basis(),
+            Self::Factorized(factors) => factors.basis(),
+        }
+    }
+}
+
+impl<'a> From<&'a EriTensor<'a>> for EriSource<'a> {
+    fn from(eri: &'a EriTensor<'a>) -> Self {
+        Self::Exact(eri)
+    }
+}
+
+impl<'a> From<&'a EriFactors<'a>> for EriSource<'a> {
+    fn from(factors: &'a EriFactors<'a>) -> Self {
+        Self::Factorized(factors)
+    }
+}
+
 /// Returns the electron-repulsion integrals `(pq|rs)` over the given sets of orbitals.
 ///
 /// `orbitals` has the coefficients `C` of the orbitals `p`, `q`, `r` and `s`, with one column per
-/// orbital and one row per function of the [basis](EriTensor::basis) of `eri`:
+/// orbital and one row per function of the [basis](EriSource::basis) of `eri`:
 ///
 /// `(pq|rs) = Σ_ijkl C_ip C_jq C_kr C_ls (ij|kl)`
 ///
@@ -32,23 +72,34 @@ const BATCH_SIZE: usize = 16;
 ///
 /// # Method
 ///
-/// The indices are transformed one after the other by matrix products. For `N` basis functions and
-/// `n_p`, …, `n_s` orbitals, the pair `kl` takes about `n_r N⁴ + n_r n_s N³` operations and the
-/// pair `ij` after it `2 n_r n_s (n_p N² + n_p n_q N)`. Since `(pq|rs)` is unchanged under `p ↔ q`,
-/// `r ↔ s` and `pq ↔ rs`, the caller can choose the order of the sets. It is cheapest with the
-/// smaller set of each pair first, and with the pair of fewer products of orbitals last. Everything
-/// runs on one thread.
+/// The indices are transformed one after the other by matrix products on one thread. `N` is the
+/// number of basis functions, and `n_p`, …, `n_s` are those of orbitals.
+///
+/// - [`EriSource::Exact`]: the pair `kl` takes about `n_r N⁴ + n_r n_s N³` operations and the pair
+///   `ij` after it `2 n_r n_s (n_p N² + n_p n_q N)`.
+/// - [`EriSource::Factorized`]: with `(ij|kl) ≈ Σ_P L_ij,P L_kl,P`, only the pairs of the `M`
+///   vectors are transformed, `B_pq,P = Σ_ij C_ip C_jq L_ij,P`, in about `2 M (n_p N² + n_p n_q N)`
+///   operations, and the same for `rs`. The products `(pq|rs) ≈ Σ_P B_pq,P B_rs,P` take `2 M n_p
+///   n_q n_r n_s` operations. If `r` and `s` are the same matrices in memory as `p` and `q`, `B` is
+///   computed once, and the products take half the operations. The result has the error of the
+///   vectors.
+///
+/// Since `(pq|rs)` is unchanged under `p ↔ q`, `r ↔ s` and `pq ↔ rs`, the caller can choose the
+/// order of the sets. It is cheapest with the smaller set of each pair first, and for exact
+/// integrals with the pair of fewer products of orbitals last.
 ///
 /// # Memory
 ///
-/// The result and the half-transformed integrals `(ij|rs)`, `n_r n_s N²/2` numbers, are reserved
-/// from `budget`. If the latter don't fit beside the result, they are computed for fewer orbitals
-/// `s` at a time. This takes longer, because every part goes through all integrals again.
+/// The result is reserved from `budget`, and also the intermediate quantities: the half-transformed
+/// integrals `(ij|rs)`, `n_r n_s N²/2` numbers, or the transformed vectors `B`,
+/// `M (n_p n_q + n_r n_s)` numbers. If they don't fit beside the result, they are computed in
+/// parts, for fewer orbitals `s` or vectors `P` at a time. For exact integrals this takes longer,
+/// because every part goes through all integrals again.
 ///
 /// # Errors
 ///
-/// Returns a [`MemoryError`] if the result, together with the half-transformed integrals for a
-/// single orbital `s`, doesn't fit in the budget, or if an allocation fails.
+/// Returns a [`MemoryError`] if the result, together with the intermediate quantities for a single
+/// orbital `s` or vector `P`, doesn't fit in the budget, or if an allocation fails.
 ///
 /// # Panics
 ///
@@ -81,8 +132,13 @@ const BATCH_SIZE: usize = 16;
 /// assert!((integrals[[0, 0, 0, 0]] - expected).abs() < 1e-14);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn transform(eri: &EriTensor<'_>, orbitals: [&Matrix; 4], budget: &MemoryBudget) -> Result<Tensor4, MemoryError> {
-    let n = eri.n_functions();
+pub fn transform<'a>(
+    eri: impl Into<EriSource<'a>>,
+    orbitals: [&Matrix; 4],
+    budget: &MemoryBudget,
+) -> Result<Tensor4, MemoryError> {
+    let eri = eri.into();
+    let n = eri.basis().n_functions();
     for (name, coefficients) in ["p", "q", "r", "s"].iter().zip(orbitals) {
         assert_eq!(
             coefficients.nrows(),
@@ -90,30 +146,81 @@ pub fn transform(eri: &EriTensor<'_>, orbitals: [&Matrix; 4], budget: &MemoryBud
             "the coefficients of the orbitals {name} must have one row for each of the {n} basis functions"
         );
     }
-    let dims = orbitals.map(Matrix::ncols);
-    let mut integrals = Tensor4::zeros(dims, budget, "transformed integrals")?;
-    if n == 0 || integrals.as_slice().is_empty() {
-        return Ok(integrals);
+    let mut integrals = Tensor4::zeros(orbitals.map(Matrix::ncols), budget, "transformed integrals")?;
+    if n > 0 && !integrals.as_slice().is_empty() {
+        match eri {
+            EriSource::Exact(eri) => transform_exact(eri, orbitals, budget, integrals.as_mut_slice())?,
+            EriSource::Factorized(factors) => transform_factorized(factors, orbitals, budget, integrals.as_mut_slice())?,
+        }
     }
+    Ok(integrals)
+}
 
+/// Writes the integrals `(pq|rs)` to `integrals`, in the order of [`Tensor4`]. There must be at
+/// least one function and one orbital of each set.
+fn transform_exact(
+    eri: &EriTensor<'_>,
+    orbitals: [&Matrix; 4],
+    budget: &MemoryBudget,
+    integrals: &mut [f64],
+) -> Result<(), MemoryError> {
     let [p, q, r, _] = orbitals.map(Matrix::as_ref);
-    let [n_p, n_q, n_r, n_s] = dims;
+    let [n_p, n_q, n_r, n_s] = orbitals.map(Matrix::ncols);
+    let n = p.nrows();
     let n_pairs = n * (n + 1) / 2;
-    // As many orbitals s at a time as the budget has room for.
-    let bytes_per_orbital = (n_pairs * n_r).saturating_mul(size_of::<f64>());
-    let part = (budget.limit().saturating_sub(budget.used()) / bytes_per_orbital).clamp(1, n_s);
+    let part = part_size(budget, n_pairs * n_r, n_s);
     let (mut half, _reservation) = budget.filled_vec(n_pairs * n_r * part, 0.0, "half-transformed integrals")?;
 
-    let parts = integrals.as_mut_slice().chunks_mut(n_p * n_q * n_r * part);
-    for (index, integrals) in parts.enumerate() {
+    for (index, integrals) in integrals.chunks_mut(n_p * n_q * n_r * part).enumerate() {
         let start = index * part;
         let n_part = part.min(n_s - start);
         let half = &mut half[..n_pairs * n_r * n_part];
         let s = orbitals[3].columns(start..start + n_part);
         transform_ket(eri.as_slice(), r, s, half);
-        transform_bra(half, p, q, integrals);
+        transform_packed(half, p, q, integrals);
     }
-    Ok(integrals)
+    Ok(())
+}
+
+/// Adds the integrals `(pq|rs)` from the vectors `factors` to `integrals`, in the order of
+/// [`Tensor4`]. There must be at least one function and one orbital of each set.
+fn transform_factorized(
+    factors: &EriFactors<'_>,
+    orbitals: [&Matrix; 4],
+    budget: &MemoryBudget,
+    integrals: &mut [f64],
+) -> Result<(), MemoryError> {
+    let [p, q, r, s] = orbitals;
+    let n = factors.n_functions();
+    let n_pq = p.ncols() * q.ncols();
+    let n_rs = r.ncols() * s.ncols();
+    let same_pairs = std::ptr::eq(p, r) && std::ptr::eq(q, s);
+    let per_vector = if same_pairs { n_pq } else { n_pq + n_rs };
+    let part = part_size(budget, per_vector, factors.n_vectors());
+    let (mut transformed, _reservation) = budget.filled_vec(per_vector * part, 0.0, "transformed vectors")?;
+
+    for vectors in factors.as_slice().chunks(n * (n + 1) / 2 * part) {
+        let n_part = vectors.len() / (n * (n + 1) / 2);
+        let (bra, ket) = transformed[..per_vector * n_part].split_at_mut(n_pq * n_part);
+        transform_packed(vectors, p.as_ref(), q.as_ref(), bra);
+        let bra = MatrixRef::from_column_major_slice(bra, n_pq, n_part);
+        let integrals = MatrixMut::from_column_major_slice(integrals, n_pq, n_rs);
+        if same_pairs {
+            integrals.add_gram(1.0, bra.transpose());
+        } else {
+            transform_packed(vectors, r.as_ref(), s.as_ref(), ket);
+            let ket = MatrixRef::from_column_major_slice(ket, n_rs, n_part);
+            integrals.add_product(1.0, bra, ket.transpose());
+        }
+    }
+    Ok(())
+}
+
+/// Returns how many of `n_items`, each with `len` numbers, fit in what is left of `budget`, but at
+/// least one.
+fn part_size(budget: &MemoryBudget, len: usize, n_items: usize) -> usize {
+    let bytes = len.saturating_mul(size_of::<f64>());
+    (budget.limit().saturating_sub(budget.used()) / bytes).clamp(1, n_items.max(1))
 }
 
 /// Writes the half-transformed integrals `(ij|rs)` to `half`, with the pair `i ≥ j` running
@@ -142,21 +249,24 @@ fn transform_ket(eri: &[f64], r: MatrixRef<'_>, s: MatrixRef<'_>, half: &mut [f6
     }
 }
 
-/// Writes the integrals `(pq|rs)` to `integrals`, with `p` running fastest, then `q`, then the
-/// pairs `rs` in the order of `half`, which has `(ij|rs)` with the pair `i ≥ j` running fastest.
-fn transform_bra(half: &[f64], p: MatrixRef<'_>, q: MatrixRef<'_>, integrals: &mut [f64]) {
+/// Transforms both indices of symmetric matrices `A_x` over basis functions to `p` and `q`, and
+/// writes the results to `transformed`, with `p` running fastest, then `q`, then `x`.
+///
+/// `packed` has the lower triangles of the matrices one after the other, such as the integrals
+/// `(ij|rs)` with the pair `i ≥ j` running fastest, or vectors `L_ij,P`.
+fn transform_packed(packed: &[f64], p: MatrixRef<'_>, q: MatrixRef<'_>, transformed: &mut [f64]) {
     let n = p.nrows();
     let n_pairs = n * (n + 1) / 2;
     let (n_p, n_q) = (p.ncols(), q.ncols());
     let mut block = Vec::new();
-    let batches = half.chunks(n_pairs * BATCH_SIZE);
-    for (half, integrals) in batches.zip(integrals.chunks_mut(n_p * n_q * BATCH_SIZE)) {
-        let transformed = transform_pairs(half, p, q, &mut block);
-        // From the order (p, rs, q) to (p, q, rs).
-        for (rs, integrals) in integrals.chunks_exact_mut(n_p * n_q).enumerate() {
-            for (q, integrals) in integrals.chunks_exact_mut(n_p).enumerate() {
-                let column = &transformed.as_slice()[q * transformed.nrows()..];
-                integrals.copy_from_slice(&column[rs * n_p..][..n_p]);
+    let batches = packed.chunks(n_pairs * BATCH_SIZE);
+    for (packed, transformed) in batches.zip(transformed.chunks_mut(n_p * n_q * BATCH_SIZE)) {
+        let product = transform_pairs(packed, p, q, &mut block);
+        // From the order (p, x, q) to (p, q, x).
+        for (x, transformed) in transformed.chunks_exact_mut(n_p * n_q).enumerate() {
+            for (q, transformed) in transformed.chunks_exact_mut(n_p).enumerate() {
+                let column = &product.as_slice()[q * product.nrows()..];
+                transformed.copy_from_slice(&column[x * n_p..][..n_p]);
             }
         }
     }
@@ -241,7 +351,11 @@ mod tests {
         EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap()
     }
 
-    fn transform_unlimited(eri: &EriTensor<'_>, orbitals: [&Matrix; 4]) -> Tensor4 {
+    fn cholesky(basis: &AoBasis, threshold: f64) -> EriFactors<'_> {
+        EriFactors::cholesky(basis, threshold, &MemoryBudget::unlimited()).unwrap()
+    }
+
+    fn transform_unlimited<'a>(eri: impl Into<EriSource<'a>>, orbitals: [&Matrix; 4]) -> Tensor4 {
         transform(eri, orbitals, &MemoryBudget::unlimited()).unwrap()
     }
 
@@ -355,19 +469,104 @@ mod tests {
     }
 
     #[test]
+    fn test_factorized_vs_definition() {
+        // A coarse threshold, so that the products of the vectors differ from the exact integrals.
+        let basis = s_functions(4);
+        let factors = cholesky(&basis, 1e-2);
+        let dims = [2, 3, 1, 5];
+        let c = orbitals(4, dims);
+        let integrals = transform_unlimited(&factors, c.each_ref());
+        assert_eq!(integrals.dims(), dims);
+        let pair = |i: usize, j: usize| i.max(j) * (i.max(j) + 1) / 2 + i.min(j);
+        for [p, q, s] in (0..30).map(|n| [n / 15, n / 5 % 3, n % 5]) {
+            let mut expected = 0.0;
+            for vector in (0..factors.n_vectors()).map(|x| factors.vector(x)) {
+                for (i, j, k, l) in (0..256).map(|n| (n / 64, n / 16 % 4, n / 4 % 4, n % 4)) {
+                    let coefficients = c[0][(i, p)] * c[1][(j, q)] * c[2][(k, 0)] * c[3][(l, s)];
+                    expected += coefficients * vector[pair(i, j)] * vector[pair(k, l)];
+                }
+            }
+            assert_approx_eq!(abs => integrals[[p, q, 0, s]], expected, 1e-13, "({p} {q}|0 {s})");
+        }
+    }
+
+    #[test]
+    fn test_factorized_h2o_vs_pyscf() {
+        let basis = h2o();
+        let c = orbitals(basis.n_functions(), H2O_DIMS);
+        let integrals = transform_unlimited(&cholesky(&basis, 1e-12), c.each_ref());
+        for (position, (&computed, &expected)) in integrals.as_slice().iter().zip(H2O_INTEGRALS).enumerate() {
+            assert_approx_eq!(abs => computed, expected, 1e-10, "element {position}");
+        }
+    }
+
+    #[test]
+    fn test_factorized_same_pairs() {
+        // The same orbitals in the same matrices and in copies of them take different paths.
+        let basis = s_functions(9);
+        let factors = cholesky(&basis, 1e-8);
+        assert!(factors.n_vectors() > BATCH_SIZE, "{} vectors", factors.n_vectors());
+        let [p, q, ..] = orbitals(9, [4, 6, 0, 0]);
+        let same = transform_unlimited(&factors, [&p, &q, &p, &q]);
+        let copies = transform_unlimited(&factors, [&p, &q, &p.clone(), &q.clone()]);
+        assert_eq!(same.dims(), copies.dims());
+        assert_approx_eq!(abs iter => same.as_slice(), copies.as_slice(), 1e-11);
+        // Only one of the pairs' orbitals is shared.
+        let mixed = transform_unlimited(&factors, [&p, &q, &p, &p]);
+        let expected = transform_unlimited(&factors, [&p, &q, &p.clone(), &p.clone()]);
+        assert_eq!(mixed.dims(), [4, 6, 4, 4]);
+        assert_approx_eq!(abs iter => mixed.as_slice(), expected.as_slice(), 1e-11);
+    }
+
+    #[test]
+    fn test_factorized_parts_within_the_budget() {
+        let basis = s_functions(6);
+        let factors = cholesky(&basis, 1e-6);
+        let n_vectors = factors.n_vectors();
+        assert!(n_vectors > 5, "{n_vectors} vectors");
+        let [p, q, r, s] = orbitals(6, [2, 4, 3, 5]);
+        // The transformed vectors have the pairs pq and rs, or pq alone if rs is the same.
+        for (sets, per_vector) in [([&p, &q, &r, &s], 2 * 4 + 3 * 5), ([&p, &q, &p, &q], 2 * 4)] {
+            let expected = transform_unlimited(&factors, sets);
+            let result = 8 * expected.as_slice().len();
+            for n_at_once in [1, 5, n_vectors] {
+                let budget = MemoryBudget::new(result + 8 * per_vector * n_at_once + 7);
+                let integrals = transform(&factors, sets, &budget).unwrap();
+                assert_eq!(budget.used(), result, "{n_at_once} vectors at a time");
+                assert_approx_eq!(
+                    abs iter => integrals.as_slice(), expected.as_slice(), 1e-12, "{n_at_once} vectors at a time"
+                );
+            }
+            let budget = MemoryBudget::new(result + 8 * per_vector - 1);
+            let error = transform(&factors, sets, &budget).unwrap_err();
+            assert!(
+                matches!(&error, MemoryError::ExceedsBudget { purpose, .. } if purpose == "transformed vectors"),
+                "{error:?}"
+            );
+            assert_eq!(budget.used(), 0);
+        }
+    }
+
+    #[test]
     fn test_nothing_to_transform() {
         // No orbitals in one of the sets, and no functions.
         let basis = s_functions(3);
-        let eri = compute(&basis);
-        for empty in 0..4 {
-            let mut dims = [2; 4];
-            dims[empty] = 0;
-            let integrals = transform_unlimited(&eri, orbitals(3, dims).each_ref());
-            assert_eq!((integrals.dims(), integrals.as_slice().len()), (dims, 0));
+        let (eri, factors) = (compute(&basis), cholesky(&basis, 1e-6));
+        for source in [EriSource::from(&eri), EriSource::from(&factors)] {
+            for empty in 0..4 {
+                let mut dims = [2; 4];
+                dims[empty] = 0;
+                let integrals = transform_unlimited(source, orbitals(3, dims).each_ref());
+                assert_eq!((integrals.dims(), integrals.as_slice().len()), (dims, 0));
+            }
         }
         let basis = AoBasis::new(Vec::new());
-        let integrals = transform_unlimited(&compute(&basis), orbitals(0, [0; 4]).each_ref());
-        assert!(integrals.as_slice().is_empty());
+        let (eri, factors) = (compute(&basis), cholesky(&basis, 1e-6));
+        for source in [EriSource::from(&eri), EriSource::from(&factors)] {
+            // Orbitals without functions give integrals of zero.
+            let integrals = transform_unlimited(source, orbitals(0, [1; 4]).each_ref());
+            assert_eq!(integrals.as_slice(), [0.0]);
+        }
     }
 
     #[test]

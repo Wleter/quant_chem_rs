@@ -213,6 +213,11 @@ impl<'a> EriFactors<'a> {
         MatrixRef::from_column_major_slice(&self.values, triangle_len(self.n_functions()), self.n_vectors)
     }
 
+    /// Returns the elements of the vectors, one vector after another.
+    pub fn as_slice(&self) -> &[f64] {
+        &self.values
+    }
+
     /// Returns the vector `L_p`, column `p` of [`vectors`](Self::vectors).
     ///
     /// # Panics

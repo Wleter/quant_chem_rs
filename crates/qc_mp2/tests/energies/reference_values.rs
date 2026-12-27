@@ -78,3 +78,28 @@ pub(super) const OH_CC_PVDZ: Mp2Reference = Mp2Reference {
     same_spin: -0.03680950921470964,
     opposite_spin: -0.11418838375014115,
 };
+
+/// Water in cc-pVDZ, RHF, with integrals fitted in def2-universal-JKFIT.
+pub(super) const H2O_FITTED: Mp2Reference = Mp2Reference {
+    atoms: &[
+        ("O", [0.0, -0.143225816552, 0.0]),
+        ("H", [1.638036840407, 1.136548822547, 0.0]),
+        ("H", [-1.638036840407, 1.136548822547, 0.0]),
+    ],
+    multiplicity: 1,
+    hartree_fock: -75.98976274456614,
+    same_spin: -0.053210871584005115,
+    opposite_spin: -0.16110702515245567,
+};
+
+/// OH (²Π) in cc-pVDZ, UHF, with integrals fitted in def2-universal-JKFIT.
+pub(super) const OH_FITTED: Mp2Reference = Mp2Reference {
+    atoms: &[
+        ("O", [0.0, 0.0, 0.0]),
+        ("H", [0.0, 0.0, 1.8324]),
+    ],
+    multiplicity: 2,
+    hartree_fock: -75.39382310406698,
+    same_spin: -0.036925332673079445,
+    opposite_spin: -0.11408473417735475,
+};

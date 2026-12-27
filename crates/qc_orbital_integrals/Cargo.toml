@@ -6,13 +6,13 @@ edition.workspace = true
 [dependencies]
 qc_integral.workspace = true
 qc_matrix.workspace = true
+qc_shell.workspace = true
 qc_tensor.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
 
 [dev-dependencies]
 criterion.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
-qc_shell.workspace = true
 
 [[bench]]
 name = "transform"
