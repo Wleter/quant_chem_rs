@@ -10,15 +10,20 @@ use qc_basis::{
     AoBasisError,
     BasisSet,
 };
+use qc_core_potential::UnsupportedLocalPower;
 use qc_hartree_fock::{
     RohfSettings,
     UhfSettings,
 };
-use qc_molecule::Molecule;
 use qc_molecule::input::{
     MoleculeInput,
     MoleculeInputError,
 };
+use qc_molecule::{
+    Molecule,
+    MoleculeError,
+};
+use qc_operator::CorePotentials;
 use qc_scan::input::{
     ScanInput,
     ScanInputError,
@@ -122,7 +127,8 @@ pub struct CalculationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ScanSection")]
     pub scan: Option<ScanSection>,
-    /// The basis set.
+    /// The basis set. An effective core potential that it has for an element is always used. The
+    /// charge and multiplicity in `molecule` are those of the whole molecule, with all electrons.
     pub basis: BasisInput,
     /// Which symmetry of the molecule the calculation uses.
     #[serde(default)]
@@ -336,6 +342,12 @@ pub enum CalculationInputError {
     /// The basis set doesn't fit the molecule, e.g. it has no functions for one of its elements.
     #[error("`basis`: {0}")]
     AoBasis(#[from] AoBasisError),
+    /// The effective core potentials of the basis set leave a molecule that can't exist.
+    #[error("`basis`: with the effective core potentials of the basis set, {0}")]
+    CoreElectrons(MoleculeError),
+    /// An effective core potential of the basis set has a term without integrals.
+    #[error("`basis`: {0}")]
+    CorePotential(#[from] UnsupportedLocalPower),
     /// The `integrals` section is invalid, or its auxiliary basis set doesn't fit the molecule.
     #[error("`integrals`: {0}")]
     Integrals(#[from] IntegralsInputError),
@@ -384,6 +396,7 @@ pub struct ResolvedInput {
     molecule: Molecule,
     basis_set: BasisSet,
     ao_basis: AoBasis,
+    core_potentials: CorePotentials,
     symmetry: Symmetry,
     integrals: Integrals<AoBasis>,
     memory: MemoryBudget,
@@ -513,7 +526,7 @@ fn default_memory() -> Result<MemoryInput, CalculationInputError> {
 
 impl ResolvedInput {
     /// Builds the molecule of `input`, an input without `scan` whose defaults are filled in, its
-    /// basis functions, its symmetry and the settings of the method.
+    /// basis functions and effective core potentials, its symmetry and the settings of the method.
     pub(crate) fn new(
         input: CalculationInput,
         base_dir: &Path,
@@ -521,7 +534,11 @@ impl ResolvedInput {
         integrals: &Integrals<BasisSet>,
         memory: MemoryBudget,
     ) -> Result<Self, CalculationInputError> {
-        let molecule = input.molecule.to_molecule(base_dir)?;
+        let molecule = input
+            .molecule
+            .to_molecule(base_dir)?
+            .with_core_electrons(|element| basis_set.core_electrons(element))
+            .map_err(CalculationInputError::CoreElectrons)?;
         if let (MethodInput::Rhf { .. }, multiplicity @ 2..) = (&input.method, molecule.multiplicity()) {
             return Err(CalculationInputError::NotSinglet { multiplicity });
         }
@@ -529,6 +546,7 @@ impl ResolvedInput {
             return Err(CalculationInputError::FollowWithRhf);
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
+        let core_potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element))?;
         let integrals = integrals.on_molecule(&molecule)?;
         let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
         let method = match &input.method {
@@ -554,6 +572,7 @@ impl ResolvedInput {
             molecule,
             basis_set,
             ao_basis,
+            core_potentials,
             symmetry,
             integrals,
             memory,
@@ -577,7 +596,7 @@ impl ResolvedInput {
         &self.input
     }
 
-    /// Returns the molecule, in bohr.
+    /// Returns the molecule, in bohr, without the electrons that effective core potentials replace.
     pub fn molecule(&self) -> &Molecule {
         &self.molecule
     }
@@ -590,6 +609,11 @@ impl ResolvedInput {
     /// Returns the basis functions on the atoms of the molecule.
     pub fn ao_basis(&self) -> &AoBasis {
         &self.ao_basis
+    }
+
+    /// Returns the effective core potentials of the atoms, those of the basis set.
+    pub fn core_potentials(&self) -> &CorePotentials {
+        &self.core_potentials
     }
 
     /// Returns the symmetry the calculation uses.
@@ -730,6 +754,72 @@ pub(crate) mod tests {
         assert_eq!(second.symmetry(), &Symmetry::None);
         assert_eq!(second.method(), first.method());
         assert_eq!(second.memory().limit(), first.memory().limit());
+    }
+
+    #[test]
+    fn test_core_potentials() {
+        let text = "{ molecule: { charge: 1, multiplicity: 1, unit: 'bohr', atoms: [
+                { element: 'Rb', position: [0, 0, 0] },
+                { element: 'He', position: [0, 0, 6] },
+                { element: 'Rb', position: [0, 0, 9], ghost: true } ] },
+            basis: { file: 'qc_basis/test_data/def2-svp_he_rb.json' }, method: 'rhf' }";
+        let first = resolve(text).unwrap();
+        let core_electrons: Vec<_> = first.molecule().atoms().iter().map(|atom| atom.core_electrons).collect();
+        assert_eq!(core_electrons, [28, 0, 0]);
+        // Rb⁺ has 36 electrons, He 2.
+        assert_eq!(first.molecule().n_electrons(), 38 - 28);
+        assert!(!first.core_potentials().is_empty());
+        assert!(first.core_potentials().fit(first.molecule()));
+
+        // The input keeps the molecule with all electrons.
+        let value = serde_json::to_value(first.input()).unwrap();
+        let second = resolve_single_point(deserialize_validated(value).unwrap(), &crates_dir()).unwrap();
+        assert_eq!(second.molecule(), first.molecule());
+        assert_eq!(second.core_potentials(), first.core_potentials());
+
+        assert!(resolve(&water_input("")).unwrap().core_potentials().is_empty());
+    }
+
+    #[test]
+    fn test_core_potential_errors() {
+        // One s shell and a potential whose local part has the term c r^(n − 2) exp(−ζ r²).
+        let input = |element: &str, charge: i32, core_electrons: u32, n: u32| {
+            let input = format!(
+                "{{ molecule: {{ charge: {charge}, multiplicity: 1, unit: 'bohr', atoms: [{{ element: '{element}', position: [0, 0, 0] }}] }},
+                    basis: {{ elements: {{ {element}: {{
+                        electron_shells: [{{ function_type: 'gto', angular_momentum: [0], exponents: [0.5], coefficients: [[1]] }}],
+                        ecp_electrons: {core_electrons},
+                        ecp_potentials: [{{ ecp_type: 'scalar_ecp', angular_momentum: [1], r_exponents: [{n}],
+                            gaussian_exponents: [1.5], coefficients: [[2]] }}] }} }} }},
+                    method: 'rhf' }}"
+            );
+            resolve(&input)
+        };
+        assert_eq!(input("Be", 0, 2, 2).unwrap().molecule().n_electrons(), 2);
+
+        let error = input("Be", 0, 2, 1).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                CalculationInputError::CorePotential(UnsupportedLocalPower { power: -1 })
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().starts_with("`basis`: "), "{error}");
+
+        // Without its core electrons the atom has less charge than the molecule needs.
+        let error = input("Be", 4, 2, 2).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                CalculationInputError::CoreElectrons(MoleculeError::ChargeTooLarge {
+                    charge: 4,
+                    nuclear_charge: 2
+                })
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().starts_with("`basis`: "), "{error}");
     }
 
     #[test]

@@ -80,3 +80,15 @@ pub(crate) const OH_MINUS: PropertyReference = PropertyReference {
     mulliken: &[-0.991472091405809, -0.00852790859418251],
     lowdin: &[-1.0646272710568123, 0.06462727105684452],
 };
+
+/// RbHe⁺ away from the origin in def2-SVP, spherical functions.
+pub(crate) const RBHE_CATION: PropertyReference = PropertyReference {
+    atoms: &[
+        ("Rb", [0.5, -0.4, 0.3]),
+        ("He", [0.5, 2.6, 4.3]),
+    ],
+    charge: 1,
+    dipole: [0.49999999999999467, -0.37248199957845074, 0.3366906672287282],
+    mulliken: &[0.9842141693026143, 0.015785830697377712],
+    lowdin: &[0.9333980160744488, 0.06660198392554473],
+};

@@ -9,6 +9,7 @@ independently of the input files, in bohr:
 - He2+ in aug-cc-pVTZ at several distances `R`, with UHF and with ROHF, following instabilities. For ROHF
   the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
+- RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
 - He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), and H and H2 with ROHF, in aug-cc-pVTZ, in Jacobi coordinates: the distance
   `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom and to the
   second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
@@ -38,11 +39,13 @@ LI2_UHF_DISTANCES = [6.0, 8.0, 15.0]
 LI2_TRIPLET_DISTANCES = [5.0, 8.0, 12.0]
 HE2_CATION_DISTANCES = [2.0, 3.4, 6.0]
 HE2_CATION_ROHF_DISTANCES = [3.0, 3.4, 6.0]
+RBHE_CATION_DISTANCES = [4.5, 6.5, 12.0]
 HE_H2_DISTANCES = [3.0, 9.0, 20.0]
 H_H2_DISTANCES = [2.0, 4.0, 10.0]
 N_ANGLES = 2
 CC_PVTZ_LI = BASIS_FILES / "cc-pvtz_li.json"
 AUG_CC_PVTZ_H_HE = BASIS_FILES / "aug-cc-pvtz_h_he.json"
+DEF2_QZVPPD_HE_RB = BASIS_FILES / "def2-qzvppd_he_rb.json"
 
 Point = dict[str, dict[str, float] | float | list[float]]
 
@@ -123,6 +126,15 @@ def he2_cation_rohf_points() -> list[Point]:
     return points
 
 
+def rbhe_cation_points() -> list[Point]:
+    """Returns the points of `test_inputs/rbhe_cation.json5`."""
+    points = []
+    for r in RBHE_CATION_DISTANCES:
+        atoms: Atoms = [("Rb", (0.0, 0.0, -r / 2)), ("He", (0.0, 0.0, r / 2))]
+        points.append(point({"R": r}, solve(atoms, DEF2_QZVPPD_HE_RB, charge=1)))
+    return points
+
+
 def atom_h2_geometries(atom: str, distances: list[float]) -> list[tuple[dict[str, float], Atoms]]:
     """Returns the variables and the atoms of the points of a scan of `atom` and H2, `distances` for each angle."""
     nodes, _ = np.polynomial.legendre.leggauss(N_ANGLES)
@@ -171,6 +183,7 @@ def main() -> None:
         "li2_triplet_rohf": li2_triplet_points,
         "he2_cation_uhf": he2_cation_points,
         "he2_cation_rohf": he2_cation_rohf_points,
+        "rbhe_cation": rbhe_cation_points,
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,
         "h_h2_rohf": h_h2_points,

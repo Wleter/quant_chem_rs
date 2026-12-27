@@ -42,9 +42,9 @@ pub struct SystemSummary {
     pub atoms: Vec<AtomSummary>,
     /// The number of basis functions.
     pub n_functions: usize,
-    /// The number of spin-up electrons.
+    /// The number of spin-up electrons, without those replaced by effective core potentials.
     pub n_alpha: usize,
-    /// The number of spin-down electrons.
+    /// The number of spin-down electrons, without those replaced by effective core potentials.
     pub n_beta: usize,
     /// The point group used: `D∞h`, `C∞v`, `Cs` or `C1`.
     pub point_group: String,
@@ -75,6 +75,14 @@ pub struct ElementSummary {
     pub primitives: String,
     /// The contracted shells per angular momentum, such as `3s2p1d`.
     pub contracted: String,
+    /// The number of core electrons that the effective core potential of the basis set replaces on
+    /// every atom of the element that isn't a ghost; absent without a potential.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub core_electrons: u32,
+}
+
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 /// The basis functions on one atom in a [`SystemSummary`].
@@ -141,7 +149,7 @@ impl ResolvedInput {
                 let shells = basis_set
                     .shells(element)
                     .expect("the AO basis was built, so the basis set has every element");
-                element_summary(element, shells)
+                element_summary(element, shells, basis_set.core_electrons(element))
             })
             .collect();
 
@@ -201,7 +209,7 @@ fn atom_summaries(resolved: &ResolvedInput) -> Vec<AtomSummary> {
 ///
 /// Primitives are counted once per distinct exponent of an angular momentum, so that a general
 /// contraction, whose contracted functions share their primitives, counts each primitive once.
-fn element_summary(element: Element, shells: &[ContractedShell]) -> ElementSummary {
+fn element_summary(element: Element, shells: &[ContractedShell], core_electrons: u32) -> ElementSummary {
     // Exponents compared by their bits: equal values from one file are bit-identical.
     let mut exponents: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
     let mut contracted: BTreeMap<usize, usize> = BTreeMap::new();
@@ -221,6 +229,7 @@ fn element_summary(element: Element, shells: &[ContractedShell]) -> ElementSumma
         element,
         primitives: shell_counts(primitives),
         contracted: shell_counts(contracted),
+        core_electrons,
     }
 }
 
@@ -284,6 +293,7 @@ mod tests {
             element: element(symbol),
             primitives: primitives.to_owned(),
             contracted: contracted.to_owned(),
+            core_electrons: 0,
         };
         // The molecule lies in the yz plane. Odd under x → −x (a″) are p_x and d_xy, d_xz on O
         // and p_x on each H: 6 of 24 functions.
@@ -339,6 +349,27 @@ mod tests {
         assert_eq!(summary.point_group, "D∞h");
         assert_eq!(summary.blocks, [block("σg", 4, 2), block("σu", 2, 1)]);
         assert_eq!((summary.n_functions, summary.n_orbitals), (6, 3));
+    }
+
+    #[test]
+    fn test_core_potentials() {
+        let summary = summarise(
+            "{ molecule: { charge: 1, multiplicity: 1, unit: 'bohr', atoms: [
+                    { element: 'Rb', position: [0, 0, 0] }, { element: 'He', position: [0, 0, 6] } ] },
+                basis: { file: 'qc_basis/test_data/def2-svp_he_rb.json' }, method: 'rhf' }",
+        );
+        let core_electrons: Vec<_> = summary.elements.iter().map(|element| element.core_electrons).collect();
+        assert_eq!(core_electrons, [0, 28]);
+        assert_eq!((summary.n_alpha, summary.n_beta), (5, 5));
+
+        // The number is left out for elements without a potential, and optional when read.
+        let elements = serde_json::to_value(&summary.elements).unwrap();
+        assert_eq!(elements[0].get("core_electrons"), None);
+        assert_eq!(elements[1]["core_electrons"], 28);
+        assert_eq!(
+            serde_json::from_value::<Vec<ElementSummary>>(elements).unwrap(),
+            summary.elements
+        );
     }
 
     #[test]

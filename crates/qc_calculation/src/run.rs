@@ -199,6 +199,7 @@ impl ResolvedInput {
     /// Adds the results of the method to `output` and the times of its parts to `timings`. After an
     /// error they hold what was found before it.
     fn run_method(&self, output: &mut CalculationOutput, timings: &mut Timings) -> Result<Solution, Box<dyn Error>> {
+        self.log_core_potentials();
         if self.input().output.system {
             output.system = Some(self.summary()?);
         }
@@ -227,6 +228,19 @@ impl ResolvedInput {
         }
     }
 
+    /// Logs the number of electrons that effective core potentials replace on the atoms of each
+    /// element.
+    fn log_core_potentials(&self) {
+        let atoms = self.molecule().atoms().iter();
+        let replaced: BTreeMap<_, _> = atoms
+            .filter(|atom| !atom.ghost && atom.core_electrons > 0)
+            .map(|atom| (atom.element, atom.core_electrons))
+            .collect();
+        for (element, core_electrons) in replaced {
+            info!("{element}: {core_electrons} core electrons replaced by the effective core potential of the basis set");
+        }
+    }
+
     /// Computes the integrals, runs the iterations of the method and its stability analysis with
     /// `solve`, which adds their times, and adds the results.
     fn run_hartree_fock(
@@ -239,12 +253,10 @@ impl ResolvedInput {
         let switches = &self.input().output;
 
         let system = timed("one-electron integrals", &mut timings.one_electron, || {
-            // The molecule of a resolved input has all its electrons.
-            let core_potentials = CorePotentials::default();
             ScfSystem::new(
                 self.molecule(),
                 self.ao_basis(),
-                &core_potentials,
+                self.core_potentials(),
                 self.symmetry(),
                 overlap_threshold,
             )
@@ -295,7 +307,12 @@ impl ResolvedInput {
             output.warnings.extend(warnings);
         }
         if switches.energy_components {
-            output.energy_components = Some(energy_components(self.molecule(), &mut *jk, &result.density));
+            output.energy_components = Some(energy_components(
+                self.molecule(),
+                self.core_potentials(),
+                &mut *jk,
+                &result.density,
+            ));
         }
         if switches.orbitals {
             output.orbitals = Some(result.orbitals);
@@ -419,7 +436,12 @@ fn convergence_summary(history: &[ScfIteration]) -> Option<ConvergenceSummary> {
 }
 
 /// Returns the parts of the Hartree–Fock energy of `density`.
-fn energy_components(molecule: &Molecule, jk: &mut dyn JkBuilder, density: &Density) -> EnergyComponents {
+fn energy_components(
+    molecule: &Molecule,
+    core_potentials: &CorePotentials,
+    jk: &mut dyn JkBuilder,
+    density: &Density,
+) -> EnergyComponents {
     let total = density.total();
     let spins = [density.alpha(), density.beta()];
     let (mut coulomb, mut exchange) = (0.0, 0.0);
@@ -437,6 +459,7 @@ fn energy_components(molecule: &Molecule, jk: &mut dyn JkBuilder, density: &Dens
     EnergyComponents {
         kinetic: expectation(&basis.matrix(&kinetic())),
         nuclear_attraction: expectation(&basis.matrix(&Potential::nuclei(molecule))),
+        core_potential: (!core_potentials.is_empty()).then(|| expectation(&basis.matrix(core_potentials))),
         coulomb,
         exchange,
         nuclear_repulsion: molecule.nuclear_repulsion(),
@@ -523,6 +546,9 @@ pub(crate) mod tests {
         O2_ROHF_CC_PVDZ,
         OH_CC_PVDZ,
         OH_ROHF_CC_PVDZ,
+        RB_DEF2_SVP,
+        RB_ROHF_DEF2_SVP,
+        RBHE_CATION_DEF2_SVP,
     };
     use super::*;
     use crate::input::tests::{
@@ -683,8 +709,53 @@ pub(crate) mod tests {
             assert_approx_eq!(abs => parts.coulomb, reference.coulomb, 1e-8, "{name} coulomb");
             assert_approx_eq!(abs => parts.exchange, reference.exchange, 1e-8, "{name} exchange");
             assert_approx_eq!(abs => parts.nuclear_repulsion, reference.nuclear_repulsion, 1e-12, "{name} repulsion");
+            assert_eq!(parts.core_potential, None, "{name}");
             let sum = parts.kinetic + parts.nuclear_attraction + parts.coulomb + parts.exchange + parts.nuclear_repulsion;
             assert_approx_eq!(abs => sum, output.energy.unwrap().total, 1e-11, "{name} sum");
+        }
+    }
+
+    #[test]
+    fn test_core_potentials_vs_pyscf() {
+        let tight = "output: { energy_components: true },
+            scf: { convergence: { energy: [1e-11, 'Hartree'], commutator: [1e-10, 'Hartree'] } }";
+        let rubidium = "{ element: 'Rb', position: [0, 0, 0] }";
+        let cation = format!("{rubidium}, {{ element: 'He', position: [0, 0, 6] }}");
+        let cation = input(&cation, "def2-svp_he_rb", tight).replace("charge: 0", "charge: 1");
+        let atom = uhf_input(rubidium, 2, tight).replace("cc-pvdz_h_c_n_o", "def2-svp_he_rb");
+        for (name, input, reference, n_alpha) in [
+            ("RbHe+", &cation, RBHE_CATION_DEF2_SVP, 5),
+            ("Rb", &atom, RB_DEF2_SVP, 5),
+            ("Rb, ROHF", &atom.replace("'uhf'", "'rohf'"), RB_ROHF_DEF2_SVP, 5),
+        ] {
+            let output = run(input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            assert_eq!(output.warnings, [""; 0], "{name}");
+            let total = output.energy.unwrap().total;
+            assert_approx_eq!(abs => total, reference.total, 1e-9, "{name}");
+            let system = output.system.unwrap();
+            assert_eq!(system.n_alpha, n_alpha, "{name}");
+            assert_eq!(system.elements.last().unwrap().core_electrons, 28, "{name}");
+
+            let (parts, expected) = (output.energy_components.unwrap(), reference.components);
+            let core_potential = parts.core_potential.unwrap();
+            for (part, value, expected) in [
+                ("kinetic", parts.kinetic, expected.kinetic),
+                ("attraction", parts.nuclear_attraction, expected.nuclear_attraction),
+                ("core potential", core_potential, expected.core_potential.unwrap()),
+                ("coulomb", parts.coulomb, expected.coulomb),
+                ("exchange", parts.exchange, expected.exchange),
+                ("repulsion", parts.nuclear_repulsion, expected.nuclear_repulsion),
+            ] {
+                assert_approx_eq!(abs => value, expected, 1e-8, "{name} {part}");
+            }
+            let sum = parts.kinetic
+                + parts.nuclear_attraction
+                + core_potential
+                + parts.coulomb
+                + parts.exchange
+                + parts.nuclear_repulsion;
+            assert_approx_eq!(abs => sum, total, 1e-11, "{name} sum");
         }
     }
 

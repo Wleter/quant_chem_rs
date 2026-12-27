@@ -173,6 +173,11 @@ fn test_h_h2_rohf_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf", DipoleSign::Definite);
 }
 
+#[test]
+fn test_rbhe_cation_vs_pyscf() {
+    compare_scan_with_pyscf("rbhe_cation", DipoleSign::Definite);
+}
+
 /// The examples are too long to run here, but they have to stay valid, with their basis files.
 #[test]
 fn test_examples_are_valid() {

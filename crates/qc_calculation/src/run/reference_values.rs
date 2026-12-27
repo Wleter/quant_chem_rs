@@ -11,6 +11,7 @@ pub(super) const H2O_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 75.56012819661159,
         nuclear_attraction: -196.52353685764305,
+        core_potential: None,
         coulomb: 45.809222996541905,
         exchange: -8.837977217239514,
         nuclear_repulsion: 8.00236706181077,
@@ -24,6 +25,7 @@ pub(super) const N2_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 108.71644320315994,
         nuclear_attraction: -302.96157570671545,
+        core_potential: None,
         coulomb: 74.77481548276836,
         exchange: -13.109680226244407,
         nuclear_repulsion: 23.625843780135007,
@@ -37,6 +39,7 @@ pub(super) const O2_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 149.54368687962648,
         nuclear_attraction: -411.1245260811271,
+        core_potential: None,
         coulomb: 100.24654101182296,
         exchange: -16.33901883802379,
         nuclear_repulsion: 28.045574057843996,
@@ -50,6 +53,7 @@ pub(super) const OH_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 75.38276513086684,
         nuclear_attraction: -188.12332834352415,
+        core_potential: None,
         coulomb: 41.567954210170576,
         exchange: -8.58709684759313,
         nuclear_repulsion: 4.365858982754857,
@@ -63,6 +67,7 @@ pub(super) const O2_ROHF_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 149.48236247663286,
         nuclear_attraction: -411.0553056724421,
+        core_potential: None,
         coulomb: 100.21166241585806,
         exchange: -16.29236166718259,
         nuclear_repulsion: 28.045574057843996,
@@ -76,9 +81,52 @@ pub(super) const OH_ROHF_CC_PVDZ: EnergyReference = EnergyReference {
     components: EnergyComponents {
         kinetic: 75.37352736037167,
         nuclear_attraction: -188.11418036258738,
+        core_potential: None,
         coulomb: 41.56310082635226,
         exchange: -8.57831808241042,
         nuclear_repulsion: 4.365858982754857,
+    },
+    s_squared: 0.75,
+};
+
+/// RbHe+ at R = 6.0 bohr in def2-SVP, spherical functions.
+pub(super) const RBHE_CATION_DEF2_SVP: EnergyReference = EnergyReference {
+    total: -26.51831748023794,
+    components: EnergyComponents {
+        kinetic: 10.372463081566206,
+        nuclear_attraction: -61.27847866726068,
+        core_potential: Some(3.65130983452399),
+        coulomb: 22.073398106390115,
+        exchange: -4.337009835457565,
+        nuclear_repulsion: 3.0,
+    },
+    s_squared: 0.0,
+};
+
+/// The Rb atom in def2-SVP, spherical functions, UHF.
+pub(super) const RB_DEF2_SVP: EnergyReference = EnergyReference {
+    total: -23.802374017388505,
+    components: EnergyComponents {
+        kinetic: 7.592746800571222,
+        nuclear_attraction: -50.711485975024225,
+        core_potential: Some(3.6638412046935547),
+        coulomb: 19.051840187707224,
+        exchange: -3.3993162353362765,
+        nuclear_repulsion: 0.0,
+    },
+    s_squared: 0.7503007274795106,
+};
+
+/// The Rb atom in def2-SVP, spherical functions, ROHF.
+pub(super) const RB_ROHF_DEF2_SVP: EnergyReference = EnergyReference {
+    total: -23.802270144624494,
+    components: EnergyComponents {
+        kinetic: 7.5928245207467855,
+        nuclear_attraction: -50.71076441162787,
+        core_potential: Some(3.663840318234088),
+        coulomb: 19.050962727230555,
+        exchange: -3.399133299208053,
+        nuclear_repulsion: 0.0,
     },
     s_squared: 0.75,
 };

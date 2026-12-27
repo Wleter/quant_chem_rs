@@ -1,12 +1,15 @@
 """Reference total energies, energy components and ⟨S²⟩ for the `qc_calculation` tests, from PySCF.
 
-Systems, all spherical cc-pVDZ with the basis data of the `qc_basis` test fixtures and geometries
-in bohr: water and N2 as in `rhf.py`, triplet O2 and OH as in `uhf.py`, solved by UHF and by ROHF.
+Systems, with spherical functions, the basis data of the `qc_basis` test fixtures and geometries in
+bohr: in cc-pVDZ water and N2 as in `rhf.py`, triplet O2 and OH as in `uhf.py`, solved by UHF and by
+ROHF; in def2-SVP, with an effective core potential for Rb, RbHe+ at R = 6.0 and the Rb atom by UHF and
+by ROHF.
 
 The components of the energy, with the density matrices `P_a` and `P_b` of the electrons of each
 spin and `P = P_a + P_b`:
 
 - kinetic energy `tr(P T)` and attraction to the nuclei `tr(P V)`;
+- the energy `tr(P U)` in the effective core potentials, if there are any;
 - Coulomb energy `1/2 tr(P J[P])` and exchange energy `-1/2 (tr(P_a K[P_a]) + tr(P_b K[P_b]))`;
 - the repulsion of the nuclei.
 
@@ -14,13 +17,19 @@ Usage (from the repository root):
     uv run reference_scripts/energy_components.py > crates/qc_calculation/src/run/reference_values.rs
 """
 
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import PyscfShell, read_basis
+from core_potential_integrals import read_core_potentials
 from pyscf import gto, scf
 from rhf import CC_PVDZ_HCNO, H2O, N2, Atoms
-from uhf import O2, OH
+from uhf import O2, OH, ORIGIN
+
+DEF2_SVP = Path("crates/qc_basis/test_data/def2-svp_he_rb.json")
 
 
 def trace(density: np.ndarray, matrix: object) -> float:
@@ -37,12 +46,24 @@ def print_system(
     multiplicity: int = 1,
     symmetry: str | None = None,
     restricted: bool = False,
+    charge: int = 0,
+    core_potentials: dict[str, list[Any]] | None = None,
 ) -> None:
     """Prints the total energy of one system, its components and ⟨S²⟩, from RHF for a singlet and otherwise
     from UHF, or ROHF if `restricted`, solved in the point group `symmetry` if given."""
     symbols = {symbol for symbol, _ in atoms}
     used_basis = {symbol: shells for symbol, shells in basis.items() if symbol in symbols}
-    mol = gto.M(atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0)
+    ecp = {symbol: potential for symbol, potential in (core_potentials or {}).items() if symbol in symbols}
+    mol = gto.M(
+        atom=atoms,
+        unit="Bohr",
+        basis=used_basis,
+        ecp=ecp,
+        charge=charge,
+        spin=multiplicity - 1,
+        symmetry=symmetry or False,
+        verbose=0,
+    )
     if symmetry is not None:
         assert mol.groupname == symmetry, f"{name}: PySCF found {mol.groupname}"
     mf = scf.RHF(mol) if multiplicity == 1 else scf.ROHF(mol) if restricted else scf.UHF(mol)
@@ -62,6 +83,7 @@ def print_system(
     components = {
         "kinetic": trace(density, mol.intor("int1e_kin")),
         "nuclear_attraction": trace(density, mol.intor("int1e_nuc")),
+        "core_potential": trace(density, mol.intor("ECPscalar")) if ecp else 0.0,
         "coulomb": trace(density, coulomb[0] + coulomb[1]) / 2,
         "exchange": -(trace(alpha, exchange[0]) + trace(beta, exchange[1])) / 2,
         "nuclear_repulsion": float(mol.energy_nuc()),
@@ -73,7 +95,10 @@ def print_system(
     print(f"    total: {float(total)!r},")
     print("    components: EnergyComponents {")
     for component, energy in components.items():
-        print(f"        {component}: {energy!r},")
+        value = repr(energy)
+        if component == "core_potential":
+            value = f"Some({energy!r})" if ecp else "None"
+        print(f"        {component}: {value},")
     print("    },")
     s_squared = 0.0 if multiplicity == 1 else float(mf.spin_square()[0])
     print(f"    s_squared: {s_squared!r},")
@@ -97,6 +122,15 @@ def main() -> None:
     print_system("O2_ROHF_CC_PVDZ", description, O2, cc_pvdz, 3, "Dooh", restricted=True)
     description = "OH at R = 1.8324 bohr in cc-pVDZ, spherical functions, ROHF."
     print_system("OH_ROHF_CC_PVDZ", description, OH, cc_pvdz, 2, restricted=True)
+    basis, ecp = read_basis(DEF2_SVP), read_core_potentials(DEF2_SVP)
+    rb: Atoms = [("Rb", ORIGIN)]
+    description = "RbHe+ at R = 6.0 bohr in def2-SVP, spherical functions."
+    rbhe: Atoms = [*rb, ("He", (0.0, 0.0, 6.0))]
+    print_system("RBHE_CATION_DEF2_SVP", description, rbhe, basis, charge=1, core_potentials=ecp)
+    description = "The Rb atom in def2-SVP, spherical functions, UHF."
+    print_system("RB_DEF2_SVP", description, rb, basis, 2, core_potentials=ecp)
+    description = "The Rb atom in def2-SVP, spherical functions, ROHF."
+    print_system("RB_ROHF_DEF2_SVP", description, rb, basis, 2, restricted=True, core_potentials=ecp)
 
 
 if __name__ == "__main__":

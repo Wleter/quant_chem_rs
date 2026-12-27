@@ -1,9 +1,7 @@
 //! Reference molecules and their densities for the tests of this crate.
 
-use qc_basis::test_utils::{
-    CC_PVDZ_HCNO,
-    ao_basis,
-};
+use qc_basis::BasisSet;
+use qc_basis::test_utils::CC_PVDZ_HCNO;
 use qc_hartree_fock::rhf;
 use qc_integral::EriTensor;
 use qc_jk::InCoreJk;
@@ -30,7 +28,10 @@ use qc_utils::memory::MemoryBudget;
 /// of about 1e-10.
 pub(crate) const PYSCF_TOLERANCE: f64 = 1e-8;
 
-/// A molecule with the properties of its RHF density in cc-pVDZ.
+/// def2-SVP of He and Rb, with an effective core potential for Rb.
+const DEF2_SVP_HE_RB: &str = include_str!("../../qc_basis/test_data/def2-svp_he_rb.json");
+
+/// A molecule with the properties of its RHF density.
 pub(crate) struct PropertyReference {
     /// Symbols, those of ghost atoms with the prefix `ghost-`, and positions in bohr.
     pub(crate) atoms: &'static [(&'static str, [f64; 3])],
@@ -58,9 +59,29 @@ impl PropertyReference {
 
 /// Returns the basis of `molecule` in cc-pVDZ and its tightly converged RHF density.
 pub(crate) fn solve(molecule: &Molecule, kind: ShellKind) -> (AoBasis, Density) {
-    let basis = ao_basis(molecule, CC_PVDZ_HCNO, kind);
+    let mut basis_set = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap();
+    basis_set.set_kind(kind);
+    solve_in(molecule, &basis_set)
+}
+
+/// Returns the molecule of `reference` without the core electrons that def2-SVP replaces by
+/// effective core potentials, its basis and its tightly converged RHF density.
+pub(crate) fn solve_def2_svp(reference: &PropertyReference) -> (Molecule, AoBasis, Density) {
+    let basis_set = BasisSet::from_bse_json(DEF2_SVP_HE_RB).unwrap();
+    let molecule = reference.molecule();
+    let molecule = molecule
+        .with_core_electrons(|element| basis_set.core_electrons(element))
+        .unwrap();
+    let (basis, density) = solve_in(&molecule, &basis_set);
+    (molecule, basis, density)
+}
+
+/// Returns the basis of `molecule` in `basis_set` and its tightly converged RHF density.
+fn solve_in(molecule: &Molecule, basis_set: &BasisSet) -> (AoBasis, Density) {
+    let basis = basis_set.ao_basis(molecule).unwrap();
+    let core_potentials = CorePotentials::new(molecule, |element| basis_set.core_potential(element)).unwrap();
     let symmetry = Symmetry::detect(molecule, &basis);
-    let system = ScfSystem::new(molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let system = ScfSystem::new(molecule, &basis, &core_potentials, &symmetry, 1e-8).unwrap();
     let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
     let settings = ScfSettings::new(Convergence {
         energy: 1e-11,

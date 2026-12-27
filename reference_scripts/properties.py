@@ -1,10 +1,11 @@
 """Reference dipole moments and atomic charges for the `qc_properties` tests, from PySCF densities.
 
-Systems, RHF in cc-pVDZ with the basis data of the `qc_basis` test fixtures and geometries in bohr:
+Systems, RHF in cc-pVDZ, if not said otherwise, with the basis data of the `qc_basis` test fixtures and geometries in bohr:
 
 - water (spherical and Cartesian functions), CO and HNO as in `rhf.py`;
 - `H2O_GHOST`: water with the basis functions of a hydrogen atom at a point without a nucleus;
-- `OH_MINUS`: OH- away from the origin, an ion, whose dipole moment depends on the origin.
+- `OH_MINUS`: OH- away from the origin, an ion, whose dipole moment depends on the origin;
+- `RBHE_CATION`: RbHe+ away from the origin in def2-SVP, with an effective core potential for Rb.
 
 Printed for each:
 
@@ -21,23 +22,28 @@ Usage (from the repository root):
 """
 
 import itertools
+from pathlib import Path
 
 import numpy as np
 import pyscf
 from ao_basis import read_basis
 from one_electron_integrals import rust_floats
+from core_potential_integrals import read_core_potentials
 from pyscf import gto, scf
 from rhf import CC_PVDZ_HCNO, CO, H2O, HNO, Atoms
 
 H2O_GHOST: Atoms = [*H2O, ("ghost-H", (1.0, -3.0, 0.5))]
+DEF2_SVP = Path("crates/qc_basis/test_data/def2-svp_he_rb.json")
+RBHE_CATION: Atoms = [("Rb", (0.5, -0.4, 0.3)), ("He", (0.5, 2.6, 4.3))]
 OH_MINUS: Atoms = [("O", (0.5, -0.4, 0.3)), ("H", (0.5, 0.7, 1.7))]
 
 
-def solve(atoms: Atoms, charge: int, cart: bool) -> tuple[scf.hf.RHF, gto.Mole, np.ndarray]:
+def solve(atoms: Atoms, charge: int, cart: bool, basis_file: Path) -> tuple[scf.hf.RHF, gto.Mole, np.ndarray]:
     """Returns the tightly converged RHF solution, the molecule and the density matrix."""
-    data = read_basis(CC_PVDZ_HCNO)
+    data, core_potentials = read_basis(basis_file), read_core_potentials(basis_file)
     basis = {symbol: data[symbol.removeprefix("ghost-")] for symbol, _ in atoms}
-    mol = gto.M(atom=atoms, unit="Bohr", basis=basis, charge=charge, cart=cart, verbose=0)
+    ecp = {symbol: core_potentials[symbol] for symbol, _ in atoms if symbol in core_potentials}
+    mol = gto.M(atom=atoms, unit="Bohr", basis=basis, ecp=ecp, charge=charge, cart=cart, verbose=0)
     mf = scf.RHF(mol)
     mf.conv_tol = 1e-11
     # The errors of the properties are linear in the gradient.
@@ -91,9 +97,16 @@ def lowdin_charges(mol: gto.Mole, density: np.ndarray) -> np.ndarray:
     return charges
 
 
-def print_system(name: str, description: str, atoms: Atoms, charge: int = 0, cart: bool = False) -> None:
+def print_system(
+    name: str,
+    description: str,
+    atoms: Atoms,
+    charge: int = 0,
+    cart: bool = False,
+    basis_file: Path = CC_PVDZ_HCNO,
+) -> None:
     """Prints the geometry of one system and its properties."""
-    mf, mol, density = solve(atoms, charge, cart)
+    mf, mol, density = solve(atoms, charge, cart, basis_file)
     _, mulliken = mf.mulliken_pop(mol, density, mol.intor("int1e_ovlp"), verbose=0)
     lowdin = lowdin_charges(mol, density)
     for charges in (mulliken, lowdin):
@@ -124,6 +137,8 @@ def main() -> None:
     print_system("CO", "CO at R = 2.132 bohr in cc-pVDZ, spherical functions.", CO)
     print_system("HNO", "HNO in cc-pVDZ, spherical functions.", HNO)
     print_system("OH_MINUS", "OH⁻ away from the origin in cc-pVDZ, spherical functions.", OH_MINUS, charge=-1)
+    description = "RbHe⁺ away from the origin in def2-SVP, spherical functions."
+    print_system("RBHE_CATION", description, RBHE_CATION, charge=1, basis_file=DEF2_SVP)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ from exact_integrals import gaussian_potential
 from mpmath import mp, mpf
 from one_electron_integrals import contracted_shells, exact_functions, rust_floats, to_axial_normalisation
 from pyscf import gto
+from pyscf.data.elements import ELEMENTS
 from pyscf.gto import ecp
 from scipy.special import sph_harm_y
 
@@ -105,6 +106,16 @@ def bse_terms(element: dict[str, Any]) -> tuple[list[Term], list[LocalTerm]]:
         )
     ]
     return [term for term in terms if term[0] < l_local], [term[1:] for term in terms if term[0] == l_local]
+
+
+def read_core_potentials(path: Path) -> dict[str, list[Any]]:
+    """Returns the ECPs in the BSE JSON file at `path` in PySCF's format, by element symbol."""
+    elements = json.loads(path.read_text())["elements"]
+    return {
+        str(ELEMENTS[int(z)]): pyscf_ecp(*bse_terms(element), core_electrons=element["ecp_electrons"])
+        for z, element in elements.items()
+        if "ecp_potentials" in element
+    }
 
 
 def panels(edges: np.ndarray, order: int) -> tuple[np.ndarray, np.ndarray]:

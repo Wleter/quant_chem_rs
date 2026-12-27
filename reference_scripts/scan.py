@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pyscf
 from ao_basis import read_basis
+from core_potential_integrals import read_core_potentials
 from pyscf import gto, scf
 from pyscf.scf import hf_symm, uhf_symm
 from rhf import CC_PVDZ_HCNO, Atoms
@@ -45,11 +46,13 @@ def he_h2(distance: float, theta: float) -> Atoms:
     return atom_h2("He", HE_H2_BOND, distance, theta)
 
 
-def solve(atoms: Atoms, basis_file: Path) -> scf.hf.RHF:
-    """Returns the converged restricted Hartree-Fock solution in the basis of a BSE JSON file."""
+def solve(atoms: Atoms, basis_file: Path, charge: int = 0) -> scf.hf.RHF:
+    """Returns the converged restricted Hartree-Fock solution in the basis of a BSE JSON file, with its
+    effective core potentials."""
     symbols = {symbol for symbol, _ in atoms}
     basis = {symbol: shells for symbol, shells in read_basis(basis_file).items() if symbol in symbols}
-    mf = scf.RHF(gto.M(atom=atoms, unit="Bohr", basis=basis, verbose=0))
+    ecp = {symbol: potential for symbol, potential in read_core_potentials(basis_file).items() if symbol in symbols}
+    mf = scf.RHF(gto.M(atom=atoms, unit="Bohr", basis=basis, ecp=ecp, charge=charge, verbose=0))
     mf.conv_tol = 1e-12
     mf.conv_tol_grad = 1e-8
     mf.kernel()

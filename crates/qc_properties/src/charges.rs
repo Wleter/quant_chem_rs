@@ -214,10 +214,12 @@ mod tests {
         H2O_GHOST,
         HNO,
         OH_MINUS,
+        RBHE_CATION,
     };
     use crate::test_utils::{
         PYSCF_TOLERANCE,
         solve,
+        solve_def2_svp,
     };
 
     /// Returns the Mulliken and Löwdin charges.
@@ -249,6 +251,14 @@ mod tests {
                 assert_approx_eq!(abs => sum, f64::from(reference.charge), 1e-11, "{name}, sum");
             }
         }
+    }
+
+    #[test]
+    fn test_core_potential_vs_pyscf() {
+        let (molecule, basis, density) = solve_def2_svp(&RBHE_CATION);
+        let [mulliken, lowdin] = both(&molecule, &basis, &density);
+        assert_approx_eq!(abs iter => mulliken, RBHE_CATION.mulliken, PYSCF_TOLERANCE);
+        assert_approx_eq!(abs iter => lowdin, RBHE_CATION.lowdin, PYSCF_TOLERANCE);
     }
 
     #[test]

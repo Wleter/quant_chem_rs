@@ -10,6 +10,8 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 | `li2_scan_uhf.json5` | The same curve with UHF, which dissociates correctly | `li2.py` |
 | `li2_triplet_scan.json5` | Lowest triplet state of Li2, the same distances, ROHF/cc-pVTZ | `li2.py` |
 | `he2_cation_scan.json5` | He2+ curve, 25 distances, UHF/aug-cc-pVTZ | `he2_cation.py` |
+| `rbhe_cation_scan.json5` | RbHe+ curve, 29 distances, RHF/def2-QZVPPD with an effective core potential for Rb | `rbhe_cation.py` |
+| `rbhe_cation_ghost_he.json5`, `rbhe_cation_ghost_rb.json5` | Rb+ and He with the basis functions of the other atom, for its counterpoise correction | `rbhe_cation.py` |
 | `he_h2.json5` | He + H2 surface, 6 angles × 26 distances, RHF/aug-cc-pVTZ | `he_h2.py`, `he_h2_integrals.py` |
 | `he_h2_cholesky.json5` | The same surface with a Cholesky decomposition of the integrals | `he_h2_integrals.py` |
 | `he_h2_autoaux.json5` | The same with density fitting, generated auxiliary basis set | `he_h2_integrals.py` |
@@ -45,6 +47,15 @@ target/release/qc_cli collect example_analysis/outputs/li2_triplet_scan
 target/release/qc_cli run example_inputs/he2_cation_scan.json5 -o example_analysis/outputs/he2_cation_scan
 target/release/qc_cli collect example_analysis/outputs/he2_cation_scan
 
+target/release/qc_cli run example_inputs/rbhe_cation_scan.json5 -o example_analysis/outputs/rbhe_cation_scan
+target/release/qc_cli collect example_analysis/outputs/rbhe_cation_scan
+
+target/release/qc_cli run example_inputs/rbhe_cation_ghost_he.json5 -o example_analysis/outputs/rbhe_cation_ghost_he
+target/release/qc_cli collect example_analysis/outputs/rbhe_cation_ghost_he
+
+target/release/qc_cli run example_inputs/rbhe_cation_ghost_rb.json5 -o example_analysis/outputs/rbhe_cation_ghost_rb
+target/release/qc_cli collect example_analysis/outputs/rbhe_cation_ghost_rb
+
 target/release/qc_cli run example_inputs/he_h2.json5 -o example_analysis/outputs/he_h2
 target/release/qc_cli collect example_analysis/outputs/he_h2
 
@@ -72,6 +83,7 @@ the dipole moments too).
 ```sh
 uv run --group analysis example_analysis/li2.py
 uv run --group analysis example_analysis/he2_cation.py
+uv run --group analysis example_analysis/rbhe_cation.py
 uv run --group analysis example_analysis/he_h2.py
 uv run --group analysis example_analysis/he_h2_integrals.py
 uv run --group analysis example_analysis/h_h2.py

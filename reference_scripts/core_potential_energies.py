@@ -15,16 +15,13 @@ Usage (from the repository root):
         > crates/qc_hartree_fock/tests/core_potentials/reference_values.rs
 """
 
-import json
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pyscf
 from ao_basis import read_basis
-from core_potential_integrals import bse_terms, pyscf_ecp
+from core_potential_integrals import read_core_potentials
 from pyscf import gto, scf
-from pyscf.data.elements import ELEMENTS
 from pyscf.scf import hf
 from rhf import Atoms, print_energies, sap_orbital_energies
 from uhf import ORIGIN, converge, print_atoms
@@ -32,16 +29,6 @@ from uhf import ORIGIN, converge, print_atoms
 FIXTURES = [
     Path(f"crates/qc_basis/test_data/{name}.json") for name in ("def2-svp_h_i", "def2-svp_he_rb", "def2-svp_sr")
 ]
-
-
-def read_core_potentials(path: Path) -> dict[str, list[Any]]:
-    """Returns the ECPs in the BSE JSON file at `path` in PySCF's format, by element symbol."""
-    elements = json.loads(path.read_text())["elements"]
-    return {
-        str(ELEMENTS[int(z)]): pyscf_ecp(*bse_terms(element), core_electrons=element["ecp_electrons"])
-        for z, element in elements.items()
-        if "ecp_potentials" in element
-    }
 
 
 def print_system(

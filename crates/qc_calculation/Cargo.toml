@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_basis.workspace = true
+qc_core_potential.workspace = true
 qc_hartree_fock.workspace = true
 qc_integral.workspace = true
 qc_iteration.workspace = true

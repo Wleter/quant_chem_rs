@@ -209,13 +209,18 @@ pub struct Energies {
 pub struct EnergyComponents {
     /// The kinetic energy of the electrons.
     pub kinetic: f64,
-    /// The attraction of the electrons to the nuclei.
+    /// The attraction of the electrons to the nuclei, whose charges are reduced by the core
+    /// electrons that effective core potentials replace.
     pub nuclear_attraction: f64,
+    /// The energy of the electrons in the effective core potentials; absent without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub core_potential: Option<f64>,
     /// The Coulomb repulsion of the electron density with itself.
     pub coulomb: f64,
     /// The exchange energy.
     pub exchange: f64,
-    /// The repulsion of the nuclei.
+    /// The repulsion of the nuclei, with the same charges as in `nuclear_attraction`.
     pub nuclear_repulsion: f64,
 }
 

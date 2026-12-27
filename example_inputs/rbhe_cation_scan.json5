@@ -1,0 +1,33 @@
+// Potential energy curve of RbHe+ (X 1Σ+), restricted Hartree–Fock in def2-QZVPPD.
+//
+// The basis set has an effective core potential for Rb, which replaces its 28 innermost electrons and
+// includes their scalar relativistic effects. It is used without further settings; charge and multiplicity
+// are those of the whole molecule.
+//
+// At large R the charge of Rb+ polarises He. That needs the diffuse functions of the basis set (the D in its
+// name): def2-TZVP, without them, gives a third of the polarisability.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 1, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Rb", "He"],
+    grid: {
+      type: "sum",
+      components: [
+        // Dense around the minimum near 6.5 bohr, sparse further out.
+        { type: "linear", name: "R", start: 4.5, end: 8.5, n: 17, unit: "bohr" },
+        { type: "linear", name: "R", start: 9, end: 20, n: 12, unit: "bohr" },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/def2-qzvppd_he_rb.json" },
+
+  method: "rhf",
+}
