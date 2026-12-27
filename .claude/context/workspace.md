@@ -1,9 +1,9 @@
-<!-- synced: 7f00da5 -->
+<!-- synced: 5f52ecd -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1–M8 are done: RHF, UHF and ROHF single points and scans through
+built from single-point energies. M1–M8 and M10 are done: RHF, UHF and ROHF, optionally with MP2, single points and scans through
 `qc_cli`, with stability analysis, dipole moment and charges. Principles, decisions, features and
 milestones are in `roadmap.md`.
 
@@ -18,7 +18,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 |-------|---------|
 | `qc_utils` | `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
-| `qc_tensor` | Dense tensors for correlated methods (`Tensor4`), memory from the budget (D14) |
+| `qc_tensor` | Dense tensors for correlated methods (`Tensor4`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
@@ -151,6 +151,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   Cartesian shells (as D10), so they don't depend on the orientation.
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
+- CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
+  (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output.
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
   Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).

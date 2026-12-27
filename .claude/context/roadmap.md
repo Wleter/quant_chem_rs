@@ -77,6 +77,11 @@ changes are noted as `Deviation: <what and why>`.
 | D36 | Correlation in the input | M10 | decided: `correlation` section beside the Hartree–Fock method (2026-12-27) |
 | D37 | MP2 for ROHF references | M10 | decided: RMP2, semi-canonical orbitals with singles (2026-12-27) |
 | D38 | Integrals for MP2 | M10 | decided: all storages, vectors of the SCF (2026-12-27) |
+| D39 | Integral notation inside CC | M11 | decided: antisymmetrised physicists' `⟨pq‖rs⟩` inside the CC crate, chemists' outside (2026-12-27) |
+| D40 | Storage of the spin-orbital tensors | M11 | decided: blocks αα, αβ, ββ from the start (2026-12-27) |
+| D41 | Open-shell CCSD in the input | M11 | decided: `method: "ccsd"` for RHF, UHF and ROHF in M11 (2026-12-27) |
+| D42 | Convergence of CCSD | M11 | decided: amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8 (2026-12-27) |
+| D43 | T₁ diagnostic | M11 | decided: always in the output, no warning (2026-12-27) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -92,8 +97,8 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–7 done |
-| M11 CCSD | proposed |
+| M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
+| M11 CCSD | agreed (2026-12-27), increment 1 done |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -101,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M8 are done, M10 is in progress; the others are proposals, refined in each milestone's design step.
+M0–M8 and M10 are done, M11 is in progress; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M0 Workspace infrastructure — done in substance (2026-12-15)
@@ -255,7 +260,7 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
-### M10 AO→MO transformation and MP2 — agreed 2026-12-27, started before M9 (needs an idle computer); D17, D35–D38
+### M10 AO→MO transformation and MP2 — done 7f00da5 (agreed and closed 2026-12-27); D17, D35–D38
 RHF-, UHF- and ROHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: gradients, MP2 densities, threads.
 Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
 1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
@@ -269,11 +274,25 @@ Same-spin and opposite-spin energies are reported separately. Comparison of spee
 6. **Done e8457e5:** ROHF-MP2 (D37) in the libraries: `RohfResult::semicanonical`, `qc_mp2::rohf_mp2`, `Mp2Energy::singles`.
 7. **Done 7f00da5:** ROHF-MP2 in the input, `correlation.singles` in the output, scan `h_h2_rohf_mp2` against PySCF, example `h_h2_mp2` (well −9.5 cm⁻¹ at 7 bohr, θ = 21.5°, no counterpoise correction; Cholesky 1e-6 vs. exact: 0.02 cm⁻¹).
 
-### M11 CCSD (formulations in the order of D16)
-1. Spin-orbital amplitude equations and intermediates, iterative solver with DIIS.
-   Verification: H2O STO-3G (Crawford project 5), cc-pVDZ vs. PySCF, H2 CCSD = full CI.
-2. Closed-shell spin-adapted CCSD, checked against 1.; performance of contractions as matrix products (GEMM), memory layout.
-3. Open-shell CCSD, after the closed-shell one (F17). Its split and its place relative to M12 are to be designed.
+### M11 CCSD — agreed 2026-12-27; D16, D39–D43
+CCSD energies for RHF, UHF and ROHF references, single points and scans, frozen core, all integral storages. Left out: (T) (M12), gradients, densities,
+threads, restart from the amplitudes of the previous scan point.
+- **Method:** equations of Stanton, Gauss, Watts, Bartlett (<https://doi.org/10.1063/1.460620>) with the `F_ia` terms, iterated from the MP2 amplitudes with DIIS.
+  Written term by term as in the paper; sums over spin run over the spin blocks of the tensors (αα, αβ, ββ; D40).
+- **Placement:** new crate `qc_coupled_cluster`: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd` as in `qc_mp2`, with `CcsdSettings`. `Diis` is generalised from `Matrix` to a
+  small vector trait, so that the history of amplitudes counts against the memory budget.
+- **Verification:** PySCF correlation energies, all electrons (probe 2026-12-27, tests to 1e-9): RHF H2O STO-3G −0.070680088372, cc-pVDZ −0.223910012387; UHF / ROHF
+  cc-pVDZ OH −0.165512407396 / −0.169317572022, CH2 −0.114827671150 / −0.120015934360, O2 −0.351813271488 / −0.370344831243. Amplitude equations against a plain
+  spin-orbital sum in the tests, for arbitrary amplitudes. H2 = full CI, first iteration = MP2, UHF = RHF for closed shells, two distant He = 2 He.
+  Crawford project 5 (H2O STO-3G) still to be checked against the source.
+- **Increments** (Deviation: re-split because of D40, spin blocks from the start):
+  1. [x] Contractions of labelled tensors as matrix products: `qc_tensor::add_contraction`, `add_permuted`. (done: 5f52ecd)
+  2. [ ] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration.
+  3. [ ] Solver: DIIS for amplitudes, convergence settings and errors (D42), T₁ diagnostic (D43).
+  4. [ ] ROHF, frozen core, Cholesky and fitted integrals; benchmark and profile.
+  5. [ ] Input, output, scans, `collect`; test scan against PySCF.
+  6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)`, symmetry blocks (todo, high priority). With D40 the open-shell
+     code exists already; what is left of F17 (speed, partially spin-restricted RCCSD) is designed after it.
 
 ### M12 CCSD(T)
 1. Perturbative triples. Verification: H2O vs. PySCF/Crawford project 6.
@@ -332,7 +351,7 @@ Geometry input has one explicit, required `unit` for all atoms; `.xyz` files are
 Chemists' notation `(ij|kl) = ∫∫ φ_i(1) φ_j(1) r₁₂⁻¹ φ_k(2) φ_l(2)`. In-core 8-fold packed
 first (`~N⁴/8` doubles: 1.6 GB at N = 200, 62 GB at N = 500), but SCF goes through a J/K
 abstraction so direct SCF and density fitting (F19) can be added without touching SCF code.
-Whether CC uses physicists' `⟨ij|kl⟩` internally is asked with M11.
+Inside CC: D39.
 
 ### D8 Density-matrix convention — decided (2026-12-16)
 A density counts electrons: `P^σ = C^σ_occ C^σ_occᵀ` with `tr(P^σ S) = N_σ`, and
@@ -436,7 +455,7 @@ todo list. The MPI library and the GPU API are still open.
 ### D16 Coupled-cluster formulation — decided (2026-12-26)
 All of them, in this order: spin-orbital CCSD (<https://doi.org/10.1063/1.460620>; any reference, simplest, stays the correctness reference), closed-shell
 spin-adapted CCSD (fast path), then open-shell UHF-CCSD(T) and RHF-based RCCSD(T) (<https://doi.org/10.1063/1.465990>).
-Still to ask with M11: whether CC uses physicists' `⟨ij|kl⟩` internally (D7).
+Spin blocks from the start (D40), so the first code already covers open shells.
 
 ### D17 Frozen core — decided (2026-12-27)
 Core orbitals can be left out of the correlation treatment (MP2, CC).
@@ -610,6 +629,15 @@ interactions and warns that JK fitting sets aren't made for MP2.
 Measured with our own Cholesky vectors (2026-12-27, cm⁻¹, thresholds 1e-4 / 1e-5 / 1e-6 / 1e-7), larger than in the probe above, but the recommendation holds:
 H2O cc-pVDZ, SCF with the same vectors 5.2 / 1.1 / 0.26 / 0.02, with exact SCF orbitals 3.9 / 1.0 / 0.18 / 0.01; He–H2 aug-cc-pVTZ E(6) − E(20 bohr) 0.12 / −0.08 /
 0.0014 / −0.0015, the same with exact orbitals.
+
+### D39–D43 CCSD — decided (author, 2026-12-27)
+- **D39 Notation:** `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside `qc_coupled_cluster` only, so that the code matches the paper term by term.
+- **D40 Storage:** spin blocks αα, αβ, ββ, not full spin-orbital tensors, because they are needed for open shells anyway. Three `V⁴` tensors instead of `(2V)⁴`.
+- **D41 Input:** `correlation: { method: "ccsd" }` for all three references. With ROHF, α and β amplitudes are separate (ROHF-UCCSD, as PySCF); the partially spin-restricted
+  RCCSD of Knowles et al. gives other energies, so the output names the variant.
+- **D42 Convergence:** norm of the amplitude change 1e-7, energy change 1e-9 Eₕ, 100 iterations, DIIS history 8, overridable. Probe (PySCF, error in Eₕ at 1e-5 / 1e-6 /
+  1e-7): H2O 2e-7 / 3e-9 / 6e-10, N2 at 3.0 bohr 2e-6 / 5e-8 / 3e-8, He–H2 at 6.5 bohr 2e-8 / 5e-9 / 2e-9.
+- **D43 T₁ diagnostic** (Lee, Taylor): always written, no warning, since the usual limit 0.02 is a rule of thumb.
 
 ---
 

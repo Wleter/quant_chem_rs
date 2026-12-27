@@ -95,3 +95,11 @@ energy of the starting density above the converged one (Eₕ):
 ### F19 (closed 2026-12-26)
 
 Design and increment records in full as they were in the roadmap at `claude_config` commit `bd784c8`.
+
+### D39–D43 (decided 2026-12-27)
+- **D39.** A. antisymmetrised physicists' notation inside CC (chosen). B. chemists' everywhere: one notation, but every published term has to be translated.
+- **D40.** A. full tensors over spin orbitals: simplest, but `(2V)⁴` numbers (He–H2 aug-cc-pVTZ 2.6 GB) and about 64 times the work of a closed-shell code.
+  B. spin blocks (chosen): faster and smaller, more terms.
+- **D41.** A. usable from the input at once (chosen). B. library only until the closed-shell code exists.
+- **D42.** Alternative: amplitudes 1e-6, saves 2–3 iterations, errors in the roadmap.
+- **D43.** Alternatives: optional entry, or a warning above 0.02.
