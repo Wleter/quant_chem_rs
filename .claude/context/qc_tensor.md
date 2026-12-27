@@ -1,9 +1,9 @@
-<!-- synced: 43b7286 -->
+<!-- synced: 992eba5 -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14). So far only `Tensor4`, an owned buffer with four dimensions and its memory reservation.
 
-**Depends on (internal):** `qc_utils` (`memory`) · **Used by:** `qc_orbital_integrals`
+**Depends on (internal):** `qc_utils` (`memory`) · **Used by:** `qc_orbital_integrals`, `qc_mp2`
 
 ## Conventions and invariants
 

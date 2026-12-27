@@ -1,4 +1,4 @@
-<!-- synced: 43b7286 -->
+<!-- synced: 992eba5 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -31,6 +31,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_iteration` | Iterative numerical methods: `Diis`, Davidson's `lowest_eigenpairs` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis |
+| `qc_mp2` | MP2 correlation energies of RHF and UHF solutions: `rhf_mp2`, `uhf_mp2` |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
 | `qc_cli` | The command line program: `run`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
@@ -45,7 +46,7 @@ From the bottom, each crate depends only on earlier ones (exact lists in the cra
 2. `qc_molecule`, `qc_shell`, `qc_iteration`, `qc_tensor`
 3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis`
 4. `qc_operator`, `qc_jk`, `qc_orbital_integrals`, `qc_scan`
-5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`
+5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`, then `qc_mp2`
 6. `qc_calculation`, then `qc_cli`
 
 Constraints on external crates (versions and features in the root `Cargo.toml`): `faer` only in `qc_matrix`; `gauss-quad`

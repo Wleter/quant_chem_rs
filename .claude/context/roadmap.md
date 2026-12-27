@@ -92,7 +92,7 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increment 1 done |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1 and 2 done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -259,7 +259,7 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
 RHF-MP2 and UHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: ROHF-MP2, gradients, MP2 densities, threads.
 Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
 1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
-2. RHF- and UHF-MP2 in `qc_mp2`. Verification: PySCF, Crawford project 4, UHF = RHF for closed shells, two distant He atoms = twice one.
+2. **Done 992eba5:** `qc_mp2::rhf_mp2` and `uhf_mp2` from `RhfResult`, `UhfResult` and the exact tensor; ROHF is excluded by the types (D37). Verified as planned.
 3. Transformation from `EriFactors` (`B_ia,P = C_oᵀ L_P C_v`); the source of the integrals becomes an enum. Verification: against 1. and PySCF.
 4. Frozen core: both ways of D35, table of `"standard"` (D17), errors for a partly frozen p shell and an unclear core.
    The free atom's orbitals are planned from its SAP Hamiltonian; the probes used PySCF's atomic HF, so check that both separate equally well.
@@ -617,7 +617,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
 | F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
 | F13 | AO→MO transformation | All correlated methods | core | exact integrals done (M10.1), compressed ones M10.3 |
-| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | open |
+| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | energies from exact integrals done (M10.2) |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |

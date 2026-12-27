@@ -1,9 +1,9 @@
-<!-- synced: 43b7286 -->
+<!-- synced: 992eba5 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry point: `transform`. The frozen core (D35) will live here too.
 
-**Depends on (internal):** `qc_integral`, `qc_matrix`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_shell`, `criterion`) · **Used by:** none yet (`qc_mp2` next)
+**Depends on (internal):** `qc_integral`, `qc_matrix`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_shell`, `criterion`) · **Used by:** `qc_mp2`
 
 ## Modules
 
