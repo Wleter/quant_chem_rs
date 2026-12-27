@@ -2,19 +2,22 @@
 
 use qc_hartree_fock::{
     RhfResult,
+    SpinOrbitals,
     UhfResult,
 };
-use qc_matrix::Matrix;
 use qc_orbital_integrals::{
+    CorrelatedOrbitals,
     EriSource,
+    FrozenCore,
+    FrozenCoreError,
     transform,
 };
-use qc_scf::Orbitals;
 use qc_tensor::Tensor4;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
 };
+use thiserror::Error;
 
 /// The MP2 correlation energy in Eₕ, to be added to the Hartree–Fock energy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +35,17 @@ impl Mp2Energy {
     }
 }
 
+/// Error returned if an MP2 energy cannot be computed.
+#[derive(Debug, Error)]
+pub enum Mp2Error {
+    /// The frozen core doesn't fit the orbitals.
+    #[error(transparent)]
+    FrozenCore(#[from] FrozenCoreError),
+    /// The integrals don't fit in the memory budget.
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
+}
+
 /// Returns the MP2 correlation energy of the restricted Hartree–Fock solution `reference`.
 ///
 /// With the occupied orbitals `i`, `j`, the empty ones `a`, `b` and
@@ -41,8 +55,9 @@ impl Mp2Energy {
 /// - opposite spins: `Σ_ijab (ia|jb)² / D`,
 /// - equal spins: `Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D`.
 ///
-/// All electrons are correlated. `eri` must have the integrals over the basis functions of
-/// `reference`, normally those of its Hartree–Fock calculation.
+/// The orbitals of `core` are left out of the sums over occupied orbitals, [`FrozenCore::none`]
+/// correlates all electrons. `eri` must have the integrals over the basis functions of `reference`,
+/// normally those of its Hartree–Fock calculation.
 ///
 /// # Accuracy
 ///
@@ -68,11 +83,12 @@ impl Mp2Energy {
 ///
 /// # Errors
 ///
-/// Returns a [`MemoryError`] if the integrals don't fit in the budget.
+/// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
+/// separated from the other occupied orbitals (see [`CorrelatedOrbitals::new`]).
 ///
 /// # Panics
 ///
-/// Panics if `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
 ///
 /// # Examples
 ///
@@ -87,6 +103,7 @@ impl Mp2Energy {
 /// };
 /// use qc_mp2::rhf_mp2;
 /// use qc_operator::CorePotentials;
+/// use qc_orbital_integrals::FrozenCore;
 /// use qc_scf::{
 ///     Convergence,
 ///     ScfSettings,
@@ -134,7 +151,7 @@ impl Mp2Energy {
 ///     max_iterations: 100,
 /// });
 /// let reference = rhf(&system, &mut jk, &settings)?;
-/// let correlation = rhf_mp2(&reference, jk.eri(), &budget)?;
+/// let correlation = rhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &budget)?;
 ///
 /// // PySCF gives −0.0131579. The two electrons have opposite spins.
 /// assert!((correlation.total() - (-0.0131579)).abs() < 1e-7);
@@ -143,12 +160,13 @@ impl Mp2Energy {
 /// ```
 pub fn rhf_mp2<'a>(
     reference: &RhfResult,
+    core: &FrozenCore,
     eri: impl Into<EriSource<'a>>,
     budget: &MemoryBudget,
-) -> Result<Mp2Energy, MemoryError> {
+) -> Result<Mp2Energy, Mp2Error> {
     let eri = eri.into();
-    let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied);
-    let integrals = orbitals.integrals(&orbitals, eri, budget)?;
+    let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
+    let integrals = integrals(&orbitals, &orbitals, eri, budget)?;
     Ok(Mp2Energy {
         // Spin up and spin down contribute equally.
         same_spin: 2.0 * same_spin_energy(&integrals, &orbitals),
@@ -166,9 +184,9 @@ pub fn rhf_mp2<'a>(
 /// - equal spins: `½ Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D` for each spin, with all four orbitals
 ///   of that spin.
 ///
-/// All electrons are correlated. `eri` must have the integrals over the basis functions of
-/// `reference`. The energy is that of the solution as it is, including its spin contamination (see
-/// [`UhfResult::s_squared`]).
+/// The orbitals of `core` are left out of the sums over occupied orbitals of both spins. `eri` must
+/// have the integrals over the basis functions of `reference`. The energy is that of the solution
+/// as it is, including its spin contamination (see [`UhfResult::s_squared`]).
 ///
 /// # Accuracy
 ///
@@ -184,58 +202,44 @@ pub fn rhf_mp2<'a>(
 ///
 /// # Errors
 ///
-/// Returns a [`MemoryError`] if the integrals don't fit in the budget.
+/// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
+/// separated from the other occupied orbitals (see [`CorrelatedOrbitals::new`]).
 ///
 /// # Panics
 ///
-/// Panics if `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
 pub fn uhf_mp2<'a>(
     reference: &UhfResult,
+    core: &FrozenCore,
     eri: impl Into<EriSource<'a>>,
     budget: &MemoryBudget,
-) -> Result<Mp2Energy, MemoryError> {
+) -> Result<Mp2Energy, Mp2Error> {
     let eri = eri.into();
-    let [alpha, beta] = [&reference.alpha, &reference.beta].map(|set| CorrelatedOrbitals::new(&set.orbitals, &set.occupied));
+    let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
+    let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
     let mut same_spin = 0.0;
     for orbitals in [&alpha, &beta] {
         // A single electron has no partner of the same spin.
         if orbitals.occupied_energies.len() > 1 {
-            same_spin += same_spin_energy(&orbitals.integrals(orbitals, eri, budget)?, orbitals);
+            same_spin += same_spin_energy(&integrals(orbitals, orbitals, eri, budget)?, orbitals);
         }
     }
     // The transformation is cheapest with the smaller occupied set, that of spin down, second.
-    let opposite_spin = opposite_spin_energy(&alpha.integrals(&beta, eri, budget)?, &alpha, &beta);
+    let opposite_spin = opposite_spin_energy(&integrals(&alpha, &beta, eri, budget)?, &alpha, &beta);
     Ok(Mp2Energy {
         same_spin,
         opposite_spin,
     })
 }
 
-/// The occupied and the empty orbitals of one spin.
-struct CorrelatedOrbitals {
-    occupied: Matrix,
-    empty: Matrix,
-    occupied_energies: Vec<f64>,
-    empty_energies: Vec<f64>,
-}
-
-impl CorrelatedOrbitals {
-    /// Splits `orbitals` into those with the indices `occupied` and the others.
-    fn new(orbitals: &Orbitals, occupied: &[usize]) -> Self {
-        let empty: Vec<usize> = (0..orbitals.len()).filter(|i| !occupied.contains(i)).collect();
-        let energies = |indices: &[usize]| indices.iter().map(|&i| orbitals.energies()[i]).collect();
-        Self {
-            occupied: orbitals.coefficients_of(occupied),
-            empty: orbitals.coefficients_of(&empty),
-            occupied_energies: energies(occupied),
-            empty_energies: energies(&empty),
-        }
-    }
-
-    /// Returns `(ia|jb)` with `i`, `a` from these orbitals and `j`, `b` from `second`.
-    fn integrals(&self, second: &Self, eri: EriSource<'_>, budget: &MemoryBudget) -> Result<Tensor4, MemoryError> {
-        transform(eri, [&self.occupied, &self.empty, &second.occupied, &second.empty], budget)
-    }
+/// Returns `(ia|jb)` with `i`, `a` from `first` and `j`, `b` from `second`.
+fn integrals(
+    first: &CorrelatedOrbitals,
+    second: &CorrelatedOrbitals,
+    eri: EriSource<'_>,
+    budget: &MemoryBudget,
+) -> Result<Tensor4, MemoryError> {
+    transform(eri, [&first.occupied, &first.empty, &second.occupied, &second.empty], budget)
 }
 
 /// Returns `½ Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D`, given the `integrals` `(ia|jb)` over

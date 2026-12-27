@@ -4,6 +4,8 @@
 //! - [`rhf_mp2`] computes the correlation energy for a restricted Hartree–Fock solution.
 //! - [`uhf_mp2`] computes it for an unrestricted one.
 //!
+//! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons.
+//!
 //! Both return an [`Mp2Energy`], which keeps the contributions of electron pairs with equal and
 //! with opposite spins apart. The integrals over basis functions are exact or products of vectors,
 //! see [`EriSource`](qc_orbital_integrals::EriSource).
@@ -15,6 +17,7 @@ mod energy;
 
 pub use energy::{
     Mp2Energy,
+    Mp2Error,
     rhf_mp2,
     uhf_mp2,
 };

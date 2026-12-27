@@ -31,6 +31,7 @@ use qc_mp2::{
     uhf_mp2,
 };
 use qc_operator::CorePotentials;
+use qc_orbital_integrals::FrozenCore;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -72,16 +73,16 @@ fn bench_mp2(c: &mut Criterion) {
         let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
         println!("{} functions, {} vectors", basis.n_functions(), factors.n_vectors());
         group.bench_function(BenchmarkId::new("rhf_cholesky", n_molecules), |b| {
-            b.iter(|| rhf_mp2(black_box(&restricted), &factors, &budget).unwrap())
+            b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), &factors, &budget).unwrap())
         });
         group.bench_function(BenchmarkId::new("uhf_cholesky", n_molecules), |b| {
-            b.iter(|| uhf_mp2(black_box(&unrestricted), &factors, &budget).unwrap())
+            b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), &factors, &budget).unwrap())
         });
         group.bench_function(BenchmarkId::new("rhf", n_molecules), |b| {
-            b.iter(|| rhf_mp2(black_box(&restricted), jk.eri(), &budget).unwrap())
+            b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), jk.eri(), &budget).unwrap())
         });
         group.bench_function(BenchmarkId::new("uhf", n_molecules), |b| {
-            b.iter(|| uhf_mp2(black_box(&unrestricted), jk.eri(), &budget).unwrap())
+            b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), jk.eri(), &budget).unwrap())
         });
     }
     group.finish();

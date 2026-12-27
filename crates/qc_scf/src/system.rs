@@ -33,6 +33,8 @@ use crate::sap::screening_potential;
 pub struct ScfSystem<'a> {
     atoms: Vec<Atom>,
     basis: &'a AoBasis,
+    core_potentials: CorePotentials,
+    overlap_threshold: f64,
     overlap: Matrix,
     core_hamiltonian: Matrix,
     orthogonalization: Orthogonalization,
@@ -90,6 +92,8 @@ impl<'a> ScfSystem<'a> {
         Ok(Self {
             atoms: molecule.atoms().to_vec(),
             basis,
+            core_potentials: core_potentials.clone(),
+            overlap_threshold,
             overlap,
             core_hamiltonian,
             orthogonalization,
@@ -98,6 +102,21 @@ impl<'a> ScfSystem<'a> {
             n_beta: molecule.n_beta() as usize,
             multiplicity: molecule.multiplicity(),
         })
+    }
+
+    /// Returns the atoms of the molecule, in input order.
+    pub fn atoms(&self) -> &[Atom] {
+        &self.atoms
+    }
+
+    /// Returns the effective core potentials.
+    pub(crate) fn core_potentials(&self) -> &CorePotentials {
+        &self.core_potentials
+    }
+
+    /// Returns the overlap eigenvalue below which combinations of basis functions are left out.
+    pub(crate) fn overlap_threshold(&self) -> f64 {
+        self.overlap_threshold
     }
 
     /// Returns the basis.

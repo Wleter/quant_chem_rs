@@ -1522,7 +1522,6 @@ dependencies = [
  "qc_hartree_fock",
  "qc_integral",
  "qc_jk",
- "qc_matrix",
  "qc_molecule",
  "qc_operator",
  "qc_orbital_integrals",
@@ -1531,6 +1530,7 @@ dependencies = [
  "qc_symmetry",
  "qc_tensor",
  "qc_utils",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1555,9 +1555,17 @@ dependencies = [
  "qc_basis",
  "qc_integral",
  "qc_matrix",
+ "qc_molecule",
+ "qc_operator",
+ "qc_scf",
  "qc_shell",
+ "qc_symmetry",
  "qc_tensor",
  "qc_utils",
+ "schemars",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

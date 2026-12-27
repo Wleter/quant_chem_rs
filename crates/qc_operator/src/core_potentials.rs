@@ -76,6 +76,14 @@ impl CorePotentials {
         Ok(Self { atoms })
     }
 
+    /// Returns the potentials at `position` alone, given in bohr exactly as in the molecule.
+    pub fn at(&self, position: [f64; 3]) -> Self {
+        let atoms = self.atoms.iter().filter(|(center, _)| *center == position);
+        Self {
+            atoms: atoms.cloned().collect(),
+        }
+    }
+
     /// Returns whether there are no potentials.
     pub fn is_empty(&self) -> bool {
         self.atoms.is_empty()

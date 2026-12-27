@@ -8,6 +8,13 @@ Geometries in bohr, spherical functions, all electrons correlated:
 - `H2O_FITTED`, `OH_FITTED`: the same calculations of water and OH in cc-pVDZ with integrals fitted in
   def2-universal-JKFIT, from the `qc_basis` test fixture, for Hartree–Fock and MP2.
 
+- `FROZEN_...`: calculations with a frozen core. The core is spanned by the lowest orbitals of the free
+  atoms in the superposition of atomic potentials (`rhf.sap_hamiltonian`). It is separated from the other
+  occupied orbitals in two ways: by freezing the canonical orbitals with the largest weights in the core,
+  for which PySCF's frozen-core MP2 gives the same energy, or by rotating the occupied orbitals. The second
+  way is computed here from the textbook formulas, with integrals from PySCF. RbHe+ at R = 4.0 bohr mixes
+  core and valence orbitals, so the first way is left out.
+
 Each system is printed with its Hartree–Fock energy and the contributions of electron pairs with
 equal and with opposite spins to the correlation energy.
 
@@ -19,16 +26,21 @@ Usage (from the repository root):
     uv run reference_scripts/mp2.py > crates/qc_mp2/tests/energies/reference_values.rs
 """
 
+from dataclasses import dataclass
+from pathlib import Path
+
 import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
 from compressed_integrals import JKFIT
+from core_potential_integrals import read_core_potentials
 from pyscf import ao2mo, df, gto, mp, scf
 from pyscf.scf import hf
-from rhf import CC_PVDZ_HCNO, H2O, STO_3G, Atoms
+from rhf import CC_PVDZ_HCNO, H2O, N2, STO_3G, Atoms, sap_hamiltonian
 from uhf import CC_PVTZ_LI, CH2, O2, OH, ORIGIN, build_molecule, converge, print_atoms
 
+FIXTURES = Path("crates/qc_basis/test_data")
 CRAWFORD_H2O_STO_3G_MP2 = -0.049149636120
 
 
@@ -67,6 +79,121 @@ def with_fitted_integrals(mf: hf.SCF) -> hf.SCF:
     return mf
 
 
+@dataclass
+class SpinOrbitals:
+    """Correlated occupied and empty orbitals of one spin, with their energies."""
+
+    occupied: np.ndarray
+    occupied_energies: np.ndarray
+    empty: np.ndarray
+    empty_energies: np.ndarray
+
+
+def core_orbitals(mol: gto.Mole, n_frozen: dict[str, int]) -> np.ndarray:
+    """Returns orthonormal combinations of the lowest `n_frozen` orbitals of each free atom of `mol`."""
+    columns = []
+    for atom, (_, _, start, stop) in enumerate(mol.aoslice_by_atom()):
+        symbol = mol.atom_symbol(atom)
+        n = n_frozen.get(symbol, 0)
+        # The basis and the core potentials in PySCF's internal format, for this atom only.
+        alone = gto.M(
+            atom=[(symbol, ORIGIN)],
+            basis={symbol: mol._basis[symbol]},
+            ecp={symbol: mol._ecp[symbol]} if symbol in mol._ecp else {},
+            spin=None,
+            verbose=0,
+        )
+        _, coefficients = scf.hf.eig(sap_hamiltonian(alone), scf.hf.get_ovlp(alone))
+        block = np.zeros((mol.nao, n))
+        block[start:stop] = coefficients[:, :n]
+        columns.append(block)
+    core = np.hstack(columns)
+    values, vectors = np.linalg.eigh(core.T @ scf.hf.get_ovlp(mol) @ core)
+    return core @ vectors / np.sqrt(values)
+
+
+def correlation_parts(mol: gto.Mole, spins: list[SpinOrbitals]) -> tuple[float, float]:
+    """Returns the same-spin and opposite-spin MP2 energies of the orbitals of spin up and spin down."""
+
+    def amplitudes(first: SpinOrbitals, second: SpinOrbitals) -> tuple[np.ndarray, np.ndarray]:
+        """Returns `(ia|jb)` and `(ia|jb) / D`."""
+        coefficients = (first.occupied, first.empty, second.occupied, second.empty)
+        integrals = ao2mo.kernel(mol, coefficients, compact=False)
+        assert isinstance(integrals, np.ndarray)
+        integrals = integrals.reshape([c.shape[1] for c in coefficients])
+        pairs = [np.subtract.outer(s.occupied_energies, s.empty_energies) for s in (first, second)]
+        return integrals, integrals / np.add.outer(*pairs)
+
+    same_spin = 0.0
+    for spin in spins:
+        integrals, scaled = amplitudes(spin, spin)
+        same_spin += 0.5 * float(np.sum(scaled * (integrals - integrals.transpose(0, 3, 2, 1))))
+    integrals, scaled = amplitudes(*spins)
+    return same_spin, float(np.sum(scaled * integrals))
+
+
+def print_frozen_system(
+    name: str,
+    description: str,
+    atoms: Atoms,
+    path: Path,
+    n_frozen: dict[str, int],
+    charge: int = 0,
+    multiplicity: int = 1,
+    canonical: bool = True,
+) -> None:
+    """Prints one system with a frozen core of `n_frozen` orbitals per atom of each element."""
+    basis, core_potentials = read_basis(path), read_core_potentials(path)
+    symbols = {symbol for symbol, _ in atoms}
+    mol = gto.M(
+        atom=atoms,
+        unit="Bohr",
+        basis={symbol: basis[symbol] for symbol in symbols},
+        ecp={symbol: core_potentials[symbol] for symbol in symbols if symbol in core_potentials},
+        charge=charge,
+        spin=multiplicity - 1,
+        verbose=0,
+    )
+    mf = scf.hf.RHF(mol) if multiplicity == 1 else scf.uhf.UHF(mol)
+    hartree_fock = converge(name, mf)
+    overlap = scf.hf.get_ovlp(mol)
+    core = core_orbitals(mol, n_frozen)
+    n_core = core.shape[1]
+
+    whole, rotated, frozen = [], [], []
+    coefficients, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
+    if multiplicity == 1:
+        coefficients, energies = np.stack([coefficients] * 2), np.stack([energies] * 2)
+    for c, e, n in zip(coefficients, energies, mol.nelec, strict=True):
+        overlaps = c[:, :n].T @ overlap @ core
+        order = np.argsort(-np.sum(overlaps**2, axis=1))
+        frozen.append(sorted(order[:n_core].tolist()))
+        kept = np.sort(order[n_core:])
+        whole.append(SpinOrbitals(c[:, kept], e[kept], c[:, n:], e[n:]))
+        # The left singular vectors beyond the number of core orbitals are orthogonal to the core.
+        rest = np.linalg.svd(overlaps)[0][:, n_core:]
+        rotated_energies, vectors = np.linalg.eigh(rest.T @ np.diag(e[:n]) @ rest)
+        rotated.append(SpinOrbitals(c[:, :n] @ rest @ vectors, rotated_energies, c[:, n:], e[n:]))
+
+    whole_parts = correlation_parts(mol, whole)
+    if canonical:
+        mp2 = mp.MP2(mf, frozen=frozen[0] if multiplicity == 1 else frozen)
+        mp2.kernel()
+        same_spin, opposite_spin = mp2.e_corr_ss, mp2.e_corr_os
+        assert same_spin is not None and opposite_spin is not None
+        assert np.allclose(whole_parts, (same_spin, opposite_spin), rtol=0, atol=1e-11), name
+    print()
+    print(f"/// {description}")
+    print(f"pub(super) const {name}: FrozenCoreReference = FrozenCoreReference {{")
+    print_atoms(atoms)
+    print(f"    charge: {charge},")
+    print(f"    multiplicity: {multiplicity},")
+    print(f"    hartree_fock: {hartree_fock!r},")
+    print(f"    canonical: {f'Some({list(whole_parts)})' if canonical else 'None'},")
+    print(f"    rotated: {list(correlation_parts(mol, rotated))},")
+    print("};")
+
+
 def check_published_energy() -> None:
     """Checks PySCF against the energy published for water in STO-3G."""
     mf = scf.RHF(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
@@ -82,7 +209,7 @@ def main() -> None:
     print(f"//! Generated by `reference_scripts/mp2.py` (PySCF {pyscf.__version__}). Do not edit by hand.")
     print("//! Geometries in bohr.")
     print()
-    print("use super::Mp2Reference;")
+    print("use super::{FrozenCoreReference, Mp2Reference};")
     for name, description, path in [
         ("H2O_STO_3G", "Water in STO-3G, RHF.", STO_3G),
         ("H2O_CC_PVDZ", "Water in cc-pVDZ, RHF.", CC_PVDZ),
@@ -100,6 +227,18 @@ def main() -> None:
     print_system("H2O_FITTED", f"Water in cc-pVDZ, RHF, {description}.", with_fitted_integrals(mf), H2O)
     mf = scf.UHF(build_molecule("OH_FITTED", OH, read_basis(CC_PVDZ), 2))
     print_system("OH_FITTED", f"OH (²Π) in cc-pVDZ, UHF, {description}.", with_fitted_integrals(mf), OH)
+    description = "Water in cc-pVDZ, RHF, with O 1s frozen."
+    print_frozen_system("FROZEN_H2O", description, H2O, CC_PVDZ, {"O": 1})
+    print_frozen_system("FROZEN_N2", "N2 in cc-pVDZ, RHF, with both 1s frozen.", N2, CC_PVDZ_HCNO, {"N": 1})
+    print_frozen_system("FROZEN_OH", "OH (²Π) in cc-pVDZ, UHF, with O 1s frozen.", OH, CC_PVDZ, {"O": 1}, multiplicity=2)
+    hi: Atoms = [("H", ORIGIN), ("I", (0.0, 0.0, 3.04))]
+    description = "HI in def2-SVP, RHF, with I 4s4p frozen."
+    print_frozen_system("FROZEN_HI", description, hi, FIXTURES / "def2-svp_h_i.json", {"I": 4})
+    for distance, canonical in [(4.0, False), (10.0, True)]:
+        rbhe: Atoms = [("Rb", ORIGIN), ("He", (0.0, 0.0, distance))]
+        description = f"RbHe+ at R = {distance} in def2-SVP, RHF, with Rb 4s4p frozen."
+        name, path = f"FROZEN_RBHE_{distance:.0f}", FIXTURES / "def2-svp_he_rb.json"
+        print_frozen_system(name, description, rbhe, path, {"Rb": 4}, charge=1, canonical=canonical)
 
 
 if __name__ == "__main__":

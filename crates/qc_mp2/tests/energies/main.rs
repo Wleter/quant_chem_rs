@@ -1,6 +1,7 @@
 //! MP2 correlation energies against PySCF, and the relations between them that hold for every
 //! molecule.
 
+use qc_basis::BasisSet;
 use qc_basis::test_utils::{
     CC_PVDZ,
     CC_PVDZ_HCNO,
@@ -24,13 +25,23 @@ use qc_jk::{
     FactorizedJk,
     InCoreJk,
 };
-use qc_molecule::Molecule;
+use qc_molecule::{
+    Element,
+    Molecule,
+};
 use qc_mp2::{
     Mp2Energy,
+    Mp2Error,
     rhf_mp2,
     uhf_mp2,
 };
 use qc_operator::CorePotentials;
+use qc_orbital_integrals::{
+    CoreSelection,
+    CoreSeparation,
+    FrozenCore,
+    FrozenCoreError,
+};
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -54,6 +65,12 @@ mod reference_values;
 
 use reference_values::{
     CH2_CC_PVDZ,
+    FROZEN_H2O,
+    FROZEN_HI,
+    FROZEN_N2,
+    FROZEN_OH,
+    FROZEN_RBHE_4,
+    FROZEN_RBHE_10,
     H2O_CC_PVDZ,
     H2O_FITTED,
     H2O_STO_3G,
@@ -64,6 +81,8 @@ use reference_values::{
 };
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
+const DEF2_SVP_H_I: &str = include_str!("../../../qc_basis/test_data/def2-svp_h_i.json");
+const DEF2_SVP_HE_RB: &str = include_str!("../../../qc_basis/test_data/def2-svp_he_rb.json");
 const CC_PVTZ_LI: &str = include_str!("../../../../basis_files/cc-pvtz_li.json");
 
 /// The correlation energy is linear in the error of the orbitals.
@@ -103,6 +122,52 @@ impl Mp2Reference {
     }
 }
 
+/// A molecule with its energies in Eₕ for a frozen core, each as same-spin and opposite-spin part.
+struct FrozenCoreReference {
+    /// Symbols and positions in bohr.
+    atoms: &'static [(&'static str, [f64; 3])],
+    charge: i32,
+    multiplicity: u32,
+    hartree_fock: f64,
+    /// `None` if core and valence orbitals mix.
+    canonical: Option<[f64; 2]>,
+    rotated: [f64; 2],
+}
+
+impl FrozenCoreReference {
+    /// The Hartree–Fock energy and the correlation energy with the core `selection`, separated in
+    /// both ways, canonical first. RHF for a singlet and UHF otherwise.
+    fn solve(&self, basis_json: &str, selection: &CoreSelection) -> (f64, [Result<Mp2Energy, Mp2Error>; 2]) {
+        let basis_set = BasisSet::from_bse_json(basis_json).unwrap();
+        let molecule = molecule(self.atoms, self.charge, self.multiplicity)
+            .with_core_electrons(|element| basis_set.core_electrons(element))
+            .unwrap();
+        let basis = basis_set.ao_basis(&molecule).unwrap();
+        let potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element)).unwrap();
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        let symmetry = if self.multiplicity == 1 { symmetry } else { Symmetry::None };
+        let system = ScfSystem::new(&molecule, &basis, &potentials, &symmetry, 1e-8).unwrap();
+        let budget = MemoryBudget::unlimited();
+        let mut jk = InCoreJk::new(EriTensor::compute(&basis, 0.0, &budget).unwrap());
+        let cores = [CoreSeparation::Canonical, CoreSeparation::Rotated]
+            .map(|separation| FrozenCore::new(&system, selection, separation).unwrap());
+        if self.multiplicity == 1 {
+            let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
+            let energies = cores.map(|core| rhf_mp2(&reference, &core, jk.eri(), &budget));
+            (reference.energy, energies)
+        } else {
+            let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+            let energies = cores.map(|core| uhf_mp2(&reference, &core, jk.eri(), &budget));
+            (reference.energy, energies)
+        }
+    }
+}
+
+/// A core with `n` orbitals of each atom of the element `symbol`.
+fn frozen(symbol: &str, n: usize) -> CoreSelection {
+    CoreSelection::PerElement([(Element::from_symbol(symbol).unwrap(), n)].into())
+}
+
 /// The molecule and its basis, with spherical functions.
 fn system(atoms: &[(&str, [f64; 3])], multiplicity: u32, basis_json: &str) -> (Molecule, AoBasis) {
     let molecule = molecule(atoms, 0, multiplicity);
@@ -124,10 +189,16 @@ fn factorized(molecule: &Molecule, basis: &AoBasis, factors: EriFactors<'_>) -> 
     let mut jk = FactorizedJk::new(factors);
     if molecule.multiplicity() == 1 {
         let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
-        (reference.energy, rhf_mp2(&reference, jk.factors(), &budget).unwrap())
+        (
+            reference.energy,
+            rhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget).unwrap(),
+        )
     } else {
         let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-        (reference.energy, uhf_mp2(&reference, jk.factors(), &budget).unwrap())
+        (
+            reference.energy,
+            uhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget).unwrap(),
+        )
     }
 }
 
@@ -135,7 +206,7 @@ fn factorized(molecule: &Molecule, basis: &AoBasis, factors: EriFactors<'_>) -> 
 fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (RhfResult, Mp2Energy) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
-    let correlation = rhf_mp2(&reference, jk.eri(), &MemoryBudget::unlimited()).unwrap();
+    let correlation = rhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &MemoryBudget::unlimited()).unwrap();
     (reference, correlation)
 }
 
@@ -143,7 +214,7 @@ fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (Rhf
 fn unrestricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (UhfResult, Mp2Energy) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-    let correlation = uhf_mp2(&reference, jk.eri(), &MemoryBudget::unlimited()).unwrap();
+    let correlation = uhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &MemoryBudget::unlimited()).unwrap();
     (reference, correlation)
 }
 
@@ -168,6 +239,55 @@ fn test_open_shells_vs_pyscf() {
         let (molecule, basis) = reference.system(basis_json);
         let (scf, correlation) = unrestricted(&molecule, &basis, &Symmetry::None);
         reference.check(name, scf.energy, correlation);
+    }
+}
+
+#[test]
+fn test_frozen_core_vs_pyscf() {
+    for (name, reference, basis_json, selection) in [
+        ("H2O", &FROZEN_H2O, CC_PVDZ, frozen("O", 1)),
+        ("H2O, standard", &FROZEN_H2O, CC_PVDZ, CoreSelection::Standard),
+        ("N2", &FROZEN_N2, CC_PVDZ_HCNO, frozen("N", 1)),
+        ("OH", &FROZEN_OH, CC_PVDZ, frozen("O", 1)),
+        ("HI", &FROZEN_HI, DEF2_SVP_H_I, frozen("I", 4)),
+        // Krypton's shells without those that the potential replaces.
+        ("HI, standard", &FROZEN_HI, DEF2_SVP_H_I, CoreSelection::Standard),
+        ("RbHe+, 4 bohr", &FROZEN_RBHE_4, DEF2_SVP_HE_RB, frozen("Rb", 4)),
+        ("RbHe+, 10 bohr", &FROZEN_RBHE_10, DEF2_SVP_HE_RB, frozen("Rb", 4)),
+    ] {
+        let (hartree_fock, [canonical, rotated]) = reference.solve(basis_json, &selection);
+        assert_approx_eq!(abs => hartree_fock, reference.hartree_fock, PYSCF_TOLERANCE, "{name}");
+        let check = |separation: &str, computed: Mp2Energy, [same_spin, opposite_spin]: [f64; 2]| {
+            assert_approx_eq!(abs => computed.same_spin, same_spin, PYSCF_TOLERANCE, "{name}, {separation}");
+            assert_approx_eq!(abs => computed.opposite_spin, opposite_spin, PYSCF_TOLERANCE, "{name}, {separation}");
+        };
+        check("rotated", rotated.unwrap(), reference.rotated);
+        match reference.canonical {
+            Some(expected) => check("canonical", canonical.unwrap(), expected),
+            // He 1s and Rb 4p mix.
+            None => {
+                let error = canonical.unwrap_err();
+                assert!(
+                    matches!(error, Mp2Error::FrozenCore(FrozenCoreError::UnclearCore { .. })),
+                    "{name}: {error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_everything_frozen() {
+    let helium = FrozenCoreReference {
+        atoms: &[("He", [0.0; 3])],
+        charge: 0,
+        multiplicity: 1,
+        hartree_fock: 0.0,
+        canonical: None,
+        rotated: [0.0; 2],
+    };
+    for energy in helium.solve(CC_PVDZ_H_HE, &frozen("He", 1)).1 {
+        assert_eq!(energy.unwrap().total(), 0.0);
     }
 }
 
@@ -258,18 +378,21 @@ fn test_memory_budget() {
     // 28 pairs of functions times 5 for a single orbital.
     let enough = 8 * (100 + 28 * 5);
     let budget = MemoryBudget::new(enough);
-    rhf_mp2(&restricted, jk.eri(), &budget).unwrap();
+    rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
     assert_eq!(budget.used(), 0);
     // The three combinations of spins aren't held together.
-    uhf_mp2(&unrestricted, jk.eri(), &budget).unwrap();
+    uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
     assert_eq!(budget.used(), 0);
 
     let budget = MemoryBudget::new(enough - 1);
     for error in [
-        rhf_mp2(&restricted, jk.eri(), &budget).unwrap_err(),
-        uhf_mp2(&unrestricted, jk.eri(), &budget).unwrap_err(),
+        rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
+        uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
     ] {
-        assert!(matches!(error, MemoryError::ExceedsBudget { .. }), "{error:?}");
+        assert!(
+            matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),
+            "{error:?}"
+        );
     }
     assert_eq!(budget.used(), 0);
 }

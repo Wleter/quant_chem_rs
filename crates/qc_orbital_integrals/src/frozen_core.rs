@@ -1,0 +1,424 @@
+//! The frozen core: occupied orbitals that a correlated method leaves out.
+
+use std::collections::BTreeMap;
+
+use qc_matrix::{
+    EigenError,
+    Matrix,
+};
+use qc_molecule::{
+    Atom,
+    Element,
+};
+use qc_scf::{
+    AtomicLevel,
+    OrbitalLabel,
+    Orbitals,
+    ScfSystem,
+};
+use schemars::JsonSchema;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use thiserror::Error;
+
+/// The largest part of a whole canonical orbital that may be on the wrong side of the separation:
+/// outside the core for a frozen one, inside for a correlated one.
+///
+/// The usual cores stay below 0.001 (H2O, N2, CO, Li2, K2, HI with 4s4p4d frozen). In RbHe+ with Rb
+/// 4s4p frozen, where He 1s mixes with Rb 4p, it is 0.0004 at 8 bohr and 0.01 at 6 bohr, and the
+/// MP2 energy differs from that with rotated orbitals by 4 and 93 cm⁻¹.
+const MIXING_LIMIT: f64 = 0.005;
+
+/// The smallest part of a core orbital that the occupied orbitals must contain. It is above 0.99
+/// for the filled shells of atoms in molecules, and small for a shell that lost its electrons.
+const OCCUPIED_LIMIT: f64 = 0.9;
+
+/// Which orbitals of the atoms belong to the frozen core. Ghost atoms have none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CoreSelection {
+    /// No orbitals: all electrons are correlated.
+    #[default]
+    None,
+    /// The shells of the previous noble gas, except that alkali and alkaline-earth atoms keep the
+    /// outermost s and p shells of these correlated: none for Li and Be, 1s for B to Mg, 1s2s2p for
+    /// Al to Ca, 1s2s2p3s3p for Sc to Kr, and also 3d for Rb and Sr.
+    ///
+    /// Shells that an effective core potential replaces are left out, so that Rb with a potential
+    /// for 28 electrons has no frozen orbitals.
+    Standard,
+    /// The given number of orbitals for each atom of an element, and none for other elements.
+    ///
+    /// They are the orbitals of lowest energy in the free atom, not counting those that an
+    /// effective core potential replaces. The number must fill whole shells.
+    PerElement(BTreeMap<Element, usize>),
+}
+
+/// How the frozen core is separated from the other occupied orbitals.
+///
+/// Both ways start from the core orbitals of the free atoms. If the occupied orbitals of the
+/// molecule are clearly either core or valence orbitals, the MP2 energies of the two ways differ by
+/// 2 to 130 cm⁻¹ (H2O, N2, CO, Li2, HI), and by up to 20 cm⁻¹ in the change along the bonds of N2
+/// and Li2.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreSeparation {
+    /// Freeze the whole canonical orbitals that consist of core orbitals of the atoms. This is what
+    /// other programs do. It is an error if core and valence orbitals mix.
+    #[default]
+    Canonical,
+    /// Rotate the occupied orbitals among each other so that the core separates from the others.
+    /// The energy stays smooth along a scan where core and valence orbitals mix.
+    Rotated,
+}
+
+/// Error returned if a frozen core cannot be chosen or separated.
+#[derive(Clone, Debug, PartialEq, Error)]
+pub enum FrozenCoreError {
+    /// An element with a given number of frozen orbitals is not in the molecule.
+    #[error("frozen orbitals are given for {element}, which is not in the molecule")]
+    ElementNotInMolecule { element: Element },
+    /// The number of frozen orbitals ends inside a shell, whose orbitals have equal energies.
+    #[error("{requested} frozen orbitals of {element} end inside a shell; {below} or {above} fill whole shells")]
+    PartlyFrozenShell {
+        element: Element,
+        requested: usize,
+        /// The largest smaller number that fills whole shells.
+        below: usize,
+        /// The smallest larger number that fills whole shells.
+        above: usize,
+    },
+    /// The basis set has fewer functions at an atom than its core has orbitals.
+    #[error("the basis set of {element} has too few functions for the frozen core")]
+    TooFewFunctions { element: Element },
+    /// It is not known which shells an effective core potential replaces.
+    #[error(
+        "the standard frozen core of {element} is not known for an effective core potential that replaces {core_electrons} \
+         electrons; give the number of its frozen orbitals"
+    )]
+    UnknownReplacedShells { element: Element, core_electrons: u32 },
+    /// The core has more orbitals than are occupied by the electrons of one spin.
+    #[error("the frozen core has {frozen} orbitals, but only {occupied} are occupied")]
+    TooFewOccupied { frozen: usize, occupied: usize },
+    /// A canonical orbital is neither a core orbital nor free of the core.
+    #[error(
+        "core and valence orbitals mix: the core makes up {:.1} % of the occupied orbital {orbital}; separate the frozen \
+         core with \"rotated\" instead of \"canonical\", or freeze other orbitals",
+        100.0 * weight
+    )]
+    UnclearCore {
+        orbital: OrbitalLabel,
+        /// The part of the orbital in the core, from 0 to 1.
+        weight: f64,
+    },
+    /// A core orbital of the free atoms is not occupied in the molecule.
+    #[error(
+        "only {:.1} % of a frozen core orbital is occupied in the molecule; freeze fewer orbitals",
+        100.0 * weight
+    )]
+    CoreNotOccupied {
+        /// The part of the core orbital in the occupied orbitals, from 0 to 1.
+        weight: f64,
+    },
+    /// A matrix could not be diagonalised.
+    #[error(transparent)]
+    Eigen(#[from] EigenError),
+}
+
+/// The frozen core of a molecule: the space spanned by the core orbitals of its free atoms.
+///
+/// It depends on the geometry and the basis, but not on the solution of the Hartree–Fock method,
+/// whose orbitals are separated by [`CorrelatedOrbitals::new`]. The core orbitals of an atom are
+/// those of [`ScfSystem::free_atom_levels`].
+#[derive(Clone, Debug, Default)]
+pub struct FrozenCore {
+    /// `S Q`, with orthonormal core orbitals `Q` in the columns, or `None` without a core.
+    projection: Option<Matrix>,
+    separation: CoreSeparation,
+}
+
+impl FrozenCore {
+    /// Returns an empty core, with which all electrons are correlated.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Computes the core orbitals `selection` of the atoms of `system`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FrozenCoreError`] if `selection` doesn't fit the atoms or their basis functions.
+    pub fn new(
+        system: &ScfSystem<'_>,
+        selection: &CoreSelection,
+        separation: CoreSeparation,
+    ) -> Result<Self, FrozenCoreError> {
+        if let CoreSelection::PerElement(numbers) = selection {
+            let missing = |element: &&Element| system.atoms().iter().all(|atom| atom.element != **element);
+            if let Some(&element) = numbers.keys().find(missing) {
+                return Err(FrozenCoreError::ElementNotInMolecule { element });
+            }
+        }
+        let mut core = Vec::new();
+        for (index, atom) in system.atoms().iter().enumerate().filter(|(_, atom)| !atom.ghost) {
+            let choice = match selection {
+                CoreSelection::None => continue,
+                CoreSelection::Standard => LevelChoice::PerMomentum(standard_shells(atom)?),
+                CoreSelection::PerElement(numbers) => LevelChoice::Lowest(numbers.get(&atom.element).copied().unwrap_or(0)),
+            };
+            if !choice.is_empty() {
+                core.extend(choice.select(atom.element, system.free_atom_levels(index)?)?);
+            }
+        }
+        let n: usize = core.iter().map(Matrix::ncols).sum();
+        if n == 0 {
+            return Ok(Self {
+                projection: None,
+                separation,
+            });
+        }
+
+        let mut orbitals = Matrix::zeros(system.n_functions(), n);
+        let mut start = 0;
+        for level in &core {
+            orbitals
+                .submatrix_mut(0, start, level.nrows(), level.ncols())
+                .copy_from(level.as_ref());
+            start += level.ncols();
+        }
+        // Core orbitals of different atoms overlap slightly.
+        let projection = system.overlap() * &orbitals;
+        let overlaps = (orbitals.transpose() * &projection).as_ref().symmetric_eigen()?;
+        let orthonormal = Matrix::from_fn(n, n, |i, k| overlaps.vectors[(i, k)] / overlaps.values[k].sqrt());
+        Ok(Self {
+            projection: Some(projection * orthonormal),
+            separation,
+        })
+    }
+
+    /// Returns the number of frozen orbitals, each with one electron of each spin.
+    pub fn n_orbitals(&self) -> usize {
+        self.projection.as_ref().map_or(0, Matrix::ncols)
+    }
+}
+
+/// The orbitals of one spin that a correlated method uses: the occupied ones without the frozen
+/// core, and the empty ones.
+///
+/// Within each of the two sets the Fock matrix is diagonal, with the orbital energies.
+#[derive(Clone, Debug)]
+pub struct CorrelatedOrbitals {
+    /// The coefficients of the correlated occupied orbitals, one column each.
+    pub occupied: Matrix,
+    /// The energies of the correlated occupied orbitals in Eₕ, in ascending order.
+    pub occupied_energies: Vec<f64>,
+    /// The coefficients of the empty orbitals, one column each.
+    pub empty: Matrix,
+    /// The energies of the empty orbitals in Eₕ, in ascending order.
+    pub empty_energies: Vec<f64>,
+}
+
+impl CorrelatedOrbitals {
+    /// Splits `orbitals` into the occupied ones, with the indices `occupied`, and the empty ones,
+    /// and takes `core` out of the occupied ones.
+    ///
+    /// With `n` core orbitals and the projector `Π` on the space that they span:
+    ///
+    /// - [`CoreSeparation::Canonical`] takes out the `n` orbitals `i` with the largest weights
+    ///   `⟨i|Π|i⟩`.
+    /// - [`CoreSeparation::Rotated`] diagonalises `⟨i|Π|j⟩` over the occupied orbitals. The `n`
+    ///   eigenvectors with nonzero eigenvalues are taken out, and the rest, which is orthogonal to
+    ///   the core, is rotated to orbitals that diagonalise the Fock matrix.
+    ///
+    /// Rotated orbitals are not eigenfunctions of the Fock matrix, which still couples them to the
+    /// frozen orbitals. As the frozen orbitals are left out, so is this coupling.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FrozenCoreError`] if the core has more orbitals than are occupied, if whole
+    /// orbitals can't be assigned to the core clearly, or if the core is not occupied.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `core` belongs to a basis with another number of functions, or if an index is out
+    /// of range.
+    pub fn new(orbitals: &Orbitals, occupied: &[usize], core: &FrozenCore) -> Result<Self, FrozenCoreError> {
+        let energies = |indices: &[usize]| indices.iter().map(|&i| orbitals.energies()[i]).collect::<Vec<_>>();
+        let empty: Vec<usize> = (0..orbitals.len()).filter(|i| !occupied.contains(i)).collect();
+        let with_occupied = |coefficients, occupied_energies| Self {
+            occupied: coefficients,
+            occupied_energies,
+            empty: orbitals.coefficients_of(&empty),
+            empty_energies: energies(&empty),
+        };
+
+        let coefficients = orbitals.coefficients_of(occupied);
+        let Some(projection) = &core.projection else {
+            return Ok(with_occupied(coefficients, energies(occupied)));
+        };
+        assert_eq!(
+            projection.nrows(),
+            coefficients.nrows(),
+            "the frozen core and the orbitals must have the same basis"
+        );
+        let n_core = projection.ncols();
+        if n_core > occupied.len() {
+            return Err(FrozenCoreError::TooFewOccupied {
+                frozen: n_core,
+                occupied: occupied.len(),
+            });
+        }
+        let n_correlated = occupied.len() - n_core;
+        // Overlaps of the occupied orbitals with the core orbitals.
+        let overlaps = coefficients.transpose() * projection;
+        let projector = &overlaps * overlaps.transpose();
+        match core.separation {
+            CoreSeparation::Canonical => {
+                let mut by_weight: Vec<usize> = (0..occupied.len()).collect();
+                by_weight.sort_by(|&i, &j| projector[(i, i)].total_cmp(&projector[(j, j)]));
+                let (correlated, frozen) = by_weight.split_at_mut(n_correlated);
+                let misplaced = correlated
+                    .iter()
+                    .map(|&i| (i, projector[(i, i)]))
+                    .chain(frozen.iter().map(|&i| (i, 1.0 - projector[(i, i)])));
+                if let Some((i, _)) = misplaced
+                    .filter(|&(_, part)| part > MIXING_LIMIT)
+                    .max_by(|(_, a), (_, b)| a.total_cmp(b))
+                {
+                    return Err(FrozenCoreError::UnclearCore {
+                        orbital: orbitals.labels()[occupied[i]],
+                        weight: projector[(i, i)],
+                    });
+                }
+                correlated.sort_unstable();
+                let correlated: Vec<usize> = correlated.iter().map(|&i| occupied[i]).collect();
+                Ok(with_occupied(orbitals.coefficients_of(&correlated), energies(&correlated)))
+            }
+            CoreSeparation::Rotated => {
+                // The projector has the rank of the core, so the other eigenvalues are zero.
+                let weights = projector.as_ref().symmetric_eigen()?;
+                let smallest = weights.values[n_correlated];
+                if smallest < OCCUPIED_LIMIT {
+                    return Err(FrozenCoreError::CoreNotOccupied { weight: smallest });
+                }
+                let rest = weights.vectors.columns(0..n_correlated);
+                let occupied_energies = energies(occupied);
+                let scaled = Matrix::from_fn(occupied.len(), n_correlated, |i, k| occupied_energies[i] * rest[(i, k)]);
+                let fock = (rest.transpose() * scaled).as_ref().symmetric_eigen()?;
+                Ok(with_occupied(coefficients * (rest * fock.vectors), fock.values))
+            }
+        }
+    }
+}
+
+/// The highest angular momentum in a frozen core, plus one.
+const N_MOMENTA: usize = 4;
+
+/// The number of filled s, p, d and f shells.
+type ShellCounts = [usize; N_MOMENTA];
+
+/// Which levels of a free atom are frozen.
+enum LevelChoice {
+    /// The lowest levels of each angular momentum.
+    PerMomentum(ShellCounts),
+    /// The levels of lowest energy with this number of orbitals in total.
+    Lowest(usize),
+}
+
+impl LevelChoice {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Lowest(0) | Self::PerMomentum([0, 0, 0, 0]))
+    }
+
+    /// Returns the orbitals of the chosen ones of `levels`, which are in ascending energy.
+    fn select(self, element: Element, levels: Vec<AtomicLevel>) -> Result<Vec<Matrix>, FrozenCoreError> {
+        let mut selected = Vec::new();
+        match self {
+            Self::PerMomentum(mut left) => {
+                for AtomicLevel { orbitals, .. } in levels {
+                    // A level of the angular momentum l has 2l + 1 orbitals.
+                    let count = left.iter_mut().enumerate().find(|(l, _)| 2 * l + 1 == orbitals.ncols());
+                    if let Some((_, count)) = count.filter(|(_, count)| **count > 0) {
+                        *count -= 1;
+                        selected.push(orbitals);
+                    }
+                }
+                if left != [0; N_MOMENTA] {
+                    return Err(FrozenCoreError::TooFewFunctions { element });
+                }
+            }
+            Self::Lowest(requested) => {
+                let mut levels = levels.into_iter();
+                let mut n = 0;
+                while n < requested {
+                    let AtomicLevel { orbitals, .. } = levels.next().ok_or(FrozenCoreError::TooFewFunctions { element })?;
+                    let above = n + orbitals.ncols();
+                    if above > requested {
+                        return Err(FrozenCoreError::PartlyFrozenShell {
+                            element,
+                            requested,
+                            below: n,
+                            above,
+                        });
+                    }
+                    n = above;
+                    selected.push(orbitals);
+                }
+            }
+        }
+        Ok(selected)
+    }
+}
+
+/// Returns the shells of [`CoreSelection::Standard`] that are not replaced by an effective core
+/// potential.
+fn standard_shells(atom: &Atom) -> Result<ShellCounts, FrozenCoreError> {
+    let frozen: ShellCounts = match atom.element.atomic_number() {
+        0..=4 => [0, 0, 0, 0],
+        // [He]
+        5..=12 => [1, 0, 0, 0],
+        // [Ne]
+        13..=20 => [2, 1, 0, 0],
+        // [Ar]
+        21..=36 => [3, 2, 0, 0],
+        // [Ar] 3d
+        37..=38 => [3, 2, 1, 0],
+        // [Kr]
+        39..=54 => [4, 3, 1, 0],
+        // [Kr] 4d
+        55..=56 => [4, 3, 2, 0],
+        // [Xe]
+        57..=86 => [5, 4, 2, 0],
+        // [Xe] 4f 5d
+        87..=88 => [5, 4, 3, 1],
+        // [Rn]
+        89.. => [6, 5, 3, 1],
+    };
+    if frozen == [0; N_MOMENTA] {
+        return Ok(frozen);
+    }
+    let replaced: ShellCounts = match atom.core_electrons {
+        0 => [0, 0, 0, 0],
+        2 => [1, 0, 0, 0],
+        10 => [2, 1, 0, 0],
+        18 => [3, 2, 0, 0],
+        28 => [3, 2, 1, 0],
+        36 => [4, 3, 1, 0],
+        46 => [4, 3, 2, 0],
+        54 => [5, 4, 2, 0],
+        60 => [4, 3, 2, 1],
+        68 => [5, 4, 2, 1],
+        78 => [5, 4, 3, 1],
+        core_electrons => {
+            return Err(FrozenCoreError::UnknownReplacedShells {
+                element: atom.element,
+                core_electrons,
+            });
+        }
+    };
+    Ok(std::array::from_fn(|l| frozen[l].saturating_sub(replaced[l])))
+}
+
+#[cfg(test)]
+mod tests;
