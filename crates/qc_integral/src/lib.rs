@@ -11,10 +11,11 @@
 //! all electron-repulsion integrals in memory, [`EriFactors`] a compressed form of them.
 //! [`nuclear_attraction`] (for a list of [`PointCharge`]s) and [`gaussian_charge_attraction`] (for
 //! [`GaussianCharge`]s) return the matrices of electrostatic potentials, [`gaussian_potential`]
-//! that of Gaussian functions of the distance ([`GaussianPotential`]s). The crate `qc_operator`
-//! builds on the electrostatic ones and has the other one-electron operators.
+//! that of Gaussians, also divided by the distance or its square ([`GaussianPotential`]s). The
+//! crate `qc_operator` builds on the electrostatic ones and has the other one-electron operators.
 
 pub mod boys;
+mod dawson;
 mod eri_factors;
 mod eri_kernel;
 mod eri_tensor;
@@ -36,6 +37,7 @@ pub use eri_factors::{
 };
 pub use eri_tensor::EriTensor;
 pub use one_electron::{
+    DistancePower,
     GaussianCharge,
     GaussianPotential,
     PointCharge,

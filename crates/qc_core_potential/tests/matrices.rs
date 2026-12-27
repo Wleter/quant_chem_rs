@@ -35,6 +35,9 @@ use reference_values::{
     LOCAL_SPHERICAL,
     POTENTIAL,
     SHELLS,
+    SINGULAR_CARTESIAN,
+    SINGULAR_POTENTIAL,
+    SINGULAR_SPHERICAL,
     SPHERICAL,
     TIGHT,
     TIGHT_FUNCTIONS,
@@ -42,7 +45,7 @@ use reference_values::{
     TermData,
 };
 
-/// Absolute error allowed in the analytical integrals of the local part, whose elements reach 2.7.
+/// Absolute error allowed in the analytical integrals of the local part, whose elements reach 6.1.
 const LOCAL_TOLERANCE: f64 = 2e-14;
 
 /// Returns a potential with the semi-local `terms`.
@@ -115,14 +118,26 @@ fn test_hydrogen_iodide() {
 
 #[test]
 fn test_local_part_vs_mpmath() {
-    for (kind, reference) in [
-        (ShellKind::Spherical, LOCAL_SPHERICAL),
-        (ShellKind::Cartesian, LOCAL_CARTESIAN),
+    for (name, kind, terms, reference) in [
+        ("spherical", ShellKind::Spherical, LOCAL_POTENTIAL, LOCAL_SPHERICAL),
+        ("Cartesian", ShellKind::Cartesian, LOCAL_POTENTIAL, LOCAL_CARTESIAN),
+        (
+            "singular, spherical",
+            ShellKind::Spherical,
+            SINGULAR_POTENTIAL,
+            SINGULAR_SPHERICAL,
+        ),
+        (
+            "singular, Cartesian",
+            ShellKind::Cartesian,
+            SINGULAR_POTENTIAL,
+            SINGULAR_CARTESIAN,
+        ),
     ] {
         let basis = basis(kind, |center| center);
-        let matrix = local_potential(LOCAL_POTENTIAL).local_matrix(SHELLS[0].0, &basis).unwrap();
+        let matrix = local_potential(terms).local_matrix(SHELLS[0].0, &basis).unwrap();
         let reference = from_row_major(reference, basis.n_functions());
-        assert_approx_eq!(abs mat => matrix, reference, LOCAL_TOLERANCE, "{kind:?}");
+        assert_approx_eq!(abs mat => matrix, reference, LOCAL_TOLERANCE, "{name}");
     }
 }
 
@@ -131,28 +146,29 @@ fn test_local_part_is_the_sum_of_projections() {
     // Σ_{lm} |lm⟩⟨lm| = 1, so a potential that acts on every l equally is a local one. Functions
     // around the potential have only their own l; those of Cartesian shells have lower ones, too.
     let center = SHELLS[0].0;
-    for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
+    for (kind, terms) in [
+        (ShellKind::Spherical, LOCAL_POTENTIAL),
+        (ShellKind::Cartesian, LOCAL_POTENTIAL),
+        (ShellKind::Spherical, SINGULAR_POTENTIAL),
+        (ShellKind::Cartesian, SINGULAR_POTENTIAL),
+    ] {
         let basis = basis(kind, |_| center);
         let everywhere: Vec<TermData> = (0..=4)
-            .flat_map(|l| {
-                LOCAL_POTENTIAL
-                    .iter()
-                    .map(move |&(power, exponent, c)| (l, power, exponent, c))
-            })
+            .flat_map(|l| terms.iter().map(move |&(power, exponent, c)| (l, power, exponent, c)))
             .collect();
         let semilocal = potential(&everywhere).semilocal_matrix(center, &basis);
-        let local = local_potential(LOCAL_POTENTIAL).local_matrix(center, &basis).unwrap();
+        let local = local_potential(terms).local_matrix(center, &basis).unwrap();
         assert_approx_eq!(abs mat => local, semilocal, 1e-13, "{kind:?}");
     }
 }
 
 #[test]
-fn test_local_part_without_terms_and_with_other_powers() {
+fn test_local_part_without_terms_and_with_positive_powers() {
     let basis = basis(ShellKind::Spherical, |center| center);
     let zero = local_potential(&[]).local_matrix([0.0; 3], &basis).unwrap();
     assert_eq!((zero.nrows(), zero.max_abs()), (basis.n_functions(), 0.0));
 
-    for power in [-2, -1, 1, 2] {
+    for power in [1, 2] {
         let result = local_potential(&[(0, 1.0, 2.0), (power, 1.0, 2.0)]).local_matrix([0.0; 3], &basis);
         assert_eq!(result.unwrap_err(), UnsupportedLocalPower { power });
     }

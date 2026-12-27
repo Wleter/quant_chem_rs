@@ -19,7 +19,7 @@ normalised real solid harmonics in the order m = -l..l (p as x, y, z).
 This module is imported by other scripts and has no output of its own.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from math import comb, factorial
@@ -27,6 +27,7 @@ from math import comb, factorial
 from mpmath import mp, mpf
 
 from boys_reference import boys
+from dawson_reference import dawson_function
 
 # Working precision in significant digits. The cancellation in the sums over m and over primitives
 # loses far fewer than the 24 digits beyond f64 precision.
@@ -175,6 +176,11 @@ def boys_values(m_max: int, t: mpf) -> tuple[mpf, ...]:
     return tuple(boys(m, t) for m in range(m_max + 1))
 
 
+@lru_cache(maxsize=None)
+def dawson_values(m_max: int, t: mpf) -> tuple[mpf, ...]:
+    return tuple(dawson_function(m, t) for m in range(m_max + 1))
+
+
 def squared_distance(a: Vector, b: Vector) -> mpf:
     return sum(((x - y) ** 2 for x, y in zip(a, b)), mpf(0))
 
@@ -184,11 +190,13 @@ def product_center(alpha: mpf, a: Vector, beta: mpf, b: Vector) -> Vector:
     return (x, y, z)
 
 
-def integrate(directions: list[Polynomial], t: mpf) -> mpf:
-    """sum_m c_m F_m(t) for the product sum_m c_m s^m of `directions`."""
+def integrate(
+    directions: list[Polynomial], t: mpf, function_values: Callable[[int, mpf], tuple[mpf, ...]] = boys_values
+) -> mpf:
+    """sum_m c_m F_m(t) for the product sum_m c_m s^m of `directions`, or with other functions than F_m."""
     x, y, z = directions
     product = multiply(multiply(x, y), z)
-    return sum((c * f for c, f in zip(product, boys_values(len(product) - 1, t))), mpf(0))
+    return sum((c * f for c, f in zip(product, function_values(len(product) - 1, t))), mpf(0))
 
 
 @lru_cache(maxsize=None)
@@ -212,11 +220,14 @@ def cartesian_attraction(a: Shell, i: Powers, b: Shell, j: Powers, position: Vec
 
 
 @cache
-def cartesian_gaussian(a: Shell, i: Powers, b: Shell, j: Powers, exponent: mpf, position: Vector) -> mpf:
-    """<a_i| exp(-exponent |r - position|^2) |b_j> for Cartesian components i, j.
+def cartesian_gaussian(
+    a: Shell, i: Powers, b: Shell, j: Powers, distance_power: int, exponent: mpf, position: Vector
+) -> mpf:
+    """<a_i| R^distance_power exp(-exponent R^2) |b_j>, R = |r - position|, for Cartesian components i, j.
 
-    The product of the three Gaussians is a Gaussian, under which each direction is the mean of a
-    polynomial."""
+    The product of the three Gaussians is a Gaussian with an exponent q, under which each direction is the
+    mean of a polynomial. For 1 / R see the head of the module, with q for rho. Likewise
+    1 / R^2 = int_0^inf exp(-t R^2) dt, and with s = t / (q + t) the integral of s^m is the function G_m."""
     total = mpf(0)
     for alpha, c_a in zip(a.exponents, a.coefficients, strict=True):
         for beta, c_b in zip(b.exponents, b.coefficients, strict=True):
@@ -226,10 +237,21 @@ def cartesian_gaussian(a: Shell, i: Powers, b: Shell, j: Powers, exponent: mpf, 
             center = product_center(p, pair_center, exponent, position)
             value = mp.exp(-alpha * beta / p * squared_distance(a.center, b.center))
             value *= mp.exp(-p * exponent / q * squared_distance(pair_center, position))
+            directions = []
             for k in range(3):
-                pair = shifted_product([center[k]], a.center[k], i[k], b.center[k], j[k])
-                value *= mean_product(pair, [[mpf(1)]], [1 / (2 * q)], [mpf(0)], [mpf(0)])[0]
-            total += c_a * c_b * (mp.pi / q) ** mpf(1.5) * value
+                mean = [center[k], position[k] - center[k]]
+                pair = shifted_product(mean, a.center[k], i[k], b.center[k], j[k])
+                variance = [1 / (2 * q), -1 / (2 * q)]
+                directions.append(mean_product(pair, [[mpf(1)]], variance, [mpf(0)], [mpf(0)]))
+            t = q * squared_distance(center, position)
+            if distance_power == 0:
+                value *= (mp.pi / q) ** mpf(1.5) * mp.fprod(direction[0] for direction in directions)
+            elif distance_power == -1:
+                value *= 2 * mp.pi / q * integrate(directions, t, boys_values)
+            else:
+                assert distance_power == -2, f"no integrals for R^{distance_power}"
+                value *= 2 * mp.pi ** mpf(1.5) / mp.sqrt(q) * integrate(directions, t, dawson_values)
+            total += c_a * c_b * value
     return total
 
 
@@ -278,13 +300,14 @@ def potential(a: Function, b: Function, charges: Sequence[tuple[float, Sequence[
 
 
 def gaussian_potential(
-    a: Function, b: Function, terms: Sequence[tuple[float, float]], position: Sequence[float]
+    a: Function, b: Function, terms: Sequence[tuple[int, float, float]], position: Sequence[float]
 ) -> mpf:
-    """<a| sum_k c_k exp(-zeta_k |r - position|^2) |b> for `terms` given as (zeta_k, c_k)."""
+    """<a| sum_k c_k R^n_k exp(-zeta_k R^2) |b>, R = |r - position|, for `terms` given as (n_k, zeta_k, c_k),
+    with n_k = -2, -1 or 0."""
     x, y, z = (mpf(x) for x in position)
     values = (
-        mpf(coefficient) * c * d * cartesian_gaussian(a.shell, i, b.shell, j, mpf(exponent), (x, y, z))
-        for exponent, coefficient in terms
+        mpf(coefficient) * c * d * cartesian_gaussian(a.shell, i, b.shell, j, n, mpf(exponent), (x, y, z))
+        for n, exponent, coefficient in terms
         for i, c in a.terms
         for j, d in b.terms
     )

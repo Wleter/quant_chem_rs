@@ -12,6 +12,9 @@ Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc
 - `def2-svp_h_i.json`: def2-SVP for H and I (I carries an effective core potential).
 - `def2-svp_he_rb.json`: def2-SVP for He and Rb (Rb carries an effective core potential).
 - `def2-svp_sr.json`: def2-SVP for Sr (which carries an effective core potential).
+- `lanl2dz_h_rb.json`: LANL2DZ for H and Rb (whose effective core potential has 1/r and 1/r^2 in its
+  local part).
+- `sbkjc-vdz_h_i.json`: SBKJC-VDZ for H and I (whose effective core potential has 1/r in its local part).
 - `x2c-svpall_k_fe_yb.json`: x2c-SVPall for K, Fe and Yb (all-electron, occupied d and f shells).
 - `def2-universal-jkfit_h_o.json`: def2-universal-JKFIT for H and O, an auxiliary basis for density
   fitting of Coulomb and exchange matrices.
@@ -57,6 +60,8 @@ FIXTURES = {
     "def2-svp_h_i.json": ("def2-svp", [1, 53]),
     "def2-svp_he_rb.json": ("def2-svp", [2, 37]),
     "def2-svp_sr.json": ("def2-svp", [38]),
+    "lanl2dz_h_rb.json": ("lanl2dz", [1, 37]),
+    "sbkjc-vdz_h_i.json": ("sbkjc-vdz", [1, 53]),
     "x2c-svpall_k_fe_yb.json": ("x2c-svpall", [19, 26, 70]),
     "def2-universal-jkfit_h_o.json": ("def2-universal-jkfit", [1, 8]),
 }

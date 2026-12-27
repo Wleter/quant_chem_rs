@@ -1,10 +1,11 @@
 """Reference energies of molecules with effective core potentials (ECPs), for the tests of
 `qc_hartree_fock`, from PySCF.
 
-Systems in def2-SVP, geometries in bohr, with the basis data and ECPs of the `qc_basis` test fixtures:
+Systems, geometries in bohr, with the basis data and ECPs of the `qc_basis` test fixtures:
 
-- RHF: `HI` (R = 3.04), `SR` (the atom), `RBHE_CATION` (RbHe+ at R = 6.0), `RB2` (R = 8.0);
-- UHF and ROHF: `RB_UHF`, `RB_ROHF` (the atom).
+- def2-SVP, RHF: `HI` (R = 3.04), `SR` (the atom), `RBHE_CATION` (RbHe+ at R = 6.0), `RB2` (R = 8.0);
+- def2-SVP, UHF and ROHF: `RB_UHF`, `RB_ROHF` (the atom);
+- RHF with ECPs that have 1/r or 1/r^2 in the local part: `RBH_LANL2DZ` (R = 4.5), `HI_SBKJC` (R = 3.04).
 
 Each system is printed with its total energy, the energies of each set of orbitals, and the orbital
 energies of the superposition-of-atomic-potentials Hamiltonian that starts the iterations (see
@@ -26,17 +27,21 @@ from pyscf.scf import hf
 from rhf import Atoms, print_energies, sap_orbital_energies
 from uhf import ORIGIN, converge, print_atoms
 
-FIXTURES = [
-    Path(f"crates/qc_basis/test_data/{name}.json") for name in ("def2-svp_h_i", "def2-svp_he_rb", "def2-svp_sr")
-]
+FIXTURES = Path("crates/qc_basis/test_data")
 
 
 def print_system(
-    name: str, description: str, method: type[hf.SCF], atoms: Atoms, charge: int = 0, multiplicity: int = 1
+    name: str,
+    description: str,
+    method: type[hf.SCF],
+    fixture: str,
+    atoms: Atoms,
+    charge: int = 0,
+    multiplicity: int = 1,
 ) -> None:
-    """Prints one reference system, solved with `method` without symmetry."""
-    basis = {symbol: shells for path in FIXTURES for symbol, shells in read_basis(path).items()}
-    core_potentials = {symbol: ecp for path in FIXTURES for symbol, ecp in read_core_potentials(path).items()}
+    """Prints one reference system in the basis of a `fixture`, solved with `method` without symmetry."""
+    path = FIXTURES / f"{fixture}.json"
+    basis, core_potentials = read_basis(path), read_core_potentials(path)
     symbols = {symbol for symbol, _ in atoms}
     mol = gto.M(
         atom=atoms,
@@ -73,12 +78,17 @@ def main() -> None:
     print()
     print("use super::Reference;")
     rb, sr = [("Rb", ORIGIN)], [("Sr", ORIGIN)]
-    print_system("HI", "HI, RHF.", scf.hf.RHF, [("H", ORIGIN), ("I", (0.0, 0.0, 3.04))])
-    print_system("SR", "The Sr atom, RHF.", scf.hf.RHF, sr)
-    print_system("RBHE_CATION", "RbHe+, RHF.", scf.hf.RHF, [*rb, ("He", (0.0, 0.0, 6.0))], charge=1)
-    print_system("RB2", "Rb2, RHF.", scf.hf.RHF, [*rb, ("Rb", (0.0, 0.0, 8.0))])
-    print_system("RB_UHF", "The Rb atom, UHF.", scf.uhf.UHF, rb, multiplicity=2)
-    print_system("RB_ROHF", "The Rb atom, ROHF.", scf.rohf.ROHF, rb, multiplicity=2)
+    hi: Atoms = [("H", ORIGIN), ("I", (0.0, 0.0, 3.04))]
+    print_system("HI", "HI, RHF.", scf.hf.RHF, "def2-svp_h_i", hi)
+    print_system("SR", "The Sr atom, RHF.", scf.hf.RHF, "def2-svp_sr", sr)
+    rbhe: Atoms = [*rb, ("He", (0.0, 0.0, 6.0))]
+    print_system("RBHE_CATION", "RbHe+, RHF.", scf.hf.RHF, "def2-svp_he_rb", rbhe, charge=1)
+    print_system("RB2", "Rb2, RHF.", scf.hf.RHF, "def2-svp_he_rb", [*rb, ("Rb", (0.0, 0.0, 8.0))])
+    print_system("RB_UHF", "The Rb atom, UHF.", scf.uhf.UHF, "def2-svp_he_rb", rb, multiplicity=2)
+    print_system("RB_ROHF", "The Rb atom, ROHF.", scf.rohf.ROHF, "def2-svp_he_rb", rb, multiplicity=2)
+    rbh: Atoms = [*rb, ("H", (0.0, 0.0, 4.5))]
+    print_system("RBH_LANL2DZ", "RbH in LANL2DZ, RHF.", scf.hf.RHF, "lanl2dz_h_rb", rbh)
+    print_system("HI_SBKJC", "HI in SBKJC-VDZ, RHF.", scf.hf.RHF, "sbkjc-vdz_h_i", hi)
 
 
 if __name__ == "__main__":

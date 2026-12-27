@@ -24,7 +24,7 @@ type MatrixOfPart = fn(&CorePotential, [f64; 3], &AoBasis) -> Matrix;
 
 /// Benchmarks the sum of each part over the potentials of a diatomic molecule along z, with the
 /// distance in bohr.
-fn bench_diatomic(c: &mut Criterion, file: &str, symbols: [&str; 2], distance: f64) {
+fn bench_diatomic(c: &mut Criterion, basis_name: &str, file: &str, symbols: [&str; 2], distance: f64) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qc_basis/test_data").join(file);
     let basis_set = BasisSet::read_bse_json(&path).unwrap();
     let [first, second] = symbols.map(|symbol| Element::from_symbol(symbol).unwrap());
@@ -41,7 +41,7 @@ fn bench_diatomic(c: &mut Criterion, file: &str, symbols: [&str; 2], distance: f
         ("semilocal", CorePotential::semilocal_matrix),
     ];
     for (name, matrix_of_part) in parts {
-        c.bench_function(&format!("{name}_def2-svp/{}{}", symbols[0], symbols[1]), |b| {
+        c.bench_function(&format!("{name}_{basis_name}/{}{}", symbols[0], symbols[1]), |b| {
             b.iter(|| {
                 let mut matrix = Matrix::zeros(basis.n_functions(), basis.n_functions());
                 for atom in molecule.atoms() {
@@ -56,8 +56,10 @@ fn bench_diatomic(c: &mut Criterion, file: &str, symbols: [&str; 2], distance: f
 }
 
 fn bench(c: &mut Criterion) {
-    bench_diatomic(c, "def2-svp_h_i.json", ["H", "I"], 3.04);
-    bench_diatomic(c, "def2-svp_he_rb.json", ["Rb", "Rb"], 8.0);
+    bench_diatomic(c, "def2-svp", "def2-svp_h_i.json", ["H", "I"], 3.04);
+    bench_diatomic(c, "def2-svp", "def2-svp_he_rb.json", ["Rb", "Rb"], 8.0);
+    // Its local part contains 1/r and 1/r².
+    bench_diatomic(c, "lanl2dz", "lanl2dz_h_rb.json", ["Rb", "Rb"], 8.0);
 }
 
 criterion_group!(benches, bench);

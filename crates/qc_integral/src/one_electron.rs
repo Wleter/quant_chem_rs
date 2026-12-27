@@ -1,5 +1,6 @@
 //! One-electron integrals over contracted shells: attraction to point charges and Gaussian-smeared
-//! charges, and potentials that are Gaussians themselves.
+//! charges, and potentials that are Gaussians themselves, also divided by the distance or its
+//! square.
 //!
 //! Each matrix is indexed by the functions of an [`AoBasis`]. Integrals are computed over Cartesian
 //! components and then transformed ([`AoBasis::matrix_from_shell_pairs`]). Shell pairs are expanded
@@ -17,6 +18,7 @@ use qc_shell::{
 };
 
 use crate::boys::BoysTable;
+use crate::dawson::dawson_functions;
 use crate::hermite::{
     HermiteCoulomb,
     HermiteE,
@@ -46,16 +48,29 @@ pub struct GaussianCharge {
     pub position: [f64; 3],
 }
 
-/// The potential energy `c exp(−ζ |r − C|²)` of an electron, such as a term of an effective core
-/// potential.
+/// The potential energy `c |r − C|^n exp(−ζ |r − C|²)` of an electron, such as a term of an
+/// effective core potential.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GaussianPotential {
-    /// The value `c` at the centre in Eₕ, negative for an attraction.
+    /// The coefficient `c` in Eₕ bohr⁻ⁿ, negative for an attraction.
     pub coefficient: f64,
+    /// The power `n` of the distance.
+    pub power: DistancePower,
     /// Exponent `ζ` in bohr⁻².
     pub exponent: f64,
     /// Centre `C` in bohr.
     pub position: [f64; 3],
+}
+
+/// The powers of the distance that a [`GaussianPotential`] can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DistancePower {
+    /// `1 / r²`.
+    MinusTwo,
+    /// `1 / r`.
+    MinusOne,
+    /// 1, for a potential that is a Gaussian.
+    Zero,
 }
 
 /// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C Z_C / |r − C||φ_ν⟩` (Eₕ) of the potential energy of an
@@ -130,13 +145,21 @@ pub fn gaussian_charge_attraction(basis: &AoBasis, charges: &[GaussianCharge]) -
     potential_matrix(basis, sources.collect())
 }
 
-/// Returns the matrix `V_μν = ⟨φ_μ|Σ_C c_C exp(−ζ_C |r − C|²)|φ_ν⟩` (Eₕ) of a sum of Gaussian
-/// `potentials`, over the functions of `basis`.
+/// Returns the matrix `V_μν = ⟨φ_μ|Σ_C c_C |r − C|^n_C exp(−ζ_C |r − C|²)|φ_ν⟩` (Eₕ) of a sum of
+/// Gaussian `potentials`, over the functions of `basis`.
 ///
-/// These are overlaps of three Gaussians. For a primitive pair with Gaussian product exponent `p`
-/// and centre `P`, the integral of each potential with `exp(−p |r − P|²)` is
-/// `c (π / (p + ζ))^{3/2} exp(−η |P − C|²)`, `η = p ζ / (p + ζ)`. The integrals of higher angular
-/// momenta follow from its derivatives with respect to `P`, as those of a charge do, see
+/// For a primitive pair with Gaussian product exponent `p` and centre `P`, the product of
+/// `exp(−p |r − P|²)` and the Gaussian of the potential is another Gaussian. With `q = p + ζ`,
+/// `T = p |P − C|²` and `S = T p / q`, its integral with the power of the distance is
+///
+/// ```text
+/// n =  0:  (π / q)^{3/2}    exp(−T ζ / q),
+/// n = −1:  2π / q           exp(−T ζ / q) F_0(S),
+/// n = −2:  2π^{3/2} / √q    exp(−T ζ / q) D(√S) / √S,
+/// ```
+///
+/// with the Boys function `F_0` and Dawson's integral `D`. The integrals of higher angular momenta
+/// follow from the derivatives with respect to `P`, as those of a charge do, see
 /// [`nuclear_attraction`].
 ///
 /// # Panics
@@ -147,6 +170,7 @@ pub fn gaussian_charge_attraction(basis: &AoBasis, charges: &[GaussianCharge]) -
 ///
 /// ```
 /// use qc_integral::{
+///     DistancePower,
 ///     GaussianPotential,
 ///     gaussian_potential,
 /// };
@@ -160,6 +184,7 @@ pub fn gaussian_charge_attraction(basis: &AoBasis, charges: &[GaussianCharge]) -
 /// let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![0.5], vec![1.0])?;
 /// let potential = GaussianPotential {
 ///     coefficient: 3.0,
+///     power: DistancePower::Zero,
 ///     exponent: 1.0,
 ///     position: [0.0; 3],
 /// };
@@ -174,7 +199,10 @@ pub fn gaussian_potential(basis: &AoBasis, potentials: &[GaussianPotential]) -> 
     );
     let sources = potentials.iter().map(|v| Source {
         coefficient: v.coefficient,
-        shape: Shape::Gaussian { exponent: v.exponent },
+        shape: Shape::Gaussian {
+            power: v.power,
+            exponent: v.exponent,
+        },
         position: v.position,
     });
     potential_matrix(basis, sources.collect())
@@ -225,8 +253,8 @@ enum Shape {
     Point,
     /// `erf(√α r) / r` with the exponent `α`.
     Smeared { exponent: f64 },
-    /// `exp(−ζ r²)` with the exponent `ζ`.
-    Gaussian { exponent: f64 },
+    /// `r^n exp(−ζ r²)` with the power `n` and the exponent `ζ`.
+    Gaussian { power: DistancePower, exponent: f64 },
 }
 
 struct PotentialIntegrals {
@@ -281,22 +309,40 @@ impl PotentialIntegrals {
             let pc: [f64; 3] = std::array::from_fn(|k| pair.center[k] - source.position[k]);
             let pc2 = pc.iter().map(|x| x * x).sum::<f64>();
             // The integral with Λ_000 is `scale` f(ρ |P − C|²), where f is F_0 for charges and
-            // exp(−T) for Gaussians.
+            // exp(−T) for Gaussians. A power of the distance leaves f(T) = exp(−a T) g((1 − a) T),
+            // a = ζ / (p + ζ), with g = F_0 or G_0.
             let (rho, scale) = match source.shape {
                 Shape::Point => (pair.p, 2.0 * PI / pair.p),
                 Shape::Smeared { exponent } => {
                     let ratio = exponent / (pair.p + exponent);
                     (pair.p * ratio, 2.0 * PI / pair.p * ratio.sqrt())
                 }
-                Shape::Gaussian { exponent } => {
+                Shape::Gaussian { power, exponent } => {
                     let sum = pair.p + exponent;
-                    (pair.p * (exponent / sum), (PI / sum).powf(1.5))
+                    match power {
+                        DistancePower::Zero => (pair.p * (exponent / sum), (PI / sum).powf(1.5)),
+                        DistancePower::MinusOne => (pair.p, 2.0 * PI / sum),
+                        DistancePower::MinusTwo => (pair.p, 2.0 * PI * (PI / sum).sqrt()),
+                    }
                 }
             };
+            let t = rho * pc2;
             match source.shape {
-                Shape::Point | Shape::Smeared { .. } => self.boys_table.evaluate(rho * pc2, &mut self.radial),
+                Shape::Point | Shape::Smeared { .. } => self.boys_table.evaluate(t, &mut self.radial),
                 // Every derivative (−d/dT)^n exp(−T) is exp(−T).
-                Shape::Gaussian { .. } => self.radial.fill((-rho * pc2).exp()),
+                Shape::Gaussian {
+                    power: DistancePower::Zero,
+                    ..
+                } => self.radial.fill((-t).exp()),
+                Shape::Gaussian { power, exponent } => {
+                    let sum = pair.p + exponent;
+                    let (damping, remainder) = (exponent / sum, pair.p / sum);
+                    match power {
+                        DistancePower::MinusTwo => dawson_functions(remainder * t, &mut self.radial),
+                        _ => self.boys_table.evaluate(remainder * t, &mut self.radial),
+                    }
+                    damp_derivatives(&mut self.radial, damping, remainder, t);
+                }
             }
             self.coulomb.compute(rho, pc, &self.radial);
             let weight = source.coefficient * scale;
@@ -322,6 +368,22 @@ impl PotentialIntegrals {
             }
         }
         sum
+    }
+}
+
+/// Turns the derivatives `values[n] = (−d/dS)^n g(S)` at `S = b T` into the derivatives
+/// `(−d/dT)^n [exp(−a T) g(b T)] = exp(−a T) Σ_k C(n, k) a^{n−k} b^k values[k]`.
+fn damp_derivatives(values: &mut [f64], a: f64, b: f64, t: f64) {
+    // −d/dT acts on exp(−a T) g^(k)(b T) as a + b (k → k + 1). Each pass applies it once more to
+    // the elements that need it.
+    for pass in 1..values.len() {
+        for n in (pass..values.len()).rev() {
+            values[n] = a * values[n - 1] + b * values[n];
+        }
+    }
+    let damping = (-a * t).exp();
+    for value in values {
+        *value *= damping;
     }
 }
 
@@ -509,6 +571,7 @@ mod tests {
     fn gaussian(coefficient: f64, exponent: f64, position: [f64; 3]) -> GaussianPotential {
         GaussianPotential {
             coefficient,
+            power: DistancePower::Zero,
             exponent,
             position,
         }
@@ -544,6 +607,46 @@ mod tests {
         let matrix = gaussian_potential(&basis, &[gaussian(2.0, 1e-17, [0.5, -1.2, 0.8])]);
         for i in 0..basis.n_functions() {
             assert_approx_eq!(matrix[(i, i)], 2.0, TOLERANCE, "function {i}");
+        }
+    }
+
+    #[test]
+    fn test_wide_damped_charge_is_a_charge() {
+        let basis = HIGH_L.basis();
+        let potentials = HIGH_L.charges.iter().map(|c| GaussianPotential {
+            power: DistancePower::MinusOne,
+            ..gaussian(-c.charge, 1e-17, c.position)
+        });
+        assert_approx_eq!(
+            abs mat => gaussian_potential(&basis, &potentials.collect::<Vec<_>>()),
+            nuclear_attraction(&basis, HIGH_L.charges),
+            POTENTIAL_TOLERANCE
+        );
+    }
+
+    #[test]
+    fn test_potential_seen_by_a_narrow_function() {
+        // The density of an s function with exponent α is a Gaussian with the mean square ⟨x²⟩ =
+        // 1/(4α) in each direction, so its potential energy is V + ∇²V / (8α) + O(α⁻²).
+        let (alpha, zeta) = (1e5, 0.7_f64);
+        let position = [0.6, -0.8, 1.2];
+        let r = 2.44_f64.sqrt();
+        let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![alpha], vec![1.0]).unwrap();
+        for (power, n) in [
+            (DistancePower::MinusTwo, -2.0),
+            (DistancePower::MinusOne, -1.0),
+            (DistancePower::Zero, 0.0),
+        ] {
+            let potential = GaussianPotential {
+                power,
+                ..gaussian(2.0, zeta, position)
+            };
+            let v = 2.0 * r.powf(n) * (-zeta * r * r).exp();
+            // ∇²V / V for r^n exp(−ζ r²).
+            let laplacian = n * (n + 1.0) / (r * r) - 2.0 * zeta * (2.0 * n + 3.0) + (2.0 * zeta * r).powi(2);
+            let expected = v * (1.0 + laplacian / (8.0 * alpha));
+            let computed = gaussian_potential(&AoBasis::new(vec![s.clone()]), &[potential]);
+            assert_approx_eq!(computed[(0, 0)], expected, 1e-9, "{power:?}");
         }
     }
 

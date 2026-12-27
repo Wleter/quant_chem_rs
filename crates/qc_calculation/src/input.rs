@@ -797,11 +797,11 @@ pub(crate) mod tests {
         };
         assert_eq!(input("Be", 0, 2, 2).unwrap().molecule().n_electrons(), 2);
 
-        let error = input("Be", 0, 2, 1).unwrap_err();
+        let error = input("Be", 0, 2, 3).unwrap_err();
         assert!(
             matches!(
                 error,
-                CalculationInputError::CorePotential(UnsupportedLocalPower { power: -1 })
+                CalculationInputError::CorePotential(UnsupportedLocalPower { power: 1 })
             ),
             "{error:?}"
         );

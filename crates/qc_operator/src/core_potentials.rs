@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn test_unsupported_local_part() {
-        let core = potential(-1);
+        let core = potential(1);
         let error = CorePotentials::new(&molecule(), |_| Some(&core)).unwrap_err();
-        assert_eq!(error, UnsupportedLocalPower { power: -1 });
+        assert_eq!(error, UnsupportedLocalPower { power: 1 });
     }
 }

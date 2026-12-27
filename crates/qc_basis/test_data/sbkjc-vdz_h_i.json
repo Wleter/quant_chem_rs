@@ -1,0 +1,222 @@
+{
+    "molssi_bse_schema": {
+        "schema_type": "complete",
+        "schema_version": "0.1"
+    },
+    "revision_description": "Data from the original Basis Set Exchange",
+    "revision_date": "2007-01-15",
+    "elements": {
+        "1": {
+            "electron_shells": [
+                {
+                    "function_type": "gto",
+                    "region": "valence",
+                    "angular_momentum": [
+                        0
+                    ],
+                    "exponents": [
+                        "5.4471780",
+                        "0.8245470"
+                    ],
+                    "coefficients": [
+                        [
+                            "0.1562850",
+                            "0.9046910"
+                        ]
+                    ]
+                },
+                {
+                    "function_type": "gto",
+                    "region": "valence",
+                    "angular_momentum": [
+                        0
+                    ],
+                    "exponents": [
+                        "0.1831920"
+                    ],
+                    "coefficients": [
+                        [
+                            "1.0000000"
+                        ]
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "reference_description": "21G basis for H and He",
+                    "reference_keys": [
+                        "binkley1980a"
+                    ]
+                }
+            ]
+        },
+        "53": {
+            "electron_shells": [
+                {
+                    "function_type": "gto",
+                    "region": "",
+                    "angular_momentum": [
+                        0,
+                        1
+                    ],
+                    "exponents": [
+                        "2.625000",
+                        "1.014000",
+                        "0.500900",
+                        "0.202300"
+                    ],
+                    "coefficients": [
+                        [
+                            "0.073660",
+                            "-.836870",
+                            "0.656247",
+                            "0.900744"
+                        ],
+                        [
+                            "-.008880",
+                            "-.257351",
+                            "0.455368",
+                            "0.760107"
+                        ]
+                    ]
+                },
+                {
+                    "function_type": "gto",
+                    "region": "",
+                    "angular_momentum": [
+                        0,
+                        1
+                    ],
+                    "exponents": [
+                        "0.078000"
+                    ],
+                    "coefficients": [
+                        [
+                            "1.000000"
+                        ],
+                        [
+                            "1.000000"
+                        ]
+                    ]
+                }
+            ],
+            "references": [
+                {
+                    "reference_description": "VDZ     Valence Double Zeta designed for an ECP",
+                    "reference_keys": [
+                        "stevens1992a"
+                    ]
+                },
+                {
+                    "reference_description": "SBKJC ECP",
+                    "reference_keys": [
+                        "stevens1992a"
+                    ]
+                }
+            ],
+            "ecp_potentials": [
+                {
+                    "angular_momentum": [
+                        3
+                    ],
+                    "coefficients": [
+                        [
+                            "-3.6963900",
+                            "-14.0030500"
+                        ]
+                    ],
+                    "ecp_type": "scalar_ecp",
+                    "r_exponents": [
+                        1,
+                        1
+                    ],
+                    "gaussian_exponents": [
+                        "0.9762800",
+                        "4.3334300"
+                    ]
+                },
+                {
+                    "angular_momentum": [
+                        0
+                    ],
+                    "coefficients": [
+                        [
+                            "12.1112300",
+                            "-41.0920600",
+                            "70.7376100"
+                        ]
+                    ],
+                    "ecp_type": "scalar_ecp",
+                    "r_exponents": [
+                        0,
+                        2,
+                        2
+                    ],
+                    "gaussian_exponents": [
+                        "4.1307100",
+                        "1.3337500",
+                        "1.4912100"
+                    ]
+                },
+                {
+                    "angular_momentum": [
+                        1
+                    ],
+                    "coefficients": [
+                        [
+                            "10.5927100",
+                            "-46.0227300",
+                            "65.0504700"
+                        ]
+                    ],
+                    "ecp_type": "scalar_ecp",
+                    "r_exponents": [
+                        0,
+                        2,
+                        2
+                    ],
+                    "gaussian_exponents": [
+                        "3.0469200",
+                        "1.0633900",
+                        "1.1440500"
+                    ]
+                },
+                {
+                    "angular_momentum": [
+                        2
+                    ],
+                    "coefficients": [
+                        [
+                            "9.7308900",
+                            "13.9888000"
+                        ]
+                    ],
+                    "ecp_type": "scalar_ecp",
+                    "r_exponents": [
+                        0,
+                        2
+                    ],
+                    "gaussian_exponents": [
+                        "3.9306300",
+                        "1.0692000"
+                    ]
+                }
+            ],
+            "ecp_electrons": 46
+        }
+    },
+    "version": "0",
+    "function_types": [
+        "gto",
+        "scalar_ecp"
+    ],
+    "names": [
+        "SBKJC-VDZ"
+    ],
+    "tags": [],
+    "family": "sbkjc",
+    "description": "VDZ Valence Double Zeta with ECP",
+    "role": "orbital",
+    "auxiliaries": {},
+    "name": "SBKJC-VDZ"
+}

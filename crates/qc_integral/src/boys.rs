@@ -95,17 +95,17 @@ pub fn boys_reference(t: f64, values: &mut [f64]) {
     }
 }
 
-/// Panics unless `t` is a valid Boys function argument (finite and non-negative).
-fn assert_valid_argument(t: f64) {
+/// Panics unless `t` is finite and non-negative.
+pub(crate) fn assert_valid_argument(t: f64) {
     assert!(
         t.is_finite() && t >= 0.0,
-        "Boys function argument must be finite and non-negative, got {t}"
+        "the argument must be finite and non-negative, got {t}"
     );
 }
 
 /// The `T` from which on the asymptotic formula is accurate to `f64` precision for all orders
 /// up to `m_max`.
-fn asymptotic_switch(m_max: usize) -> f64 {
+pub(crate) fn asymptotic_switch(m_max: usize) -> f64 {
     ASYMPTOTIC_T_MIN + ASYMPTOTIC_T_PER_M * m_max as f64
 }
 

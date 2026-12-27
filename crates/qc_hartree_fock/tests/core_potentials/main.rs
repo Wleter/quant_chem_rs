@@ -31,9 +31,11 @@ mod reference_values;
 
 use reference_values::{
     HI,
+    HI_SBKJC,
     RB_ROHF,
     RB_UHF,
     RB2,
+    RBH_LANL2DZ,
     RBHE_CATION,
     SR,
 };
@@ -41,6 +43,10 @@ use reference_values::{
 const DEF2_SVP_H_I: &str = include_str!("../../../qc_basis/test_data/def2-svp_h_i.json");
 const DEF2_SVP_HE_RB: &str = include_str!("../../../qc_basis/test_data/def2-svp_he_rb.json");
 const DEF2_SVP_SR: &str = include_str!("../../../qc_basis/test_data/def2-svp_sr.json");
+/// The local part of the potential of Rb contains `1 / r` and `1 / r²`.
+const LANL2DZ_H_RB: &str = include_str!("../../../qc_basis/test_data/lanl2dz_h_rb.json");
+/// The local part of the potential of I contains `1 / r`.
+const SBKJC_VDZ_H_I: &str = include_str!("../../../qc_basis/test_data/sbkjc-vdz_h_i.json");
 
 /// The errors of the orbital energies are several times the commutator.
 const CONVERGENCE: Convergence = Convergence {
@@ -52,7 +58,7 @@ const CONVERGENCE: Convergence = Convergence {
 /// Absolute tolerance for total and orbital energies, in Eₕ.
 const TOLERANCE: f64 = 1e-9;
 
-/// A molecule with its energies in def2-SVP, in Eₕ.
+/// A molecule with its energies in a basis set, in Eₕ.
 struct Reference {
     /// Symbols and positions in bohr.
     atoms: &'static [(&'static str, [f64; 3])],
@@ -101,6 +107,8 @@ fn test_rhf_vs_pyscf() {
         ("Sr", &SR, DEF2_SVP_SR),
         ("RbHe+", &RBHE_CATION, DEF2_SVP_HE_RB),
         ("Rb2", &RB2, DEF2_SVP_HE_RB),
+        ("RbH, LANL2DZ", &RBH_LANL2DZ, LANL2DZ_H_RB),
+        ("HI, SBKJC-VDZ", &HI_SBKJC, SBKJC_VDZ_H_I),
     ] {
         let (molecule, basis, core_potentials) = reference.setup(basis_json, |position| position);
         let (system, mut jk) = system(&molecule, &basis, &core_potentials);
@@ -141,6 +149,8 @@ fn test_atomic_potentials_vs_pyscf() {
         ("Sr", &SR, DEF2_SVP_SR),
         ("RbHe+", &RBHE_CATION, DEF2_SVP_HE_RB),
         ("Rb2", &RB2, DEF2_SVP_HE_RB),
+        ("RbH, LANL2DZ", &RBH_LANL2DZ, LANL2DZ_H_RB),
+        ("HI, SBKJC-VDZ", &HI_SBKJC, SBKJC_VDZ_H_I),
     ] {
         let (molecule, basis, core_potentials) = reference.setup(basis_json, |position| position);
         let (system, _) = system(&molecule, &basis, &core_potentials);

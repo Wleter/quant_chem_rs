@@ -19,7 +19,9 @@ Printed, geometry in bohr:
   done by mpmath with 30 digits;
 - `LOCAL_POTENTIAL`, `LOCAL_SPHERICAL`, `LOCAL_CARTESIAN`, `LOCAL_HYDROGEN_IODIDE`: terms of a local
   part at the first centre of `SHELLS`, from diffuse to tight, their matrices over these shells, and
-  the matrix of the local part of HI.
+  the matrix of the local part of HI;
+- `SINGULAR_POTENTIAL`, `SINGULAR_SPHERICAL`, `SINGULAR_CARTESIAN`: the same with terms that contain
+  1/r and 1/r^2.
 
 Usage (from the repository root):
     uv run reference_scripts/core_potential_integrals.py > crates/qc_core_potential/tests/matrices/reference_values.rs
@@ -64,6 +66,14 @@ POTENTIAL: list[Term] = [
 # (power of r, exponent, coefficient) of each term.
 type LocalTerm = tuple[int, float, float]
 LOCAL_POTENTIAL: list[LocalTerm] = [(0, 0.05, -0.7), (0, 1.1, -4.0), (0, 150.0, 60.0)]
+SINGULAR_POTENTIAL: list[LocalTerm] = [
+    (-2, 0.05, 0.3),
+    (-2, 1.4, -0.8),
+    (-2, 200.0, 0.9),
+    (-1, 0.08, -0.5),
+    (-1, 0.9, 2.5),
+    (-1, 60.0, -9.0),
+]
 TIGHT_POTENTIAL: list[Term] = [(0, 0, 0.9, 30.0), (1, -1, 0.6, -5.0), (2, 2, 0.8, 2.0)]
 # Exponent and centre of the s functions, relative to the potential.
 TIGHT_FUNCTIONS = [
@@ -165,14 +175,12 @@ def checked_matrix(mol: gto.Mole, atom: int, terms: list[Term], n_theta: int) ->
 
 def local_matrix(mol: gto.Mole, atom: int, terms: list[LocalTerm]) -> np.ndarray:
     """Returns the matrix of the local `terms` around `atom`, after comparison with PySCF."""
-    assert all(power == 0 for power, _, _ in terms), "only Gaussians are integrated analytically"
     functions = exact_functions(mol)
-    gaussians = [(exponent, coefficient) for _, exponent, coefficient in terms]
     center = [float(x) for x in mol.atom_coord(atom)]
     matrix = np.zeros((mol.nao, mol.nao))
     for i, a in enumerate(functions):
         for j, b in enumerate(functions[: i + 1]):
-            matrix[i, j] = matrix[j, i] = float(gaussian_potential(a, b, gaussians, center))
+            matrix[i, j] = matrix[j, i] = float(gaussian_potential(a, b, terms, center))
     from_pyscf = np.block([
         [ecp.type1_by_shell(mol, (i, j), cart=bool(mol.cart)) for j in range(mol.nbas)] for i in range(mol.nbas)
     ])
@@ -298,6 +306,13 @@ def main() -> None:
         description = f"The matrix of the local part over {name.lower()} functions."
         print_matrix(f"LOCAL_{name}", description, local_matrix(mol, 0, LOCAL_POTENTIAL))
     print_matrix("LOCAL_HYDROGEN_IODIDE", "The matrix of the local part of HI.", local_matrix(hi, 1, local_terms))
+
+    print_terms("SINGULAR_POTENTIAL", SINGULAR_POTENTIAL, "LocalTermData")
+    for name, cart in (("SPHERICAL", False), ("CARTESIAN", True)):
+        ne_ecp = pyscf_ecp(POTENTIAL, SINGULAR_POTENTIAL)
+        mol = gto.M(atom=ATOMS, unit="Bohr", basis=BASIS, ecp={"Ne": ne_ecp}, cart=cart, spin=None, verbose=0)
+        description = f"The matrix of the singular local part over {name.lower()} functions."
+        print_matrix(f"SINGULAR_{name}", description, local_matrix(mol, 0, SINGULAR_POTENTIAL))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 //! Integrals of the local part of a potential.
 
 use qc_integral::{
+    DistancePower,
     GaussianPotential,
     gaussian_potential,
 };
@@ -13,12 +14,12 @@ use crate::{
     RadialTerm,
 };
 
-/// The local part of a [`CorePotential`] has a term with a power of the distance other than 0, for
-/// which there are no integrals.
+/// The local part of a [`CorePotential`] has a term with a power of the distance other than −2, −1
+/// and 0, for which there are no integrals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error(
-    "the local part of the core potential has a term with r^{power}, only r^0 (`r_exponents` = 2 in basis-set files) is \
-     supported there"
+    "the local part of the core potential has a term with r^{power}, only r^-2, r^-1 and r^0 (`r_exponents` 0, 1 and 2 \
+     in basis-set files) are supported there"
 )]
 pub struct UnsupportedLocalPower {
     /// The power of the distance.
@@ -30,23 +31,19 @@ impl CorePotential {
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedLocalPower`] for the first term that contains a power of the distance.
+    /// Returns [`UnsupportedLocalPower`] for the first term with a positive power of the distance.
     pub fn check_local_powers(&self) -> Result<(), UnsupportedLocalPower> {
-        match self.local().iter().find(|term| term.power != 0) {
-            Some(&RadialTerm { power, .. }) => Err(UnsupportedLocalPower { power }),
-            None => Ok(()),
-        }
+        self.local().iter().try_for_each(|term| distance_power(term).map(drop))
     }
 
     /// Returns the matrix `⟨φ_μ|U_L(r)|φ_ν⟩` of the local part, in Eₕ, over the functions of
     /// `basis`, for the potential of an atom at `center` in bohr.
     ///
-    /// The integrals over terms `c exp(−ζ r²)` are overlaps of three Gaussians, which are computed
-    /// analytically.
+    /// The integrals are analytical, see [`gaussian_potential`].
     ///
     /// # Errors
     ///
-    /// Returns [`UnsupportedLocalPower`] if a term of the local part contains a power of the
+    /// Returns [`UnsupportedLocalPower`] if a term of the local part has a positive power of the
     /// distance.
     ///
     /// # Panics
@@ -83,16 +80,24 @@ impl CorePotential {
     /// ```
     pub fn local_matrix(&self, center: [f64; 3], basis: &AoBasis) -> Result<Matrix, UnsupportedLocalPower> {
         assert!(center.iter().all(|x| x.is_finite()), "the centre must be finite: {center:?}");
-        self.check_local_powers()?;
-        let terms: Vec<GaussianPotential> = self
-            .local()
-            .iter()
-            .map(|term| GaussianPotential {
+        let terms = self.local().iter().map(|term| {
+            Ok(GaussianPotential {
                 coefficient: term.coefficient,
+                power: distance_power(term)?,
                 exponent: term.exponent,
                 position: center,
             })
-            .collect();
-        Ok(gaussian_potential(basis, &terms))
+        });
+        Ok(gaussian_potential(basis, &terms.collect::<Result<Vec<_>, _>>()?))
+    }
+}
+
+/// Returns the power of the distance in `term`, if there are integrals for it.
+fn distance_power(term: &RadialTerm) -> Result<DistancePower, UnsupportedLocalPower> {
+    match term.power {
+        -2 => Ok(DistancePower::MinusTwo),
+        -1 => Ok(DistancePower::MinusOne),
+        0 => Ok(DistancePower::Zero),
+        power => Err(UnsupportedLocalPower { power }),
     }
 }
