@@ -26,7 +26,7 @@ every numerical crate and `qc_calculation`
 - `MatrixRef` invariant: one stride is 1 (column-major from matrices/blocks, row-major from
   `from_row_major_slice` and `transpose`). Generated row-major reference data is wrapped with
   `from_row_major_slice` or built with `Matrix::from_fn` (called in storage order).
-- Everything runs on one thread (author, 2026-12-26): faer without its feature `rayon`, products with `Par::Seq`. Profiling of threads is in the todo list; D15 open.
+- Everything runs on one thread (author, 2026-12-26): faer without its feature `rayon`, products with `Par::Seq`. Threads will need a size limit here, see roadmap D15 and the todo list.
 - `symmetric_eigen` reads the lower triangle only and doesn't check symmetry. Two cases are
   handled before calling faer 0.24.4: an empty matrix (its eigensolver overflows on `n = 0`) and
   infinite/NaN elements (`EigenError::NotFinite`).

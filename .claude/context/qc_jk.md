@@ -28,7 +28,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - One pass over the packed rows serves all densities, J and K. J works on packed pair vectors.
   K accumulates `H` with `K = H + Hᵀ` (the `ij = kl` element enters with half its value), stored
   transposed so that the inner loop is contiguous. Both use `dot_axpy` (8 lanes).
-- J/K is serial (D15 open). `N²` scratch is allocated per `build` and not tracked by the budget.
+- J/K is serial (D15 not implemented). `N²` scratch is allocated per `build` and not tracked by the budget.
 
 - `FactorizedJk`: J by two products with the packed vectors. K: `D = Σ ± c cᵀ` from `symmetric_eigen` (eigenvalues below 1e-14 of the largest
   dropped), 16 vectors at a time unpacked as `(λ, P, μ)`, so that `Cᵀ L` is directly the matrix `(aP) × μ` for `Matrix::add_gram`. Batches of 8 and 16 are

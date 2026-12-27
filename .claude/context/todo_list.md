@@ -47,8 +47,8 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_matrix** — profile threads in matrix operations (author, 2026-12-26). They run on one thread for now (faer without its feature `rayon`), because faer's
   default of all threads was usually slower. Measured with 12 threads vs. one (i7-9750H, other load on the machine): SCF of Li2 cc-pVTZ (N = 60) 112–228 vs. 45–48 ms;
   He–H2 aug-cc-pVTZ (N = 69) 122–182 vs. 59–76 ms; fitting vectors of (H2O)3 cc-pVDZ 160 vs. 104 ms; `FactorizedJk` J+K 5, 95, 223 vs. 0.22, 2.7, 24 ms at N = 24, 50, 100.
-  To find out: which operations (products, eigensolver) gain from threads and from which size, on an idle machine; then a size limit, or threads over larger
-  tasks (D15, M9). (added: 1cd1005)
+  Products and eigensolver measured on an idle machine 2026-12-27, results in roadmap D15. Left: a full SCF, the Coulomb build and `InCoreJk`; then a size limit
+  for threads in `qc_matrix`, as part of the selectable level of parallelism (D15, M9). (added: 1cd1005)
 
 - [ ] **HIGH PRIORITY, workspace** — use symmetry for speed (author, 2026-12-16; roadmap D13, F18):
   only symmetry-unique shell quartets, symmetry-blocked J/K, integral transformation and CC
@@ -61,7 +61,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   acceleration (author, 2026-12-15; roadmap D15). The prerequisite is done: faer is hidden
   behind the `qc_matrix` types (D26, all crates migrated). Still open: how distributed or GPU
   matrices fit in (separate types beside `Matrix`, or a backend trait that `qc_matrix`
-  operations dispatch on), and the parallelism model itself. (added: 0a70140)
+  operations dispatch on). The threading model is decided (D15, 2026-12-27), not implemented. (added: 0a70140)
 - [ ] **workspace** — relativistic extensions (author, 2026-12-16; roadmap D27, F20, F31–F33). Keep
   in mind now: symmetry labels as an own type, because spin-orbit coupling replaces `Λ`, `S` by
   `Ω` (double groups, Kramers pairs), and complex matrices (next entry). (added: a309e41)

@@ -151,7 +151,9 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
-- Parallelism (D15 open): shared-memory and distributed CPU plus GPU wanted eventually.
+- Parallelism (D15, 2026-12-27, not implemented): the level at which threads work (scan points, tasks within a point, inside matrix operations) is an
+  input entry with the default `"auto"`, levels can be combined by splitting the threads, `rayon` only behind an own type. Never fix one level in a
+  design. Distributed CPU and GPU wanted eventually, open.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
 See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each convention means.

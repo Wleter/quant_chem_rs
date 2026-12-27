@@ -53,7 +53,7 @@ changes are noted as `Deviation: <what and why>`.
 | D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
 | D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16); design 2026-12-18: user frame kept, all linear and planar molecules, explicit `Symmetry` (default detect) |
 | D14 | Tensor storage for post-HF | M10 | decided: own thin tensor type, contractions as `qc_matrix` products (2026-12-26) |
-| D15 | Parallelism model | M0 | open, one thread for now (author, 2026-12-26); direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
+| D15 | Parallelism model | M0 | shared memory decided (2026-12-27): selectable level (input entry, default `"auto"`), levels combinable, `rayon` behind an own type; not implemented, one thread for now. Distributed and GPU open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | decided: all, in the order spin-orbital → closed-shell spin-adapted → open-shell (2026-12-26) |
 | D17 | Frozen core | M10 | decided: nothing frozen by default; keyword or orbitals per element; `"standard"` is a small core (2026-12-27) |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
@@ -392,16 +392,35 @@ reversal pairs the spinors (Kramers pairs) when the electron number is odd.
 Own thin dense tensor type over `Vec<f64>` with explicit index layouts, contractions mapped to matrix products of `qc_matrix`. Full control of layout, no
 second array library. Rejected: `ndarray`, a tensor-contraction crate. Its design should allow symmetry blocks (todo, high priority).
 
-### D15 Parallelism
-Shared-memory threading with `rayon` (standard in Rust). Coarse-grained parallelism (over
-shell quartets with thread-local Fock accumulators, over PES points) vs. relying on faer's
-internal parallel GEMM. Question: should PES scans parallelise over points (simplest, nearly
-perfect scaling) or within a point, or both with a configurable split?
+### D15 Parallelism — shared memory decided (2026-12-27), distributed and GPU open
+Author direction (2026-12-27): fine-grained control over the level at which threads work. The levels:
+1. **Points of a scan**, everything inside serial. The way to go for small problems.
+2. **Tasks within a point**: batches of the exchange build, shell quartets, one accumulator per thread, serial products inside.
+3. **Inside matrix operations** (products, eigensolver). 2 or 3 are probably right for very large problems.
+
+Decided (author, 2026-12-27):
+- **Choice of the level:** an explicit input entry, with the default `"auto"` that picks from the problem size.
+- **Levels can be combined** by splitting the threads (e.g. 3 points × 2 threads each), for scans without the memory for one point per core.
+  Thread counts are therefore passed down through the crates.
+- **Library:** `rayon`, behind a small own type, so that it can be replaced (e.g. by teams that the caller owns and splits, as in `threadteam`, which
+  colmat uses, see D26). No public API names `rayon`.
+
+To settle in the design: names of the input entries, the rule of `"auto"`, the default number of threads, and the crate of the own type.
+
+Measured 2026-12-27 (i7-9750H, 6 cores / 12 hardware threads, faer 0.24.4, colmat 0.37.1, single runs of a synthetic benchmark outside the workspace), speed-up over serial faer:
+- Ceiling, independent serial tasks (level 1): 3.5–3.75 with 6 threads, 4.0 with 12.
+- Exchange from vectors, 6 threads, N = 24 / 50 / 100 / 200: level 2 1.9 / 2.1–2.7 / 2.6–2.9 / 2.0–2.4; level 3 with faer 0.38 / 0.63 / 1.26 / 1.51.
+- Square products gain from about N = 64–96, 3.2–4.7 with 6 threads from N = 192. 12 threads were usually slower than 6 at levels 2 and 3.
+- faer's eigensolver gains little: at most 1.27 at N = 200, 1.78 at N = 600.
+- Why faer is slow on small matrices: products use all requested threads from `m·n·k ≥ 32³` (1.6 µs of serial work), and starting them for each
+  product costs 5 µs (6 threads) to 17 µs (12, from outside the pool). So level 3 needs our own size limit in `qc_matrix`.
+- Risk of level 3: open report of silently wrong elements in faer's parallel products at n = 5018 (<https://github.com/sarah-quinones/faer-rs/issues/273>),
+  serial ones not affected. Not reproduced in 14,700 random shapes up to 400 and 30 up to 3000; n ≈ 5000 not tried. Check large products before relying on it.
 
 Author direction (2026-12-15): parallel shared-memory and distributed CPU calculations as well
 as GPU acceleration are wanted eventually, so distributed memory is in scope. Dense linear
 algebra already goes through `qc_matrix` (D26); how distributed/GPU matrices fit in is in the
-todo list. The concrete model (rayon split, MPI library, GPU API) is still open.
+todo list. The MPI library and the GPU API are still open.
 
 ### D16 Coupled-cluster formulation — decided (2026-12-26)
 All of them, in this order: spin-orbital CCSD (<https://doi.org/10.1063/1.460620>; any reference, simplest, stays the correctness reference), closed-shell
@@ -479,6 +498,13 @@ distributed or GPU backends, D15). `Matrix` owns a plain column-major `Vec<f64>`
 columns may be padded); faer does heavy operations through zero-copy views. `f64` only for now
 (generic element type in the todo list). Owned `Matrix` plus borrowed `MatrixRef`/`MatrixMut`.
 Rejected: faer types in the public API of numerical crates.
+
+Other possible backends (colmat added by the author, 2026-12-27); none is planned, and changing would touch only `qc_matrix`:
+- **colmat** (<https://github.com/tensor4all/colmat-rs>, derived from faer): the caller owns a thread team and passes it to each operation, which
+  picks a width that pays off. Measured with 0.37.1 (conditions as in D15) against serial faer: eigensolver 1.27 / 1.42 / 1.57 on one thread at N = 72 / 100 / 200,
+  2.16 with 6 threads at N = 200 and 3.20 at N = 600; products about equal. − First published 2026-11, API still changing; threading needs `rayon` and
+  `threadteam`; a team per call costs about 160 µs, so it has to be kept. Not tried with our tests or a full SCF.
+- **nalgebra**, **ndarray**: not evaluated as a backend. `ndarray` is rejected as tensor storage (D14).
 
 ### D28 Compression of the ERIs — decided (2026-12-26)
 All three below, selectable by the user (author); order: A, then B and C, then the J/K builder, then input and output.
