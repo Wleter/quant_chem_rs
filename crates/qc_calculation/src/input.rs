@@ -90,7 +90,7 @@ use crate::{
 ///   },
 ///   method: "rhf",               // or "uhf", "rohf"
 ///   scf: { /* see qc_scf::input */ },
-///   // Optional, for the correlation energy on top of "rhf" or "uhf"; see CorrelationInput:
+///   // Optional, for the correlation energy; see CorrelationInput:
 ///   correlation: { method: "mp2", frozen_core: "none", core_separation: "canonical" },
 /// }
 /// ```
@@ -347,9 +347,6 @@ pub enum CalculationInputError {
     /// different orbitals for the two spins.
     #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\" or \"rohf\"; \"rhf\" can only \"check\"")]
     FollowWithRhf,
-    /// A correlation energy is asked for from a restricted open-shell solution.
-    #[error("`correlation`: not available for the `method` \"rohf\"; use \"uhf\" for unpaired electrons")]
-    CorrelationWithRohf,
     /// The frozen core doesn't fit the atoms of the molecule.
     #[error("`correlation.frozen_core`: {0}")]
     FrozenCore(#[from] FrozenCoreError),
@@ -463,11 +460,10 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity, the stability analysis or the correlation energy asked for, a frozen core
-    /// of elements that the molecule doesn't have, invalid SCF settings or memory size,
-    /// or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
-    /// geometry is an error only if no point can be computed; otherwise the output of that point
-    /// says it.
+    /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
+    /// molecule doesn't have, invalid SCF settings or memory size, or, without `memory`, an unknown
+    /// physical memory size. In a scan, what is wrong with a geometry is an error only if no point
+    /// can be computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -565,9 +561,6 @@ impl ResolvedInput {
             return Err(CalculationInputError::FollowWithRhf);
         }
         if let Some(correlation) = &input.correlation {
-            if matches!(input.method, MethodInput::Rohf { .. }) {
-                return Err(CalculationInputError::CorrelationWithRohf);
-            }
             correlation.frozen_core.selection().n_orbitals(molecule.atoms())?;
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
@@ -957,11 +950,9 @@ pub(crate) mod tests {
         );
 
         let correlated = |entries: &str| water_input(&format!("correlation: {{ method: 'mp2', {entries} }}"));
-        for method in ["'rhf'", "'uhf'"] {
+        for method in ["'rhf'", "'uhf'", "'rohf'"] {
             assert!(resolve(&correlated("frozen_core: 'standard'").replace("'rhf'", method)).is_ok());
         }
-        let error = resolve(&correlated("").replace("'rhf'", "'rohf'")).unwrap_err();
-        assert!(matches!(error, CalculationInputError::CorrelationWithRohf), "{error:?}");
         assert!(resolve(&correlated("frozen_core: { O: 1 }")).is_ok());
         let error = resolve(&correlated("frozen_core: { O: 1, N: 1 }")).unwrap_err();
         assert!(

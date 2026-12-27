@@ -7,18 +7,19 @@ use std::error::Error;
 use log::info;
 use qc_hartree_fock::{
     RhfResult,
+    RohfResult,
     UhfResult,
 };
 use qc_molecule::Element;
 use qc_mp2::{
     Mp2Energy,
     rhf_mp2,
+    rohf_mp2,
     uhf_mp2,
 };
 use qc_orbital_integrals::{
     CoreSelection,
     CoreSeparation,
-    EriSource,
     FrozenCore,
     FrozenCoreError,
 };
@@ -32,9 +33,10 @@ use serde::{
 };
 
 use crate::Energies;
+use crate::integrals::ComputedIntegrals;
 
 /// The `correlation` section of an input file: how the correlation energy is computed from the
-/// solution of the Hartree–Fock `method`, `"rhf"` or `"uhf"`.
+/// solution of the Hartree–Fock `method`.
 ///
 /// ```json5
 /// correlation: {
@@ -72,6 +74,10 @@ pub struct CorrelationInput {
 pub enum CorrelationMethod {
     /// Second-order Møller–Plesset perturbation theory. It needs a gap between the occupied and the
     /// empty orbitals, so its energy is wrong for stretched bonds.
+    ///
+    /// Of the several definitions for a solution of `"rohf"`, this is RMP2 (Knowles et al.,
+    /// Chem. Phys. Lett. 186, 130 (1991)), with separate orbitals for each spin and single
+    /// excitations.
     Mp2,
 }
 
@@ -107,6 +113,11 @@ pub struct CorrelationSummary {
     pub same_spin: f64,
     /// The contribution of the pairs of electrons with opposite spins.
     pub opposite_spin: f64,
+    /// The contribution of excitations of single electrons, which only solutions of `"rohf"` have;
+    /// absent for the other methods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub singles: Option<f64>,
 }
 
 /// A Hartree–Fock solution from which a correlation energy can be computed.
@@ -114,6 +125,7 @@ pub struct CorrelationSummary {
 pub(crate) enum Reference {
     Rhf(RhfResult),
     Uhf(UhfResult),
+    Rohf(RohfResult),
 }
 
 impl CorrelationMethod {
@@ -150,30 +162,35 @@ impl CorrelationInput {
         Ok(core)
     }
 
-    /// Computes the correlation energy of `reference` from the integrals `eri` over the basis
-    /// functions, within the memory `budget`.
+    /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
+    /// over the basis functions, within the memory `budget`.
     pub(crate) fn energy(
         &self,
         reference: &Reference,
         core: &FrozenCore,
-        eri: EriSource<'_>,
+        system: &ScfSystem<'_>,
+        integrals: &mut ComputedIntegrals<'_>,
         budget: &MemoryBudget,
     ) -> Result<CorrelationSummary, Box<dyn Error>> {
         let energy = match (self.method, reference) {
-            (CorrelationMethod::Mp2, Reference::Rhf(reference)) => rhf_mp2(reference, core, eri, budget)?,
-            (CorrelationMethod::Mp2, Reference::Uhf(reference)) => uhf_mp2(reference, core, eri, budget)?,
+            (CorrelationMethod::Mp2, Reference::Rhf(result)) => rhf_mp2(result, core, integrals.eri(), budget)?,
+            (CorrelationMethod::Mp2, Reference::Uhf(result)) => uhf_mp2(result, core, integrals.eri(), budget)?,
+            (CorrelationMethod::Mp2, Reference::Rohf(result)) => {
+                let orbitals = result.semicanonical(system, integrals.jk())?;
+                rohf_mp2(&orbitals, core, integrals.eri(), budget)?
+            }
         };
         let Mp2Energy {
             same_spin,
             opposite_spin,
-            // Zero for these references.
-            singles: _,
+            singles,
         } = finite(energy)?;
         Ok(CorrelationSummary {
             method: self.method,
             n_frozen_orbitals: core.n_orbitals(),
             same_spin,
             opposite_spin,
+            singles: matches!(reference, Reference::Rohf(_)).then_some(singles),
         })
     }
 }
@@ -191,7 +208,7 @@ impl CorrelationSummary {
     /// Returns the energies of a calculation whose Hartree–Fock solution has the energies
     /// `hartree_fock`.
     pub(crate) fn added_to(&self, hartree_fock: Energies) -> Energies {
-        let correlation = self.same_spin + self.opposite_spin;
+        let correlation = self.same_spin + self.opposite_spin + self.singles.unwrap_or(0.0);
         Energies {
             total: hartree_fock.total + correlation,
             electronic: hartree_fock.electronic + correlation,

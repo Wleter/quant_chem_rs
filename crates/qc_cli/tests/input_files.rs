@@ -187,6 +187,11 @@ fn test_h_h2_rohf_vs_pyscf() {
 }
 
 #[test]
+fn test_h_h2_rohf_mp2_vs_pyscf() {
+    compare_scan_with_pyscf("h_h2_rohf_mp2", DipoleSign::Definite);
+}
+
+#[test]
 fn test_rbhe_cation_vs_pyscf() {
     compare_scan_with_pyscf("rbhe_cation", DipoleSign::Definite);
 }

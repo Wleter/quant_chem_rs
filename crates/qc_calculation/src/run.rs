@@ -107,8 +107,8 @@ struct HartreeFockSolution {
     occupation: OccupationPerSymmetry,
     /// The stability analysis, if there was one.
     stability: Option<StabilityReport>,
-    /// The solution as methods for the correlation energy need it, if there are any for it.
-    reference: Option<Reference>,
+    /// The solution as methods for the correlation energy need it.
+    reference: Reference,
 }
 
 impl From<RhfResult> for HartreeFockSolution {
@@ -121,7 +121,7 @@ impl From<RhfResult> for HartreeFockSolution {
             stability: None,
             density: result.density.clone(),
             history: result.history.clone(),
-            reference: Some(Reference::Rhf(result)),
+            reference: Reference::Rhf(result),
         }
     }
 }
@@ -141,7 +141,7 @@ impl From<UhfResult> for HartreeFockSolution {
             stability: None,
             density: result.density.clone(),
             history: result.history.clone(),
-            reference: Some(Reference::Uhf(result)),
+            reference: Reference::Uhf(result),
         }
     }
 }
@@ -154,9 +154,9 @@ impl From<RohfResult> for HartreeFockSolution {
             orbitals: shared_orbitals(&result.orbitals, &result.closed, &result.open),
             occupation: per_spin(result.occupation()),
             stability: None,
-            density: result.density,
-            history: result.history,
-            reference: None,
+            density: result.density.clone(),
+            history: result.history.clone(),
+            reference: Reference::Rohf(result),
         }
     }
 }
@@ -300,10 +300,8 @@ impl ResolvedInput {
             .transpose()?;
         let mut energy = result.energy;
         if let (Some(correlation), Some(core)) = (&self.input().correlation, &core) {
-            let reference = result.reference.as_ref();
-            let reference = reference.expect("an input with a correlation energy from this method isn't resolved");
             let summary = timed(correlation.method.description(), &mut timings.correlation, || {
-                correlation.energy(reference, core, eri.eri(), self.memory())
+                correlation.energy(&result.reference, core, &system, &mut eri, self.memory())
             })?;
             energy = summary.added_to(energy);
             output.correlation = Some(summary);
@@ -583,6 +581,7 @@ pub(crate) mod tests {
     };
     use crate::{
         CalculationInput,
+        CorrelationSummary,
         IntegralStorage,
         Units,
     };
@@ -765,21 +764,97 @@ pub(crate) mod tests {
                 4,
             ),
         ] {
-            let output = run(&input);
-            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
-            let summary = output.correlation.unwrap();
-            assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
-            assert_approx_eq!(abs => summary.same_spin, same_spin, 1e-9, "{name}, same spin");
-            assert_approx_eq!(abs => summary.opposite_spin, opposite_spin, 1e-9, "{name}, opposite spin");
-
-            let energy = output.energy.unwrap();
-            let correlation = energy.correlation.unwrap();
-            assert_approx_eq!(abs => energy.hartree_fock.unwrap(), hartree_fock, 1e-9, "{name}");
-            assert_eq!(correlation, summary.same_spin + summary.opposite_spin, "{name}");
-            assert_eq!(energy.total, energy.hartree_fock.unwrap() + correlation, "{name}");
-            let timings = output.timings.unwrap();
-            assert!(timings.frozen_core.is_some() && timings.correlation.is_some(), "{name}");
+            compare_mp2(name, &input, hartree_fock, [same_spin, opposite_spin], None, n_frozen);
         }
+    }
+
+    #[test]
+    fn test_rohf_mp2_vs_pyscf() {
+        // PySCF values as in `qc_mp2/tests/energies/reference_values.rs`.
+        let oxygen = |entries: &str| rohf_input(O2, 3, &mp2(entries));
+        let hydroxyl = |extra: &str| rohf_input(OH, 2, &format!("symmetry: {{ plane: 'xz' }}, {extra}"));
+        let auxiliary = "auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' }";
+        let fitted = format!("integrals: {{ storage: 'density_fitting', {auxiliary} }}, {}", mp2(""));
+        let (o2, oh) = (-149.60806838928977, -75.39001127551896);
+        for (name, input, hartree_fock, pairs, singles, n_frozen) in [
+            (
+                "O2",
+                oxygen(""),
+                o2,
+                [-0.1157162256984211, -0.2551388767274075],
+                -0.012108386038996097,
+                0,
+            ),
+            (
+                "O2, standard core",
+                oxygen("frozen_core: 'standard'"),
+                o2,
+                [-0.11441810004607475, -0.2524215369086055],
+                -0.012065834578861293,
+                2,
+            ),
+            (
+                "OH, rotated",
+                hydroxyl(&mp2("frozen_core: { O: 1 }, core_separation: 'rotated'")),
+                oh,
+                [-0.03630393708270426, -0.1138913021301477],
+                -0.0026980611339107374,
+                1,
+            ),
+            (
+                "OH, fitted",
+                hydroxyl(&fitted),
+                -75.38998810575261,
+                [-0.037080090774686346, -0.11516600619509357],
+                -0.0027246290765280175,
+                0,
+            ),
+            // Without unpaired electrons it is the MP2 of the RHF solution.
+            (
+                "H2O",
+                input(H2O, "cc-pvdz_h_o", &mp2("")).replace("'rhf'", "'rohf'"),
+                -75.98979581991837,
+                [-0.05306660264457923, -0.16128099876391408],
+                0.0,
+                0,
+            ),
+        ] {
+            compare_mp2(name, &input, hartree_fock, pairs, Some(singles), n_frozen);
+        }
+    }
+
+    /// Runs `input` and compares the energies with those of the same solution from PySCF.
+    fn compare_mp2(
+        name: &str,
+        input: &str,
+        hartree_fock: f64,
+        [same_spin, opposite_spin]: [f64; 2],
+        singles: Option<f64>,
+        n_frozen: usize,
+    ) {
+        let output = run(input);
+        assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+        let summary = output.correlation.unwrap();
+        assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
+        assert_approx_eq!(abs => summary.same_spin, same_spin, 1e-9, "{name}, same spin");
+        assert_approx_eq!(abs => summary.opposite_spin, opposite_spin, 1e-9, "{name}, opposite spin");
+        assert_eq!(summary.singles.is_some(), singles.is_some(), "{name}");
+        if let (Some(value), Some(expected)) = (summary.singles, singles) {
+            assert_approx_eq!(abs => value, expected, 1e-9, "{name}, singles");
+        }
+        // Absent rather than `null` where there are none, and still readable.
+        let json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(json.get("singles").is_some(), singles.is_some(), "{name}");
+        assert_eq!(serde_json::from_value::<CorrelationSummary>(json).unwrap(), summary, "{name}");
+
+        let energy = output.energy.unwrap();
+        let correlation = energy.correlation.unwrap();
+        assert_approx_eq!(abs => energy.hartree_fock.unwrap(), hartree_fock, 1e-9, "{name}");
+        let sum = summary.same_spin + summary.opposite_spin + summary.singles.unwrap_or(0.0);
+        assert_eq!(correlation, sum, "{name}");
+        assert_eq!(energy.total, energy.hartree_fock.unwrap() + correlation, "{name}");
+        let timings = output.timings.unwrap();
+        assert!(timings.frozen_core.is_some() && timings.correlation.is_some(), "{name}");
     }
 
     #[test]
