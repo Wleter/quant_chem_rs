@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_hartree_fock.workspace = true
+qc_matrix.workspace = true
 qc_orbital_integrals.workspace = true
 qc_tensor.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }

@@ -12,9 +12,11 @@ use qc_basis::test_utils::{
 };
 use qc_hartree_fock::{
     RhfResult,
+    RohfSettings,
     UhfResult,
     UhfSettings,
     rhf,
+    rohf,
     uhf,
 };
 use qc_integral::{
@@ -33,6 +35,7 @@ use qc_mp2::{
     Mp2Energy,
     Mp2Error,
     rhf_mp2,
+    rohf_mp2,
     uhf_mp2,
 };
 use qc_operator::CorePotentials;
@@ -78,6 +81,11 @@ use reference_values::{
     O2_CC_PVDZ,
     OH_CC_PVDZ,
     OH_FITTED,
+    ROHF_CH2,
+    ROHF_LI,
+    ROHF_O2,
+    ROHF_OH,
+    ROHF_OH_FITTED,
 };
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
@@ -161,6 +169,48 @@ impl FrozenCoreReference {
             (reference.energy, energies)
         }
     }
+}
+
+/// A molecule with its energies in Eₕ for ROHF, the correlation energies as same-spin,
+/// opposite-spin and singles part.
+struct RohfReference {
+    /// Symbols and positions in bohr.
+    atoms: &'static [(&'static str, [f64; 3])],
+    multiplicity: u32,
+    hartree_fock: f64,
+    all_electrons: [f64; 3],
+    /// With the 1s shells of C and O frozen, `None` if this isn't compared.
+    canonical: Option<[f64; 3]>,
+    rotated: Option<[f64; 3]>,
+}
+
+fn check_parts(name: &str, computed: Mp2Energy, [same_spin, opposite_spin, singles]: [f64; 3], tolerance: f64) {
+    for (part, computed, expected) in [
+        ("same spin", computed.same_spin, same_spin),
+        ("opposite spin", computed.opposite_spin, opposite_spin),
+        ("singles", computed.singles, singles),
+        ("total", computed.total(), same_spin + opposite_spin + singles),
+    ] {
+        assert_approx_eq!(abs => computed, expected, tolerance, "{name}, {part}");
+    }
+}
+
+/// The energy of the tightly converged ROHF solution and its correlation energies with the cores.
+fn restricted_open<const N: usize>(
+    molecule: &Molecule,
+    basis: &AoBasis,
+    symmetry: &Symmetry,
+    cores: [(CoreSelection, CoreSeparation); N],
+) -> (f64, [Mp2Energy; N]) {
+    let (system, mut jk) = setup(molecule, basis, symmetry);
+    let budget = MemoryBudget::unlimited();
+    let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+    let reference = result.semicanonical(&system, &mut jk).unwrap();
+    let energies = cores.map(|(selection, separation)| {
+        let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
+        rohf_mp2(&reference, &core, jk.eri(), &budget).unwrap()
+    });
+    (result.energy, energies)
 }
 
 /// A core with `n` orbitals of each atom of the element `symbol`.
@@ -277,6 +327,69 @@ fn test_frozen_core_vs_pyscf() {
 }
 
 #[test]
+fn test_restricted_open_shells_vs_pyscf() {
+    for (name, reference, basis_json) in [
+        ("Li", &ROHF_LI, CC_PVTZ_LI),
+        ("CH2", &ROHF_CH2, CC_PVDZ_HCNO),
+        ("O2", &ROHF_O2, CC_PVDZ_HCNO),
+        ("OH", &ROHF_OH, CC_PVDZ_HCNO),
+    ] {
+        let (molecule, basis) = system(reference.atoms, reference.multiplicity, basis_json);
+        let (hartree_fock, [all, canonical, rotated]) = restricted_open(
+            &molecule,
+            &basis,
+            &Symmetry::None,
+            [
+                (CoreSelection::None, CoreSeparation::Canonical),
+                (CoreSelection::Standard, CoreSeparation::Canonical),
+                (CoreSelection::Standard, CoreSeparation::Rotated),
+            ],
+        );
+        assert_approx_eq!(abs => hartree_fock, reference.hartree_fock, PYSCF_TOLERANCE, "{name}");
+        check_parts(name, all, reference.all_electrons, PYSCF_TOLERANCE);
+        // The standard core of Li is empty.
+        let expected = reference.canonical.unwrap_or(reference.all_electrons);
+        check_parts(&format!("{name}, canonical"), canonical, expected, PYSCF_TOLERANCE);
+        let expected = reference.rotated.unwrap_or(reference.all_electrons);
+        check_parts(&format!("{name}, rotated"), rotated, expected, PYSCF_TOLERANCE);
+    }
+}
+
+#[test]
+fn test_restricted_open_shell_with_symmetry() {
+    let (o2, basis) = system(ROHF_O2.atoms, 3, CC_PVDZ_HCNO);
+    let all_electrons = [(CoreSelection::None, CoreSeparation::Canonical)];
+    let (_, [energy]) = restricted_open(&o2, &basis, &Symmetry::detect(&o2, &basis), all_electrons);
+    check_parts("O2 with symmetry", energy, ROHF_O2.all_electrons, PYSCF_TOLERANCE);
+}
+
+#[test]
+fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
+    let reference = &ROHF_OH_FITTED;
+    let (hydroxyl, basis) = system(reference.atoms, reference.multiplicity, CC_PVDZ);
+    let auxiliary = ao_basis(&hydroxyl, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+    let budget = MemoryBudget::unlimited();
+    let mut jk = FactorizedJk::new(EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap());
+    let system = ScfSystem::new(&hydroxyl, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
+    let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+    assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
+    let orbitals = result.semicanonical(&system, &mut jk).unwrap();
+    let energy = rohf_mp2(&orbitals, &FrozenCore::none(), jk.factors(), &budget).unwrap();
+    check_parts("OH fitted", energy, reference.all_electrons, PYSCF_TOLERANCE);
+}
+
+#[test]
+fn test_restricted_open_closed_shell_is_restricted() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let symmetry = Symmetry::detect(&water, &basis);
+    let (_, expected) = restricted(&water, &basis, &symmetry);
+    let all_electrons = [(CoreSelection::None, CoreSeparation::Canonical)];
+    let (_, [energy]) = restricted_open(&water, &basis, &symmetry, all_electrons);
+    // The Fock matrices have no elements between occupied and empty orbitals.
+    check_parts("H2O", energy, [expected.same_spin, expected.opposite_spin, 0.0], 1e-10);
+}
+
+#[test]
 fn test_everything_frozen() {
     let helium = FrozenCoreReference {
         atoms: &[("He", [0.0; 3])],
@@ -356,6 +469,9 @@ fn test_one_electron_has_no_correlation() {
     let (hydrogen, basis) = system(&[("H", [0.0; 3])], 2, CC_PVDZ);
     let (_, correlation) = unrestricted(&hydrogen, &basis, &Symmetry::None);
     assert_eq!((correlation.same_spin, correlation.opposite_spin), (0.0, 0.0));
+    let all_electrons = [(CoreSelection::None, CoreSeparation::Canonical)];
+    let (_, [energy]) = restricted_open(&hydrogen, &basis, &Symmetry::None, all_electrons);
+    check_parts("H", energy, [0.0; 3], 1e-20);
 }
 
 #[test]
@@ -374,6 +490,8 @@ fn test_memory_budget() {
     let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
     let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
     let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+    let restricted_open = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+    let semicanonical = restricted_open.semicanonical(&system, &mut jk).unwrap();
     // 5 occupied and 2 empty orbitals: 100 integrals of 8 bytes. The half-transformed ones take
     // 28 pairs of functions times 5 for a single orbital.
     let enough = 8 * (100 + 28 * 5);
@@ -382,12 +500,14 @@ fn test_memory_budget() {
     assert_eq!(budget.used(), 0);
     // The three combinations of spins aren't held together.
     uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
+    rohf_mp2(&semicanonical, &FrozenCore::none(), jk.eri(), &budget).unwrap();
     assert_eq!(budget.used(), 0);
 
     let budget = MemoryBudget::new(enough - 1);
     for error in [
         rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
         uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
+        rohf_mp2(&semicanonical, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
     ] {
         assert!(
             matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),

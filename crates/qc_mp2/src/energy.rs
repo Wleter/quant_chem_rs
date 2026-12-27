@@ -2,9 +2,12 @@
 
 use qc_hartree_fock::{
     RhfResult,
+    SemicanonicalOrbitals,
+    SemicanonicalSpin,
     SpinOrbitals,
     UhfResult,
 };
+use qc_matrix::Matrix;
 use qc_orbital_integrals::{
     CorrelatedOrbitals,
     EriSource,
@@ -26,12 +29,15 @@ pub struct Mp2Energy {
     pub same_spin: f64,
     /// The contribution of the pairs of electrons with opposite spins.
     pub opposite_spin: f64,
+    /// The contribution of excitations of single electrons. It is zero for restricted closed-shell
+    /// and unrestricted solutions, whose orbitals are already optimal for each spin.
+    pub singles: f64,
 }
 
 impl Mp2Energy {
-    /// Returns the whole correlation energy, the sum of both contributions.
+    /// Returns the whole correlation energy, the sum of all contributions.
     pub fn total(&self) -> f64 {
-        self.same_spin + self.opposite_spin
+        self.same_spin + self.opposite_spin + self.singles
     }
 }
 
@@ -171,6 +177,7 @@ pub fn rhf_mp2<'a>(
         // Spin up and spin down contribute equally.
         same_spin: 2.0 * same_spin_energy(&integrals, &orbitals),
         opposite_spin: opposite_spin_energy(&integrals, &orbitals, &orbitals),
+        singles: 0.0,
     })
 }
 
@@ -217,19 +224,100 @@ pub fn uhf_mp2<'a>(
     let eri = eri.into();
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
+    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri, budget)?;
+    Ok(Mp2Energy {
+        same_spin,
+        opposite_spin,
+        singles: 0.0,
+    })
+}
+
+/// Returns the MP2 correlation energy of a restricted open-shell Hartree–Fock solution with the
+/// semi-canonical orbitals `reference` (see
+/// [`RohfResult::semicanonical`](qc_hartree_fock::RohfResult::semicanonical)).
+///
+/// Several definitions of MP2 exist for such a solution, with different energies. This one is known
+/// as RMP2 (Knowles, Andrews, Amos, Handy and Pople, *Chem. Phys. Lett.* **186**, 130 (1991)). The
+/// contributions of pairs are those of [`uhf_mp2`] with the semi-canonical orbitals of each spin.
+/// The Fock matrices `F^σ` have elements between occupied and empty orbitals, so single excitations
+/// contribute too:
+///
+/// - `Σ_σ Σ_ia |F^σ_ia|² / (ε_i − ε_a)`, with `i`, `a` of spin `σ`.
+///
+/// The orbitals of `core` are left out of all sums over occupied orbitals of both spins. `eri` must
+/// have the integrals over the basis functions of `reference`. For a closed shell the energy is
+/// that of [`rhf_mp2`].
+///
+/// The Hartree–Fock solution has a definite total spin, so the energy doesn't suffer from the spin
+/// contamination that can spoil [`uhf_mp2`].
+///
+/// # Accuracy
+///
+/// As for [`rhf_mp2`]: the solution has to be converged to a smaller commutator than the
+/// Hartree–Fock energy alone needs, approximate integrals add their error, and the energy diverges
+/// where occupied and empty orbitals come close.
+///
+/// # Memory
+///
+/// As for [`uhf_mp2`].
+///
+/// # Errors
+///
+/// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
+/// separated from the other occupied orbitals (see [`CorrelatedOrbitals::new`]).
+///
+/// # Panics
+///
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+pub fn rohf_mp2<'a>(
+    reference: &SemicanonicalOrbitals,
+    core: &FrozenCore,
+    eri: impl Into<EriSource<'a>>,
+    budget: &MemoryBudget,
+) -> Result<Mp2Energy, Mp2Error> {
+    let correlated = |SemicanonicalSpin { orbitals: set, .. }: &SemicanonicalSpin| {
+        CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core)
+    };
+    let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
+    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri.into(), budget)?;
+    Ok(Mp2Energy {
+        same_spin,
+        opposite_spin,
+        singles: singles_energy(&reference.alpha.fock, &alpha) + singles_energy(&reference.beta.fock, &beta),
+    })
+}
+
+/// Returns `Σ_ia |F_ia|² / (ε_i − ε_a)` over `orbitals` of one spin with the Fock matrix `fock`
+/// over the basis functions.
+fn singles_energy(fock: &Matrix, orbitals: &CorrelatedOrbitals) -> f64 {
+    let coupling = orbitals.occupied.transpose() * fock * &orbitals.empty;
+    let mut sum = 0.0;
+    for (a, energy_a) in orbitals.empty_energies.iter().enumerate() {
+        for (i, energy_i) in orbitals.occupied_energies.iter().enumerate() {
+            sum += coupling[(i, a)].powi(2) / (energy_i - energy_a);
+        }
+    }
+    sum
+}
+
+/// Returns the contributions of the pairs of electrons with equal and with opposite spins, given
+/// the orbitals of spin up and spin down.
+fn pair_energies(
+    alpha: &CorrelatedOrbitals,
+    beta: &CorrelatedOrbitals,
+    eri: EriSource<'_>,
+    budget: &MemoryBudget,
+) -> Result<(f64, f64), MemoryError> {
     let mut same_spin = 0.0;
-    for orbitals in [&alpha, &beta] {
+    for orbitals in [alpha, beta] {
         // A single electron has no partner of the same spin.
         if orbitals.occupied_energies.len() > 1 {
             same_spin += same_spin_energy(&integrals(orbitals, orbitals, eri, budget)?, orbitals);
         }
     }
     // The transformation is cheapest with the smaller occupied set, that of spin down, second.
-    let opposite_spin = opposite_spin_energy(&integrals(&alpha, &beta, eri, budget)?, &alpha, &beta);
-    Ok(Mp2Energy {
-        same_spin,
-        opposite_spin,
-    })
+    let opposite_spin = opposite_spin_energy(&integrals(alpha, beta, eri, budget)?, alpha, beta);
+    Ok((same_spin, opposite_spin))
 }
 
 /// Returns `(ia|jb)` with `i`, `a` from `first` and `j`, `b` from `second`.

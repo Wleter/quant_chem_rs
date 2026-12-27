@@ -166,6 +166,8 @@ impl CorrelationInput {
         let Mp2Energy {
             same_spin,
             opposite_spin,
+            // Zero for these references.
+            singles: _,
         } = finite(energy)?;
         Ok(CorrelationSummary {
             method: self.method,
@@ -229,6 +231,7 @@ mod tests {
         let energy = |opposite_spin| Mp2Energy {
             same_spin: -0.1,
             opposite_spin,
+            singles: 0.0,
         };
         assert_eq!(finite(energy(-0.2)), Ok(energy(-0.2)));
         assert!(finite(energy(f64::NEG_INFINITY)).is_err());

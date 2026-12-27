@@ -14,6 +14,10 @@ Geometries in bohr, spherical functions, all electrons correlated:
   for which PySCF's frozen-core MP2 gives the same energy, or by rotating the occupied orbitals. The second
   way is computed here from the textbook formulas, with integrals from PySCF. RbHe+ at R = 4.0 bohr mixes
   core and valence orbitals, so the first way is left out.
+- `ROHF_...`: MP2 of the open shells with ROHF, by the method of Knowles et al. (Chem. Phys. Lett. 186, 130
+  (1991)) with semi-canonical orbitals and single excitations: PySCF's `ROMP2` with all electrons and with whole
+  frozen orbitals, and the textbook formulas with a rotated core. The orbitals of the 1s shells of C and O are
+  frozen. `ROHF_OH_FITTED` has fitted integrals and no frozen core.
 
 Each system is printed with its Hartree–Fock energy and the contributions of electron pairs with
 equal and with opposite spins to the correlation energy.
@@ -37,6 +41,7 @@ from compressed_integrals import JKFIT
 from core_potential_integrals import read_core_potentials
 from free_atom import solve_atom
 from pyscf import ao2mo, df, gto, mp, scf
+from pyscf.mp.romp2 import ROMP2, semi_canonicalize
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, H2O, N2, STO_3G, Atoms
 from uhf import CC_PVTZ_LI, CH2, O2, OH, ORIGIN, build_molecule, converge, print_atoms
@@ -161,22 +166,15 @@ def print_frozen_system(
     hartree_fock = converge(name, mf)
     overlap = scf.hf.get_ovlp(mol)
     core = core_orbitals(mol, n_frozen)
-    n_core = core.shape[1]
 
-    whole, rotated, frozen = [], [], []
+    split = []
     coefficients, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
     if multiplicity == 1:
         coefficients, energies = np.stack([coefficients] * 2), np.stack([energies] * 2)
     for c, e, n in zip(coefficients, energies, mol.nelec, strict=True):
-        overlaps = c[:, :n].T @ overlap @ core
-        order = np.argsort(-np.sum(overlaps**2, axis=1))
-        frozen.append(sorted(order[:n_core].tolist()))
-        kept = np.sort(order[n_core:])
-        whole.append(SpinOrbitals(c[:, kept], e[kept], c[:, n:], e[n:]))
-        # The left singular vectors beyond the number of core orbitals are orthogonal to the core.
-        rest = np.linalg.svd(overlaps)[0][:, n_core:]
-        rotated_energies, vectors = np.linalg.eigh(rest.T @ np.diag(e[:n]) @ rest)
-        rotated.append(SpinOrbitals(c[:, :n] @ rest @ vectors, rotated_energies, c[:, n:], e[n:]))
+        split.append(without_core(c[:, :n].T @ overlap @ core, c, e))
+    frozen = [indices for indices, _, _ in split]
+    whole, rotated = [orbitals for _, orbitals, _ in split], [orbitals for _, _, orbitals in split]
 
     whole_parts = correlation_parts(mol, whole)
     if canonical:
@@ -197,6 +195,93 @@ def print_frozen_system(
     print("};")
 
 
+def without_core(overlaps: np.ndarray, c: np.ndarray, e: np.ndarray) -> tuple[list[int], SpinOrbitals, SpinOrbitals]:
+    """Takes the core out of the occupied orbitals of one spin, given their `overlaps` with the core orbitals and
+    the coefficients `c` and energies `e` of all orbitals, the occupied ones first.
+
+    Returns the indices of the frozen canonical orbitals, the orbitals without these, and those with the core
+    rotated out.
+    """
+    n, n_core = overlaps.shape
+    order = np.argsort(-np.sum(overlaps**2, axis=1))
+    kept = np.sort(order[n_core:])
+    # The left singular vectors beyond the number of core orbitals are orthogonal to the core.
+    rest = np.linalg.svd(overlaps)[0][:, n_core:]
+    energies, vectors = np.linalg.eigh(rest.T @ np.diag(e[:n]) @ rest)
+    return (
+        sorted(order[:n_core].tolist()),
+        SpinOrbitals(c[:, kept], e[kept], c[:, n:], e[n:]),
+        SpinOrbitals(c[:, :n] @ rest @ vectors, energies, c[:, n:], e[n:]),
+    )
+
+
+def singles(focks: list[np.ndarray], spins: list[SpinOrbitals]) -> float:
+    """Returns the energy of the single excitations, with the Fock matrices over the basis functions."""
+    energy = 0.0
+    for fock, spin in zip(focks, spins, strict=True):
+        coupling = spin.occupied.T @ fock @ spin.empty
+        energy += float(np.sum(coupling**2 / np.subtract.outer(spin.occupied_energies, spin.empty_energies)))
+    return energy
+
+
+def print_restricted_open(
+    name: str, description: str, mf: scf.rohf.ROHF, atoms: Atoms, n_frozen: dict[str, int]
+) -> None:
+    """Prints one system with ROHF: all electrons, and a frozen core in both ways if `n_frozen` has orbitals."""
+    hartree_fock = converge(name, mf)
+
+    def parts(frozen: list[list[int]] | None) -> list[float]:
+        mp2 = ROMP2(mf, frozen=frozen)
+        mp2.kernel()
+        same_spin, opposite_spin, single = mp2.e_corr_ss, mp2.e_corr_os, mp2.e_corr_singles
+        assert same_spin is not None and opposite_spin is not None and single is not None
+        assert mp2.e_corr is not None and abs(same_spin + opposite_spin + single - mp2.e_corr) < 1e-12
+        return [float(same_spin), float(opposite_spin), float(single)]
+
+    canonical, rotated = None, None
+    if n_frozen:
+        coefficients, energies, _, _ = semi_canonicalize(mf)
+        overlap = scf.hf.get_ovlp(mf.mol)
+        core = core_orbitals(mf.mol, n_frozen)
+        split = [
+            without_core(coefficients[spin][:, :n].T @ overlap @ core, coefficients[spin], np.asarray(energies[spin]))
+            for spin, n in enumerate(mf.mol.nelec)
+        ]
+        potential = np.asarray(mf.get_veff())
+        focks = [mf.get_hcore() + potential[spin] for spin in range(2)]
+        canonical = parts([frozen for frozen, _, _ in split])
+        whole, rest = [orbitals for _, orbitals, _ in split], [orbitals for _, _, orbitals in split]
+        computed = [*correlation_parts(mf.mol, whole), singles(focks, whole)]
+        assert np.allclose(computed, canonical, rtol=0, atol=1e-10), name
+        rotated = [*correlation_parts(mf.mol, rest), singles(focks, rest)]
+    print()
+    print(f"/// {description}")
+    print(f"pub(super) const {name}: RohfReference = RohfReference {{")
+    print_atoms(atoms)
+    print(f"    multiplicity: {mf.mol.spin + 1},")
+    print(f"    hartree_fock: {hartree_fock!r},")
+    print(f"    all_electrons: {parts(None)},")
+    for way, energies in [("canonical", canonical), ("rotated", rotated)]:
+        print(f"    {way}: {f'Some({energies})' if energies else 'None'},")
+    print("};")
+
+
+def print_restricted_open_systems() -> None:
+    """Prints all systems with ROHF."""
+    for name, description, atoms, path, multiplicity, n_frozen in [
+        ("ROHF_LI", "The Li atom in cc-pVTZ", [("Li", ORIGIN)], CC_PVTZ_LI, 2, {}),
+        ("ROHF_CH2", "Triplet CH2 in cc-pVDZ", CH2, CC_PVDZ_HCNO, 3, {"C": 1}),
+        ("ROHF_O2", "Triplet O2 in cc-pVDZ", O2, CC_PVDZ_HCNO, 3, {"O": 1}),
+        ("ROHF_OH", "OH (²Π) in cc-pVDZ", OH, CC_PVDZ_HCNO, 2, {"O": 1}),
+    ]:
+        mf = scf.ROHF(build_molecule(name, atoms, read_basis(path), multiplicity))
+        print_restricted_open(name, f"{description}, ROHF.", mf, atoms, n_frozen)
+    mf = with_fitted_integrals(scf.ROHF(build_molecule("ROHF_OH_FITTED", OH, read_basis(CC_PVDZ), 2)))
+    assert isinstance(mf, scf.rohf.ROHF)
+    description = "OH (²Π) in cc-pVDZ, ROHF, with integrals fitted in def2-universal-JKFIT."
+    print_restricted_open("ROHF_OH_FITTED", description, mf, OH, {})
+
+
 def check_published_energy() -> None:
     """Checks PySCF against the energy published for water in STO-3G."""
     mf = scf.RHF(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
@@ -212,7 +297,7 @@ def main() -> None:
     print(f"//! Generated by `reference_scripts/mp2.py` (PySCF {pyscf.__version__}). Do not edit by hand.")
     print("//! Geometries in bohr.")
     print()
-    print("use super::{FrozenCoreReference, Mp2Reference};")
+    print("use super::{FrozenCoreReference, Mp2Reference, RohfReference};")
     for name, description, path in [
         ("H2O_STO_3G", "Water in STO-3G, RHF.", STO_3G),
         ("H2O_CC_PVDZ", "Water in cc-pVDZ, RHF.", CC_PVDZ),
@@ -242,6 +327,7 @@ def main() -> None:
         description = f"RbHe+ at R = {distance} in def2-SVP, RHF, with Rb 4s4p frozen."
         name, path = f"FROZEN_RBHE_{distance:.0f}", FIXTURES / "def2-svp_he_rb.json"
         print_frozen_system(name, description, rbhe, path, {"Rb": 4}, charge=1, canonical=canonical)
+    print_restricted_open_systems()
 
 
 if __name__ == "__main__":
