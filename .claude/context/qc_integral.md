@@ -1,14 +1,14 @@
-<!-- synced: f2b7646 -->
+<!-- synced: ae2d040 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
 D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_shell::AoBasis`:
-`EriTensor::compute`, `EriFactors::cholesky`, `EriFactors::density_fitting`, `nuclear_attraction`, `gaussian_charge_attraction`; also `boys_reference`,
+`EriTensor::compute`, `EriFactors::cholesky`, `EriFactors::density_fitting`, `nuclear_attraction`, `gaussian_charge_attraction`, `gaussian_potential`; also `boys_reference`,
 `BoysTable`. The attraction functions are public for `qc_operator::Potential`, which other crates use
-instead; overlap and kinetic energy are in `qc_operator` only.
+instead, `gaussian_potential` (`c exp(−ζ|r − C|²)`) for `qc_core_potential`; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`)
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`)
 
 ## Modules
 
@@ -16,7 +16,8 @@ instead; overlap and kinetic energy are in `qc_operator` only.
   `BoysTable` (8-term Taylor on a 0.1 grid, then downward recursion).
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
-- `one_electron` — V (`PointCharge`, `GaussianCharge`) over the shell-pair loop of `qc_shell`.
+- `one_electron` — potentials (`PointCharge`, `GaussianCharge`, `GaussianPotential`) over the shell-pair loop of `qc_shell`. All go through `Shape`: a new
+  spherical potential needs only its integral with a spherical Gaussian as `scale · f(ρ|P − C|²)` and the derivatives `(−d/dT)^n f`.
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
   share exponents (general contractions), computed together in the ERIs.
 - `shell_pair` (private) — `ShellPair` of two groups: per primitive pair `p`, `P` and the sparse
@@ -102,6 +103,7 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   vs. mpmath worst 1.1e-14 abs. (tested 5e-14); bra/ket swap; mixed kinds.
 - Gaussian-smeared charges: `−q (μν|ss)` with s of exponent `α/2` from the reference ERI kernel, up
   to g, both kinds, `α` = 0.04 to 900 (5e-14); `α` = 1e16 equals the point charge.
+- Gaussian potentials: s–s closed form, a constant (`ζ = 1e-17`) gives the overlap, matrices up to g vs. mpmath in `qc_core_potential`.
 - ERI kernel (M3.1): Coulomb law of s Gaussians and one-centre form (1e-12 rel.); distant
   densities `3/R` (p, Cartesian) and `5/R` (d, spherical) at 60 bohr; PySCF `int2e`, 8 quartets
   up to L = 11, both kinds: worst 3.2e-16 abs. (tested 1e-14); 8 permutational symmetries and

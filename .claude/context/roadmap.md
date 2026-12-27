@@ -242,7 +242,7 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
   1. [x] Data: `CorePotential`, read from BSE files and inline elements; core electrons in `Molecule` (D32). (done: e682dfa) Until increment 5 a calculation with an ECP basis ends
      with an error.
   2. [x] Semi-local integrals (D31): `CorePotential::semilocal_matrix`. (done: 1aa4f0a)
-  3. [ ] Local part with `n = 2`: overlaps of three Gaussians, closed form. Other `n` are an error until increment 6.
+  3. [x] Local part with `n = 2`: `CorePotential::local_matrix`, overlaps of three Gaussians. Other `n` are the error `UnsupportedLocalPower` until increment 6. (done: ae2d040)
   4. [ ] SCF with ECPs and the SAP guess (D34): energies vs. PySCF.
   5. [ ] Input, output, scans, dipole and charges (D33); an example such as RbHe⁺.
   6. [ ] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL).
