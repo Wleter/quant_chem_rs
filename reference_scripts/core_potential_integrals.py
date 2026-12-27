@@ -1,10 +1,11 @@
-"""Reference matrices of the semi-local parts of effective core potentials (ECPs), for the tests of
-`qc_core_potential`.
+"""Reference matrices of the semi-local and local parts of effective core potentials (ECPs), for the
+tests of `qc_core_potential`.
 
-Matrices are computed by brute force: on spheres around the ECP, the functions (evaluated by PySCF) are
-projected on spherical harmonics with a Gauss-Legendre rule in cos(theta) and equidistant phi, and the
-radial integral uses many Gauss-Legendre panels. This shares no formulas with `qc_core_potential`, which
-integrates over the angles analytically. PySCF's own integrals, which are a quadrature too, must agree.
+Matrices of semi-local parts are computed by brute force: on spheres around the ECP, the functions
+(evaluated by PySCF) are projected on spherical harmonics with a Gauss-Legendre rule in cos(theta)
+and equidistant phi, and the radial integral uses many Gauss-Legendre panels. This shares no formulas
+with `qc_core_potential`, which integrates over the angles analytically. Those of local parts are done analytically with mpmath, see
+`exact_integrals.py`. PySCF's own integrals, which are a quadrature for both parts, must agree.
 
 Printed, geometry in bohr:
 
@@ -15,13 +16,17 @@ Printed, geometry in bohr:
 - `HYDROGEN_IODIDE`: the matrix of HI in def2-SVP, H at the origin and I at z = 3.04;
 - `TIGHT`: elements between s functions with exponents up to 1e6, beside a potential with one term
   for each l. For these the integral over the angles is a Bessel function, and the radial integral is
-  done by mpmath with 30 digits.
+  done by mpmath with 30 digits;
+- `LOCAL_POTENTIAL`, `LOCAL_SPHERICAL`, `LOCAL_CARTESIAN`, `LOCAL_HYDROGEN_IODIDE`: terms of a local
+  part at the first centre of `SHELLS`, from diffuse to tight, their matrices over these shells, and
+  the matrix of the local part of HI.
 
 Usage (from the repository root):
-    uv run reference_scripts/core_potential_integrals.py > crates/qc_core_potential/tests/semilocal/reference_values.rs
+    uv run reference_scripts/core_potential_integrals.py > crates/qc_core_potential/tests/matrices/reference_values.rs
 """
 
 import json
+from collections.abc import Sequence
 from itertools import combinations_with_replacement
 from pathlib import Path
 from typing import Any
@@ -29,8 +34,9 @@ from typing import Any
 import numpy as np
 import pyscf
 from ao_basis import pyscf_basis
+from exact_integrals import gaussian_potential
 from mpmath import mp, mpf
-from one_electron_integrals import contracted_shells, rust_floats, to_axial_normalisation
+from one_electron_integrals import contracted_shells, exact_functions, rust_floats, to_axial_normalisation
 from pyscf import gto
 from pyscf.gto import ecp
 from scipy.special import sph_harm_y
@@ -54,6 +60,9 @@ POTENTIAL: list[Term] = [
     (3, 1, 0.6, 1.2),
     (4, 0, 0.5, -0.9),
 ]
+# (power of r, exponent, coefficient) of each term.
+type LocalTerm = tuple[int, float, float]
+LOCAL_POTENTIAL: list[LocalTerm] = [(0, 0.05, -0.7), (0, 1.1, -4.0), (0, 150.0, 60.0)]
 TIGHT_POTENTIAL: list[Term] = [(0, 0, 0.9, 30.0), (1, -1, 0.6, -5.0), (2, 2, 0.8, 2.0)]
 # Exponent and centre of the s functions, relative to the potential.
 TIGHT_FUNCTIONS = [
@@ -70,9 +79,12 @@ HI_BASIS = Path("crates/qc_basis/test_data/def2-svp_h_i.json")
 PYSCF_TOLERANCE = 1e-9
 
 
-def pyscf_ecp(terms: list[Term]) -> list[Any]:
-    """Returns the semi-local `terms` in PySCF's format, for two core electrons, without a local part."""
-    parts: list[Any] = [[-1, [[] for _ in range(7)]]]
+def pyscf_ecp(terms: list[Term], local_terms: list[LocalTerm]) -> list[Any]:
+    """Returns a potential of semi-local `terms` and `local_terms` in PySCF's format, for two core electrons."""
+    local: list[list[list[float]]] = [[] for _ in range(7)]
+    for power, exponent, coefficient in local_terms:
+        local[power + 2].append([exponent, coefficient])
+    parts: list[Any] = [[-1, local]]
     for l in range(max(term[0] for term in terms) + 1):
         powers: list[list[list[float]]] = [[] for _ in range(7)]
         for _, power, exponent, coefficient in (term for term in terms if term[0] == l):
@@ -81,18 +93,18 @@ def pyscf_ecp(terms: list[Term]) -> list[Any]:
     return [2, parts]
 
 
-def bse_terms(element: dict[str, Any]) -> list[Term]:
-    """Returns the semi-local terms of an element of a BSE JSON file."""
+def bse_terms(element: dict[str, Any]) -> tuple[list[Term], list[LocalTerm]]:
+    """Returns the semi-local and the local terms of an element of a BSE JSON file."""
     potentials = element["ecp_potentials"]
     l_local = max(potential["angular_momentum"][0] for potential in potentials)
-    return [
+    terms = [
         (potential["angular_momentum"][0], n - 2, float(exponent), float(coefficient))
         for potential in potentials
-        if potential["angular_momentum"][0] < l_local
         for n, exponent, coefficient in zip(
             potential["r_exponents"], potential["gaussian_exponents"], potential["coefficients"][0], strict=True
         )
     ]
+    return [term for term in terms if term[0] < l_local], [term[1:] for term in terms if term[0] == l_local]
 
 
 def panels(edges: np.ndarray, order: int) -> tuple[np.ndarray, np.ndarray]:
@@ -138,6 +150,24 @@ def checked_matrix(mol: gto.Mole, atom: int, terms: list[Term], n_theta: int) ->
     error = np.abs(matrix - from_pyscf).max()
     assert error < PYSCF_TOLERANCE, f"PySCF differs by {error}"
     return to_axial_normalisation(mol, matrix)
+
+
+def local_matrix(mol: gto.Mole, atom: int, terms: list[LocalTerm]) -> np.ndarray:
+    """Returns the matrix of the local `terms` around `atom`, after comparison with PySCF."""
+    assert all(power == 0 for power, _, _ in terms), "only Gaussians are integrated analytically"
+    functions = exact_functions(mol)
+    gaussians = [(exponent, coefficient) for _, exponent, coefficient in terms]
+    center = [float(x) for x in mol.atom_coord(atom)]
+    matrix = np.zeros((mol.nao, mol.nao))
+    for i, a in enumerate(functions):
+        for j, b in enumerate(functions[: i + 1]):
+            matrix[i, j] = matrix[j, i] = float(gaussian_potential(a, b, gaussians, center))
+    from_pyscf = np.block([
+        [ecp.type1_by_shell(mol, (i, j), cart=bool(mol.cart)) for j in range(mol.nbas)] for i in range(mol.nbas)
+    ])
+    error = np.abs(matrix - to_axial_normalisation(mol, from_pyscf)).max()
+    assert error < PYSCF_TOLERANCE, f"PySCF differs by {error}"
+    return matrix
 
 
 def tight_element(a: tuple[float, Any], b: tuple[float, Any]) -> float:
@@ -189,16 +219,16 @@ def print_matrix(name: str, description: str, matrix: np.ndarray) -> None:
     print("];")
 
 
-def print_terms(name: str, terms: list[Term]) -> None:
+def print_terms(name: str, terms: Sequence[Term | LocalTerm], type_name: str = "TermData") -> None:
     print()
-    print(f"pub const {name}: &[TermData] = &[")
+    print(f"pub const {name}: &[{type_name}] = &[")
     for term in terms:
         print(f"    {term},")
     print("];")
 
 
 def main() -> None:
-    print("//! Matrices of semi-local potentials, for the tests.")
+    print("//! Matrices of effective core potentials, for the tests.")
     print("//!")
     print(f"//! Generated by `reference_scripts/core_potential_integrals.py` (PySCF {pyscf.__version__}).")
     print("//! Do not edit by hand. Geometry in bohr, matrices row-major in PySCF's AO order.")
@@ -209,8 +239,12 @@ def main() -> None:
     print("/// `l`, power of the distance, exponent and coefficient.")
     print("pub type TermData = (usize, i32, f64, f64);")
     print()
+    print("/// Power of the distance, exponent and coefficient.")
+    print("pub type LocalTermData = (i32, f64, f64);")
+    print()
+    ne_ecp = pyscf_ecp(POTENTIAL, LOCAL_POTENTIAL)
     molecules = [
-        gto.M(atom=ATOMS, unit="Bohr", basis=BASIS, ecp={"Ne": pyscf_ecp(POTENTIAL)}, cart=cart, spin=None, verbose=0)
+        gto.M(atom=ATOMS, unit="Bohr", basis=BASIS, ecp={"Ne": ne_ecp}, cart=cart, spin=None, verbose=0)
         for cart in (False, True)
     ]
     print("/// Shells s to g on three centres, the first of which is that of the potential.")
@@ -223,12 +257,12 @@ def main() -> None:
         print_matrix(name, f"The matrix over {name.lower()} functions.", checked_matrix(mol, 0, POTENTIAL, 48))
 
     elements = json.loads(HI_BASIS.read_text())["elements"]
-    terms = bse_terms(elements["53"])
+    terms, local_terms = bse_terms(elements["53"])
     hi = gto.M(
         atom="H 0 0 0; I 0 0 3.04",
         unit="Bohr",
         basis={"H": pyscf_basis(elements["1"]), "I": pyscf_basis(elements["53"])},
-        ecp={"I": pyscf_ecp(terms)},
+        ecp={"I": pyscf_ecp(terms, local_terms)},
         verbose=0,
     )
     print_matrix("HYDROGEN_IODIDE", "The matrix of HI in def2-SVP.", checked_matrix(hi, 1, terms, 64))
@@ -247,6 +281,12 @@ def main() -> None:
     for i, j in pairs:
         print(f"    ({i}, {j}, {tight_element(TIGHT_FUNCTIONS[i], TIGHT_FUNCTIONS[j])!r}),")
     print("];")
+
+    print_terms("LOCAL_POTENTIAL", LOCAL_POTENTIAL, "LocalTermData")
+    for name, mol in zip(("SPHERICAL", "CARTESIAN"), molecules, strict=True):
+        description = f"The matrix of the local part over {name.lower()} functions."
+        print_matrix(f"LOCAL_{name}", description, local_matrix(mol, 0, LOCAL_POTENTIAL))
+    print_matrix("LOCAL_HYDROGEN_IODIDE", "The matrix of the local part of HI.", local_matrix(hi, 1, local_terms))
 
 
 if __name__ == "__main__":

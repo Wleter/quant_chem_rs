@@ -4,8 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+qc_integral.workspace = true
 qc_matrix.workspace = true
 qc_shell.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
@@ -14,5 +16,5 @@ qc_molecule.workspace = true
 qc_utils.workspace = true
 
 [[bench]]
-name = "semilocal"
+name = "matrices"
 harness = false

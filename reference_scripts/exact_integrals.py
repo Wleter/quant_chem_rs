@@ -1,7 +1,7 @@
-"""Nuclear-attraction and electron-repulsion integrals in high precision with mpmath, to measure
-the rounding errors of `qc_integral` and of PySCF.
+"""Nuclear-attraction, electron-repulsion and Gaussian-potential integrals in high precision with
+mpmath, to measure the rounding errors of `qc_integral` and of PySCF.
 
-Method, deliberately different from the McMurchie-Davidson scheme of `qc_integral`. With
+Method for the first two, deliberately different from the McMurchie-Davidson scheme of `qc_integral`. With
 
     1 / r = 2 / sqrt(pi) int_0^inf exp(-u^2 r^2) du
 
@@ -21,7 +21,7 @@ This module is imported by other scripts and has no output of its own.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
 from math import comb, factorial
 
 from mpmath import mp, mpf
@@ -211,6 +211,28 @@ def cartesian_attraction(a: Shell, i: Powers, b: Shell, j: Powers, position: Vec
     return total
 
 
+@cache
+def cartesian_gaussian(a: Shell, i: Powers, b: Shell, j: Powers, exponent: mpf, position: Vector) -> mpf:
+    """<a_i| exp(-exponent |r - position|^2) |b_j> for Cartesian components i, j.
+
+    The product of the three Gaussians is a Gaussian, under which each direction is the mean of a
+    polynomial."""
+    total = mpf(0)
+    for alpha, c_a in zip(a.exponents, a.coefficients, strict=True):
+        for beta, c_b in zip(b.exponents, b.coefficients, strict=True):
+            p = alpha + beta
+            q = p + exponent
+            pair_center = product_center(alpha, a.center, beta, b.center)
+            center = product_center(p, pair_center, exponent, position)
+            value = mp.exp(-alpha * beta / p * squared_distance(a.center, b.center))
+            value *= mp.exp(-p * exponent / q * squared_distance(pair_center, position))
+            for k in range(3):
+                pair = shifted_product([center[k]], a.center[k], i[k], b.center[k], j[k])
+                value *= mean_product(pair, [[mpf(1)]], [1 / (2 * q)], [mpf(0)], [mpf(0)])[0]
+            total += c_a * c_b * (mp.pi / q) ** mpf(1.5) * value
+    return total
+
+
 @lru_cache(maxsize=None)
 def cartesian_repulsion(shells: tuple[Shell, Shell, Shell, Shell], powers: tuple[Powers, Powers, Powers, Powers]) -> mpf:
     """(ab|cd) for Cartesian components of four shells."""
@@ -253,6 +275,20 @@ def potential(a: Function, b: Function, charges: Sequence[tuple[float, Sequence[
             for j, d in b.terms:
                 total -= mpf(charge) * c * d * cartesian_attraction(a.shell, i, b.shell, j, (x, y, z))
     return total
+
+
+def gaussian_potential(
+    a: Function, b: Function, terms: Sequence[tuple[float, float]], position: Sequence[float]
+) -> mpf:
+    """<a| sum_k c_k exp(-zeta_k |r - position|^2) |b> for `terms` given as (zeta_k, c_k)."""
+    x, y, z = (mpf(x) for x in position)
+    values = (
+        mpf(coefficient) * c * d * cartesian_gaussian(a.shell, i, b.shell, j, mpf(exponent), (x, y, z))
+        for exponent, coefficient in terms
+        for i, c in a.terms
+        for j, d in b.terms
+    )
+    return sum(values, mpf(0))
 
 
 def repulsion(a: Function, b: Function, c: Function, d: Function) -> mpf:

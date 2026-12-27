@@ -1,4 +1,5 @@
-//! Matrices of semi-local potentials against reference values and closed forms.
+//! Matrices of the local and semi-local parts of potentials against reference values and closed
+//! forms.
 
 use std::path::Path;
 
@@ -6,6 +7,7 @@ use qc_basis::BasisSet;
 use qc_core_potential::{
     CorePotential,
     RadialTerm,
+    UnsupportedLocalPower,
 };
 use qc_matrix::Matrix;
 use qc_molecule::{
@@ -20,13 +22,17 @@ use qc_shell::{
 };
 use qc_utils::assert_approx_eq;
 
-#[path = "semilocal/reference_values.rs"]
+#[path = "matrices/reference_values.rs"]
 #[rustfmt::skip]
 mod reference_values;
 
 use reference_values::{
     CARTESIAN,
     HYDROGEN_IODIDE,
+    LOCAL_CARTESIAN,
+    LOCAL_HYDROGEN_IODIDE,
+    LOCAL_POTENTIAL,
+    LOCAL_SPHERICAL,
     POTENTIAL,
     SHELLS,
     SPHERICAL,
@@ -35,6 +41,9 @@ use reference_values::{
     TIGHT_POTENTIAL,
     TermData,
 };
+
+/// Absolute error allowed in the analytical integrals of the local part, whose elements reach 2.7.
+const LOCAL_TOLERANCE: f64 = 2e-14;
 
 /// Returns a potential with the semi-local `terms`.
 fn potential(terms: &[TermData]) -> CorePotential {
@@ -48,6 +57,16 @@ fn potential(terms: &[TermData]) -> CorePotential {
         });
     }
     CorePotential::new(2, Vec::new(), parts)
+}
+
+/// Returns a potential with the local terms `c r^power exp(−ζ r²)` given as `(power, ζ, c)`.
+fn local_potential(terms: &[(i32, f64, f64)]) -> CorePotential {
+    let term = |&(power, exponent, coefficient)| RadialTerm {
+        coefficient,
+        power,
+        exponent,
+    };
+    CorePotential::new(2, terms.iter().map(term).collect(), Vec::new())
 }
 
 /// Returns the shells of the reference script with their centres changed by `transform`.
@@ -86,9 +105,57 @@ fn test_hydrogen_iodide() {
         .with_core_electrons(|element| basis_set.core_electrons(element))
         .unwrap();
     let basis = basis_set.ao_basis(&molecule).unwrap();
-    let matrix = basis_set.core_potential(i).unwrap().semilocal_matrix(position, &basis);
+    let potential = basis_set.core_potential(i).unwrap();
     // Elements up to 30.
-    assert_approx_eq!(abs mat => matrix, from_row_major(HYDROGEN_IODIDE, 31), 1e-13);
+    let semilocal = potential.semilocal_matrix(position, &basis);
+    assert_approx_eq!(abs mat => semilocal, from_row_major(HYDROGEN_IODIDE, 31), 1e-13, "semi-local");
+    let local = potential.local_matrix(position, &basis).unwrap();
+    assert_approx_eq!(abs mat => local, from_row_major(LOCAL_HYDROGEN_IODIDE, 31), LOCAL_TOLERANCE, "local");
+}
+
+#[test]
+fn test_local_part_vs_mpmath() {
+    for (kind, reference) in [
+        (ShellKind::Spherical, LOCAL_SPHERICAL),
+        (ShellKind::Cartesian, LOCAL_CARTESIAN),
+    ] {
+        let basis = basis(kind, |center| center);
+        let matrix = local_potential(LOCAL_POTENTIAL).local_matrix(SHELLS[0].0, &basis).unwrap();
+        let reference = from_row_major(reference, basis.n_functions());
+        assert_approx_eq!(abs mat => matrix, reference, LOCAL_TOLERANCE, "{kind:?}");
+    }
+}
+
+#[test]
+fn test_local_part_is_the_sum_of_projections() {
+    // Σ_{lm} |lm⟩⟨lm| = 1, so a potential that acts on every l equally is a local one. Functions
+    // around the potential have only their own l; those of Cartesian shells have lower ones, too.
+    let center = SHELLS[0].0;
+    for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
+        let basis = basis(kind, |_| center);
+        let everywhere: Vec<TermData> = (0..=4)
+            .flat_map(|l| {
+                LOCAL_POTENTIAL
+                    .iter()
+                    .map(move |&(power, exponent, c)| (l, power, exponent, c))
+            })
+            .collect();
+        let semilocal = potential(&everywhere).semilocal_matrix(center, &basis);
+        let local = local_potential(LOCAL_POTENTIAL).local_matrix(center, &basis).unwrap();
+        assert_approx_eq!(abs mat => local, semilocal, 1e-13, "{kind:?}");
+    }
+}
+
+#[test]
+fn test_local_part_without_terms_and_with_other_powers() {
+    let basis = basis(ShellKind::Spherical, |center| center);
+    let zero = local_potential(&[]).local_matrix([0.0; 3], &basis).unwrap();
+    assert_eq!((zero.nrows(), zero.max_abs()), (basis.n_functions(), 0.0));
+
+    for power in [-2, -1, 1, 2] {
+        let result = local_potential(&[(0, 1.0, 2.0), (power, 1.0, 2.0)]).local_matrix([0.0; 3], &basis);
+        assert_eq!(result.unwrap_err(), UnsupportedLocalPower { power });
+    }
 }
 
 #[test]

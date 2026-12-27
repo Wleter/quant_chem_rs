@@ -38,7 +38,8 @@
 //! R^n_{t,u,v+1} = v R^{n+1}_{t,u,v−1} + Z_PC R^{n+1}_{tuv},
 //! ```
 //!
-//! with `X_PC = P_x − C_x` etc. and `R_{tuv} = R^0_{tuv}`.
+//! with `X_PC = P_x − C_x` etc. and `R_{tuv} = R^0_{tuv}`. The same recurrences give the
+//! derivatives of any function `f(p |P − C|²)`, with `(−d/dT)^n f(T)` in place of `F_n(T)`.
 //!
 //! See Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 
@@ -133,7 +134,9 @@ impl HermiteCoulomb {
     /// Fills the table for `t + u + v ≤ n_max` with `n_max = boys.len() − 1`, the exponent `p`
     /// and `pc = P − C` (bohr).
     ///
-    /// `boys` must hold `F_0(T), …, F_{n_max}(T)` at `T = p |P − C|²`.
+    /// `boys` must hold `F_0(T), …, F_{n_max}(T)` at `T = p |P − C|²`. With the derivatives
+    /// `(−d/dT)^n f(T)` of another function in their place, the table holds the derivatives of
+    /// `f(p |P − C|²)` with respect to `P`.
     pub(crate) fn compute(&mut self, p: f64, pc: [f64; 3], boys: &[f64]) {
         let n_max = boys.len() - 1;
         let dim = n_max + 1;

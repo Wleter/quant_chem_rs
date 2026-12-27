@@ -1,10 +1,10 @@
 //! One-electron integrals over contracted shells: attraction to point charges and Gaussian-smeared
-//! charges.
+//! charges, and potentials that are Gaussians themselves.
 //!
 //! Each matrix is indexed by the functions of an [`AoBasis`]. Integrals are computed over Cartesian
 //! components and then transformed ([`AoBasis::matrix_from_shell_pairs`]). Shell pairs are expanded
-//! in Hermite Gaussians (`hermite` module), so that the potential of a charge becomes a sum over
-//! Hermite Coulomb integrals `R_{tuv}`.
+//! in Hermite Gaussians (`hermite` module), so that the integral of a potential becomes a sum over
+//! the derivatives `R_{tuv}` of its integral with a spherical Gaussian.
 
 use std::f64::consts::PI;
 
@@ -46,6 +46,18 @@ pub struct GaussianCharge {
     pub position: [f64; 3],
 }
 
+/// The potential energy `c exp(−ζ |r − C|²)` of an electron, such as a term of an effective core
+/// potential.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GaussianPotential {
+    /// The value `c` at the centre in Eₕ, negative for an attraction.
+    pub coefficient: f64,
+    /// Exponent `ζ` in bohr⁻².
+    pub exponent: f64,
+    /// Centre `C` in bohr.
+    pub position: [f64; 3],
+}
+
 /// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C Z_C / |r − C||φ_ν⟩` (Eₕ) of the potential energy of an
 /// electron in the field of the point `charges`, over the functions of `basis`.
 ///
@@ -59,15 +71,12 @@ pub struct GaussianCharge {
 ///
 /// Panics if a charge position is not finite.
 pub fn nuclear_attraction(basis: &AoBasis, charges: &[PointCharge]) -> Matrix {
-    let sources = charges
-        .iter()
-        .map(|c| ChargeSource {
-            charge: c.charge,
-            exponent: None,
-            position: c.position,
-        })
-        .collect();
-    charge_attraction(basis, sources)
+    let sources = charges.iter().map(|c| Source {
+        coefficient: -c.charge,
+        shape: Shape::Point,
+        position: c.position,
+    });
+    potential_matrix(basis, sources.collect())
 }
 
 /// Returns the matrix `V_μν = ⟨φ_μ|−Σ_C q_C erf(√α_C |r − C|) / |r − C||φ_ν⟩` (Eₕ) of the
@@ -113,35 +122,82 @@ pub fn gaussian_charge_attraction(basis: &AoBasis, charges: &[GaussianCharge]) -
         charges.iter().all(|c| c.exponent > 0.0 && c.exponent.is_finite()),
         "Gaussian charge exponents must be positive and finite"
     );
-    let sources = charges
-        .iter()
-        .map(|c| ChargeSource {
-            charge: c.charge,
-            exponent: Some(c.exponent),
-            position: c.position,
-        })
-        .collect();
-    charge_attraction(basis, sources)
+    let sources = charges.iter().map(|c| Source {
+        coefficient: -c.charge,
+        shape: Shape::Smeared { exponent: c.exponent },
+        position: c.position,
+    });
+    potential_matrix(basis, sources.collect())
 }
 
-/// Returns the potential-energy matrix of an electron in the field of `charges`.
-fn charge_attraction(basis: &AoBasis, charges: Vec<ChargeSource>) -> Matrix {
+/// Returns the matrix `V_μν = ⟨φ_μ|Σ_C c_C exp(−ζ_C |r − C|²)|φ_ν⟩` (Eₕ) of a sum of Gaussian
+/// `potentials`, over the functions of `basis`.
+///
+/// These are overlaps of three Gaussians. For a primitive pair with Gaussian product exponent `p`
+/// and centre `P`, the integral of each potential with `exp(−p |r − P|²)` is
+/// `c (π / (p + ζ))^{3/2} exp(−η |P − C|²)`, `η = p ζ / (p + ζ)`. The integrals of higher angular
+/// momenta follow from its derivatives with respect to `P`, as those of a charge do, see
+/// [`nuclear_attraction`].
+///
+/// # Panics
+///
+/// Panics if a centre is not finite or an exponent is not positive and finite.
+///
+/// # Examples
+///
+/// ```
+/// use qc_integral::{
+///     GaussianPotential,
+///     gaussian_potential,
+/// };
+/// use qc_shell::{
+///     AoBasis,
+///     Shell,
+///     ShellKind,
+/// };
+///
+/// // The square of this s function is (1/π)^(3/2) exp(−r²).
+/// let s = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![0.5], vec![1.0])?;
+/// let potential = GaussianPotential {
+///     coefficient: 3.0,
+///     exponent: 1.0,
+///     position: [0.0; 3],
+/// };
+/// let v = gaussian_potential(&AoBasis::new(vec![s]), &[potential]);
+/// assert!((v[(0, 0)] - 3.0 * 0.5_f64.powf(1.5)).abs() < 1e-14);
+/// # Ok::<(), qc_shell::ShellError>(())
+/// ```
+pub fn gaussian_potential(basis: &AoBasis, potentials: &[GaussianPotential]) -> Matrix {
     assert!(
-        charges.iter().all(|c| c.position.iter().all(|x| x.is_finite())),
-        "charge positions must be finite"
+        potentials.iter().all(|v| v.exponent > 0.0 && v.exponent.is_finite()),
+        "exponents of Gaussian potentials must be positive and finite"
+    );
+    let sources = potentials.iter().map(|v| Source {
+        coefficient: v.coefficient,
+        shape: Shape::Gaussian { exponent: v.exponent },
+        position: v.position,
+    });
+    potential_matrix(basis, sources.collect())
+}
+
+/// Returns the matrix of the sum of the potentials of `sources`.
+fn potential_matrix(basis: &AoBasis, sources: Vec<Source>) -> Matrix {
+    assert!(
+        sources.iter().all(|s| s.position.iter().all(|x| x.is_finite())),
+        "the centres of potentials must be finite"
     );
     let l_max = basis.shells().iter().map(Shell::l).max().unwrap_or(0);
-    let mut operator = ChargeAttraction {
-        charges,
+    let mut integrals = PotentialIntegrals {
+        sources,
         boys_table: BoysTable::new(2 * l_max),
-        boys: Vec::new(),
+        radial: Vec::new(),
         coulomb: HermiteCoulomb::default(),
         weighted: Vec::new(),
         dim: 0,
     };
     let mut e: [HermiteE; 3] = Default::default();
     basis.matrix_from_shell_pairs(PairSymmetry::Symmetric, |a, b, block| {
-        operator.add_shell_pair(a, b, &mut e, block);
+        integrals.add_shell_pair(a, b, &mut e, block);
     })
 }
 
@@ -155,28 +211,38 @@ struct PrimitivePair {
     l_total: usize,
 }
 
-/// A point charge or a Gaussian-smeared one.
-struct ChargeSource {
-    charge: f64,
-    /// Exponent `α` of a Gaussian density, `None` for a point charge.
-    exponent: Option<f64>,
+/// A potential with spherical symmetry around `position`, `coefficient` times that of its `shape`.
+struct Source {
+    coefficient: f64,
+    shape: Shape,
     position: [f64; 3],
 }
 
-struct ChargeAttraction {
-    charges: Vec<ChargeSource>,
+/// The potential of a [`Source`] as a function of the distance `r` from its centre.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// `1 / r`.
+    Point,
+    /// `erf(√α r) / r` with the exponent `α`.
+    Smeared { exponent: f64 },
+    /// `exp(−ζ r²)` with the exponent `ζ`.
+    Gaussian { exponent: f64 },
+}
+
+struct PotentialIntegrals {
+    sources: Vec<Source>,
     boys_table: BoysTable,
-    /// Scratch for `F_0..F_{l_total}`.
-    boys: Vec<f64>,
+    /// Scratch for the derivatives that [`HermiteCoulomb::compute`] needs.
+    radial: Vec<f64>,
     coulomb: HermiteCoulomb,
-    /// `Σ_C Z_C √(ρ/p) R_{tuv}(ρ, P − C)` of the current primitive pair, layout of
-    /// [`HermiteCoulomb::values`]. For point charges `ρ = p`.
+    /// The integrals of the sum of all potentials with the Hermite Gaussians `Λ_{tuv}` of the
+    /// current primitive pair, layout of [`HermiteCoulomb::values`].
     weighted: Vec<f64>,
     /// `l_total + 1` of the current primitive pair.
     dim: usize,
 }
 
-impl ChargeAttraction {
+impl PotentialIntegrals {
     /// Adds the contracted integrals of the pair `(a, b)` to `block`, row-major with the
     /// components of `a` as rows.
     fn add_shell_pair(&mut self, a: &Shell, b: &Shell, e: &mut [HermiteE; 3], block: &mut [f64]) {
@@ -193,7 +259,8 @@ impl ChargeAttraction {
                     center: std::array::from_fn(|k| (alpha * center_a[k] + beta * center_b[k]) / p),
                     l_total: a.l() + b.l(),
                 };
-                let prefactor = c_a * c_b * self.prepare(&pair);
+                self.prepare(&pair);
+                let prefactor = c_a * c_b;
                 for (i, component_a) in cartesian_components(a.l()).enumerate() {
                     for (j, component_b) in cartesian_components(b.l()).enumerate() {
                         block[i * n_b + j] += prefactor * self.integral(e, component_a, component_b);
@@ -203,32 +270,44 @@ impl ChargeAttraction {
         }
     }
 
-    /// Sums the Hermite Coulomb integrals of all charges for a new primitive pair and returns the
-    /// factor common to all its component pairs.
-    fn prepare(&mut self, pair: &PrimitivePair) -> f64 {
+    /// Sums the integrals of all potentials with the Hermite Gaussians of a new primitive pair.
+    fn prepare(&mut self, pair: &PrimitivePair) {
         let dim = pair.l_total + 1;
         self.dim = dim;
-        self.boys.resize(dim, 0.0);
+        self.radial.resize(dim, 0.0);
         self.weighted.clear();
         self.weighted.resize(dim.pow(3), 0.0);
-        for source in &self.charges {
+        for source in &self.sources {
             let pc: [f64; 3] = std::array::from_fn(|k| pair.center[k] - source.position[k]);
-            // ρ/p = α/(p + α), which is 1 for a point charge.
-            let ratio = source.exponent.map_or(1.0, |alpha| alpha / (pair.p + alpha));
-            let rho = pair.p * ratio;
-            let t = rho * pc.iter().map(|x| x * x).sum::<f64>();
-            self.boys_table.evaluate(t, &mut self.boys);
-            self.coulomb.compute(rho, pc, &self.boys);
-            let weight = source.charge * ratio.sqrt();
+            let pc2 = pc.iter().map(|x| x * x).sum::<f64>();
+            // The integral with Λ_000 is `scale` f(ρ |P − C|²), where f is F_0 for charges and
+            // exp(−T) for Gaussians.
+            let (rho, scale) = match source.shape {
+                Shape::Point => (pair.p, 2.0 * PI / pair.p),
+                Shape::Smeared { exponent } => {
+                    let ratio = exponent / (pair.p + exponent);
+                    (pair.p * ratio, 2.0 * PI / pair.p * ratio.sqrt())
+                }
+                Shape::Gaussian { exponent } => {
+                    let sum = pair.p + exponent;
+                    (pair.p * (exponent / sum), (PI / sum).powf(1.5))
+                }
+            };
+            match source.shape {
+                Shape::Point | Shape::Smeared { .. } => self.boys_table.evaluate(rho * pc2, &mut self.radial),
+                // Every derivative (−d/dT)^n exp(−T) is exp(−T).
+                Shape::Gaussian { .. } => self.radial.fill((-rho * pc2).exp()),
+            }
+            self.coulomb.compute(rho, pc, &self.radial);
+            let weight = source.coefficient * scale;
             for (w, r) in self.weighted.iter_mut().zip(self.coulomb.values()) {
                 *w += weight * r;
             }
         }
-        -2.0 * PI / pair.p
     }
 
     /// Returns the integral over the unnormalised primitives with Cartesian components `a`
-    /// (bra) and `b` (ket), divided by the factor returned by [`Self::prepare`].
+    /// (bra) and `b` (ket) of the pair given to [`Self::prepare`].
     fn integral(&self, e: &[HermiteE; 3], a: [usize; 3], b: [usize; 3]) -> f64 {
         let dim = self.dim;
         let mut sum = 0.0;
@@ -347,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "charge positions must be finite")]
+    #[should_panic(expected = "the centres of potentials must be finite")]
     fn test_non_finite_charge_position_panics() {
         let shell = Shell::new([0.0; 3], 0, ShellKind::Cartesian, vec![1.0], vec![1.0]).unwrap();
         let charge = PointCharge {
@@ -425,6 +504,53 @@ mod tests {
             position: [0.0; 3],
         };
         gaussian_charge_attraction(&HIGH_L.basis(), &[charge]);
+    }
+
+    fn gaussian(coefficient: f64, exponent: f64, position: [f64; 3]) -> GaussianPotential {
+        GaussianPotential {
+            coefficient,
+            exponent,
+            position,
+        }
+    }
+
+    #[test]
+    fn test_gaussian_potentials_closed_form() {
+        // The product of the s functions is N exp(−μ R²) exp(−p |r − P|²), and its integral with
+        // c exp(−ζ |r − C|²) is c (π / (p + ζ))^{3/2} exp(−p ζ / (p + ζ) |P − C|²).
+        let (a, b) = (1.3_f64, 0.4_f64);
+        let center_b = [0.3, -0.5, 0.9];
+        let s = |exponent, center| Shell::new(center, 0, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
+        let basis = AoBasis::new(vec![s(a, [0.0; 3]), s(b, center_b)]);
+        let potentials = [gaussian(2.5, 0.7, [-0.4, 0.2, 0.6]), gaussian(-4.0, 30.0, [0.1, 0.0, 0.3])];
+
+        let p = a + b;
+        let r2: f64 = center_b.iter().map(|x| x * x).sum();
+        let product = (4.0 * a * b / (PI * PI)).powf(0.75) * (-a * b / p * r2).exp();
+        let integral = |v: &GaussianPotential| {
+            let pc2: f64 = (0..3).map(|k| (b * center_b[k] / p - v.position[k]).powi(2)).sum();
+            let sum = p + v.exponent;
+            v.coefficient * (PI / sum).powf(1.5) * (-p * v.exponent / sum * pc2).exp()
+        };
+        let expected = product * potentials.iter().map(integral).sum::<f64>();
+        assert_approx_eq!(gaussian_potential(&basis, &potentials)[(0, 1)], expected, TOLERANCE);
+    }
+
+    #[test]
+    fn test_wide_gaussian_potential_is_constant() {
+        // Then the matrix is the constant times the overlap, which is 1 on the diagonal for
+        // spherical functions.
+        let basis = HIGH_L_SPHERICAL.basis();
+        let matrix = gaussian_potential(&basis, &[gaussian(2.0, 1e-17, [0.5, -1.2, 0.8])]);
+        for i in 0..basis.n_functions() {
+            assert_approx_eq!(matrix[(i, i)], 2.0, TOLERANCE, "function {i}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "exponents of Gaussian potentials must be positive")]
+    fn test_growing_gaussian_potential_panics() {
+        gaussian_potential(&HIGH_L.basis(), &[gaussian(1.0, -0.1, [0.0; 3])]);
     }
 
     /// Returns the basis of `system` with the kind of shell `i` set to `kind(i)`.

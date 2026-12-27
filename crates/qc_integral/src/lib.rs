@@ -10,8 +10,9 @@
 //! All integrals are over the functions of an [`AoBasis`](qc_shell::AoBasis). [`EriTensor`] holds
 //! all electron-repulsion integrals in memory, [`EriFactors`] a compressed form of them.
 //! [`nuclear_attraction`] (for a list of [`PointCharge`]s) and [`gaussian_charge_attraction`] (for
-//! [`GaussianCharge`]s) return the matrices of electrostatic potentials. The crate `qc_operator`
-//! builds on them and has the other one-electron operators.
+//! [`GaussianCharge`]s) return the matrices of electrostatic potentials, [`gaussian_potential`]
+//! that of Gaussian functions of the distance ([`GaussianPotential`]s). The crate `qc_operator`
+//! builds on the electrostatic ones and has the other one-electron operators.
 
 pub mod boys;
 mod eri_factors;
@@ -36,7 +37,9 @@ pub use eri_factors::{
 pub use eri_tensor::EriTensor;
 pub use one_electron::{
     GaussianCharge,
+    GaussianPotential,
     PointCharge,
     gaussian_charge_attraction,
+    gaussian_potential,
     nuclear_attraction,
 };

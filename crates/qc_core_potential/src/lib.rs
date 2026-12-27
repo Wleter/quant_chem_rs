@@ -6,12 +6,15 @@
 //! left to compute.
 //!
 //! A [`CorePotential`] is the potential of one element, made of [`RadialTerm`]s.
-//! [`CorePotential::semilocal_matrix`] gives the matrix of its semi-local part over basis
-//! functions.
+//! [`CorePotential::local_matrix`] and [`CorePotential::semilocal_matrix`] give the matrices of its
+//! two parts over basis functions.
 
 mod bessel;
+mod local;
 mod quadrature;
 mod semilocal;
+
+pub use local::UnsupportedLocalPower;
 
 /// The term `c r^n exp(−ζ r²)` of a potential, in Eₕ at the distance `r` in bohr.
 #[derive(Clone, Copy, Debug, PartialEq)]
