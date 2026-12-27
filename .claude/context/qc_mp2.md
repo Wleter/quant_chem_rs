@@ -1,10 +1,10 @@
-<!-- synced: 992eba5 -->
+<!-- synced: b85c9bf -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, both return `Mp2Energy` (same-spin and
 opposite-spin parts).
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_scf`, `qc_integral`, `qc_tensor`, `qc_matrix`, `qc_utils` (dev: `qc_basis`, `qc_jk`,
+**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_scf`, `qc_tensor`, `qc_matrix`, `qc_utils` (dev: `qc_basis`, `qc_integral`, `qc_jk`,
 `qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** none yet (`qc_calculation` in M10.5)
 
 ## Modules
@@ -19,15 +19,17 @@ opposite-spin parts).
 - Orbital energies are those of the SCF result, not of a Fock matrix rebuilt from the final density (see the pitfall in `qc_hartree_fock.md`): the tests
   converge the commutator to 1e-11. How tight it must be in practice is checked in M10.5.
 - No check for a small gap: near-degenerate orbitals give a huge energy, exactly degenerate ones a non-finite one (documented).
-- Only the number of functions is checked against the `EriTensor`, because the SCF results don't hold a basis.
+- Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
 
 ## Verification
 
 - vs. PySCF 2.15.1, both spin parts (tested 1e-9 Eₕ): H2O STO-3G and cc-pVDZ; Li cc-pVTZ, CH2, O2, OH cc-pVDZ. O2 also with D∞h.
+- Fitted in def2-universal-JKFIT, SCF and MP2: H2O RHF and OH UHF vs. PySCF with fitted integrals in memory (1e-9). Cholesky vs. exact, both spin parts within the
+  threshold for 1e-4, 1e-6, 1e-8; larger measurements in roadmap D38.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
 
 RHF / UHF: H2O (N = 24) 0.62 / 1.8 ms, (H2O)3 (N = 72, 15 occupied) 87 / 255 ms; 1 thread, i7-9750H, 2026-12-27 with other load (~8), so only the ratios
-count. Not profiled, not compared with PySCF.
+count. Second run with Cholesky 1e-6, exact / vectors: RHF 0.60 / 0.31, 77 / 33 ms, UHF 1.7 / 1.1, 208 / 117 ms (173 and 565 vectors). Not profiled, not compared with PySCF.

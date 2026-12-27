@@ -92,7 +92,7 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1 and 2 done |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–3 done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -260,7 +260,7 @@ RHF-MP2 and UHF-MP2 energies for single points and scans, optional frozen core, 
 Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
 1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
 2. **Done 992eba5:** `qc_mp2::rhf_mp2` and `uhf_mp2` from `RhfResult`, `UhfResult` and the exact tensor; ROHF is excluded by the types (D37). Verified as planned.
-3. Transformation from `EriFactors` (`B_ia,P = C_oᵀ L_P C_v`); the source of the integrals becomes an enum. Verification: against 1. and PySCF.
+3. **Done b85c9bf:** Transformation from `EriFactors`; `transform`, `rhf_mp2`, `uhf_mp2` take `impl Into<EriSource>` (enum `Exact`, `Factorized`). Verified as planned.
 4. Frozen core: both ways of D35, table of `"standard"` (D17), errors for a partly frozen p shell and an unclear core.
    The free atom's orbitals are planned from its SAP Hamiltonian; the probes used PySCF's atomic HF, so check that both separate equally well.
 5. Input, output, scans, log, example scan. Check how tight the SCF must converge: MP2 is linear in the orbital error, the HF energy quadratic.
@@ -594,6 +594,9 @@ A clear error for now, because there are several competing definitions. To be de
 All storages, with the vectors of the SCF. Errors of the MP2 energy with exact SCF orbitals (PySCF, cm⁻¹), H2O cc-pVDZ total / He–H2 aug-cc-pVTZ E(6) − E(20 bohr):
 Cholesky 1e-6 0.01 / 0.0004, Cholesky 1e-4 1.9 / 0.02, AutoAux −0.9 / −0.02, cc-pVDZ-JKFIT 6.2 / –. The documentation recommends Cholesky 1e-6 for weak
 interactions and warns that JK fitting sets aren't made for MP2.
+Measured with our own Cholesky vectors (2026-12-27, cm⁻¹, thresholds 1e-4 / 1e-5 / 1e-6 / 1e-7), larger than in the probe above, but the recommendation holds:
+H2O cc-pVDZ, SCF with the same vectors 5.2 / 1.1 / 0.26 / 0.02, with exact SCF orbitals 3.9 / 1.0 / 0.18 / 0.01; He–H2 aug-cc-pVTZ E(6) − E(20 bohr) 0.12 / −0.08 /
+0.0014 / −0.0015, the same with exact orbitals.
 
 ---
 
@@ -616,8 +619,8 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | done: SAP (M5), previous point (M7); SAD not chosen (D11) |
 | F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
 | F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
-| F13 | AO→MO transformation | All correlated methods | core | exact integrals done (M10.1), compressed ones M10.3 |
-| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | energies from exact integrals done (M10.2) |
+| F13 | AO→MO transformation | All correlated methods | core | done (M10.1, M10.3) |
+| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | energies done, all integral storages (M10.2, M10.3) |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
