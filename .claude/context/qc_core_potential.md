@@ -1,17 +1,18 @@
-<!-- synced: 725869f -->
+<!-- synced: 8c0cf80 -->
 # qc_core_potential
 
 Effective core potentials (roadmap F20): the type `CorePotential` of one element, made of `RadialTerm`s `c r^power exp(−ζ r²)`, and
 the matrices
 `CorePotential::local_matrix(center, basis)` and `semilocal_matrix(center, basis)`, which the caller adds.
 
-**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (dev: `qc_basis`, `qc_molecule`, `qc_utils`) · **Used by:** `qc_basis`, `qc_operator`
+**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (dev: `qc_basis`, `qc_molecule`, `qc_utils`) · **Used by:** `qc_basis`, `qc_operator`, `qc_hartree_fock`, `qc_orbital_integrals`
 
 ## Modules
 
 - `local` — wraps `qc_integral::gaussian_potential`; `UnsupportedLocalPower` for positive powers (`check_local_powers` tells beforehand), which no
   ECP of the BSE has in its local part (all 100+ basis sets surveyed 2026-12-27, version 0.12).
 - `semilocal` — the matrix: `ProjectedShell` (angular integrals, analytical, once per shell), `PairIntegrator` (radial integral per pair of shells, D31).
+- `shells` — `replaced_shells`: s, p, d, f shells of a core with N electrons; `None` for unknown numbers, e.g. potentials with an open 4f shell in the core.
 - `quadrature` (private) — `AdaptiveQuadrature`: Gauss–Kronrod 10/21 on panels, for many components at once.
 - `bessel` (private) — `exp(−x) i_λ(x)`.
 

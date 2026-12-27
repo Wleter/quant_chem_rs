@@ -92,7 +92,7 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–4 done |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–4b done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -262,7 +262,8 @@ Same-spin and opposite-spin energies are reported separately. Comparison of spee
 2. **Done 992eba5:** `qc_mp2::rhf_mp2` and `uhf_mp2` from `RhfResult`, `UhfResult` and the exact tensor; ROHF is excluded by the types (D37). Verified as planned.
 3. **Done b85c9bf:** Transformation from `EriFactors`; `transform`, `rhf_mp2`, `uhf_mp2` take `impl Into<EriSource>` (enum `Exact`, `Factorized`). Verified as planned.
 4. **Done 550b03b:** Frozen core: `qc_orbital_integrals::FrozenCore`, both ways of D35, `"standard"` (D17), errors for a partly frozen shell and an unclear core.
-   The SAP atom selects the same whole orbitals as atomic HF, but is worse for rotated ones, see D35. Open (author): atomic HF for `"rotated"`, best before 5.
+   The SAP atom of this step was replaced in 4b.
+4b. **Done 8c0cf80:** Core orbitals from atomic HF instead of SAP (author, 2026-12-27): `qc_hartree_fock::free_atom`, spherically averaged, configurations of Lehtola 2020.
 5. Input, output, scans, log, example scan. Check how tight the SCF must converge: MP2 is linear in the orbital error, the HF energy quadratic.
 
 ### M11 CCSD (formulations in the order of D16)
@@ -581,12 +582,12 @@ PySCF probe, RbHe⁺ (Rb def2-SVPD, He def2-TZVPPD), Rb 4s4p frozen, MP2 `E₂(R
 5 bohr −270 / 510 / 1.2; 8 bohr −16 / 0.6 / −4.2. He 1s and Rb 4p mix (weights 0.62 and 0.39 at 3 bohr). In H2O, N2, Li2, HCl (cc-pVTZ) with their usual cores the
 weights are above 0.9999 and the two ways differ by 0.6–3.1 cm⁻¹ in the total energy.
 Whole orbitals are the default because the `"standard"` cores don't mix and the numbers agree with other programs; freezing Rb 4s4p is wrong either way.
-An unclear core (weights) is an error that names the rotated way. Limit (Claude, 2026-12-27): 0.005 of an orbital on the wrong side; usual cores have < 0.001,
+An unclear core (weights) is an error that names the rotated way. Limit (Claude, 2026-12-27): 0.005 of an orbital on the wrong side; usual cores have < 0.0002,
 RbHe⁺ def2-SVP 0.0004 / 0.01 / 0.04 at 8 / 6 / 5 bohr, where whole − rotated is 4 / 93 / 396 cm⁻¹.
 
-Free atom from SAP vs. PySCF's atomic HF (2026-12-27, MP2, cm⁻¹). Rotated energy, SAP − HF: H2O 8, N2 16, CO 28, Li2 29, HI (4s4p) 130, K2 (5 per atom) 48, RbHe⁺ 11 / 1.1 / 0.2 /
-0.01 at 3 / 5 / 6 / 8 bohr. Rotated − whole along the bond, HF / SAP: N2 E(1.8) − E(3.0) −1.7 / −18; Li2 E(4) − E(7) −2.4 / 21; K2 E(6) − E(11) −0.2 / 2.4; HI E(2.6) − E(4.5)
-6.9 / 7.6. The selection of whole orbitals is the same. Atomic HF would need a spherically averaged atomic SCF (fractional occupations) behind `free_atom_levels`.
+**Free atom:** spherically averaged HF (author, 2026-12-27), as PySCF's `atom_hf`. Rejected: SAP orbitals. Both select the same whole orbitals, but rotated energies differ
+(MP2, cm⁻¹, SAP − HF): H2O 8, N2 16, CO 28, Li2 29, HI (4s4p) 130, K2 (5 per atom) 48, RbHe⁺ 11 / 1.1 / 0.2 / 0.01 at 3 / 5 / 6 / 8 bohr. Rotated − whole along the bond, HF / SAP:
+N2 E(1.8) − E(3.0) −1.7 / −18; Li2 E(4) − E(7) −2.4 / 21; K2 E(6) − E(11) −0.2 / 2.4; HI E(2.6) − E(4.5) 6.9 / 7.6.
 
 ### D36 Correlation in the input — decided (2026-12-27)
 A section beside the Hartree–Fock method: `method: "rhf", scf: {…}, correlation: { method: "mp2", frozen_core: "none" }`, so the SCF part stays unchanged and CCSD

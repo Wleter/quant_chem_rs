@@ -1,4 +1,4 @@
-<!-- synced: 550b03b -->
+<!-- synced: 8c0cf80 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, both return `Mp2Energy` (same-spin and
@@ -27,7 +27,7 @@ opposite-spin parts).
 - Fitted in def2-universal-JKFIT, SCF and MP2: H2O RHF and OH UHF vs. PySCF with fitted integrals in memory (1e-9). Cholesky vs. exact, both spin parts within the
   threshold for 1e-4, 1e-6, 1e-8; larger measurements in roadmap D38.
 - Frozen core, both ways, 1e-9: H2O, N2, OH (UHF), HI with ECP, RbHe⁺ at 10 bohr, at 4 bohr rotated only (canonical is the error). Canonical is PySCF's frozen-core MP2, rotated
-  is computed in `mp2.py` with numpy.
+  is computed in `mp2.py` with numpy from PySCF's atomic HF.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 

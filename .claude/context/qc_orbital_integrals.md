@@ -1,16 +1,16 @@
-<!-- synced: 550b03b -->
+<!-- synced: 8c0cf80 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`.
 
-**Depends on (internal):** `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`
 
 ## Modules
 
 - `transform` — `(pq|rs)` from an `EriTensor` or `EriFactors` for four independent sets of orbitals. `transform/reference_values.rs` from
   `uv run reference_scripts/orbital_integrals.py`.
-- `frozen_core` — `FrozenCore::new(system, selection, separation)` once per geometry, `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
+- `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
 - `benches/transform.rs` — criterion, `(ia|jb)`.
 
 ## Conventions and invariants
@@ -22,7 +22,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   `B` is computed once and `add_gram` does half the product; copies of the same orbitals only cost time.
 - Cheapest with the smaller set of each pair first; the caller orders the sets.
 
-- Frozen core: `"standard"` is a table of shells per `l`, minus the shells an ECP replaces, so filled 4f is never taken for 5p. Numbers per element take the lowest levels by energy.
+- Frozen core: `"standard"` is a table of shells per `l`, minus the shells an ECP replaces (`qc_core_potential::replaced_shells`), so filled 4f is never taken for 5p. Numbers per element take the lowest levels by energy.
   With ECP60 the Xe shells 5s5p stay in the standard core (Au: 4 orbitals). ECPs with other electron counts than in the table are an error.
 - Unlisted elements freeze nothing; a listed element that is in no atom (ghosts count) is an error. Only `CoreSeparation` derives serde, the input shape of the selection is M10.5.
 - The projector on the core has the rank of the core, so the rotated valence orbitals are exactly orthogonal to it. Their coupling to the core in F is neglected.
