@@ -1,4 +1,4 @@
-<!-- synced: 8c0cf80 -->
+<!-- synced: d636dc6 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -152,7 +152,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
-  Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
+  Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).
 - MP2 (author, 2026-12-27, D36–D38): `correlation: { method: "mp2", frozen_core }` beside the Hartree–Fock method, `energy.total` includes the correlation; ROHF is an
   error for now; all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.

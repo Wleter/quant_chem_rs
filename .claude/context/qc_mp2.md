@@ -1,11 +1,11 @@
-<!-- synced: 8c0cf80 -->
+<!-- synced: d636dc6 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, both return `Mp2Energy` (same-spin and
 opposite-spin parts).
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
-`qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** none yet (`qc_calculation` in M10.5)
+`qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** `qc_calculation`
 
 ## Modules
 
@@ -17,7 +17,9 @@ opposite-spin parts).
 
 - The functions take `RhfResult` / `UhfResult`, so an ROHF solution can't be passed (D37).
 - Orbital energies are those of the SCF result, not of a Fock matrix rebuilt from the final density (see the pitfall in `qc_hartree_fock.md`): the tests
-  converge the commutator to 1e-11. How tight it must be in practice is checked in M10.5.
+  converge the commutator to 1e-11. Error of the MP2 energy, measured in M10.5 (H2O, N2, Li2, He–H2, OH, O2): at most
+  0.4 of the final commutator; thresholds 1e-6 / 1e-7 (default) / 1e-8 give up to 8e-8 / 1e-8 / 1e-9 Eₕ, HF below 1e-11. The default is enough for weak interactions
+  (0.002 cm⁻¹); tests to 1e-9 need 1e-9 or tighter.
 - No check for a small gap: near-degenerate orbitals give a huge energy, exactly degenerate ones a non-finite one (documented).
 - Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
 

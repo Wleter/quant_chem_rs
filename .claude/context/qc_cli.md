@@ -1,4 +1,4 @@
-<!-- synced: e922d0a -->
+<!-- synced: d636dc6 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -18,7 +18,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   density before output), `read_density`. File systems without locks: a warning, no claims.
 - `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
   `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
-  `points.csv`, absent if no point has one. Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  `points.csv`, absent if no point has one, the same for `correlation_energy`. Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
@@ -49,6 +49,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   `-2 R⁴ V` goes to 1.4–1.5 bohr³ instead of 1.32, because He uses the diffuse functions of Rb (hence the two ghost scans).
 - `he_h2_density_fitting`: the points of `he_h2` with AutoAux vs. PySCF, same tolerances. `test_inputs.py` rewrites all references with noise in the last
   digits: keep only the new ones.
+- `he_h2_mp2`: the points of `he_h2` with MP2, total and correlation energy vs. PySCF (1e-9).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against

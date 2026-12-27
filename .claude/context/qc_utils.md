@@ -1,4 +1,4 @@
-<!-- synced: 16afd93 -->
+<!-- synced: d636dc6 -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -7,7 +7,7 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
 
 **Depends on (internal):** none · feature `input`: `serde`, `serde_json`, `schemars`,
 `jsonschema` (no default features, `resolve-file` only, so no HTTP stack), `thiserror`; feature
-`memory`: `thiserror`; feature `file-hash`: `sha2`, `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis` (`file-hash`), `qc_scf` (`input`), `qc_calculation` (`input`, `memory`, `file-hash`),
+`memory`: `thiserror`; feature `file-hash`: `sha2`, `thiserror` · **Used by:** `qc_integral` (`memory`; tests), `qc_molecule`, `qc_basis` (`file-hash`), `qc_scf` (`input`), `qc_symmetry` (`input`), `qc_calculation` (`input`, `memory`, `file-hash`),
 `qc_scan` (`input`, `file-hash`), `qc_cli` (`input`); tests of the other crates
 
 ## Modules
@@ -15,7 +15,8 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
 - `lib` — `approx_eq!`, `assert_approx_eq!` (scalar, `iter =>`, `mat =>` forms, each also
   absolute: `abs =>`, `abs iter =>`, `abs mat =>`). The public arms forward to internal
   `@form [mode]` arms, so relative and absolute share one implementation.
-- `input` — `deserialize_validated<T>(Value) -> Result<T, InputError>`, `SchemaViolation`.
+- `input` — `deserialize_validated<T>(Value) -> Result<T, InputError>`, `SchemaViolation`. Schema transforms that keep the paths of violations:
+  `sections_by_tag` (tagged enums), `choice_by_type` (names or one object, as `symmetry` and `frozen_core`).
   `sections_by_tag`: schemars transform for an internally tagged enum flattened into a section
   (`method` + its subsections, M6). `positive_quantity`, `non_negative_quantity`: field transforms
   bounding the number of a `[value, "unit"]` quantity (`prefixItems[0]`, also beside a `$ref`).

@@ -1,10 +1,10 @@
-<!-- synced: 8c0cf80 -->
+<!-- synced: d636dc6 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`.
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`, `qc_calculation`
 
 ## Modules
 
@@ -24,7 +24,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 
 - Frozen core: `"standard"` is a table of shells per `l`, minus the shells an ECP replaces (`qc_core_potential::replaced_shells`), so filled 4f is never taken for 5p. Numbers per element take the lowest levels by energy.
   With ECP60 the Xe shells 5s5p stay in the standard core (Au: 4 orbitals). ECPs with other electron counts than in the table are an error.
-- Unlisted elements freeze nothing; a listed element that is in no atom (ghosts count) is an error. Only `CoreSeparation` derives serde, the input shape of the selection is M10.5.
+- Unlisted elements freeze nothing; a listed element that is in no atom (ghosts count) is an error. `CoreSelection::n_orbitals` checks this without computing
+  anything, for `resolve`. Only `CoreSeparation` derives serde; the input form of the selection is `qc_calculation::FrozenCoreInput`.
 - The projector on the core has the rank of the core, so the rotated valence orbitals are exactly orthogonal to it. Their coupling to the core in F is neglected.
 
 ## Verification

@@ -1,4 +1,4 @@
-<!-- synced: e922d0a -->
+<!-- synced: d636dc6 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -6,7 +6,7 @@ data a method needs (`ResolvedInput`), the system summary for `check` and the `s
 run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::run`,
 `CalculationOutput`, `SystemSummary`.
 
-**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_operator`, `qc_properties`, `qc_scf`,
+**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_mp2`, `qc_operator`, `qc_orbital_integrals`, `qc_properties`, `qc_scf`,
 `qc_shell`, `qc_symmetry`, `qc_utils` (`input`, `memory`, `file-hash`); `sysinfo` (feature
 `system` only) (dev: `json5`, `jsonschema`) · **Used by:** `qc_cli`
 
@@ -15,7 +15,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `input` — `CalculationInput` and its sections; `resolve(base_dir)` fills hashes, memory and other defaults and builds molecule,
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
-  input or scan) or `AoBasis` (per geometry), `compute` → `Box<dyn JkBuilder>` and the `IntegralsSummary` of the output (always written once computed).
+  input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
+- `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, the MP2 energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
 - `scan/saved_point` — `SavedPoint`: densities and occupation as `safetensors`, own minimal reader and writer, so no dependency.
@@ -30,6 +31,9 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 - `energy` and orbitals are present only for `converged`; a non-converged run has `convergence` (and
   `history`), so that its last energy can't be taken for a result.
+- Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
+  (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
+- The frozen core is computed before the integrals, so that its errors come early and its memory is free again; elements are checked in `resolve`.
 - Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
 - `occupation_per_symmetry` has the form of `scf.occupation`: `OccupationPerSymmetry`, untagged, `ClosedShell` (flat) for RHF, `PerSpin`
@@ -69,6 +73,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Compressed integrals through the input: H2O, O2 (UHF, ROHF) fitted vs. PySCF (1e-9); O2 UHF, D∞h, Cholesky at all default thresholds (1e-5 to the exact energy).
 - ECPs vs. PySCF def2-SVP: RbHe⁺ (RHF), Rb (UHF, ROHF), total 1e-9, components 1e-8.
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
+- MP2 through the input vs. PySCF (both spin parts 1e-9, commutator 1e-10): H2O, N2, OH, all electrons and frozen, both separations; fitted; RbHe⁺ with ECP.
 - Scans vs. PySCF cc-pVDZ (1e-9) with both starts: H2, He–H2 (RHF), O2, H + H2 (UHF, ROHF); followed scans of H2 and O2 give the same
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.
 - Saved points: a continued scan has bit-identical energies and start points; altered files are errors. The Python library

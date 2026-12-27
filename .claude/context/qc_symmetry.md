@@ -1,4 +1,4 @@
-<!-- synced: 7434864 -->
+<!-- synced: d636dc6 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -6,8 +6,8 @@ Linear molecules (3a) and planar ones, Cs (3c). `qc_scf` orthogonalises and diag
 block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`,
 `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
 
-**Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell` (dev: `qc_basis` with
-`test-utils`, `qc_operator`, `qc_utils`) · **Used by:** `qc_scf`, `qc_hartree_fock`, `qc_properties`, `qc_scan`, `qc_calculation`
+**Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_utils` (`input`) (dev: `qc_basis` with
+`test-utils`, `qc_operator`) · **Used by:** `qc_scf`, `qc_hartree_fock`, `qc_properties`, `qc_scan`, `qc_calculation`
 
 ## Modules
 
