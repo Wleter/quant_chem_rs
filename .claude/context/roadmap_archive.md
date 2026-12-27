@@ -47,6 +47,13 @@ Option texts as they were in the roadmap at `claude_config` commit `3dd0a25`.
 
 Option texts as proposed (never committed in the roadmap):
 
+#### D17 Frozen core
+- **Default.** A. nothing frozen (chosen): no hidden table, right for alkalis; slower, less suited to cc-pVXZ. B. core frozen by element: faster, right for light
+  main-group molecules, but programs define the core differently. C. no default, the input must state it: no surprises, one more required entry.
+- **Input.** A. keyword or orbitals per element (chosen): valid along a scan. B. one total number: freezes the lowest by energy, the wrong ones in RbHe⁺ (error about
+  6300 cm⁻¹). C. list of orbital indices: flexible, but the order can change along a scan.
+- **`"standard"`.** A. small core (chosen). B. full noble-gas core: simpler, fails for RbHe⁺.
+
 #### D31 Integrals of the semi-local part of ECPs
 Projection on `|lm⟩` around the ECP atom leaves a radial integral without a simple closed form.
 - **A. One radial grid per ECP atom, shared by all functions (recommended).** Tabulate `⟨lm|φ_μ⟩(r_k)` for all functions once, then

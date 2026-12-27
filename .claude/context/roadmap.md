@@ -55,7 +55,7 @@ changes are noted as `Deviation: <what and why>`.
 | D14 | Tensor storage for post-HF | M10 | decided: own thin tensor type, contractions as `qc_matrix` products (2026-12-26) |
 | D15 | Parallelism model | M0 | open, one thread for now (author, 2026-12-26); direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | decided: all, in the order spin-orbital → closed-shell spin-adapted → open-shell (2026-12-26) |
-| D17 | Frozen core | M10 | open |
+| D17 | Frozen core | M10 | decided: nothing frozen by default; keyword or orbitals per element; `"standard"` is a small core (2026-12-27) |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
 | D19 | Output formats | M6 | decided: JSON + schema, a.u. declared once, written on failure, selectable content, log on stderr (2026-12-21); scans in D24 (2026-12-23) |
 | D20 | User interface (CLI, library, Python) | M6 | decided: CLI (`clap`) main for now, Python later; `qc_calculation` + `qc_cli` (2026-12-21) |
@@ -251,7 +251,8 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
-### M10 AO→MO transformation and MP2 — needs D17
+### M10 AO→MO transformation and MP2 — proposed; D17
+The transformation can leave out frozen orbitals from the start (D17). How to assign orbitals to atoms, also when equal atoms share them, is part of the design.
 1. Four-index transformation as successive quarter transformations (`N^5`, matrix products).
    Verification: MO integrals vs. PySCF `ao2mo` (invariants only, because orbital phases are
    arbitrary).
@@ -407,10 +408,15 @@ All of them, in this order: spin-orbital CCSD (<https://doi.org/10.1063/1.460620
 spin-adapted CCSD (fast path), then open-shell UHF-CCSD(T) and RHF-based RCCSD(T) (<https://doi.org/10.1063/1.465990>).
 Still to ask with M11: whether CC uses physicists' `⟨ij|kl⟩` internally (D7).
 
-### D17 Frozen core
-Excluding core orbitals from correlation (standard for valence basis sets like cc-pVXZ; core
-correlation needs cc-pCVXZ). Decide default (frozen core by element row, as most codes do,
-or all-electron) and how it's specified.
+### D17 Frozen core — decided (2026-12-27)
+Core orbitals can be left out of the correlation treatment (MP2, CC).
+- **Default:** nothing frozen; the log states how many core orbitals are correlated.
+- **Input:** `frozen_core: "none"`, `"standard"` or orbitals per atom of each element, `{ Rb: 4, He: 0 }`. Orbitals are picked by the atom they belong to,
+  not by energy: in RbHe⁺ He 1s (−1.09 Eₕ) lies below Rb 4p (−1.01). A list of orbital indices can be added later.
+- **`"standard"`:** the previous noble gas, but alkali and alkaline-earth atoms keep their outer s and p shells correlated: Li none, Na 1s, Rb with the def2 ECP
+  none. Electrons replaced by an ECP count as frozen.
+- **Reasons (PySCF CCSD(T)):** RbHe⁺ at 6 bohr, def2-TZVPPD: correlation part of the interaction −51 cm⁻¹, with Rb 4s4p frozen +145. Li2, E(7) − E(5.05): cc-pVTZ
+  3331 (frozen 1s 3136), cc-pCVTZ 3292 (3160) cm⁻¹: cc-pVXZ isn't made for core correlation. Options in `roadmap_archive.md`.
 
 ### D18 Input file format — decided (2026-12-14)
 As `coupled_chan_cli`: JSON5 main format, TOML, JSON and JSONC also accepted (by file
