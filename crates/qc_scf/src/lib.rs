@@ -7,7 +7,7 @@
 //!   point-group symmetry (crate `qc_symmetry`).
 //! - [`Orbitals`] are the eigenfunctions of a Fock matrix or another one-electron Hamiltonian,
 //!   found per symmetry block and labelled ([`OrbitalLabel`]); the occupied ones give a
-//!   [`Density`]. [`ScfSystem::free_atom_levels`] gives those of the atoms on their own.
+//!   [`Density`].
 //! - [`ScfSettings`] hold the initial [`Guess`], the [`Occupation`] of the orbitals, the
 //!   [`Convergence`] thresholds and the convergence [`Acceleration`]. Each iteration is recorded as
 //!   an [`ScfIteration`].
@@ -18,7 +18,6 @@
 
 mod convergence;
 mod density;
-mod free_atom;
 pub mod input;
 mod iterate;
 mod occupation;
@@ -33,7 +32,6 @@ pub use convergence::{
     ScfIteration,
 };
 pub use density::Density;
-pub use free_atom::AtomicLevel;
 pub use iterate::{
     FilledOrbitals,
     Occupied,

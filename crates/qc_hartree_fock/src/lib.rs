@@ -9,6 +9,7 @@
 //! - [`rhf_stability`], [`uhf_stability`] and [`rohf_stability`] tell whether such a solution is a
 //!   minimum of the energy or whether a lower one is near.
 //! - [`uhf_follow`] and [`rohf_follow`] go from a solution that is not a minimum to a lower one.
+//! - [`free_atom`] computes one atom of a molecule on its own, with a spherical density.
 //!
 //! The Coulomb and exchange matrices come from a [`JkBuilder`](qc_jk::JkBuilder) over the basis of
 //! the [`ScfSystem`](qc_scf::ScfSystem).
@@ -18,6 +19,7 @@
 
 mod common;
 mod error;
+mod free_atom;
 mod rhf;
 mod rohf;
 mod stability;
@@ -26,6 +28,12 @@ mod test_utils;
 mod uhf;
 
 pub use error::HartreeFockError;
+pub use free_atom::{
+    AtomicLevel,
+    FreeAtom,
+    FreeAtomError,
+    free_atom,
+};
 pub use rhf::{
     RhfResult,
     rhf,

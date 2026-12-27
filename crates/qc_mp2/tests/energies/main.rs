@@ -150,7 +150,7 @@ impl FrozenCoreReference {
         let budget = MemoryBudget::unlimited();
         let mut jk = InCoreJk::new(EriTensor::compute(&basis, 0.0, &budget).unwrap());
         let cores = [CoreSeparation::Canonical, CoreSeparation::Rotated]
-            .map(|separation| FrozenCore::new(&system, selection, separation).unwrap());
+            .map(|separation| FrozenCore::new(&system, selection, separation, &budget).unwrap());
         if self.multiplicity == 1 {
             let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
             let energies = cores.map(|core| rhf_mp2(&reference, &core, jk.eri(), &budget));

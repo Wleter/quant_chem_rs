@@ -7,14 +7,17 @@
 //!
 //! A [`CorePotential`] is the potential of one element, made of [`RadialTerm`]s.
 //! [`CorePotential::local_matrix`] and [`CorePotential::semilocal_matrix`] give the matrices of its
-//! two parts over basis functions.
+//! two parts over basis functions. [`replaced_shells`] tells which shells the electrons that a
+//! potential replaces are from.
 
 mod bessel;
 mod local;
 mod quadrature;
 mod semilocal;
+mod shells;
 
 pub use local::UnsupportedLocalPower;
+pub use shells::replaced_shells;
 
 /// The term `c r^n exp(−ζ r²)` of a potential, in Eₕ at the distance `r` in bohr.
 #[derive(Clone, Copy, Debug, PartialEq)]

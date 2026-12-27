@@ -113,9 +113,9 @@ pub(super) const FROZEN_H2O: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -75.9897958199184,
-    canonical: Some([-0.052349776524421875, -0.15988018334232956]),
-    rotated: [-0.05235502502775154, -0.1598367162544042],
+    hartree_fock: -75.98979581991837,
+    canonical: Some([-0.0523497765244422, -0.15988018334233114]),
+    rotated: [-0.05234470301871507, -0.1598833487263348],
 };
 
 /// N2 in cc-pVDZ, RHF, with both 1s frozen.
@@ -126,9 +126,9 @@ pub(super) const FROZEN_N2: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -108.95415346689654,
-    canonical: Some([-0.08176690237535489, -0.2244740038136167]),
-    rotated: [-0.08176400723763641, -0.2243949425957191],
+    hartree_fock: -108.9541534668966,
+    canonical: Some([-0.08176690237560834, -0.22447400381397567]),
+    rotated: [-0.08174929139331519, -0.22448350303644188],
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, with O 1s frozen.
@@ -139,9 +139,9 @@ pub(super) const FROZEN_OH: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 2,
-    hartree_fock: -75.39384686732502,
-    canonical: Some([-0.03615886323714125, -0.11281587793290711]),
-    rotated: [-0.03616271546850419, -0.11276547103393242],
+    hartree_fock: -75.39384686732507,
+    canonical: Some([-0.03615886323714128, -0.11281587793290734]),
+    rotated: [-0.036154221483063936, -0.11281724600899241],
 };
 
 /// HI in def2-SVP, RHF, with I 4s4p frozen.
@@ -152,9 +152,9 @@ pub(super) const FROZEN_HI: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -297.23153336002366,
-    canonical: Some([-0.03502760431799441, -0.0935230969931093]),
-    rotated: [-0.034757347569225494, -0.09318807095182649],
+    hartree_fock: -297.2315333600238,
+    canonical: Some([-0.035027604317994454, -0.09352309699310928]),
+    rotated: [-0.035021950222962756, -0.09351757574351857],
 };
 
 /// RbHe+ at R = 4.0 in def2-SVP, RHF, with Rb 4s4p frozen.
@@ -165,9 +165,9 @@ pub(super) const FROZEN_RBHE_4: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 1,
     multiplicity: 1,
-    hartree_fock: -26.499520454394826,
+    hartree_fock: -26.499520454394812,
     canonical: None,
-    rotated: [-9.545390286869238e-33, -0.02488538976452155],
+    rotated: [-5.8259380817713885e-33, -0.02490588780877863],
 };
 
 /// RbHe+ at R = 10.0 in def2-SVP, RHF, with Rb 4s4p frozen.
@@ -178,7 +178,7 @@ pub(super) const FROZEN_RBHE_10: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 1,
     multiplicity: 1,
-    hartree_fock: -26.517974259865998,
-    canonical: Some([-1.0111132208032988e-33, -0.025079751235648644]),
-    rotated: [-3.3703774026776627e-34, -0.025083012509710807],
+    hartree_fock: -26.51797425986599,
+    canonical: Some([-7.101866669927932e-34, -0.02507975123564849]),
+    rotated: [-1.6370404527291505e-33, -0.02508302410072673],
 };

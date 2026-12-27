@@ -207,13 +207,19 @@ impl ScfMethod for Restricted<'_> {
         let total = density.total();
         let mut half = Matrix::zeros(total.nrows(), total.ncols());
         half.add_scaled(0.5, &total);
-        let fock = fock_matrix(self.system, self.jk, &half);
-        ScfStep {
-            // ½ Σ_σ tr(P^σ (h + F)) with equal P^σ.
-            electronic_energy: half.elementwise_dot(self.system.core_hamiltonian()) + half.elementwise_dot(&fock),
-            commutators: vec![self.system.commutator(&fock, &half)],
-            focks: vec![fock],
-        }
+        restricted_step(self.system, self.jk, &half)
+    }
+}
+
+/// Returns the energy, the Fock matrix and its commutator for the density matrix `half` of each
+/// spin.
+pub(crate) fn restricted_step(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, half: &Matrix) -> ScfStep {
+    let fock = fock_matrix(system, jk, half);
+    ScfStep {
+        // ½ Σ_σ tr(P^σ (h + F)) with equal P^σ.
+        electronic_energy: half.elementwise_dot(system.core_hamiltonian()) + half.elementwise_dot(&fock),
+        commutators: vec![system.commutator(&fock, half)],
+        focks: vec![fock],
     }
 }
 

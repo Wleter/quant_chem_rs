@@ -143,8 +143,8 @@ def screening_charges(z: int, core_electrons: int) -> np.ndarray:
     return charges[last:]
 
 
-def sap_hamiltonian(mol: gto.Mole) -> np.ndarray:
-    """Returns the Hamiltonian of an electron of `mol` in the superposition of atomic potentials."""
+def sap_orbital_energies(mol: gto.Mole) -> np.ndarray:
+    """Returns the orbital energies of `mol` in the superposition of atomic potentials."""
     potentials: dict[str, np.ndarray] = {}
     screening = np.zeros((mol.nao, mol.nao))
     for atom in range(mol.natm):
@@ -160,12 +160,7 @@ def sap_hamiltonian(mol: gto.Mole) -> np.ndarray:
     if not mol.cart:
         # PySCF's own function handles spherical functions only.
         assert np.allclose(screening, scf.hf.make_sap(mol, potentials), rtol=0, atol=1e-12)
-    return scf.hf.get_hcore(mol) + screening
-
-
-def sap_orbital_energies(mol: gto.Mole) -> np.ndarray:
-    """Returns the orbital energies of `mol` in the superposition of atomic potentials."""
-    energies, _ = scf.hf.eig(sap_hamiltonian(mol), scf.hf.get_ovlp(mol))
+    energies, _ = scf.hf.eig(scf.hf.get_hcore(mol) + screening, scf.hf.get_ovlp(mol))
     assert isinstance(energies, np.ndarray)
     return energies
 

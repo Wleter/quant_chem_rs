@@ -2,6 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use qc_core_potential::replaced_shells;
+use qc_hartree_fock::{
+    AtomicLevel,
+    FreeAtomError,
+    free_atom,
+};
 use qc_matrix::{
     EigenError,
     Matrix,
@@ -11,11 +17,11 @@ use qc_molecule::{
     Element,
 };
 use qc_scf::{
-    AtomicLevel,
     OrbitalLabel,
     Orbitals,
     ScfSystem,
 };
+use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
@@ -26,8 +32,8 @@ use thiserror::Error;
 /// The largest part of a whole canonical orbital that may be on the wrong side of the separation:
 /// outside the core for a frozen one, inside for a correlated one.
 ///
-/// The usual cores stay below 0.001 (H2O, N2, CO, Li2, K2, HI with 4s4p4d frozen). In RbHe+ with Rb
-/// 4s4p frozen, where He 1s mixes with Rb 4p, it is 0.0004 at 8 bohr and 0.01 at 6 bohr, and the
+/// The usual cores stay below 0.0002 (H2O, N2, CO, Li2, K2, HI with 4s4p4d frozen). In RbHe+ with
+/// Rb 4s4p frozen, where He 1s mixes with Rb 4p, it is 0.0004 at 8 bohr and 0.01 at 6 bohr, and the
 /// MP2 energy differs from that with rotated orbitals by 4 and 93 cm⁻¹.
 const MIXING_LIMIT: f64 = 0.005;
 
@@ -59,8 +65,7 @@ pub enum CoreSelection {
 ///
 /// Both ways start from the core orbitals of the free atoms. If the occupied orbitals of the
 /// molecule are clearly either core or valence orbitals, the MP2 energies of the two ways differ by
-/// 2 to 130 cm⁻¹ (H2O, N2, CO, Li2, HI), and by up to 20 cm⁻¹ in the change along the bonds of N2
-/// and Li2.
+/// less than 3 cm⁻¹ (H2O, N2, CO, Li2, HI with 4s4p of I frozen).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CoreSeparation {
@@ -74,7 +79,7 @@ pub enum CoreSeparation {
 }
 
 /// Error returned if a frozen core cannot be chosen or separated.
-#[derive(Clone, Debug, PartialEq, Error)]
+#[derive(Debug, PartialEq, Error)]
 pub enum FrozenCoreError {
     /// An element with a given number of frozen orbitals is not in the molecule.
     #[error("frozen orbitals are given for {element}, which is not in the molecule")]
@@ -92,12 +97,6 @@ pub enum FrozenCoreError {
     /// The basis set has fewer functions at an atom than its core has orbitals.
     #[error("the basis set of {element} has too few functions for the frozen core")]
     TooFewFunctions { element: Element },
-    /// It is not known which shells an effective core potential replaces.
-    #[error(
-        "the standard frozen core of {element} is not known for an effective core potential that replaces {core_electrons} \
-         electrons; give the number of its frozen orbitals"
-    )]
-    UnknownReplacedShells { element: Element, core_electrons: u32 },
     /// The core has more orbitals than are occupied by the electrons of one spin.
     #[error("the frozen core has {frozen} orbitals, but only {occupied} are occupied")]
     TooFewOccupied { frozen: usize, occupied: usize },
@@ -121,6 +120,9 @@ pub enum FrozenCoreError {
         /// The part of the core orbital in the occupied orbitals, from 0 to 1.
         weight: f64,
     },
+    /// The orbitals of a free atom could not be computed.
+    #[error("cannot compute the frozen core")]
+    FreeAtom(#[from] FreeAtomError),
     /// A matrix could not be diagonalised.
     #[error(transparent)]
     Eigen(#[from] EigenError),
@@ -130,7 +132,7 @@ pub enum FrozenCoreError {
 ///
 /// It depends on the geometry and the basis, but not on the solution of the Hartree–Fock method,
 /// whose orbitals are separated by [`CorrelatedOrbitals::new`]. The core orbitals of an atom are
-/// those of [`ScfSystem::free_atom_levels`].
+/// the levels of [`free_atom`].
 #[derive(Clone, Debug, Default)]
 pub struct FrozenCore {
     /// `S Q`, with orthonormal core orbitals `Q` in the columns, or `None` without a core.
@@ -146,13 +148,18 @@ impl FrozenCore {
 
     /// Computes the core orbitals `selection` of the atoms of `system`.
     ///
+    /// Each atom with a core needs a Hartree–Fock calculation of its own, whose integrals are
+    /// reserved from `budget` until it is done.
+    ///
     /// # Errors
     ///
-    /// Returns a [`FrozenCoreError`] if `selection` doesn't fit the atoms or their basis functions.
+    /// Returns a [`FrozenCoreError`] if `selection` doesn't fit the atoms or their basis
+    /// functions, or if the calculation of an atom fails.
     pub fn new(
         system: &ScfSystem<'_>,
         selection: &CoreSelection,
         separation: CoreSeparation,
+        budget: &MemoryBudget,
     ) -> Result<Self, FrozenCoreError> {
         if let CoreSelection::PerElement(numbers) = selection {
             let missing = |element: &&Element| system.atoms().iter().all(|atom| atom.element != **element);
@@ -168,7 +175,7 @@ impl FrozenCore {
                 CoreSelection::PerElement(numbers) => LevelChoice::Lowest(numbers.get(&atom.element).copied().unwrap_or(0)),
             };
             if !choice.is_empty() {
-                core.extend(choice.select(atom.element, system.free_atom_levels(index)?)?);
+                core.extend(choice.select(atom.element, free_atom(system, index, budget)?.levels)?);
             }
         }
         let n: usize = core.iter().map(Matrix::ncols).sum();
@@ -398,25 +405,10 @@ fn standard_shells(atom: &Atom) -> Result<ShellCounts, FrozenCoreError> {
     if frozen == [0; N_MOMENTA] {
         return Ok(frozen);
     }
-    let replaced: ShellCounts = match atom.core_electrons {
-        0 => [0, 0, 0, 0],
-        2 => [1, 0, 0, 0],
-        10 => [2, 1, 0, 0],
-        18 => [3, 2, 0, 0],
-        28 => [3, 2, 1, 0],
-        36 => [4, 3, 1, 0],
-        46 => [4, 3, 2, 0],
-        54 => [5, 4, 2, 0],
-        60 => [4, 3, 2, 1],
-        68 => [5, 4, 2, 1],
-        78 => [5, 4, 3, 1],
-        core_electrons => {
-            return Err(FrozenCoreError::UnknownReplacedShells {
-                element: atom.element,
-                core_electrons,
-            });
-        }
-    };
+    let replaced = replaced_shells(atom.core_electrons).ok_or(FreeAtomError::UnknownShells {
+        element: atom.element,
+        core_electrons: atom.core_electrons,
+    })?;
     Ok(std::array::from_fn(|l| frozen[l].saturating_sub(replaced[l])))
 }
 

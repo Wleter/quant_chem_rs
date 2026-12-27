@@ -110,12 +110,12 @@ impl<'a> ScfSystem<'a> {
     }
 
     /// Returns the effective core potentials.
-    pub(crate) fn core_potentials(&self) -> &CorePotentials {
+    pub fn core_potentials(&self) -> &CorePotentials {
         &self.core_potentials
     }
 
     /// Returns the overlap eigenvalue below which combinations of basis functions are left out.
-    pub(crate) fn overlap_threshold(&self) -> f64 {
+    pub fn overlap_threshold(&self) -> f64 {
         self.overlap_threshold
     }
 

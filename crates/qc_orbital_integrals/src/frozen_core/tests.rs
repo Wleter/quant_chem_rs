@@ -38,7 +38,7 @@ fn with_system<T>(molecule: Molecule, basis_json: &str, test: impl FnOnce(&ScfSy
 /// The error of the core `selection` in a molecule.
 fn selection_error(molecule: Molecule, basis_json: &str, selection: &CoreSelection) -> FrozenCoreError {
     with_system(molecule, basis_json, |system| {
-        FrozenCore::new(system, selection, CoreSeparation::Canonical).unwrap_err()
+        FrozenCore::new(system, selection, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap_err()
     })
 }
 
@@ -51,7 +51,7 @@ fn test_names_in_input() {
         assert_eq!(serde_json::to_string(&separation).unwrap(), name);
         assert_eq!(serde_json::from_str::<CoreSeparation>(name).unwrap(), separation);
     }
-    assert_eq!(CoreSeparation::default(), CoreSeparation::Canonical);
+    assert_eq!(CoreSeparation::default(), CoreSeparation::Canonical,);
 }
 
 #[test]
@@ -101,19 +101,25 @@ fn test_standard_core() {
     atom.core_electrons = 16;
     assert_eq!(
         standard_shells(&atom),
-        Err(FrozenCoreError::UnknownReplacedShells {
+        Err(FrozenCoreError::FreeAtom(FreeAtomError::UnknownShells {
             element: element("Fe"),
             core_electrons: 16
-        })
+        }))
     );
 }
 
 #[test]
 fn test_standard_core_is_chosen_by_angular_momentum() {
-    // The filled 4f shell of Yb is close in energy to 5s and 5p, but the shells of xenon, its core,
-    // don't contain it.
+    // The filled 4f shell of Yb lies below 5s and 5p, but the shells of xenon, its core, don't
+    // contain it.
     with_system(molecule(&[("Yb", [0.0; 3])], 0, 1), X2C_SVPALL_K_FE_YB, |system| {
-        let core = FrozenCore::new(system, &CoreSelection::Standard, CoreSeparation::Canonical).unwrap();
+        let core = FrozenCore::new(
+            system,
+            &CoreSelection::Standard,
+            CoreSeparation::Canonical,
+            &MemoryBudget::unlimited(),
+        )
+        .unwrap();
         assert_eq!(core.n_orbitals(), 27);
         let projection = core.projection.unwrap();
         // The largest element in the rows of the functions with angular momentum l.
@@ -140,7 +146,7 @@ fn test_core_of_a_molecule() {
             // An element that isn't listed has no frozen orbitals.
             (per_element([("O", 5)]), 5),
         ] {
-            let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical).unwrap();
+            let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
             assert_eq!(core.n_orbitals(), expected, "{selection:?}");
         }
         assert_eq!(FrozenCore::none().n_orbitals(), 0);
@@ -155,7 +161,7 @@ fn test_ghosts_have_no_core() {
     ];
     with_system(Molecule::new(atoms, 0, 1).unwrap(), DEF2_SVP_HE_RB, |system| {
         let selection = per_element([("Rb", 4)]);
-        let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical).unwrap();
+        let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
         assert_eq!(core.n_orbitals(), 0);
     });
 }
@@ -172,7 +178,7 @@ fn test_correlated_orbitals() {
         assert_eq!(all.empty_energies, orbitals.energies()[7..]);
 
         for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
-            let core = FrozenCore::new(system, &CoreSelection::Standard, separation).unwrap();
+            let core = FrozenCore::new(system, &CoreSelection::Standard, separation, &MemoryBudget::unlimited()).unwrap();
             let correlated = CorrelatedOrbitals::new(&orbitals, &occupied, &core).unwrap();
             assert_eq!(correlated.empty, all.empty);
             assert_eq!(correlated.empty_energies, all.empty_energies);
@@ -226,7 +232,7 @@ fn test_selection_errors() {
 #[test]
 fn test_too_few_functions_for_standard_core() {
     let levels = with_system(molecule(&CO, 0, 1), CC_PVDZ_HCNO, |system| {
-        system.free_atom_levels(1).unwrap()
+        free_atom(system, 1, &MemoryBudget::unlimited()).unwrap().levels
     });
     // 1s to 4s, but oxygen in cc-pVDZ has three s shells.
     let error = LevelChoice::PerMomentum([4, 1, 0, 0])
@@ -242,7 +248,7 @@ fn test_separation_errors() {
     with_system(ion, CC_PVDZ_H_HE, |system| {
         let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();
         let separate = |selection: CoreSelection, separation| {
-            let core = FrozenCore::new(system, &selection, separation).unwrap();
+            let core = FrozenCore::new(system, &selection, separation, &MemoryBudget::unlimited()).unwrap();
             CorrelatedOrbitals::new(&orbitals, &[0], &core).unwrap_err()
         };
         let error = separate(per_element([("H", 1)]), CoreSeparation::Rotated);
@@ -274,7 +280,13 @@ fn test_separation_errors() {
 #[should_panic(expected = "the frozen core and the orbitals must have the same basis")]
 fn test_core_of_another_basis_panics() {
     let core = with_system(molecule(&CO, 0, 1), CC_PVDZ_HCNO, |system| {
-        FrozenCore::new(system, &CoreSelection::Standard, CoreSeparation::Canonical).unwrap()
+        FrozenCore::new(
+            system,
+            &CoreSelection::Standard,
+            CoreSeparation::Canonical,
+            &MemoryBudget::unlimited(),
+        )
+        .unwrap()
     });
     with_system(molecule(&CO[1..], 0, 3), CC_PVDZ_HCNO, |system| {
         let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();

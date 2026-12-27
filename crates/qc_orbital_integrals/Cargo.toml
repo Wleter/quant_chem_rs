@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+qc_core_potential.workspace = true
+qc_hartree_fock.workspace = true
 qc_integral.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true

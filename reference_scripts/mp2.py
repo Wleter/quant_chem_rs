@@ -9,7 +9,7 @@ Geometries in bohr, spherical functions, all electrons correlated:
   def2-universal-JKFIT, from the `qc_basis` test fixture, for Hartree–Fock and MP2.
 
 - `FROZEN_...`: calculations with a frozen core. The core is spanned by the lowest orbitals of the free
-  atoms in the superposition of atomic potentials (`rhf.sap_hamiltonian`). It is separated from the other
+  atoms in spherically averaged Hartree-Fock theory (`free_atom.py`). It is separated from the other
   occupied orbitals in two ways: by freezing the canonical orbitals with the largest weights in the core,
   for which PySCF's frozen-core MP2 gives the same energy, or by rotating the occupied orbitals. The second
   way is computed here from the textbook formulas, with integrals from PySCF. RbHe+ at R = 4.0 bohr mixes
@@ -35,9 +35,10 @@ from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
 from compressed_integrals import JKFIT
 from core_potential_integrals import read_core_potentials
+from free_atom import solve_atom
 from pyscf import ao2mo, df, gto, mp, scf
 from pyscf.scf import hf
-from rhf import CC_PVDZ_HCNO, H2O, N2, STO_3G, Atoms, sap_hamiltonian
+from rhf import CC_PVDZ_HCNO, H2O, N2, STO_3G, Atoms
 from uhf import CC_PVTZ_LI, CH2, O2, OH, ORIGIN, build_molecule, converge, print_atoms
 
 FIXTURES = Path("crates/qc_basis/test_data")
@@ -95,6 +96,8 @@ def core_orbitals(mol: gto.Mole, n_frozen: dict[str, int]) -> np.ndarray:
     for atom, (_, _, start, stop) in enumerate(mol.aoslice_by_atom()):
         symbol = mol.atom_symbol(atom)
         n = n_frozen.get(symbol, 0)
+        if n == 0:
+            continue
         # The basis and the core potentials in PySCF's internal format, for this atom only.
         alone = gto.M(
             atom=[(symbol, ORIGIN)],
@@ -103,7 +106,7 @@ def core_orbitals(mol: gto.Mole, n_frozen: dict[str, int]) -> np.ndarray:
             spin=None,
             verbose=0,
         )
-        _, coefficients = scf.hf.eig(sap_hamiltonian(alone), scf.hf.get_ovlp(alone))
+        _, _, coefficients, _ = solve_atom(alone)
         block = np.zeros((mol.nao, n))
         block[start:stop] = coefficients[:, :n]
         columns.append(block)
