@@ -1,10 +1,10 @@
-<!-- synced: 43079c3 -->
+<!-- synced: f3ca31b -->
 # qc_operator
 
 One-electron operators and their matrices over an `AoBasis` (roadmap R2). The caller writes the matrix
 element, how it is computed is hidden: `basis.matrix(&operator)` (extension trait `OperatorMatrix`).
 
-**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (potentials only), `qc_molecule`
+**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_integral` (potentials only), `qc_core_potential`, `qc_molecule`
 (`Potential::nuclei`) (dev: `qc_utils`, `qc_basis` for the benchmark) · **Used by:** `qc_scf`, `qc_properties`,
 `qc_calculation` (dev: `qc_symmetry`; `qc_basis`, so the two depend on each other in dev builds, which Cargo allows)
 
@@ -14,6 +14,8 @@ element, how it is computed is hidden: `basis.matrix(&operator)` (extension trai
   `coupled_chan_rs`; built-in `overlap()`, `kinetic()`, `position(component)`.
 - `potential` — `Potential`, a sum of `inverse_distance(C)` and `smeared_inverse_distance(C, α)` with
   coefficients; wraps the functions of `qc_integral`.
+- `core_potentials` — `CorePotentials`: the ECPs of all atoms of a molecule, `new(&molecule, |element| basis_set.core_potential(element))`; the only fallible constructor
+  (`UnsupportedLocalPower`, goes with F20 increment 6), because `Operator::matrix_over` can't fail. `fit(&molecule)` compares positions and electron counts.
 - `combination` — `OperatorSum` (`a + b`) and `Scaled` (`2.0 * a`) for operators of any kind.
 - `axis` — one-dimensional integrals `⟨a|x^n ∂^m|b⟩` from Obara–Saika overlaps; `Order`.
 - `differential` (tests only) — `DifferentialOperator`: formulas in `x, y, z, ∂x, ∂y, ∂z` with operator

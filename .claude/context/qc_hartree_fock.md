@@ -1,4 +1,4 @@
-<!-- synced: f2b7646 -->
+<!-- synced: f3ca31b -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -71,6 +71,8 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 
 ## Verification
 
+- ECPs (`tests/core_potentials`, `reference_scripts/core_potential_energies.py`), def2-SVP vs. PySCF: HI, Sr, RbHe⁺, Rb2 (RHF), Rb (UHF, ROHF). RHF energies within 1e-12 Eₕ, orbital
+  energies 5e-10, SAP orbital energies 1.1e-11 (tested 1e-9). RHF iterations to 1e-10 from SAP / core guess: 12/14, 8/13, 10/11, 13/14.
 All vs. PySCF 2.15.1, cc-pVDZ unless noted.
 - RHF, UHF, ROHF total and orbital energies (tested 1e-9 Eₕ; measured 4e-13 in the total energy), `⟨S²⟩` (1e-8). RHF: H2, H2O (also
   STO-3G, Cartesian, stretched), HeH⁺, N2, CO, HNO. UHF and ROHF: H, Li (cc-pVTZ), N, O (UHF), CH2, O2, OH, CH, with and without symmetry.

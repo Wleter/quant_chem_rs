@@ -1,4 +1,4 @@
-<!-- synced: e682dfa -->
+<!-- synced: f3ca31b -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -22,7 +22,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `settings` — `ScfSettings<O>` (`O` = `SpinOccupation` for methods with orbitals per spin), `Guess`, `Acceleration`, `Damping`,
   `LevelShift`, `Active` (when an aid is on, decided per iteration).
 - `occupation` — `Occupation`, `SpinOccupation`: counts of occupied orbitals of one spin per species, a pair counted once.
-- `sap` — crate-private `screening_potential(atoms)`, parses the bundled HelFEM data once.
+- `sap` — crate-private `screening_potential(atoms)` (without the core's charges for atoms with ECPs), parses the bundled HelFEM data once.
 - `data/sap/` — SAP potentials for Z = 1–118 in BSE JSON and their licence, written by `reference_scripts/bse_data.py`. Only
   HelFEM is compiled in; GRASP (relativistic) waits for D27.
 - `input` — the `scf` input section, `ScfInput<O>` with `to_settings`. `overlap_threshold` and `stability` are read by the caller;
@@ -30,7 +30,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 
 ## Conventions and invariants
 
-- `ScfSystem::new` panics for molecules with replaced core electrons until ECPs are implemented (F20, increment 4).
+- `ScfSystem::new` takes `&CorePotentials` (default: none), adds them to h and panics if they don't fit `Atom::core_electrons` of the molecule.
 - `ScfSystem` borrows its `AoBasis` like `EriTensor` (R3). It panics if `UᵀhU` couples blocks above 1e-8 relative (symmetry
   of another molecule).
 - `Orthogonalization`: the overlap threshold is absolute and an explicit argument (no default).
@@ -39,6 +39,8 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `ScfError::HalfFilledPair` whenever the iterations end (converged or not) with one orbital of a `Λ > 0` pair occupied by the
   electrons of one spin, for every method (author, M8). `Orbitals::occupation` counts such a pair as full.
 - The two orbitals of a `Λ > 0` pair have matching signs; the stability analysis relies on it.
+- SAP with ECPs (D34): charges sorted by exponent, the tightest are dropped until their sum first reaches `−N_core`, the last one in part. The charges alternate in sign, so
+  later crossings exist: cutting at the last one was equal or worse for all 8 molecules of the D34 probe (AgH starts 4.2 instead of 0.26 Eₕ too high).
 - SAP: `sap_hamiltonian` = core Hamiltonian + attraction to the screening charges, computed on demand. Ghosts have none.
 - `iterate`: order per iteration is DIIS on the raw Fock matrices, damping with the previous unshifted ones, then level shift.
   DIIS sees the matrices of all sets joined by columns. `iterate` ignores `ScfSettings::occupation`; `ScfMethod::occupy` applies it.
@@ -56,4 +58,4 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   equal shells drop the expected number, the same with and without symmetry, spherical and Cartesian (D10).
 - Occupations: N2 ground and πu→πg configurations, round trip, every error.
 - `Orbitals`: H2 STO-3G closed form (1e-14); `CᵀSC = 1`, `FC = SCε` (1e-12); tilted N2 with D∞h: energies as without symmetry (1e-11).
-- SAP orbital energies are tested in `qc_hartree_fock` (with the RHF references).
+- SAP orbital energies are tested in `qc_hartree_fock` (with the RHF references, and with ECPs in `tests/core_potentials`).
