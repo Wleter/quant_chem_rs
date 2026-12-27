@@ -10,13 +10,13 @@ independently of the input files, in bohr:
   the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
-- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), and H and H2 with ROHF, in aug-cc-pVTZ, in Jacobi coordinates: the distance
+- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux) and with MP2, and H and H2 with ROHF, in aug-cc-pVTZ, in Jacobi coordinates: the distance
   `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom and to the
   second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
 
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
-energy in hartree, the dipole moment about the origin in e bohr and, for UHF, the expectation value of the
-squared total spin.
+total energy in hartree, the Hartree-Fock dipole moment about the origin in e bohr and, where they apply, the
+expectation value of the squared total spin (UHF) and the correlation energy, which the total energy includes.
 
 Usage (from the repository root):
     uv run reference_scripts/test_inputs.py
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
-from pyscf import df, scf
+from pyscf import df, mp, scf
 from rhf import Atoms
 from scan import HE_H2_BOND, atom_h2, converged_open_shell, solve
 from stability import ZERO, diatomic, follow, restricted_open_hessian, rotated_restricted_open_orbitals
@@ -166,6 +166,22 @@ def he_h2_fitted_points() -> list[Point]:
     return points
 
 
+def he_h2_mp2_points() -> list[Point]:
+    """Returns the points of `test_inputs/he_h2_mp2.json5`."""
+    points = []
+    for variables, atoms in atom_h2_geometries("He", HE_H2_DISTANCES):
+        mf = solve(atoms, AUG_CC_PVTZ_H_HE)
+        mp2 = mp.MP2(mf)
+        mp2.kernel()
+        correlation = mp2.e_corr
+        assert correlation is not None
+        entry = point(variables, mf)
+        entry["energy"] = float(mf.e_tot + correlation)
+        entry["correlation_energy"] = float(correlation)
+        points.append(entry)
+    return points
+
+
 def h_h2_points() -> list[Point]:
     """Returns the points of `test_inputs/h_h2_rohf.json5`."""
     geometries = atom_h2_geometries("H", H_H2_DISTANCES)
@@ -186,6 +202,7 @@ def main() -> None:
         "rbhe_cation": rbhe_cation_points,
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,
+        "he_h2_mp2": he_h2_mp2_points,
         "h_h2_rohf": h_h2_points,
     }
     for name, compute in scans.items():

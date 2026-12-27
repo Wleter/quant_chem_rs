@@ -24,6 +24,7 @@ use qc_molecule::{
     MoleculeError,
 };
 use qc_operator::CorePotentials;
+use qc_orbital_integrals::FrozenCoreError;
 use qc_scan::input::{
     ScanInput,
     ScanInputError,
@@ -65,6 +66,7 @@ use thiserror::Error;
 
 use crate::integrals::Integrals;
 use crate::{
+    CorrelationInput,
     IntegralsInput,
     IntegralsInputError,
     ResolvedScan,
@@ -88,6 +90,8 @@ use crate::{
 ///   },
 ///   method: "rhf",               // or "uhf", "rohf"
 ///   scf: { /* see qc_scf::input */ },
+///   // Optional, for the correlation energy on top of "rhf" or "uhf"; see CorrelationInput:
+///   correlation: { method: "mp2", frozen_core: "none", core_separation: "canonical" },
 /// }
 /// ```
 ///
@@ -141,6 +145,11 @@ pub struct CalculationInput {
     /// How the electron-repulsion integrals are held in memory.
     #[serde(default)]
     pub integrals: IntegralsInput,
+    /// The method for the correlation energy, which is computed from the Hartree–Fock solution and
+    /// added to its energy. Without it, the energy is that of Hartree–Fock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CorrelationInput")]
+    pub correlation: Option<CorrelationInput>,
     /// Which results are written to the output file.
     #[serde(default)]
     pub output: OutputInput,
@@ -207,14 +216,16 @@ pub struct OutputInput {
     pub orbitals: bool,
     /// The number of occupied orbitals per symmetry species.
     pub occupation_per_symmetry: bool,
-    /// The electric dipole moment about the origin of the coordinates. Its error is proportional to
-    /// the commutator that is left, so small moments need a tight `scf.convergence.commutator`.
+    /// The electric dipole moment of the Hartree–Fock solution about the origin of the coordinates.
+    /// Its error is proportional to the commutator that is left, so small moments need a tight
+    /// `scf.convergence.commutator`.
     pub dipole: bool,
-    /// The Mulliken and Löwdin charges of the atoms.
+    /// The Mulliken and Löwdin charges of the atoms in the Hartree–Fock solution.
     pub charges: bool,
     /// The time each part of the calculation took.
     pub timings: bool,
-    /// The kinetic, nuclear-attraction, Coulomb, exchange and nuclear-repulsion energies.
+    /// The kinetic, nuclear-attraction, Coulomb, exchange and nuclear-repulsion energies of the
+    /// Hartree–Fock solution.
     pub energy_components: bool,
     /// The energy and convergence of every SCF iteration.
     pub history: bool,
@@ -336,6 +347,12 @@ pub enum CalculationInputError {
     /// different orbitals for the two spins.
     #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\" or \"rohf\"; \"rhf\" can only \"check\"")]
     FollowWithRhf,
+    /// A correlation energy is asked for from a restricted open-shell solution.
+    #[error("`correlation`: not available for the `method` \"rohf\"; use \"uhf\" for unpaired electrons")]
+    CorrelationWithRohf,
+    /// The frozen core doesn't fit the atoms of the molecule.
+    #[error("`correlation.frozen_core`: {0}")]
+    FrozenCore(#[from] FrozenCoreError),
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -425,6 +442,7 @@ impl CalculationInput {
             ("basis", self.basis == other.basis),
             ("symmetry", self.symmetry == other.symmetry),
             ("integrals", self.integrals == other.integrals),
+            ("correlation", self.correlation == other.correlation),
             ("method", is_same_method),
             ("scf", is_same_scf),
         ]
@@ -445,7 +463,8 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity or the stability analysis asked for, invalid SCF settings or memory size,
+    /// the multiplicity, the stability analysis or the correlation energy asked for, a frozen core
+    /// of elements that the molecule doesn't have, invalid SCF settings or memory size,
     /// or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
     /// geometry is an error only if no point can be computed; otherwise the output of that point
     /// says it.
@@ -544,6 +563,12 @@ impl ResolvedInput {
         }
         if matches!(&input.method, MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow) {
             return Err(CalculationInputError::FollowWithRhf);
+        }
+        if let Some(correlation) = &input.correlation {
+            if matches!(input.method, MethodInput::Rohf { .. }) {
+                return Err(CalculationInputError::CorrelationWithRohf);
+            }
+            correlation.frozen_core.selection().n_orbitals(molecule.atoms())?;
         }
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let core_potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element))?;
@@ -712,6 +737,7 @@ pub(crate) mod tests {
         assert_eq!(input.integrals.storage, IntegralStorage::Exact);
         assert_eq!(input.integrals.schwarz_threshold, Some(1e-12));
         assert_eq!(input.output, OutputInput::default());
+        assert_eq!(input.correlation, None);
         assert_eq!(
             input.method,
             MethodInput::Rhf {
@@ -740,7 +766,10 @@ pub(crate) mod tests {
 
     #[test]
     fn test_resolved_input_resolves_to_itself() {
-        let text = water_input("symmetry: 'none', memory: [1.5, 'GiB'], scf: { guess: 'core' }");
+        let text = water_input(
+            "symmetry: 'none', memory: [1.5, 'GiB'], scf: { guess: 'core' },
+             correlation: { method: 'mp2', frozen_core: { O: 1 } }",
+        );
         let first = resolve(&text).unwrap();
         assert_eq!(first.memory().limit(), 3 << 29);
 
@@ -845,6 +874,18 @@ pub(crate) mod tests {
             ["molecule.multiplicity"]
         );
         assert_eq!(violation_paths(&water_input("").replace("'rhf'", "'ccsd'")), ["method"]);
+        for (entries, path) in [
+            ("frozen_core: 'standard'", "correlation"),
+            ("method: 'mp3'", "correlation.method"),
+            ("method: 'mp2', scf: {}", "correlation"),
+            ("method: 'mp2', frozen_core: 'small'", "correlation.frozen_core"),
+            ("method: 'mp2', frozen_core: { Xx: 1 }", "correlation.frozen_core"),
+            ("method: 'mp2', frozen_core: { O: -1 }", "correlation.frozen_core.O"),
+            ("method: 'mp2', core_separation: 'none'", "correlation.core_separation"),
+        ] {
+            let input = water_input(&format!("correlation: {{ {entries} }}"));
+            assert_eq!(violation_paths(&input), [path], "{entries}");
+        }
         assert_eq!(violation_paths(&water_input("").replace("method: 'rhf',", "")), ["(root)"]);
     }
 
@@ -915,6 +956,26 @@ pub(crate) mod tests {
             "{error:?}"
         );
 
+        let correlated = |entries: &str| water_input(&format!("correlation: {{ method: 'mp2', {entries} }}"));
+        for method in ["'rhf'", "'uhf'"] {
+            assert!(resolve(&correlated("frozen_core: 'standard'").replace("'rhf'", method)).is_ok());
+        }
+        let error = resolve(&correlated("").replace("'rhf'", "'rohf'")).unwrap_err();
+        assert!(matches!(error, CalculationInputError::CorrelationWithRohf), "{error:?}");
+        assert!(resolve(&correlated("frozen_core: { O: 1 }")).is_ok());
+        let error = resolve(&correlated("frozen_core: { O: 1, N: 1 }")).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                CalculationInputError::FrozenCore(FrozenCoreError::ElementNotInMolecule { .. })
+            ),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "`correlation.frozen_core`: frozen orbitals are given for N, which is not in the molecule"
+        );
+
         let follow = water_input("scf: { stability: 'follow' }");
         let error = resolve(&follow).unwrap_err();
         assert!(matches!(error, CalculationInputError::FollowWithRhf), "{error:?}");
@@ -945,6 +1006,7 @@ pub(crate) mod tests {
         for (extra, section) in [
             ("symmetry: 'none'", "symmetry"),
             ("integrals: { schwarz_threshold: 0 }", "integrals"),
+            ("correlation: { method: 'mp2' }", "correlation"),
             ("scf: { overlap_threshold: 1e-6 }", "scf"),
             ("scf: { occupation: { a: 5 } }", "scf"),
             ("scf: { convergence: { energy: [1e-8, 'Hartree'] } }", "scf"),

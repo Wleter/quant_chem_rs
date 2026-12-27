@@ -92,9 +92,8 @@ fn test_standard_core() {
     ] {
         let mut atom = Atom::new(element(symbol), [0.0; 3]);
         atom.core_electrons = core_electrons;
-        let shells = standard_shells(&atom).unwrap();
-        let n: usize = shells.iter().enumerate().map(|(l, count)| (2 * l + 1) * count).sum();
-        assert_eq!(n, expected, "{symbol} with {core_electrons} replaced electrons");
+        let n = CoreSelection::Standard.n_orbitals(&[atom]);
+        assert_eq!(n, Ok(expected), "{symbol} with {core_electrons} replaced electrons");
     }
 
     let mut atom = Atom::new(element("Fe"), [0.0; 3]);
@@ -148,6 +147,7 @@ fn test_core_of_a_molecule() {
         ] {
             let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
             assert_eq!(core.n_orbitals(), expected, "{selection:?}");
+            assert_eq!(selection.n_orbitals(system.atoms()), Ok(expected), "{selection:?}");
         }
         assert_eq!(FrozenCore::none().n_orbitals(), 0);
     });
@@ -163,6 +163,7 @@ fn test_ghosts_have_no_core() {
         let selection = per_element([("Rb", 4)]);
         let core = FrozenCore::new(system, &selection, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
         assert_eq!(core.n_orbitals(), 0);
+        assert_eq!(selection.n_orbitals(system.atoms()), Ok(0));
     });
 }
 

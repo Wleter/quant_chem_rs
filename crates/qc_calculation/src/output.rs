@@ -17,6 +17,7 @@ use serde::{
 
 use crate::{
     CalculationInput,
+    CorrelationSummary,
     IntegralsSummary,
     SystemSummary,
 };
@@ -27,6 +28,9 @@ use crate::{
 /// `converged` has no `energy`, so that an energy that isn't a solution can't be taken for one.
 /// Numbers are in the units of [`units`](Self::units). The parts that
 /// [`OutputInput`](crate::OutputInput) switches are absent when switched off.
+///
+/// If a correlation energy was computed, it is part of [`energy`](Self::energy). All other results
+/// are those of the Hartree–Fock solution, without the effect of the correlation on them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CalculationOutput {
     /// How the calculation ended.
@@ -62,7 +66,11 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Energies")]
     pub energy: Option<Energies>,
-    /// The parts of the total energy, if the calculation converged.
+    /// The correlation energy in detail, if the input asks for it and the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CorrelationSummary")]
+    pub correlation: Option<CorrelationSummary>,
+    /// The parts of the Hartree–Fock energy, if the calculation converged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "EnergyComponents")]
     pub energy_components: Option<EnergyComponents>,
@@ -198,13 +206,24 @@ impl Default for Units {
 /// The energy of a converged calculation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Energies {
-    /// The total energy, including the repulsion of the nuclei.
+    /// The total energy, including the repulsion of the nuclei and, if it was computed, the
+    /// correlation energy.
     pub total: f64,
-    /// The energy of the electrons, without the repulsion of the nuclei.
+    /// The energy of the electrons: `total` without the repulsion of the nuclei.
     pub electronic: f64,
+    /// The total energy of the Hartree–Fock solution; absent if `total` is this energy, because no
+    /// correlation energy was computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub hartree_fock: Option<f64>,
+    /// The correlation energy, `total` minus `hartree_fock`; absent if it was not computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub correlation: Option<f64>,
 }
 
-/// The parts of a Hartree–Fock energy, which add up to the total energy.
+/// The parts of a Hartree–Fock energy, which add up to the total energy of the solution, without a
+/// correlation energy.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct EnergyComponents {
     /// The kinetic energy of the electrons.
@@ -360,6 +379,10 @@ pub struct Timings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub one_electron: Option<f64>,
+    /// The orbitals of the free atoms that make up the frozen core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub frozen_core: Option<f64>,
     /// The electron-repulsion integrals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
@@ -372,6 +395,10 @@ pub struct Timings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub stability: Option<f64>,
+    /// The correlation energy, with the transformation of the integrals to orbitals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub correlation: Option<f64>,
     /// The whole calculation after the input was resolved.
     pub total: f64,
 }
@@ -401,6 +428,7 @@ impl CalculationOutput {
             system: None,
             integrals: None,
             energy: None,
+            correlation: None,
             energy_components: None,
             convergence: None,
             history: None,

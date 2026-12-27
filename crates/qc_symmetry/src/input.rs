@@ -2,17 +2,11 @@
 
 use qc_molecule::Molecule;
 use qc_shell::AoBasis;
-use schemars::{
-    JsonSchema,
-    Schema,
-};
+use qc_utils::input::choice_by_type;
+use schemars::JsonSchema;
 use serde::{
     Deserialize,
     Serialize,
-};
-use serde_json::{
-    Value,
-    json,
 };
 use thiserror::Error;
 
@@ -118,27 +112,6 @@ impl PlaneInput {
             Self::Yz => "yz",
         }
     }
-}
-
-/// Rewrites the schema of an enum of names and one object, so that the type of the value (text or
-/// object) selects what it is checked against. Violations are then reported with their paths, which
-/// a `oneOf` of all variants would hide.
-fn choice_by_type(schema: &mut Schema) {
-    let Some(Value::Array(variants)) = schema.remove("oneOf") else {
-        panic!("`choice_by_type` needs the `oneOf` schema of an enum");
-    };
-    let (objects, names): (Vec<Value>, Vec<Value>) = variants.into_iter().partition(|variant| variant["type"] == "object");
-    let [object] = objects.as_slice() else {
-        panic!("`choice_by_type` needs exactly one variant with data");
-    };
-    schema.insert("type".to_owned(), json!(["string", "object"]));
-    schema.insert(
-        "allOf".to_owned(),
-        json!([
-            { "if": { "type": "string" }, "then": { "oneOf": names } },
-            { "if": { "type": "object" }, "then": object },
-        ]),
-    );
 }
 
 #[cfg(test)]

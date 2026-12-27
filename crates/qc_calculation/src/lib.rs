@@ -1,9 +1,9 @@
 //! A calculation as a whole: its input file, the data resolved from it, and what it reports.
 //!
 //! An input file is one [`CalculationInput`]: the sections of the other crates (`molecule`,
-//! `basis`, `symmetry`, `memory`, `scf`) plus `integrals` and the `method`. Every entry not
-//! required has a default. [`CalculationInput::resolve`] reads the files it names, fills in every
-//! default and builds what the method needs, giving a [`ResolvedInput`]. Its
+//! `basis`, `symmetry`, `memory`, `scf`) plus `integrals`, `correlation` and the `method`. Every
+//! entry not required has a default. [`CalculationInput::resolve`] reads the files it names, fills
+//! in every default and builds what the method needs, giving a [`ResolvedInput`]. Its
 //! [`input`](ResolvedInput::input) is the input written out in full, which is recorded with the
 //! results and gives the same calculation when run again. [`ResolvedInput::summary`] describes the
 //! molecule in its basis before anything expensive is computed, and [`ResolvedInput::run`] computes
@@ -51,6 +51,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod correlation;
 mod input;
 mod integrals;
 mod output;
@@ -58,6 +59,12 @@ mod run;
 mod scan;
 mod summary;
 
+pub use correlation::{
+    CorrelationInput,
+    CorrelationMethod,
+    CorrelationSummary,
+    FrozenCoreInput,
+};
 pub use input::{
     CalculationInput,
     CalculationInputError,

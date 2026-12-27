@@ -277,8 +277,14 @@ fn report(output: &CalculationOutput) {
         error!("{error}");
     }
     if let (Some(energy), Some(convergence)) = (&output.energy, &output.convergence) {
+        let parts = match (energy.hartree_fock, energy.correlation) {
+            (Some(hartree_fock), Some(correlation)) => {
+                format!(" (Hartree–Fock {hartree_fock:.10}, correlation {correlation:.10})")
+            }
+            _ => String::new(),
+        };
         info!(
-            "converged in {} iterations, total energy {:.10} {}",
+            "converged in {} iterations, total energy {:.10} {}{parts}",
             convergence.n_iterations, energy.total, output.units.energy
         );
     }

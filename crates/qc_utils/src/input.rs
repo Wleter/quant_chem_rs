@@ -13,7 +13,8 @@
 //! alternatives are all constants, the schema of an enum of unit variants with doc comments: it
 //! is reported like an `enum`, with the allowed values. An internally tagged enum flattened into
 //! a section can avoid the `oneOf` altogether with [`sections_by_tag`], whose tag selects the
-//! variant's schema and keeps the paths of its errors.
+//! variant's schema and keeps the paths of its errors, and an enum of names and one object with
+//! [`choice_by_type`].
 //!
 //! An `Option` field gets an `anyOf` schema (the value or `null`), which hides errors inside it.
 //! For an optional field with `#[serde(default)]`, `#[schemars(with = "T")]` gives it the plain
@@ -324,6 +325,37 @@ impl TaggedVariant {
             required,
         }
     }
+}
+
+/// Rewrites the schema of an enum of names and one object, so that the type of the value (text or
+/// object) selects what it is checked against. Use it as
+/// `#[schemars(transform = qc_utils::input::choice_by_type)]` on an enum of unit variants and one
+/// variant with data, which may be `#[serde(untagged)]`.
+///
+/// Violations are then reported with their paths, which an `anyOf` or `oneOf` of all variants would
+/// hide (see the [module documentation](self)).
+///
+/// # Panics
+///
+/// Panics if the schema is not an `anyOf` or `oneOf` with exactly one object. This is an error in
+/// the enum's attributes, found when its schema is first generated.
+pub fn choice_by_type(schema: &mut Schema) {
+    let variants = schema.remove("oneOf").or_else(|| schema.remove("anyOf"));
+    let Some(Value::Array(variants)) = variants else {
+        panic!("`choice_by_type` needs the `oneOf` or `anyOf` schema of an enum");
+    };
+    let (objects, names): (Vec<Value>, Vec<Value>) = variants.into_iter().partition(|variant| variant["type"] == "object");
+    let [object] = objects.as_slice() else {
+        panic!("`choice_by_type` needs exactly one variant with data");
+    };
+    schema.insert("type".to_owned(), json!(["string", "object"]));
+    schema.insert(
+        "allOf".to_owned(),
+        json!([
+            { "if": { "type": "string" }, "then": { "oneOf": names } },
+            { "if": { "type": "object" }, "then": object },
+        ]),
+    );
 }
 
 /// Requires the number of a physical quantity written as `[value, "unit"]` (such as

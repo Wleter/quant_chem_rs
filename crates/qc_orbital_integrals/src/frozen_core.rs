@@ -61,6 +61,44 @@ pub enum CoreSelection {
     PerElement(BTreeMap<Element, usize>),
 }
 
+impl CoreSelection {
+    /// Returns the number of frozen orbitals of the molecule with these `atoms`, each with one
+    /// electron of each spin. Nothing is computed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FrozenCoreError`] if orbitals are given for an element that is not among the
+    /// atoms, or if it is not known which shells an effective core potential replaces.
+    pub fn n_orbitals(&self, atoms: &[Atom]) -> Result<usize, FrozenCoreError> {
+        self.check_elements(atoms)?;
+        let numbers = atoms.iter().filter(|atom| !atom.ghost).map(|atom| {
+            Ok(match self {
+                Self::None => 0,
+                Self::Standard => standard_shells(atom)?
+                    .iter()
+                    .enumerate()
+                    .map(|(l, count)| (2 * l + 1) * count)
+                    .sum(),
+                Self::PerElement(numbers) => numbers.get(&atom.element).copied().unwrap_or(0),
+            })
+        });
+        numbers.sum()
+    }
+
+    /// Returns an error if a number of orbitals is given for an element that is not among `atoms`,
+    /// ghosts included.
+    fn check_elements(&self, atoms: &[Atom]) -> Result<(), FrozenCoreError> {
+        let Self::PerElement(numbers) = self else {
+            return Ok(());
+        };
+        let is_missing = |element: &&Element| atoms.iter().all(|atom| atom.element != **element);
+        match numbers.keys().find(is_missing) {
+            Some(&element) => Err(FrozenCoreError::ElementNotInMolecule { element }),
+            None => Ok(()),
+        }
+    }
+}
+
 /// How the frozen core is separated from the other occupied orbitals.
 ///
 /// Both ways start from the core orbitals of the free atoms. If the occupied orbitals of the
@@ -161,12 +199,7 @@ impl FrozenCore {
         separation: CoreSeparation,
         budget: &MemoryBudget,
     ) -> Result<Self, FrozenCoreError> {
-        if let CoreSelection::PerElement(numbers) = selection {
-            let missing = |element: &&Element| system.atoms().iter().all(|atom| atom.element != **element);
-            if let Some(&element) = numbers.keys().find(missing) {
-                return Err(FrozenCoreError::ElementNotInMolecule { element });
-            }
-        }
+        selection.check_elements(system.atoms())?;
         let mut core = Vec::new();
         for (index, atom) in system.atoms().iter().enumerate().filter(|(_, atom)| !atom.ghost) {
             let choice = match selection {

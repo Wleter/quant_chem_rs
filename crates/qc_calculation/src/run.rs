@@ -68,6 +68,7 @@ use qc_scf::{
 };
 
 use self::stability::StabilityReport;
+use crate::correlation::Reference;
 use crate::output::error_text;
 use crate::{
     AtomicCharges,
@@ -106,21 +107,21 @@ struct HartreeFockSolution {
     occupation: OccupationPerSymmetry,
     /// The stability analysis, if there was one.
     stability: Option<StabilityReport>,
+    /// The solution as methods for the correlation energy need it, if there are any for it.
+    reference: Option<Reference>,
 }
 
 impl From<RhfResult> for HartreeFockSolution {
     fn from(result: RhfResult) -> Self {
         Self {
-            energy: Energies {
-                total: result.energy,
-                electronic: result.electronic_energy,
-            },
+            energy: hartree_fock_energy(result.energy, result.electronic_energy),
             s_squared: None,
             orbitals: shared_orbitals(&result.orbitals, &result.occupied, &[]),
             occupation: OccupationPerSymmetry::ClosedShell(counts_per_symmetry(result.occupation())),
             stability: None,
-            density: result.density,
-            history: result.history,
+            density: result.density.clone(),
+            history: result.history.clone(),
+            reference: Some(Reference::Rhf(result)),
         }
     }
 }
@@ -133,16 +134,14 @@ impl From<UhfResult> for HartreeFockSolution {
         // Stable, so that of equal energies the spin-up orbital comes first.
         orbitals.sort_by(|a, b| a.energy.total_cmp(&b.energy));
         Self {
-            energy: Energies {
-                total: result.energy,
-                electronic: result.electronic_energy,
-            },
+            energy: hartree_fock_energy(result.energy, result.electronic_energy),
             s_squared: Some(result.s_squared),
             orbitals,
             occupation: per_spin(result.occupation()),
             stability: None,
-            density: result.density,
-            history: result.history,
+            density: result.density.clone(),
+            history: result.history.clone(),
+            reference: Some(Reference::Uhf(result)),
         }
     }
 }
@@ -150,16 +149,14 @@ impl From<UhfResult> for HartreeFockSolution {
 impl From<RohfResult> for HartreeFockSolution {
     fn from(result: RohfResult) -> Self {
         Self {
-            energy: Energies {
-                total: result.energy,
-                electronic: result.electronic_energy,
-            },
+            energy: hartree_fock_energy(result.energy, result.electronic_energy),
             s_squared: None,
             orbitals: shared_orbitals(&result.orbitals, &result.closed, &result.open),
             occupation: per_spin(result.occupation()),
             stability: None,
             density: result.density,
             history: result.history,
+            reference: None,
         }
     }
 }
@@ -269,13 +266,21 @@ impl ResolvedInput {
             ));
         }
 
-        let (mut jk, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
+        // Before the expensive parts, because it can fail.
+        let core = match &self.input().correlation {
+            Some(correlation) => Some(timed("frozen core", &mut timings.frozen_core, || {
+                correlation.frozen_core(&system, self.memory())
+            })?),
+            None => None,
+        };
+
+        let (mut eri, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
             self.integrals().compute(self.ao_basis(), self.memory())
         })?;
         output.warnings.extend(integrals.warning());
         output.integrals = Some(integrals);
 
-        let result = solve(&system, &mut *jk, timings);
+        let result = solve(&system, eri.jk(), timings);
         let history = match &result {
             Ok(result) => result.history.as_slice(),
             Err(HartreeFockError::Scf(
@@ -293,8 +298,18 @@ impl ResolvedInput {
             .charges
             .then(|| atomic_charges(&system, self.molecule(), &result.density))
             .transpose()?;
+        let mut energy = result.energy;
+        if let (Some(correlation), Some(core)) = (&self.input().correlation, &core) {
+            let reference = result.reference.as_ref();
+            let reference = reference.expect("an input with a correlation energy from this method isn't resolved");
+            let summary = timed(correlation.method.description(), &mut timings.correlation, || {
+                correlation.energy(reference, core, eri.eri(), self.memory())
+            })?;
+            energy = summary.added_to(energy);
+            output.correlation = Some(summary);
+        }
 
-        output.energy = Some(result.energy);
+        output.energy = Some(energy);
         output.spin_squared = result.s_squared.map(|expectation| {
             let s = 0.5 * f64::from(self.molecule().multiplicity() - 1);
             SpinSquared {
@@ -310,7 +325,7 @@ impl ResolvedInput {
             output.energy_components = Some(energy_components(
                 self.molecule(),
                 self.core_potentials(),
-                &mut *jk,
+                eri.jk(),
                 &result.density,
             ));
         }
@@ -433,6 +448,16 @@ fn convergence_summary(history: &[ScfIteration]) -> Option<ConvergenceSummary> {
         energy_change: last.energy_change,
         commutator: last.commutator,
     })
+}
+
+/// Returns the energies of a Hartree–Fock solution without a correlation energy.
+fn hartree_fock_energy(total: f64, electronic: f64) -> Energies {
+    Energies {
+        total,
+        electronic,
+        hartree_fock: None,
+        correlation: None,
+    }
 }
 
 /// Returns the parts of the Hartree–Fock energy of `density`.
@@ -668,6 +693,146 @@ pub(crate) mod tests {
             assert_approx_eq!(abs => energy.total, reference.total, 1e-9, "{name}");
             let repulsion = reference.components.nuclear_repulsion;
             assert_approx_eq!(abs => energy.electronic, reference.total - repulsion, 1e-9, "{name}");
+        }
+    }
+
+    /// The `correlation` section for MP2 with these further `entries`, and tightly converged
+    /// iterations: the error of the MP2 energy is linear in the commutator.
+    fn mp2(entries: &str) -> String {
+        format!(
+            "correlation: {{ method: 'mp2', {entries} }},
+             scf: {{ convergence: {{ energy: [1e-11, 'Hartree'], commutator: [1e-10, 'Hartree'] }} }}"
+        )
+    }
+
+    #[test]
+    fn test_mp2_vs_pyscf() {
+        // PySCF values as in `qc_mp2/tests/energies/reference_values.rs`.
+        let water = |entries: &str| input(H2O, "cc-pvdz_h_o", &mp2(entries));
+        let nitrogen = |entries: &str| input(N2, "cc-pvdz_h_c_n_o", &mp2(entries));
+        let hydroxyl = |entries: &str| uhf_input(OH, 2, &format!("symmetry: {{ plane: 'xz' }}, {}", mp2(entries)));
+        let fitted = |entries: &str| {
+            let auxiliary = "auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' }";
+            format!("integrals: {{ storage: 'density_fitting', {auxiliary} }}, {}", mp2(entries))
+        };
+        let cation = "{ element: 'Rb', position: [0, 0, 0] }, { element: 'He', position: [0, 0, 4] }";
+        let cation = |entries: &str| input(cation, "def2-svp_he_rb", &mp2(entries)).replace("charge: 0", "charge: 1");
+        let (h2o, n2, oh) = (-75.98979581991837, -108.9541534668966, -75.39384686732507);
+        for (name, input, hartree_fock, [same_spin, opposite_spin], n_frozen) in [
+            ("H2O", water(""), h2o, [-0.05306660264457923, -0.16128099876391408], 0),
+            (
+                "H2O, standard core",
+                water("frozen_core: 'standard'"),
+                h2o,
+                [-0.0523497765244422, -0.15988018334233114],
+                1,
+            ),
+            (
+                "H2O, rotated",
+                water("frozen_core: { O: 1 }, core_separation: 'rotated'"),
+                h2o,
+                [-0.05234470301871507, -0.1598833487263348],
+                1,
+            ),
+            (
+                "N2, 1s frozen",
+                nitrogen("frozen_core: { N: 1 }"),
+                n2,
+                [-0.08176690237560834, -0.22447400381397567],
+                2,
+            ),
+            ("OH", hydroxyl(""), oh, [-0.03680950921470964, -0.11418838375014115], 0),
+            (
+                "OH, standard core",
+                hydroxyl("frozen_core: 'standard'"),
+                oh,
+                [-0.03615886323714128, -0.11281587793290734],
+                1,
+            ),
+            (
+                "H2O, fitted",
+                self::input(H2O, "cc-pvdz_h_o", &fitted("")),
+                -75.98976274456614,
+                [-0.053210871584005115, -0.16110702515245567],
+                0,
+            ),
+            // With a potential for 28 electrons of Rb; 4s4p are frozen.
+            (
+                "RbHe+, rotated",
+                cation("frozen_core: { Rb: 4 }, core_separation: 'rotated'"),
+                -26.499520454394812,
+                [0.0, -0.02490588780877863],
+                4,
+            ),
+        ] {
+            let output = run(&input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            let summary = output.correlation.unwrap();
+            assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
+            assert_approx_eq!(abs => summary.same_spin, same_spin, 1e-9, "{name}, same spin");
+            assert_approx_eq!(abs => summary.opposite_spin, opposite_spin, 1e-9, "{name}, opposite spin");
+
+            let energy = output.energy.unwrap();
+            let correlation = energy.correlation.unwrap();
+            assert_approx_eq!(abs => energy.hartree_fock.unwrap(), hartree_fock, 1e-9, "{name}");
+            assert_eq!(correlation, summary.same_spin + summary.opposite_spin, "{name}");
+            assert_eq!(energy.total, energy.hartree_fock.unwrap() + correlation, "{name}");
+            let timings = output.timings.unwrap();
+            assert!(timings.frozen_core.is_some() && timings.correlation.is_some(), "{name}");
+        }
+    }
+
+    #[test]
+    fn test_only_energies_include_correlation() {
+        let switches = "output: { energy_components: true }";
+        let plain = run(&input(H2O, "cc-pvdz_h_o", switches));
+        let correlated = run(&input(
+            H2O,
+            "cc-pvdz_h_o",
+            &format!("{switches}, correlation: {{ method: 'mp2' }}"),
+        ));
+        let (energy, with_correlation) = (plain.energy.unwrap(), correlated.energy.unwrap());
+        assert_eq!((energy.hartree_fock, energy.correlation), (None, None));
+        assert_eq!(plain.correlation, None);
+        assert_eq!(with_correlation.hartree_fock, Some(energy.total));
+        let difference = with_correlation.electronic - energy.electronic;
+        assert_approx_eq!(abs => difference, with_correlation.correlation.unwrap(), 1e-12);
+        assert_eq!(correlated.energy_components, plain.energy_components);
+        assert_eq!(correlated.dipole, plain.dipole);
+        assert_eq!(correlated.charges, plain.charges);
+    }
+
+    #[test]
+    fn test_mp2_of_followed_solution() {
+        // H2 at 5 bohr dissociates into atoms without correlation; the restricted solution, a
+        // saddle point, is far higher and has a large correlation energy.
+        let atoms = "{ element: 'H', position: [0, 0, 0] }, { element: 'H', position: [0, 0, 5] }";
+        let energy = |stability: &str| {
+            let extra = format!(
+                "symmetry: {{ plane: 'xz' }}, scf: {{ stability: '{stability}' }}, correlation: {{ method: 'mp2' }}"
+            );
+            run(&uhf_input(atoms, 1, &extra)).energy.unwrap()
+        };
+        let (saddle_point, followed) = (energy("none"), energy("follow"));
+        assert!(followed.hartree_fock < saddle_point.hartree_fock);
+        assert!(saddle_point.correlation.unwrap() < -0.05, "{saddle_point:?}");
+        assert!((-0.01..0.0).contains(&followed.correlation.unwrap()), "{followed:?}");
+    }
+
+    #[test]
+    fn test_correlation_failures() {
+        // Rb 4p and He 1s mix at 4 bohr, so whole orbitals can't be frozen.
+        let atoms = "{ element: 'Rb', position: [0, 0, 0] }, { element: 'He', position: [0, 0, 4] }";
+        let text = input(atoms, "def2-svp_he_rb", &mp2("frozen_core: { Rb: 4 }")).replace("charge: 0", "charge: 1");
+        // Three orbitals end inside a shell.
+        let partly = text.replace("Rb: 4", "Rb: 3");
+        for (text, message, is_solved) in [(&text, "\"rotated\"", true), (&partly, "fill whole shells", false)] {
+            let output = run(text);
+            assert_eq!(output.status, Status::Failed);
+            assert_eq!((&output.energy, &output.correlation), (&None, &None));
+            assert!(output.error.as_ref().unwrap().contains(message), "{:?}", output.error);
+            // The core is computed before the iterations, and separated from their orbitals.
+            assert_eq!(output.convergence.is_some(), is_solved);
         }
     }
 

@@ -35,6 +35,8 @@ struct ReferencePoint {
     dipole: [f64; 3],
     /// Expectation value of the squared total spin, for UHF.
     s_squared: Option<f64>,
+    /// Correlation energy in hartree, which `energy` includes.
+    correlation_energy: Option<f64>,
 }
 
 /// Whether the dipole moments of a scan have a definite sign.
@@ -51,6 +53,7 @@ enum DipoleSign {
 struct Surface {
     axes: Vec<Axis>,
     energy: Value,
+    correlation_energy: Option<Value>,
     dipole: Dipole,
 }
 
@@ -113,6 +116,11 @@ fn compare_scan_with_pyscf(name: &str, dipole_sign: DipoleSign) {
     for (index, point) in reference.points.iter().enumerate() {
         let energy = surface.value_at(&surface.energy, &point.variables);
         assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
+        assert_eq!(surface.correlation_energy.is_some(), point.correlation_energy.is_some());
+        if let (Some(computed), Some(expected)) = (&surface.correlation_energy, point.correlation_energy) {
+            let computed = surface.value_at(computed, &point.variables);
+            assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
+        }
         let Dipole { x, y, z } = &surface.dipole;
         let mut dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
         let projection: f64 = dipole.iter().zip(&point.dipole).map(|(a, b)| a * b).sum();
@@ -166,6 +174,11 @@ fn test_he_h2_vs_pyscf() {
 #[test]
 fn test_he_h2_density_fitting_vs_pyscf() {
     compare_scan_with_pyscf("he_h2_density_fitting", DipoleSign::Definite);
+}
+
+#[test]
+fn test_he_h2_mp2_vs_pyscf() {
+    compare_scan_with_pyscf("he_h2_mp2", DipoleSign::Definite);
 }
 
 #[test]

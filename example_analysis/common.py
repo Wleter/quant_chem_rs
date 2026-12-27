@@ -30,6 +30,8 @@ class Surface:
     """The quadrature weights of the variables that have them."""
     energy: np.ndarray
     """Total energies in hartree, NaN at points without one."""
+    correlation_energy: np.ndarray | None
+    """The correlation energies that `energy` includes, or None if the scan was computed without them."""
     dipole: np.ndarray | None
     """Dipole moments about the origin in e bohr, with the components x, y, z as the last dimension, or None if
     the scan was computed without them."""
@@ -43,11 +45,12 @@ def read_surface(name: str) -> Surface:
     data = json.loads(path.read_text())
     for point in data["missing"]:
         print(f"{name}: no energy at {point['variables']} ({point['status']})")
-    dipole = data.get("dipole")
+    correlation_energy, dipole = data.get("correlation_energy"), data.get("dipole")
     return Surface(
         axes={axis["name"]: np.array(axis["values"]) for axis in data["axes"]},
         weights={axis["name"]: np.array(axis["weights"], dtype=float) for axis in data["axes"] if "weights" in axis},
         energy=np.array(data["energy"], dtype=float),
+        correlation_energy=None if correlation_energy is None else np.array(correlation_energy, dtype=float),
         dipole=None
         if dipole is None
         else np.stack([np.array(dipole[component], dtype=float) for component in "xyz"], axis=-1),

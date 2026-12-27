@@ -23,6 +23,7 @@ use qc_jk::{
     JkBuilder,
 };
 use qc_molecule::Molecule;
+use qc_orbital_integrals::EriSource;
 use qc_shell::AoBasis;
 use qc_utils::file_hash::file_sha256;
 use qc_utils::memory::MemoryBudget;
@@ -267,7 +268,7 @@ impl Integrals<AoBasis> {
         &self,
         basis: &'a AoBasis,
         budget: &MemoryBudget,
-    ) -> Result<(Box<dyn JkBuilder + 'a>, IntegralsSummary), Box<dyn Error>> {
+    ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary), Box<dyn Error>> {
         let factorized = |storage, factors: EriFactors<'a>, n_auxiliary| {
             let vectors = factors.vectors();
             let summary = IntegralsSummary {
@@ -276,8 +277,7 @@ impl Integrals<AoBasis> {
                 n_vectors: Some(factors.n_vectors()),
                 n_auxiliary_functions: n_auxiliary,
             };
-            let builder: Box<dyn JkBuilder + 'a> = Box::new(FactorizedJk::new(factors));
-            (builder, summary)
+            (ComputedIntegrals::Factorized(FactorizedJk::new(factors)), summary)
         };
         Ok(match self {
             &Self::Exact { schwarz_threshold } => {
@@ -288,7 +288,7 @@ impl Integrals<AoBasis> {
                     n_vectors: None,
                     n_auxiliary_functions: None,
                 };
-                (Box::new(InCoreJk::new(eri)), summary)
+                (ComputedIntegrals::Exact(InCoreJk::new(eri)), summary)
             }
             &Self::Cholesky { threshold } => {
                 let factors = EriFactors::cholesky(basis, threshold, budget)?;
@@ -299,6 +299,31 @@ impl Integrals<AoBasis> {
                 factorized(IntegralStorage::DensityFitting, factors, Some(auxiliary.n_functions()))
             }
         })
+    }
+}
+
+/// The electron-repulsion integrals over the basis functions, in memory.
+#[derive(Debug)]
+pub(crate) enum ComputedIntegrals<'a> {
+    Exact(InCoreJk<'a>),
+    Factorized(FactorizedJk<'a>),
+}
+
+impl<'a> ComputedIntegrals<'a> {
+    /// Returns the builder of Coulomb and exchange matrices from the integrals.
+    pub(crate) fn jk(&mut self) -> &mut (dyn JkBuilder + 'a) {
+        match self {
+            Self::Exact(jk) => jk,
+            Self::Factorized(jk) => jk,
+        }
+    }
+
+    /// Returns the integrals for the transformation to orbitals.
+    pub(crate) fn eri(&self) -> EriSource<'_> {
+        match self {
+            Self::Exact(jk) => jk.eri().into(),
+            Self::Factorized(jk) => jk.factors().into(),
+        }
     }
 }
 
