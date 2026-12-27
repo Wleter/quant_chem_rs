@@ -1656,6 +1656,8 @@ dependencies = [
 name = "qc_tensor"
 version = "0.1.0"
 dependencies = [
+ "criterion",
+ "qc_matrix",
  "qc_utils",
 ]
 

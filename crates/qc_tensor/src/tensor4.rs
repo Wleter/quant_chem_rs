@@ -8,6 +8,11 @@ use qc_utils::memory::{
     MemoryReservation,
 };
 
+use crate::{
+    Labelled,
+    LabelledMut,
+};
+
 /// A dense real tensor `T_pqrs` with four indices.
 ///
 /// The first index runs fastest: element `[p, q, r, s]` of a tensor with the dimensions
@@ -83,6 +88,24 @@ impl Tensor4 {
     /// Returns the elements for modification, with the first index running fastest.
     pub fn as_mut_slice(&mut self) -> &mut [f64] {
         &mut self.values
+    }
+
+    /// Returns a view of the tensor with its indices named by the four letters of `labels`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `labels` doesn't have four different letters.
+    pub fn labelled(&self, labels: &str) -> Labelled<'_> {
+        Labelled::new(&self.values, &self.dims, labels)
+    }
+
+    /// Returns a view for modification, with the indices named by the four letters of `labels`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `labels` doesn't have four different letters.
+    pub fn labelled_mut(&mut self, labels: &str) -> LabelledMut<'_> {
+        LabelledMut::new(&mut self.values, &self.dims, labels)
     }
 
     /// Returns the elements `T_pqrs` of all `p` for the given `[q, r, s]`, which are contiguous.

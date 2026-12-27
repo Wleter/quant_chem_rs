@@ -4,4 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+qc_matrix.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "contraction"
+harness = false
