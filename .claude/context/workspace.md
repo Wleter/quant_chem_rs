@@ -1,4 +1,4 @@
-<!-- synced: e8457e5 -->
+<!-- synced: 7f00da5 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -155,7 +155,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).
 - MP2 (author, 2026-12-27, D36–D38): `correlation: { method: "mp2", frozen_core }` beside the Hartree–Fock method, `energy.total` includes the correlation; ROHF as RMP2 (semi-canonical orbitals,
-  singles; D37), not in the input yet; all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.
+  singles; D37); all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
 - Parallelism (D15, 2026-12-27, not implemented): the level at which threads work (scan points, tasks within a point, inside matrix operations) is an

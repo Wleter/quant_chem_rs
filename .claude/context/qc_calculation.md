@@ -1,4 +1,4 @@
-<!-- synced: e8457e5 -->
+<!-- synced: 7f00da5 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -33,6 +33,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   `history`), so that its last energy can't be taken for a result.
 - Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
   (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
+- ROHF: `RohfResult::semicanonical` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - The frozen core is computed before the integrals, so that its errors come early and its memory is free again; elements are checked in `resolve`.
 - Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
@@ -73,7 +74,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Compressed integrals through the input: H2O, O2 (UHF, ROHF) fitted vs. PySCF (1e-9); O2 UHF, D∞h, Cholesky at all default thresholds (1e-5 to the exact energy).
 - ECPs vs. PySCF def2-SVP: RbHe⁺ (RHF), Rb (UHF, ROHF), total 1e-9, components 1e-8.
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
-- MP2 through the input vs. PySCF (both spin parts 1e-9, commutator 1e-10): H2O, N2, OH, all electrons and frozen, both separations; fitted; RbHe⁺ with ECP.
+- MP2 through the input vs. PySCF (both spin parts 1e-9, commutator 1e-10): H2O, N2, OH, all electrons and frozen, both separations; fitted; RbHe⁺ with ECP. ROHF with singles: O2 (all, frozen), OH (rotated, fitted); closed-shell H2O gives the RHF values.
 - Scans vs. PySCF cc-pVDZ (1e-9) with both starts: H2, He–H2 (RHF), O2, H + H2 (UHF, ROHF); followed scans of H2 and O2 give the same
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.
 - Saved points: a continued scan has bit-identical energies and start points; altered files are errors. The Python library

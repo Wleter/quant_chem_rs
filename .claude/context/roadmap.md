@@ -92,7 +92,7 @@ changes are noted as `Deviation: <what and why>`.
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
-| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–6 done |
+| M10 AO→MO transformation and MP2 | agreed (2026-12-27), increments 1–7 done |
 | M11 CCSD | proposed |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
@@ -267,7 +267,7 @@ Same-spin and opposite-spin energies are reported separately. Comparison of spee
 5. **Done d636dc6:** `correlation` section (D36), output, tables of `collect`, log, `he_h2_mp2` test and example (well −9.5 cm⁻¹ at 6.5 bohr, no counterpoise
    correction). SCF convergence: the default commutator 1e-7 Eₕ gives MP2 to 1e-8 Eₕ, so it stays.
 6. **Done e8457e5:** ROHF-MP2 (D37) in the libraries: `RohfResult::semicanonical`, `qc_mp2::rohf_mp2`, `Mp2Energy::singles`.
-7. ROHF-MP2 in the input (removes `CorrelationWithRohf`), `singles` in the output, a scan against PySCF.
+7. **Done 7f00da5:** ROHF-MP2 in the input, `correlation.singles` in the output, scan `h_h2_rohf_mp2` against PySCF, example `h_h2_mp2` (well −9.5 cm⁻¹ at 7 bohr, θ = 21.5°, no counterpoise correction; Cholesky 1e-6 vs. exact: 0.02 cm⁻¹).
 
 ### M11 CCSD (formulations in the order of D16)
 1. Spin-orbital amplitude equations and intermediates, iterative solver with DIIS.
@@ -633,7 +633,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
 | F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
 | F13 | AO→MO transformation | All correlated methods | core | done (M10.1, M10.3) |
-| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | done (M10): RHF and UHF, all integral storages, frozen core |
+| F14 | MP2 | Cheap correlation, sanity check for CC | recommended | done (M10): RHF, UHF and ROHF, all integral storages, frozen core |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
