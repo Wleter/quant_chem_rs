@@ -41,6 +41,7 @@ use qc_matrix::{
 };
 use qc_molecule::Molecule;
 use qc_operator::{
+    CorePotentials,
     OperatorMatrix,
     Potential,
     kinetic,
@@ -238,7 +239,15 @@ impl ResolvedInput {
         let switches = &self.input().output;
 
         let system = timed("one-electron integrals", &mut timings.one_electron, || {
-            ScfSystem::new(self.molecule(), self.ao_basis(), self.symmetry(), overlap_threshold)
+            // The molecule of a resolved input has all its electrons.
+            let core_potentials = CorePotentials::default();
+            ScfSystem::new(
+                self.molecule(),
+                self.ao_basis(),
+                &core_potentials,
+                self.symmetry(),
+                overlap_threshold,
+            )
         })?;
         let n_dropped = system.orthogonalization().n_dropped();
         if n_dropped > 0 {

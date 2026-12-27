@@ -9,6 +9,7 @@ use qc_molecule::{
     Molecule,
 };
 use qc_operator::{
+    CorePotentials,
     OperatorMatrix,
     Potential,
     kinetic,
@@ -45,6 +46,9 @@ impl<'a> ScfSystem<'a> {
     /// Computes the one-electron matrices of `molecule` in `basis`, and orthonormal functions in
     /// the blocks of `symmetry`.
     ///
+    /// `core_potentials` are the effective core potentials that replace core electrons of the
+    /// molecule, [`CorePotentials::default`] if there are none.
+    ///
     /// `symmetry` is usually [`Symmetry::detect`] of `molecule` and `basis`; [`Symmetry::None`] or
     /// a lower symmetry allow orbitals that break it. Orbitals are then found per symmetry block,
     /// see [`Orbitals`](crate::Orbitals).
@@ -59,23 +63,27 @@ impl<'a> ScfSystem<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if electrons of an atom are replaced by an effective core potential, whose integrals
-    /// are not implemented. Also panics if `overlap_threshold` is not positive and finite, or if
-    /// `symmetry` doesn't fit the basis (see [`SymmetryAdaptedBasis::new`]) or the molecule: the
-    /// core Hamiltonian must have no elements between symmetry blocks above 1e-8 of its largest
-    /// element.
+    /// Panics if `core_potentials` don't replace the electrons that `molecule` counts as replaced
+    /// (see [`CorePotentials::fit`]). Also panics if `overlap_threshold` is not positive and
+    /// finite, or if `symmetry` doesn't fit the basis (see [`SymmetryAdaptedBasis::new`]) or the
+    /// molecule: the core Hamiltonian must have no elements between symmetry blocks above 1e-8 of
+    /// its largest element.
     pub fn new(
         molecule: &Molecule,
         basis: &'a AoBasis,
+        core_potentials: &CorePotentials,
         symmetry: &Symmetry,
         overlap_threshold: f64,
     ) -> Result<Self, EigenError> {
         assert!(
-            molecule.atoms().iter().all(|atom| atom.core_electrons == 0),
-            "effective core potentials are not implemented"
+            core_potentials.fit(molecule),
+            "the effective core potentials don't fit the replaced core electrons of the molecule"
         );
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let core_hamiltonian = basis.matrix(&(kinetic() + Potential::nuclei(molecule)));
+        let mut core_hamiltonian = basis.matrix(&(kinetic() + Potential::nuclei(molecule)));
+        if !core_potentials.is_empty() {
+            core_hamiltonian.add_scaled(1.0, &basis.matrix(core_potentials));
+        }
         assert_block_diagonal(&core_hamiltonian, &adapted);
         let overlap = basis.matrix(&overlap());
         let orthogonalization = Orthogonalization::new(&overlap, &adapted, overlap_threshold)?;
@@ -107,15 +115,17 @@ impl<'a> ScfSystem<'a> {
         &self.overlap
     }
 
-    /// Returns the core Hamiltonian `h = T + V` in Eₕ: the kinetic energy and the attraction to
-    /// the nuclei.
+    /// Returns the core Hamiltonian `h = T + V + U` in Eₕ: the kinetic energy, the attraction to
+    /// the nuclei, whose charges are reduced by the replaced core electrons, and the effective core
+    /// potentials.
     pub fn core_hamiltonian(&self) -> &Matrix {
         &self.core_hamiltonian
     }
 
     /// Computes the Hamiltonian of an electron in the superposition of the potentials of the
     /// neutral atoms (SAP), in Eₕ: the core Hamiltonian with every nucleus screened by the
-    /// electrons of its free atom.
+    /// electrons of its free atom. For an atom with an effective core potential, the innermost part
+    /// of the screening, that of the replaced electrons, is left out.
     ///
     /// Its orbitals are a much better start of the SCF iterations than those of the core
     /// Hamiltonian, see [`Guess::Sap`](crate::Guess::Sap).
@@ -221,7 +231,7 @@ mod tests {
     fn test_detected_symmetry_fits() {
         let n2 = molecule(&N2, 0, 1);
         let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Cartesian);
-        let system = ScfSystem::new(&n2, &basis, &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
+        let system = ScfSystem::new(&n2, &basis, &CorePotentials::default(), &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
         assert_eq!(system.orthogonalization().blocks().len(), 10);
     }
 
@@ -232,7 +242,7 @@ mod tests {
         let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
         let n = basis.n_functions();
         let fock = Matrix::from_fn(n, n, |i, j| ((i + j) as f64 + 0.3 * (i * j) as f64).sin());
-        let system = |symmetry| ScfSystem::new(&n2, &basis, &symmetry, 1e-8).unwrap();
+        let system = |symmetry| ScfSystem::new(&n2, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let (symmetric, plain) = (system(Symmetry::detect(&n2, &basis)), system(Symmetry::None));
         let orbitals = Orbitals::of(&symmetric, &fock).unwrap();
         let lowest: Vec<usize> = (0..orbitals.len()).filter(|&i| orbitals.labels()[i].number == 1).collect();
@@ -263,6 +273,14 @@ mod tests {
         let symmetry = Symmetry::detect(&n2, &basis);
         let nitrogen = Element::from_symbol("N").unwrap();
         let ghost = Molecule::new(vec![Atom::new(nitrogen, N2[0].1), Atom::ghost(nitrogen, N2[1].1)], 0, 2).unwrap();
-        let _ = ScfSystem::new(&ghost, &basis, &symmetry, 1e-8);
+        let _ = ScfSystem::new(&ghost, &basis, &CorePotentials::default(), &symmetry, 1e-8);
+    }
+
+    #[test]
+    #[should_panic(expected = "the effective core potentials don't fit")]
+    fn test_replaced_electrons_without_potential_panics() {
+        let n2 = molecule(&N2, 0, 1).with_core_electrons(|_| 2).unwrap();
+        let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let _ = ScfSystem::new(&n2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8);
     }
 }

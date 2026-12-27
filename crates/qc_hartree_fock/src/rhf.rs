@@ -97,6 +97,7 @@ impl RhfResult {
 ///     Element,
 ///     Molecule,
 /// };
+/// use qc_operator::CorePotentials;
 /// use qc_scf::{
 ///     Convergence,
 ///     ScfSettings,
@@ -129,7 +130,13 @@ impl RhfResult {
 /// let basis = AoBasis::new(shells);
 ///
 /// let symmetry = Symmetry::detect(&molecule, &basis);
-/// let system = ScfSystem::new(&molecule, &basis, &symmetry, 1e-8)?;
+/// let system = ScfSystem::new(
+///     &molecule,
+///     &basis,
+///     &CorePotentials::default(),
+///     &symmetry,
+///     1e-8,
+/// )?;
 /// let mut jk = InCoreJk::new(EriTensor::compute(
 ///     &basis,
 ///     1e-12,

@@ -3,6 +3,7 @@
 use qc_integral::EriTensor;
 use qc_jk::InCoreJk;
 use qc_molecule::Molecule;
+use qc_operator::CorePotentials;
 use qc_scf::{
     Convergence,
     Occupation,
@@ -41,7 +42,7 @@ pub(crate) fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis) -> (ScfSystem<'
 }
 
 pub(crate) fn setup_with<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (ScfSystem<'a>, InCoreJk<'a>) {
-    let system = ScfSystem::new(molecule, basis, symmetry, 1e-8).unwrap();
+    let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
     (system, InCoreJk::new(eri))
 }

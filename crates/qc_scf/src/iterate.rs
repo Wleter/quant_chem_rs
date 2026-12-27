@@ -390,6 +390,7 @@ mod tests {
         ao_basis,
         molecule,
     };
+    use qc_operator::CorePotentials;
     use qc_shell::ShellKind;
     use qc_symmetry::Symmetry;
     use qc_utils::assert_approx_eq;
@@ -456,7 +457,7 @@ mod tests {
     fn test_two_coupled_sets() {
         let h2 = molecule(&[("H", [0.0; 3]), ("H", [0.0, 0.0, 1.4])], 0, 1);
         let basis = ao_basis(&h2, STO_3G, ShellKind::Spherical);
-        let system = ScfSystem::new(&h2, &basis, &Symmetry::None, 1e-8).unwrap();
+        let system = ScfSystem::new(&h2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
         let mut method = Coupled {
             system: &system,
             d: Matrix::from_column_major(2, 2, vec![1.0, 0.0, 0.0, 0.0]),
@@ -552,7 +553,7 @@ mod tests {
     fn test_half_filled_orbitals() {
         let water = molecule(&[("O", [0.0; 3]), ("H", [0.0, 1.43, 1.11]), ("H", [0.0, -1.43, 1.11])], 0, 1);
         let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
-        let system = ScfSystem::new(&water, &basis, &Symmetry::None, 1e-8).unwrap();
+        let system = ScfSystem::new(&water, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
         // Repulsion from the 2s function of the O atom. The third to fifth orbitals are close and
         // change their order with it, so all three are half-filled. The gaps to the full and the
         // empty ones are large enough that every path ends in the same configuration.
@@ -647,7 +648,7 @@ mod tests {
         // orbitals of a pair or none.
         let n2 = molecule(&[("N", [0.0; 3]), ("N", [0.0, 0.0, 2.07])], 0, 1);
         let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
-        let system = ScfSystem::new(&n2, &basis, &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
+        let system = ScfSystem::new(&n2, &basis, &CorePotentials::default(), &Symmetry::detect(&n2, &basis), 1e-8).unwrap();
         let settings: ScfSettings = ScfSettings {
             acceleration: Acceleration::None,
             ..ScfSettings::new(CONVERGENCE)

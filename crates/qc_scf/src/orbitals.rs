@@ -325,6 +325,7 @@ fn numbered(symmetries: impl Iterator<Item = SymmetryLabel>) -> Vec<OrbitalLabel
 #[cfg(test)]
 mod tests {
     use qc_molecule::Molecule;
+    use qc_operator::CorePotentials;
     use qc_shell::{
         AoBasis,
         ShellKind,
@@ -357,7 +358,14 @@ mod tests {
 
     /// The system of `molecule` in `basis` with the symmetry they have.
     fn detected<'a>(molecule: &Molecule, basis: &'a AoBasis) -> ScfSystem<'a> {
-        ScfSystem::new(molecule, basis, &Symmetry::detect(molecule, basis), 1e-8).unwrap()
+        ScfSystem::new(
+            molecule,
+            basis,
+            &CorePotentials::default(),
+            &Symmetry::detect(molecule, basis),
+            1e-8,
+        )
+        .unwrap()
     }
 
     fn label_names(orbitals: &Orbitals) -> Vec<String> {
@@ -500,7 +508,7 @@ mod tests {
         );
         let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
         let system = detected(&n2, &basis);
-        let plain = ScfSystem::new(&n2, &basis, &Symmetry::None, 1e-8).unwrap();
+        let plain = ScfSystem::new(&n2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
         for (name, fock) in [("core", system.core_hamiltonian().clone()), ("SAP", system.sap_hamiltonian())] {
             let orbitals = Orbitals::of(&system, &fock).unwrap();
             assert_eigenfunctions(&system, &fock, &orbitals);
@@ -664,7 +672,7 @@ mod tests {
     fn test_without_symmetry() {
         let water = molecule(&H2O, 0, 1);
         let basis = ao_basis(&water, STO_3G, ShellKind::Spherical);
-        let system = ScfSystem::new(&water, &basis, &Symmetry::None, 1e-8).unwrap();
+        let system = ScfSystem::new(&water, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
         let orbitals = Orbitals::of(&system, system.core_hamiltonian()).unwrap();
         let all = Occupation::PerSymmetry([(SymmetryLabel::A, 5)].into());
         assert_eq!(orbitals.occupied(&all, 5).unwrap(), [0, 1, 2, 3, 4]);

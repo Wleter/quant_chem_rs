@@ -12,6 +12,7 @@ use qc_molecule::{
     Element,
     Molecule,
 };
+use qc_operator::CorePotentials;
 use qc_scf::{
     Convergence,
     Density,
@@ -59,7 +60,7 @@ impl PropertyReference {
 pub(crate) fn solve(molecule: &Molecule, kind: ShellKind) -> (AoBasis, Density) {
     let basis = ao_basis(molecule, CC_PVDZ_HCNO, kind);
     let symmetry = Symmetry::detect(molecule, &basis);
-    let system = ScfSystem::new(molecule, &basis, &symmetry, 1e-8).unwrap();
+    let system = ScfSystem::new(molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
     let settings = ScfSettings::new(Convergence {
         energy: 1e-11,

@@ -8,7 +8,10 @@ use qc_matrix::Matrix;
 use qc_shell::AoBasis;
 use thiserror::Error;
 
-use crate::CorePotential;
+use crate::{
+    CorePotential,
+    RadialTerm,
+};
 
 /// The local part of a [`CorePotential`] has a term with a power of the distance other than 0, for
 /// which there are no integrals.
@@ -23,6 +26,18 @@ pub struct UnsupportedLocalPower {
 }
 
 impl CorePotential {
+    /// Checks that [`local_matrix`](Self::local_matrix) can integrate the local part.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnsupportedLocalPower`] for the first term that contains a power of the distance.
+    pub fn check_local_powers(&self) -> Result<(), UnsupportedLocalPower> {
+        match self.local().iter().find(|term| term.power != 0) {
+            Some(&RadialTerm { power, .. }) => Err(UnsupportedLocalPower { power }),
+            None => Ok(()),
+        }
+    }
+
     /// Returns the matrix `⟨φ_μ|U_L(r)|φ_ν⟩` of the local part, in Eₕ, over the functions of
     /// `basis`, for the potential of an atom at `center` in bohr.
     ///
@@ -68,18 +83,16 @@ impl CorePotential {
     /// ```
     pub fn local_matrix(&self, center: [f64; 3], basis: &AoBasis) -> Result<Matrix, UnsupportedLocalPower> {
         assert!(center.iter().all(|x| x.is_finite()), "the centre must be finite: {center:?}");
+        self.check_local_powers()?;
         let terms: Vec<GaussianPotential> = self
             .local()
             .iter()
-            .map(|term| match term.power {
-                0 => Ok(GaussianPotential {
-                    coefficient: term.coefficient,
-                    exponent: term.exponent,
-                    position: center,
-                }),
-                power => Err(UnsupportedLocalPower { power }),
+            .map(|term| GaussianPotential {
+                coefficient: term.coefficient,
+                exponent: term.exponent,
+                position: center,
             })
-            .collect::<Result<_, _>>()?;
+            .collect();
         Ok(gaussian_potential(basis, &terms))
     }
 }

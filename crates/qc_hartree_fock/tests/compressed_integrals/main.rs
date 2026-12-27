@@ -25,6 +25,7 @@ use qc_jk::{
     JkBuilder,
 };
 use qc_molecule::Molecule;
+use qc_operator::CorePotentials;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -86,7 +87,7 @@ impl FittedReference {
 
 /// Returns the converged total energy with the integrals of `jk` over `basis`.
 fn energy(method: Method, molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, jk: &mut dyn JkBuilder) -> f64 {
-    let system = ScfSystem::new(molecule, basis, symmetry, 1e-8).unwrap();
+    let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     match method {
         Method::Rhf => rhf(&system, jk, &ScfSettings::new(CONVERGENCE)).unwrap().energy,
         Method::Uhf => uhf(&system, jk, &UhfSettings::new(CONVERGENCE)).unwrap().energy,

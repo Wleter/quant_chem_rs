@@ -128,16 +128,31 @@ def solve(mol: gto.Mole, irrep_nelec: dict[str, int] | None = None) -> tuple[flo
     return float(energy), orbital_energies, labels
 
 
+def screening_charges(z: int, core_electrons: int) -> np.ndarray:
+    """Returns the exponents and charges, as rows, that screen the nucleus `z` in the superposition of
+    atomic potentials, without the tightest ones that sum to `-core_electrons`."""
+    # One s shell `[0, [exponent, coefficient], ...]` per element.
+    (shell,) = pyscf_basis(json.loads(SAP.read_text())["elements"][str(z)])
+    charges = np.array(shell[1:])
+    if core_electrons == 0:
+        return charges
+    charges = charges[np.argsort(-charges[:, 0])]
+    remainders = core_electrons + np.cumsum(charges[:, 1])
+    last = int(np.argmax(remainders <= 0.0))
+    charges[last, 1] = remainders[last]
+    return charges[last:]
+
+
 def sap_orbital_energies(mol: gto.Mole) -> np.ndarray:
     """Returns the orbital energies of `mol` in the superposition of atomic potentials."""
-    elements = json.loads(SAP.read_text())["elements"]
     potentials: dict[str, np.ndarray] = {}
     screening = np.zeros((mol.nao, mol.nao))
     for atom in range(mol.natm):
-        # One s shell `[0, [exponent, coefficient], ...]` per element.
-        (shell,) = pyscf_basis(elements[str(mol.atom_charge(atom))])
-        potentials[mol.atom_symbol(atom)] = np.array(shell[1:])
-        for exponent, coefficient in shell[1:]:
+        symbol = mol.atom_symbol(atom)
+        core_electrons = mol.atom_nelec_core(atom)
+        assert isinstance(core_electrons, (int, np.integer))
+        potentials[symbol] = screening_charges(gto.charge(symbol), int(core_electrons))
+        for exponent, coefficient in potentials[symbol]:
             unit_charge = gto.fakemol_for_charges(mol.atom_coords()[[atom]], exponent)
             # s functions are the same in both kinds, but `aux_e2` needs equal kinds.
             unit_charge.cart = mol.cart

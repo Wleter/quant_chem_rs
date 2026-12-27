@@ -79,8 +79,8 @@ HI_BASIS = Path("crates/qc_basis/test_data/def2-svp_h_i.json")
 PYSCF_TOLERANCE = 1e-9
 
 
-def pyscf_ecp(terms: list[Term], local_terms: list[LocalTerm]) -> list[Any]:
-    """Returns a potential of semi-local `terms` and `local_terms` in PySCF's format, for two core electrons."""
+def pyscf_ecp(terms: list[Term], local_terms: list[LocalTerm], core_electrons: int = 2) -> list[Any]:
+    """Returns a potential of semi-local `terms` and `local_terms` in PySCF's format."""
     local: list[list[list[float]]] = [[] for _ in range(7)]
     for power, exponent, coefficient in local_terms:
         local[power + 2].append([exponent, coefficient])
@@ -90,7 +90,7 @@ def pyscf_ecp(terms: list[Term], local_terms: list[LocalTerm]) -> list[Any]:
         for _, power, exponent, coefficient in (term for term in terms if term[0] == l):
             powers[power + 2].append([exponent, coefficient])
         parts.append([l, powers])
-    return [2, parts]
+    return [core_electrons, parts]
 
 
 def bse_terms(element: dict[str, Any]) -> tuple[list[Term], list[LocalTerm]]:

@@ -18,5 +18,6 @@ thiserror.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
 qc_integral.workspace = true
 qc_molecule.workspace = true
+qc_operator.workspace = true
 qc_shell.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }

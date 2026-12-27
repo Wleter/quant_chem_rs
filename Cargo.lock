@@ -1448,6 +1448,7 @@ dependencies = [
  "qc_jk",
  "qc_matrix",
  "qc_molecule",
+ "qc_operator",
  "qc_scf",
  "qc_shell",
  "qc_symmetry",
@@ -1517,6 +1518,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "qc_basis",
+ "qc_core_potential",
  "qc_integral",
  "qc_matrix",
  "qc_molecule",

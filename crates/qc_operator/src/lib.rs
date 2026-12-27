@@ -1,13 +1,14 @@
 //! One-electron operators and their matrices over a basis.
 //!
 //! An [`Operator`] says what its matrix elements `⟨φ_μ|O|φ_ν⟩` are. How they are computed is hidden
-//! behind [`OperatorMatrix::matrix`]. There are two kinds, which can be multiplied by numbers and
+//! behind [`OperatorMatrix::matrix`]. There are three kinds, which can be multiplied by numbers and
 //! added to each other:
 //!
 //! - [`LocalRule`]: a closure that combines the one-dimensional integrals of the three directions.
 //!   [`overlap`], [`kinetic`] and [`position`] are made this way.
 //! - [`Potential`]: a sum of terms [`inverse_distance`], which don't factorise into the three
 //!   directions, such as the attraction to the nuclei.
+//! - [`CorePotentials`]: the effective core potentials of the atoms of a molecule.
 //!
 //! All operators are real. Those of momentum and angular momentum are `−i` times the real operators
 //! `∇` and `r × ∇`. All quantities are in Hartree atomic units.
@@ -51,6 +52,7 @@
 
 mod axis;
 mod combination;
+mod core_potentials;
 mod local_rule;
 mod potential;
 
@@ -62,6 +64,7 @@ pub use combination::{
     OperatorSum,
     Scaled,
 };
+pub use core_potentials::CorePotentials;
 pub use local_rule::{
     LocalRule,
     kinetic,
