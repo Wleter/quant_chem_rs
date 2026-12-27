@@ -1,11 +1,11 @@
-<!-- synced: ae2d040 -->
+<!-- synced: 725869f -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
 D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_shell::AoBasis`:
 `EriTensor::compute`, `EriFactors::cholesky`, `EriFactors::density_fitting`, `nuclear_attraction`, `gaussian_charge_attraction`, `gaussian_potential`; also `boys_reference`,
 `BoysTable`. The attraction functions are public for `qc_operator::Potential`, which other crates use
-instead, `gaussian_potential` (`c exp(−ζ|r − C|²)`) for `qc_core_potential`; overlap and kinetic energy are in `qc_operator` only.
+instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_core_potential`; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
 (dev: `criterion`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`)
@@ -16,8 +16,11 @@ instead, `gaussian_potential` (`c exp(−ζ|r − C|²)`) for `qc_core_potential
   `BoysTable` (8-term Taylor on a 0.1 grid, then downward recursion).
 - `hermite` (private) — reusable `HermiteE` (`E_t^{ij}`) and `HermiteCoulomb` (`R^n_{tuv}`)
   tables.
-- `one_electron` — potentials (`PointCharge`, `GaussianCharge`, `GaussianPotential`) over the shell-pair loop of `qc_shell`. All go through `Shape`: a new
+- `one_electron` — potentials (`PointCharge`, `GaussianCharge`, `GaussianPotential` with a `DistancePower` −2, −1 or 0) over the shell-pair loop of `qc_shell`. All go through `Shape`: a new
   spherical potential needs only its integral with a spherical Gaussian as `scale · f(ρ|P − C|²)` and the derivatives `(−d/dT)^n f`.
+- `dawson` (private) — `G_m(T)`, for `exp(−ζr²)/r²` what the Boys function is for `1/r` (`G_0(T) = D(√T)/√T`): positive series or asymptotic for the two
+  highest orders, then downward three-term recursion. `dawson/` ← `dawson_reference.py`. A power of the distance leaves `exp(−aT) g(bT)`, whose derivatives
+  are binomial sums of positive terms (`damp_derivatives`).
 - `shell_group` (private) — `ShellGroup`: consecutive shells with equal centre, `l` and kind that
   share exponents (general contractions), computed together in the ERIs.
 - `shell_pair` (private) — `ShellPair` of two groups: per primitive pair `p`, `P` and the sparse
@@ -95,6 +98,7 @@ normalisation. Exceptions: V matrices and single `EriTensor` elements come from 
 (`exact_integrals.py`, see "Accuracy"); the scripts assert that PySCF agrees (1e-12, 1e-13), which
 keeps order, signs and normalisation checked independently. Whole-matrix/slice comparisons are
 absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
+- `G_m` vs. mpmath (50 digits, `m ≤ 32`, `T ≤ 1e5`): tested 1e-14 rel. `1/r` with a very wide Gaussian = point charges; a narrow s function sees the potential.
 - Boys: `boys_reference` vs. mpmath (50 digits, `m ≤ 32`, `T ≤ 1e5`) worst 2.8e-15 rel.
   (tested 1e-14); `BoysTable` vs. mpmath < 3e-15, vs. reference on a dense grid across all switch
   points 4.3e-15 (tested 1e-14); `F_m(0)`, recursion identity, monotonicity.

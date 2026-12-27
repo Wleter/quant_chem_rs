@@ -1,4 +1,4 @@
-<!-- synced: f3ca31b -->
+<!-- synced: 725869f -->
 # qc_core_potential
 
 Effective core potentials (roadmap F20): the type `CorePotential` of one element, made of `RadialTerm`s `c r^power exp(−ζ r²)`, and
@@ -9,7 +9,8 @@ the matrices
 
 ## Modules
 
-- `local` — wraps `qc_integral::gaussian_potential`; `UnsupportedLocalPower` for terms with `power != 0` until increment 6 of F20 (`check_local_powers` tells beforehand).
+- `local` — wraps `qc_integral::gaussian_potential`; `UnsupportedLocalPower` for positive powers (`check_local_powers` tells beforehand), which no
+  ECP of the BSE has in its local part (all 100+ basis sets surveyed 2026-12-27, version 0.12).
 - `semilocal` — the matrix: `ProjectedShell` (angular integrals, analytical, once per shell), `PairIntegrator` (radial integral per pair of shells, D31).
 - `quadrature` (private) — `AdaptiveQuadrature`: Gauss–Kronrod 10/21 on panels, for many components at once.
 - `bessel` (private) — `exp(−x) i_λ(x)`.
@@ -31,7 +32,8 @@ the matrices
 
 - Local part (`LOCAL_*`), same shells and script: overlaps of three Gaussians in mpmath (`exact_integrals.py`), agreeing with PySCF `type1_by_shell` to 1e-9. Shells s to g,
   exponents 0.05 to 150: below 1e-15 abs.; HI def2-SVP (largest 2.7 Eₕ): between 6e-15 and 1e-14 (tested 2e-14). Equal to a semi-local potential acting on all `l`, one centre.
-- The script takes 4 min (brute-force part); its last digits vary with the machine, so the committed semi-local values were kept when the local ones were added.
+- Local part with `r^-2`, `r^-1` (`SINGULAR_*`): the same shells, exponents 0.05 to 200, elements up to 6.1, vs. mpmath (tested 2e-14), PySCF agrees to 1e-9.
+- The script takes 5 min (brute-force part); its last digits vary with the machine, so the committed semi-local values were kept when the local ones were added.
 - `reference_scripts/core_potential_integrals.py`: brute force on spheres around the ECP (no shared formulas), agreeing with PySCF `type2_by_shell` to 1e-9.
   Shells s to g on three centres, powers −2 to 2, `l ≤ 4`, both kinds: 1e-13 abs. (largest element 40 Eₕ); HI def2-SVP (largest 28 Eₕ): 1e-13.
 - s functions with exponents up to 1e6 at 2 bohr vs. mpmath (1e-13). One centre: closed form up to h. Translation, rotation (norms of blocks), distant shells.
@@ -40,4 +42,4 @@ the matrices
 ## Performance
 
 `cargo.sh bench -p qc_core_potential --bench matrices` (2026-12-26, i7-9750H, 1 thread), semi-local part, def2-SVP: HI (N = 31) 9.1 ms, Rb2 at 8 bohr (N = 48) 33 ms; PySCF
-15 and 66 ms. Local part (2026-12-27, same benchmark): HI 0.68 ms, Rb2 0.78 ms; PySCF `type1_by_shell` 6.5 and 20 ms. Not profiled. Shells of a general contraction are integrated separately.
+15 and 66 ms. Local part (2026-12-27, same benchmark): HI 0.68 ms, Rb2 0.78 ms; PySCF `type1_by_shell` 6.5 and 20 ms. Rb2 LANL2DZ (`r^-2`, `r^-1`): local 0.95 ms, semi-local 18 ms. Not profiled. Shells of a general contraction are integrated separately.

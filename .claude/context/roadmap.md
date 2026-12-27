@@ -223,7 +223,7 @@ Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`
 - Result (`qc_jk.md`): AutoAux and Cholesky are accurate enough for the He–H2 tail, def2-universal-JKFIT is not.
 - Left out: direct SCF, parallelism (D15), use of the vectors in MP2/CC (from M10). Not tested: stability analysis with Cholesky integrals.
 
-### F20 Effective core potentials — agreed 2026-12-26; D31, D32, D33, D34
+### F20 Effective core potentials — done 2026-12-27; D31, D32, D33, D34
 Started before M9 and M10 (author, 2026-12-26). An ECP replaces the core electrons of a heavy atom by
 `U(r) = U_L(r) + Σ_{l<L} Σ_m |lm⟩ (U_l(r) − U_L(r)) ⟨lm|`, a local part and semi-local ones that act on one `l` around the atom, each a sum
 of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the largest `l` is the local part, the others already hold the difference).
@@ -244,7 +244,8 @@ of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the la
   3. [x] Local part with `n = 2`: `CorePotential::local_matrix`, overlaps of three Gaussians. Other `n` are the error `UnsupportedLocalPower` until increment 6. (done: ae2d040)
   4. [x] SCF with ECPs (`qc_operator::CorePotentials`, argument of `ScfSystem::new`) and the SAP guess (D34): energies vs. PySCF. (done: f3ca31b)
   5. [x] Input, output, scans, dipole and charges (D33); RbHe⁺ example with counterpoise correction by ghost scans. (done: e922d0a)
-  6. [ ] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL).
+  6. [x] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL): analytical, Boys and Dawson-type functions. RHF RbH LANL2DZ (4.5) −24.0930402750, HI SBKJC-VDZ (3.04)
+     −11.7777618606. (done: 725869f)
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
@@ -560,7 +561,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | later | open |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
-| F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | agreed (2026-12-26), in progress |
+| F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | done (2026-12-27) |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
 | F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | open |
 | F23 | CBS extrapolation | Basis-set-limit interaction energies | recommended | open |
