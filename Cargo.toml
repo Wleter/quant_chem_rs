@@ -2,6 +2,7 @@
 members = [
     "crates/qc_utils",
     "crates/qc_matrix",
+    "crates/qc_tensor",
     "crates/qc_shell",
     "crates/qc_integral",
     "crates/qc_molecule",
@@ -10,6 +11,7 @@ members = [
     "crates/qc_basis",
     "crates/qc_symmetry",
     "crates/qc_jk",
+    "crates/qc_orbital_integrals",
     "crates/qc_iteration",
     "crates/qc_scf",
     "crates/qc_hartree_fock",
@@ -53,6 +55,7 @@ criterion = "0.8.2"
 
 qc_utils = { path = "crates/qc_utils" }
 qc_matrix = { path = "crates/qc_matrix" }
+qc_tensor = { path = "crates/qc_tensor" }
 qc_shell = { path = "crates/qc_shell" }
 qc_integral = { path = "crates/qc_integral" }
 qc_operator = { path = "crates/qc_operator" }
@@ -61,6 +64,7 @@ qc_core_potential = { path = "crates/qc_core_potential" }
 qc_basis = { path = "crates/qc_basis" }
 qc_symmetry = { path = "crates/qc_symmetry" }
 qc_jk = { path = "crates/qc_jk" }
+qc_orbital_integrals = { path = "crates/qc_orbital_integrals" }
 qc_iteration = { path = "crates/qc_iteration" }
 qc_scf = { path = "crates/qc_scf" }
 qc_hartree_fock = { path = "crates/qc_hartree_fock" }

@@ -43,6 +43,7 @@
 mod eigen;
 mod matrix;
 mod ops;
+mod packed;
 mod view;
 
 pub use eigen::{
@@ -50,6 +51,7 @@ pub use eigen::{
     SymmetricEigen,
 };
 pub use matrix::Matrix;
+pub use packed::unpack_symmetric;
 pub use view::{
     MatrixMut,
     MatrixRef,

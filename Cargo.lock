@@ -1528,6 +1528,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_orbital_integrals"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "qc_basis",
+ "qc_integral",
+ "qc_matrix",
+ "qc_shell",
+ "qc_tensor",
+ "qc_utils",
+]
+
+[[package]]
 name = "qc_properties"
 version = "0.1.0"
 dependencies = [
@@ -1603,6 +1616,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "qc_tensor"
+version = "0.1.0"
+dependencies = [
+ "qc_utils",
 ]
 
 [[package]]

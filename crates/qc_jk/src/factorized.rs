@@ -1,11 +1,10 @@
 //! Coulomb and exchange matrices from integrals in the form of products of vectors.
 
-use std::ops::Range;
-
 use qc_integral::EriFactors;
 use qc_matrix::{
     Matrix,
     MatrixRef,
+    unpack_symmetric,
 };
 use qc_shell::AoBasis;
 
@@ -146,7 +145,8 @@ fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
     for start in (0..factors.n_vectors()).step_by(BATCH_SIZE) {
         let batch = start..(start + BATCH_SIZE).min(factors.n_vectors());
         block.resize(n * batch.len() * n, 0.0);
-        unpack_vectors(factors, batch.clone(), &mut block);
+        // L_μλ,P with λ running fastest, then P, then μ.
+        unpack_symmetric(batch.clone().map(|p| factors.vector(p)), n, &mut block);
         let block = MatrixRef::from_column_major_slice(&block, n, batch.len() * n);
         for (terms, exchange) in densities.iter().zip(&mut exchange) {
             for SignedTerms { sign, vectors } in terms.iter().filter(|terms| terms.vectors.ncols() > 0) {
@@ -158,25 +158,6 @@ fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
         }
     }
     exchange
-}
-
-/// Writes `L_μλ,P` for all `λ` and `μ` and the vectors `P` in `batch` to `block`, with `λ` running
-/// fastest, then `P`, then `μ`.
-fn unpack_vectors(factors: &EriFactors<'_>, batch: Range<usize>, block: &mut [f64]) {
-    let n = factors.n_functions();
-    let stride = n * batch.len();
-    for (position, p) in batch.enumerate() {
-        let block = &mut block[n * position..];
-        let mut remaining = factors.vector(p);
-        for i in 0..n {
-            let (row, rest) = remaining.split_at(i + 1);
-            remaining = rest;
-            block[i * stride..][..=i].copy_from_slice(row);
-            for (j, &value) in row.iter().enumerate() {
-                block[j * stride + i] = value;
-            }
-        }
-    }
 }
 
 /// The terms of one sign in `D = Σ_a ± c_a c_aᵀ`.

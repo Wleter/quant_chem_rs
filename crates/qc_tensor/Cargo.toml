@@ -1,0 +1,7 @@
+[package]
+name = "qc_tensor"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+qc_utils = { workspace = true, features = ["memory"] }
