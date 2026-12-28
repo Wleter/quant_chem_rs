@@ -1,4 +1,4 @@
-<!-- synced: 9f31987 -->
+<!-- synced: 5e64482 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
@@ -25,7 +25,12 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `closed_shell`: integrals dressed with T₁, `a → a − Σ_k t_k^a k` in the first and `i → i + Σ_c t_i^c c` in the second index of a pair. Dressed `vvov` and `vvvv` are
   never formed, their parts are in `τ` and `Z_kbij`. Terms `X_ij^ab + X_ji^ba` are computed once (`half_of_doubles`). The equations were derived here; Koch et al. is
   cited for the dressed integrals (the author checked the definition in the paper, 2026-12-28); the grouping of terms is ours, checked against `equations` and PySCF.
-- `ladder`: the `(ac|bd)` are computed for a third of the orbitals `d` at a time (fewer if the budget is tight), with `c ≥ d` only, as fast as all at once.
+- `ladder`: built from `HalfTransformed` `(ij|db)` for a third of the orbitals `d` at a time (vectors: all; fewer if the budget is tight) and pairs `b ≥ d`. `d` is transformed
+  first, so parts repeat only the reading of the integrals. Pairs `ab` are stored with `a` running fastest for each `b`, so that `(ac|bd)` is added in contiguous runs.
+- `closed_shell::Integrals`: all other classes share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
+  need no reordered copies. Quantities with two occupied and two empty orbitals are in the order `iajb` as matrices over pairs (`PairAmplitudes`).
+- `Y_iakc = t_i^d (ad|kc)` is used three times: in F_bc (trace), in D and as the term `t_i^c (ac|jb)`.
+- Buffers of the contractions are not reused: allocating and zeroing them is about 4 % of the time (M11.9 profile).
   Order of the factors: `τ(ij, cd) · V(cd, ab)`; with the integrals first it took up to twice as long.
 - `closed_shell`: singles are a plain `Matrix`, not counted in the memory budget.
 
@@ -48,7 +53,19 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 ## Performance
 
-Criterion, 1 thread, 2026-12-28, light load, before (05e94b9) → after the closed-shell equations over spatial orbitals (M11.7), RHF:
+M11.8 (9f31987) → M11.9, criterion, 1 thread, 2026-12-28, other load ~5, so only the ratios count, RHF:
+
+| System | Setup | Setup, Cholesky | Setup + 5 iterations | One iteration |
+|---|---|---|---|---|
+| 1 water, cc-pVDZ | 6.7 → 4.0 ms | 7.5 → 5.4 ms | 22 → 14 ms | 3.1 → 2.1 ms |
+| 2 waters, cc-pVDZ | 171 → 100 ms | 167 → 139 ms | 538 → 367 ms | 73 → 53 ms |
+| He–H2, aug-cc-pVTZ | 827 → 432 ms | – | 991 → 510 ms | 33 → 16 ms |
+
+Setup of He–H2 in M11.8: ladder 495 ms, the five other classes 126 ms, of which the first half of the transformation about 22 ms each.
+Least memory in `V⁴` numbers: He–H2 between 0.55 and 0.6 (Cholesky 0.6–0.7; not measured before), 2 waters 2.95 → 3.16, mostly `o V³` integrals and the DIIS history.
+Profile of 2 waters (SCF of the benchmark included): matrix products about 45 %, `add_permuted` 16 % (was 25 %), new buffers 4 %.
+
+M11.7, criterion, 1 thread, 2026-12-28, light load, before (05e94b9) → after the closed-shell equations over spatial orbitals (M11.7), RHF:
 
 | System | Setup | Setup + 5 iterations | One iteration |
 |---|---|---|---|
