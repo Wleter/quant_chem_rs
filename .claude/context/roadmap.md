@@ -82,6 +82,8 @@ changes are noted as `Deviation: <what and why>`.
 | D41 | Open-shell CCSD in the input | M11 | decided: `method: "ccsd"` for RHF, UHF and ROHF in M11 (2026-12-27) |
 | D42 | Convergence of CCSD | M11 | decided: amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8 (2026-12-27) |
 | D43 | T₁ diagnostic | M11 | decided: always in the output, no warning (2026-12-27) |
+| D44 | T₁ diagnostic for ROHF | M11 | open |
+| D45 | Vectors (Cholesky, fitting) in CCSD | M11 | open |
 
 | Milestone | Status |
 |-----------|--------|
@@ -640,6 +642,21 @@ H2O cc-pVDZ, SCF with the same vectors 5.2 / 1.1 / 0.26 / 0.02, with exact SCF o
 - **D42 Convergence:** norm of the amplitude change 1e-7, energy change 1e-9 Eₕ, 100 iterations, DIIS history 8, overridable. Probe (PySCF, error in Eₕ at 1e-5 / 1e-6 /
   1e-7): H2O 2e-7 / 3e-9 / 6e-10, N2 at 3.0 bohr 2e-6 / 5e-8 / 3e-8, He–H2 at 6.5 bohr 2e-8 / 5e-9 / 2e-9.
 - **D43 T₁ diagnostic** (Lee, Taylor): always written, no warning, since the usual limit 0.02 is a rule of thumb.
+  UHF: `√(Σ t²/(2N))` over spin orbitals (author, 2026-12-28). Psi4 has no factor 1/2 there, so its UHF values are √2 larger and don't agree with RHF for closed shells.
+  Test of the limit 0.02 (PySCF, 6-31G, 1s frozen, vs. full CI, 2026-12-28), T₁ / error in % of the correlation energy: RHF H2O 0.010 / 1.5, N2 0.012 / 4.0,
+  HF 0.006 / 0.8, HF 1.5 rₑ 0.018 / 1.6, HF 2 rₑ 0.045 / 3.0, BeO 0.056 / 5.5; UHF OH 0.006 / 0.9, NH 0.007 / 0.9, CH2 0.006 / 1.2, BO 0.035 / 4.5, CN 0.097 / 4.9,
+  CH 0.103 / 1.9, OH 1.5 rₑ 0.091 / 2.0, OH 2 rₑ 0.060 / 5.5. For UHF every value above 0.02 comes with spin contamination, and its size doesn't follow the error.
+
+### D44 T₁ diagnostic for ROHF — open
+- **A.** The formula of UHF. It contains the spin polarisation `t_α − t_β` of the closed shells, so harmless molecules reach the limit.
+- **B.** (recommended) Psi4's, attributed to Jayatilaka and Lee (paper not checked): `½ √(Σ/N)`, `Σ` of `(t_α + t_β)²` for closed → empty, `2 t_β²` for closed → open and
+  `2 t_α²` for open → empty. Equal to RHF for closed shells. Both spins must be in the same spatial orbitals, so the semi-canonical amplitudes are rotated back.
+- Same test, A / B / error in %: NH 0.018 / 0.005 / 0.9, CH2 0.021 / 0.007 / 1.2, OH 0.010 / 0.006 / 0.9, CH 0.011 / 0.006 / 1.6, BO 0.036 / 0.029 / 4.4,
+  CN 0.055 / 0.051 / 4.8, OH 1.5 rₑ 0.026 / 0.015 / 1.9, OH 2 rₑ 0.080 / 0.032 / 3.2.
+
+### D45 Vectors in CCSD — open
+- **A.** (recommended for M11.4) All `⟨pq‖rs⟩` are assembled once from the vectors: equations unchanged, `2 V⁴` (RHF) or `3 V⁴` numbers as with exact integrals.
+- **B.** `⟨ab‖ef⟩` from the `M` vectors in batches in every iteration: no `V⁴` in memory, but about `M V⁴` operations beside the `o² V⁴` of the ladder. Fits increment 6.
 
 ---
 
