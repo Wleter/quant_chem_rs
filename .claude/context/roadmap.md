@@ -89,7 +89,7 @@ changes are noted as `Deviation: <what and why>`.
 | D48 | CCSD when these integrals don't fit in memory | M11 | decided: error until C–E of D47 exist (F38, later) (2026-12-28) |
 | D49 | The closed-shell path of the spin-orbital code | M11 | decided: removed, tests compare with `uhf_ccsd` (2026-12-28) |
 | D50 | When symmetry blocks come | M11 | decided: after M11.9, as an own design (2026-12-28) |
-| D51–D56 | Open-shell CCSD: form of the UHF equations, which RCCSD, how, input, references, frozen core | M11 | open (asked 2026-12-28) |
+| D51–D56 | Open-shell CCSD | M11 | decided: Stanton's equations kept for UHF/ROHF; RCCSD of Knowles et al., projection first, then own equations; `variant`, default `rohf_uccsd`; one frozen core for both spins in all ROHF methods (2026-12-28) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -106,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–9 done; next 10, design of open-shell CCSD |
+| M11 CCSD | agreed (2026-12-27), increments 1–10 done; next 11, one frozen core for ROHF |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -306,10 +306,14 @@ threads, restart from the amplitudes of the previous scan point.
   8. [x] Ladder with symmetric and antisymmetric pairs (D47); the closed-shell path of the spin-orbital code is gone (D49). Ladder 2.1–4 times faster, 0.7 instead of 2 `V⁴` numbers needed. (done: 9f31987)
   9. [x] Setup: all classes with an occupied orbital from one pass, the ladder from its own passes; stored in the order the contractions need. Buffers aren't reused, that would save
       at most 4 %. Setup 1.7–1.9 and iterations 1.4–2.1 times faster. (done: 5e64482)
-  10. [ ] Design of open-shell CCSD (author, 2026-12-28, instead of the ladder without `V⁴` numbers, now F38 for later). Two parts, split into increments there:
-      - UHF and ROHF: what M11.7–M11.9 did for closed shells, as far as it applies: one pass for the integrals, storage orders without copies, ladder over pairs (todo).
-      - F17 without triples: partially spin-restricted RCCSD from ROHF.
-  Then symmetry blocks (D50, own design).
+  10. [x] Design of open-shell CCSD (author, 2026-12-28, instead of the ladder without `V⁴` numbers, now F38 for later). Agreed: D51–D56, numbers there.
+  11. [ ] One frozen core for both spins in RMP2 and ROHF-UCCSD, from the closed ROHF orbitals, both separations (D56). Reference values regenerated, projection for T₁ exact.
+  12. [ ] Ladder over pairs for UHF and ROHF: αα and ββ antisymmetric, `(ac|bd)` for αβ stored once (D51); 1.5 instead of 3 `V⁴` numbers. Compared with the plain contraction.
+  13. [ ] Setup of UHF and ROHF: `HalfTransformed` for classes with the same pair, storage orders without copies (todo).
+  14. [ ] RCCSD by projection on `S₊ T|0⟩ = 0` in the spin-orbital code (D52, D53), over orbitals common to both spins; the probe as reference script (D55), checked with the published energies.
+  15. [ ] `variant` in the input (D54), output, scans.
+  16. [ ] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers.
+  Then symmetry blocks (D50, own design); whether before 16 is to be asked after 15.
 
 #### Design of M11.7–M11.9: closed-shell spin-adapted CCSD — agreed 2026-12-28
 - **Goal:** the same energies and T₁ as now for RHF, faster and with a quarter of the memory. No new input entry, no change of the output or of `rhf_ccsd`'s signature.
@@ -741,7 +745,7 @@ of the functions are A″), much more for diatomics. It concerns transformation,
 - **A.** (recommended) After M11.7–M11.9, as an own design: the closed-shell code has few contractions, so blocks are easier to add there, and M11.9 decides the storage order first.
 - **B.** Before: everything is written for blocks once, but the first closed-shell energies come later and both concepts are reviewed together.
 
-### D51–D56 Open-shell CCSD (M11.10) — open
+### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
 RCCSD energies of <https://arxiv.org/abs/2412.11029>, table III (BeH, BH a³Π, CH, NH, OH; cc-pVDZ, 1s frozen, 5 digits; unrestricted: four of five, BeH differs by 1 in the last digit). The paper of Knowles et al. and its erratum
 (J. Chem. Phys. 112, 3106 (2000)) were not read; that their linear terms are spin-adapted is from <https://arxiv.org/abs/2109.12214>.
@@ -750,13 +754,17 @@ RCCSD energies of <https://arxiv.org/abs/2412.11029>, table III (BeH, BH a³Π, 
   Size consistent to 4e-10 Eₕ, both (Li–He, OH–He, NH–H2).
 - Ladder, numpy, one thread, ms, now / UHF over pairs / one set of orbitals: (oα, oβ, V) = (2, 1, 60) 29 / 13 / 6.5; (5, 4, 60) 66 / 31 / 13; (10, 9, 38) 29 / 12 / 6.5. Stored numbers 3 / 1.5 / 0.5 `V⁴`.
 
-- **D51 Form of the UHF and ROHF equations.** A (recommended): keep Stanton's equations and `SpinSum`, change ladder, storage orders and transformation. B: rewrite with T₁-dressed integrals like D46.
-- **D52 Which RCCSD.** A (recommended): partially spin-restricted, Knowles, Hampel, Werner (<https://doi.org/10.1063/1.465990>). B: spin constraints of Szalay and Gauss. C: fully spin-adapted (<https://arxiv.org/abs/2111.04186>).
-- **D53 How RCCSD is computed.** A: projection in the spin-orbital code, no gain in speed. B: own equations over one set of spatial orbitals. C (recommended): A, then B tested against A.
-- **D54 Input.** A (recommended): `variant: "rohf_uccsd" | "rohf_rccsd"` beside `method: "ccsd"`, only for ROHF, default `rohf_uccsd` as now. B: the same, default `rohf_rccsd`. C: separate methods.
-- **D55 Reference values for RCCSD** (not in PySCF). A (recommended): the probe as a reference script, checked with the published energies. B: also Molpro, if the author has access.
-- **D56 Frozen core of RCCSD with `canonical` separation.** One core for both spins is needed, semi-canonical α and β cores differ slightly. A (recommended): the closed ROHF orbitals with the largest core weights.
-  B: only the `rotated` separation. The two CCSD variants then have slightly different cores with A.
+- **D51 Form of the UHF and ROHF equations** — decided: keep Stanton's equations and `SpinSum`, change ladder, storage orders and transformation. Rejected: T₁-dressed integrals like D46, same leading terms, so little
+  speed expected (not measured), and the independent check of `closed_shell` would be lost. Its advantages: fewer terms, and with vectors only these are dressed.
+- **D52 Which RCCSD** — decided: partially spin-restricted, Knowles, Hampel, Werner (<https://doi.org/10.1063/1.465990>): in Molpro, one set of integrals. The author finds the other two promising too: F39.
+- **D53 How RCCSD is computed** — decided: projection in the spin-orbital code first (no gain in speed), then own equations over one set of spatial orbitals, tested against it.
+- **D54 Input** — decided: `variant: "rohf_uccsd" | "rohf_rccsd"` beside `method: "ccsd"`, only for ROHF. The author wanted the more accurate method as default: `rohf_uccsd`.
+  Errors vs. full CI relative to the minimum (OH, NH 6-31G, BeH cc-pVDZ) or to 50 bohr, cm⁻¹, U / R: OH 2.75 bohr 370 / 394, NH 2.4 bohr 103 / 112, BeH 3.2 bohr 102 / 107, 5 bohr −66 / −50;
+  H–H2 aug-cc-pVDZ 4 / 6.5 / 8 bohr 24.2, 2.190, 0.626 / 26.5, 2.206, 0.626; Li–He 6 / 11 bohr 3.97, 0.212 / 3.99, 0.212. To look at again with (T).
+- **D55 Reference values for RCCSD** (not in PySCF) — decided: the probe as a reference script, checked with the published energies.
+- **D56 Frozen core of ROHF methods** — decided: one core for both spins, both separations applied to the closed ROHF orbitals, for RMP2, ROHF-UCCSD and RCCSD. Until M11.11 they are applied to the semi-canonical
+  orbitals of each spin, so α and β cores differ slightly. Reference values change, the projection for T₁ (D44) becomes exact. Rejected: only for RCCSD.
+  ROHF-UCCSD with the common canonical core minus now canonical / rotated, cm⁻¹, cc-pVDZ: OH 1.2 / 1.7, CH2 2.2 / 5.7 (RCCSD − ROHF-UCCSD: 12.6 and 32.7).
 
 ## Feature catalogue
 
@@ -781,7 +789,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | done (M10): RHF, UHF and ROHF, all integral storages, frozen core |
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
-| F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | CCSD: M11.10, (T): later | CCSD part next (author, 2026-12-28) |
+| F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | CCSD: M11.11–16, (T): later | CCSD part agreed (author, 2026-12-28) |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | done (2026-12-27) |
@@ -803,6 +811,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F36 | Maximum overlap method (MOM) | Follow a configuration without symmetry, or through crossings within one symmetry | later | recorded by the author (2026-12-21), not scheduled |
 | F37 | Other rules for generated auxiliary basis sets | Fitting errors controlled by a threshold (atomic Cholesky), or fewer functions; numbers in D30 | later | noted by the author (2026-12-26), not scheduled |
 | F38 | CCSD without integrals over four empty orbitals in memory | Basis sets from quintuple zeta on: ways C, D (vectors) and E (exact integrals) of D47, the best one picked by the numbers of orbitals. To ask before it: the input entry, and whether the default picks by memory and numbers of orbitals | later | wanted by the author, moved from M11.10 (2026-12-28), D47 |
+| F39 | Open-shell CCSD with purer spin | Wave function closer to a spin eigenfunction than in RCCSD. Spin equations of Szalay and Gauss (correct ⟨S²⟩ within a truncated space), or fully spin-adapted (<https://arxiv.org/abs/2111.04186>; published energies for tests in its table VII, long equations, probably generated) | later | found promising by the author (2026-12-28), D52; needs an own design |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution

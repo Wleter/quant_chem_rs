@@ -156,6 +156,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions); symmetry blocks afterwards.
+- Open-shell CCSD (author, 2026-12-28, D51–D56, not implemented yet): spin-orbital equations stay for UHF and ROHF; RCCSD of Knowles et al. as `variant: "rohf_rccsd"`, default `rohf_uccsd`;
+  one frozen core for both spins, from the closed ROHF orbitals, in all ROHF methods (MP2 too).
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
   Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).
