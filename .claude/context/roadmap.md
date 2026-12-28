@@ -105,7 +105,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–7 done, design of 7–10 agreed 2026-12-28 |
+| M11 CCSD | agreed (2026-12-27), increments 1–8 done, design of 7–10 agreed 2026-12-28 |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -302,7 +302,7 @@ threads, restart from the amplitudes of the previous scan point.
   5. [x] Input (`convergence`, `diis_history`, only with `"ccsd"`), output, scans, `collect`; He–H2 and H–H2 test scans against PySCF. (done: 3faf0a6)
   6. [x] Design of closed-shell spin-adapted CCSD: "Design of M11.7–M11.9" below. Agreed (D46–D50).
   7. [x] Closed-shell equations over spatial orbitals (D46), with all `(ac|bd)` stored plainly; compared with the spin-orbital code. Iterations 2.2–2.6 times faster. (done: 0547436)
-  8. [ ] Ladder with symmetric and antisymmetric pairs (D47); the closed-shell path of the spin-orbital code goes (D49).
+  8. [x] Ladder with symmetric and antisymmetric pairs (D47); the closed-shell path of the spin-orbital code is gone (D49). Ladder 2.1–4 times faster, 0.7 instead of 2 `V⁴` numbers needed. (done: 9f31987)
   9. [ ] Setup: all classes of integrals from one pass, stored in the order the contractions need; reordered copies and buffers reused (todo).
   10. [ ] Ladder without `V⁴` numbers in memory: C and D from vectors, E from exact integrals (D47), measured against B; probably one increment for C and D and one for E.
       Open, to ask before it: the input entry that chooses the way, and whether the default picks one by memory and numbers of orbitals.
