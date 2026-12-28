@@ -1444,6 +1444,7 @@ dependencies = [
 name = "qc_coupled_cluster"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "log",
  "qc_basis",
  "qc_hartree_fock",

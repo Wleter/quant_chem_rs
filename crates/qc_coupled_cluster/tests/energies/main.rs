@@ -4,6 +4,7 @@
 use qc_basis::test_utils::{
     CC_PVDZ,
     CC_PVDZ_HCNO,
+    DEF2_UNIVERSAL_JKFIT,
     STO_3G,
     ao_basis,
     molecule,
@@ -14,17 +15,34 @@ use qc_coupled_cluster::{
     CcsdResult,
     CcsdSettings,
     rhf_ccsd,
+    rohf_ccsd,
     uhf_ccsd,
 };
 use qc_hartree_fock::{
+    RohfSettings,
     UhfSettings,
     rhf,
+    rohf,
     uhf,
 };
-use qc_integral::EriTensor;
-use qc_jk::InCoreJk;
+use qc_integral::{
+    EriFactors,
+    EriTensor,
+};
+use qc_jk::{
+    FactorizedJk,
+    InCoreJk,
+    JkBuilder,
+};
 use qc_molecule::Molecule;
 use qc_operator::CorePotentials;
+use qc_orbital_integrals::{
+    CoreSelection,
+    CoreSeparation,
+    EriSource,
+    FrozenCore,
+    FrozenCoreError,
+};
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -48,11 +66,25 @@ mod reference_values;
 
 use reference_values::{
     CH2_CC_PVDZ,
+    FROZEN_H2O_CANONICAL,
+    FROZEN_H2O_ROTATED,
+    FROZEN_OH_CANONICAL,
+    FROZEN_OH_ROTATED,
+    FROZEN_ROHF_CH2_CANONICAL,
+    FROZEN_ROHF_CH2_ROTATED,
+    FROZEN_ROHF_OH_CANONICAL,
+    FROZEN_ROHF_OH_ROTATED,
     H2_CC_PVDZ,
     H2O_CC_PVDZ,
+    H2O_FITTED,
     H2O_STO_3G,
     O2_CC_PVDZ,
     OH_CC_PVDZ,
+    OH_FITTED,
+    ROHF_CH2_CC_PVDZ,
+    ROHF_O2_CC_PVDZ,
+    ROHF_OH_CC_PVDZ,
+    ROHF_OH_FITTED,
 };
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
@@ -76,7 +108,7 @@ const TIGHT: CcsdSettings = CcsdSettings {
 /// Absolute tolerance against PySCF, in Eₕ. PySCF's gradient is converged to 1e-9.
 const PYSCF_TOLERANCE: f64 = 1e-9;
 
-/// A molecule with its energies in Eₕ, all electrons correlated.
+/// A molecule with its energies in Eₕ.
 struct CcsdReference {
     /// Symbols and positions in bohr.
     atoms: &'static [(&'static str, [f64; 3])],
@@ -116,7 +148,7 @@ fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (S
 fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-    let ccsd = rhf_ccsd(&reference, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
     (reference.energy, ccsd)
 }
 
@@ -124,8 +156,54 @@ fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64
 fn unrestricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let ccsd = uhf_ccsd(&reference, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    let ccsd = uhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
     (reference.energy, ccsd)
+}
+
+/// The ROHF energy and the CCSD solution, both tightly converged.
+fn restricted_open(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
+    let (system, mut jk) = setup(molecule, basis, symmetry);
+    solve(Method::Rohf, &system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Method {
+    Rhf,
+    Uhf,
+    Rohf,
+}
+
+/// The Hartree–Fock energy and the CCSD solution, both tightly converged, with the integrals `eri`
+/// of `jk` in both.
+fn solve<J: JkBuilder>(
+    method: Method,
+    system: &ScfSystem<'_>,
+    jk: &mut J,
+    eri: impl for<'a> Fn(&'a J) -> EriSource<'a>,
+    core: &FrozenCore,
+) -> (f64, CcsdResult) {
+    let budget = MemoryBudget::unlimited();
+    match method {
+        Method::Rhf => {
+            let reference = rhf(system, jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+            (
+                reference.energy,
+                rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap(),
+            )
+        }
+        Method::Uhf => {
+            let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+            (
+                reference.energy,
+                uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap(),
+            )
+        }
+        Method::Rohf => {
+            let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
+            let reference = result.semicanonical(system, jk).unwrap();
+            (result.energy, rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
+        }
+    }
 }
 
 #[test]
@@ -153,6 +231,105 @@ fn test_oxygen_vs_pyscf() {
     // With D∞h, the degenerate π orbitals are other combinations than PySCF's.
     let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
     O2_CC_PVDZ.check("O2", unrestricted(&molecule, &basis, &Symmetry::detect(&molecule, &basis)));
+}
+
+#[test]
+fn test_restricted_open_shells_vs_pyscf() {
+    for (name, reference) in [("OH", &ROHF_OH_CC_PVDZ), ("CH2", &ROHF_CH2_CC_PVDZ)] {
+        let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+        reference.check(name, restricted_open(&molecule, &basis, &Symmetry::None));
+    }
+}
+
+#[test]
+fn test_restricted_open_oxygen_vs_pyscf() {
+    let (molecule, basis) = ROHF_O2_CC_PVDZ.system(CC_PVDZ_HCNO);
+    let symmetry = Symmetry::detect(&molecule, &basis);
+    ROHF_O2_CC_PVDZ.check("O2", restricted_open(&molecule, &basis, &symmetry));
+}
+
+#[test]
+fn test_frozen_core_vs_pyscf() {
+    for (method, canonical, rotated) in [
+        (Method::Rhf, &FROZEN_H2O_CANONICAL, &FROZEN_H2O_ROTATED),
+        (Method::Uhf, &FROZEN_OH_CANONICAL, &FROZEN_OH_ROTATED),
+        (Method::Rohf, &FROZEN_ROHF_OH_CANONICAL, &FROZEN_ROHF_OH_ROTATED),
+        (Method::Rohf, &FROZEN_ROHF_CH2_CANONICAL, &FROZEN_ROHF_CH2_ROTATED),
+    ] {
+        let (molecule, basis) = canonical.system(CC_PVDZ_HCNO);
+        let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+        for (reference, separation) in [(canonical, CoreSeparation::Canonical), (rotated, CoreSeparation::Rotated)] {
+            let core = FrozenCore::new(&system, &CoreSelection::Standard, separation, &MemoryBudget::unlimited()).unwrap();
+            let computed = solve(method, &system, &mut jk, |jk| jk.eri().into(), &core);
+            reference.check(&format!("{method:?}, {separation:?}, {:?}", reference.atoms[0].0), computed);
+        }
+    }
+}
+
+#[test]
+fn test_everything_frozen() {
+    let (helium, basis) = system(&[("He", [0.0; 3])], 1, CC_PVDZ_H_HE);
+    let (system, mut jk) = setup(&helium, &basis, &Symmetry::None);
+    let one = CoreSelection::PerElement([(helium.atoms()[0].element, 1)].into());
+    let core = FrozenCore::new(&system, &one, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
+    for method in [Method::Rhf, Method::Uhf, Method::Rohf] {
+        let (_, ccsd) = solve(method, &system, &mut jk, |jk| jk.eri().into(), &core);
+        assert_eq!((ccsd.correlation_energy, ccsd.t1_diagnostic), (0.0, 0.0), "{method:?}");
+    }
+}
+
+#[test]
+fn test_unfitting_core_is_an_error() {
+    // Five orbitals fill the shells 1s, 2s and 2p, but only three have an electron of spin down.
+    let (oxygen, basis) = system(&[("O", [0.0; 3])], 3, CC_PVDZ);
+    let (system, mut jk) = setup(&oxygen, &basis, &Symmetry::None);
+    let all = CoreSelection::PerElement([(oxygen.atoms()[0].element, 5)].into());
+    let core = FrozenCore::new(&system, &all, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let error = uhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            CcsdError::FrozenCore(FrozenCoreError::TooFewOccupied { frozen: 5, occupied: 3 })
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn test_density_fitting_vs_pyscf() {
+    for (method, reference) in [
+        (Method::Rhf, &H2O_FITTED),
+        (Method::Uhf, &OH_FITTED),
+        (Method::Rohf, &ROHF_OH_FITTED),
+    ] {
+        let (molecule, basis) = reference.system(CC_PVDZ);
+        let (system, _) = setup(&molecule, &basis, &Symmetry::None);
+        let auxiliary = ao_basis(&molecule, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+        let factors = EriFactors::density_fitting(&basis, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+        let mut jk = FactorizedJk::new(factors);
+        let computed = solve(method, &system, &mut jk, |jk| jk.factors().into(), &FrozenCore::none());
+        reference.check(&format!("{method:?}"), computed);
+    }
+}
+
+#[test]
+fn test_cholesky_converges_to_exact_integrals() {
+    for (method, reference) in [(Method::Rhf, &H2O_CC_PVDZ), (Method::Rohf, &ROHF_OH_CC_PVDZ)] {
+        let (molecule, basis) = reference.system(CC_PVDZ);
+        let (system, _) = setup(&molecule, &basis, &Symmetry::None);
+        for threshold in [1e-4, 1e-6, 1e-8] {
+            let mut jk = FactorizedJk::new(EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap());
+            let (_, ccsd) = solve(method, &system, &mut jk, |jk| jk.factors().into(), &FrozenCore::none());
+            assert_approx_eq!(abs => ccsd.correlation_energy, reference.correlation, threshold, "{method:?}, {threshold:e}");
+        }
+    }
+}
+
+#[test]
+fn test_restricted_open_closed_shell_is_restricted() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    H2O_CC_PVDZ.check("H2O", restricted_open(&water, &basis, &Symmetry::detect(&water, &basis)));
 }
 
 #[test]
@@ -191,6 +368,8 @@ fn test_one_electron_has_no_correlation() {
     let (hydrogen, basis) = system(&[("H", [0.0; 3])], 2, CC_PVDZ);
     let (_, ccsd) = unrestricted(&hydrogen, &basis, &Symmetry::None);
     assert_approx_eq!(abs => ccsd.correlation_energy, 0.0, 1e-14);
+    let (_, ccsd) = restricted_open(&hydrogen, &basis, &Symmetry::None);
+    assert_approx_eq!(abs => ccsd.correlation_energy, 0.0, 1e-14);
 }
 
 #[test]
@@ -218,7 +397,14 @@ fn test_extrapolation_needs_fewer_iterations() {
             diis_history,
             ..settings
         };
-        let ccsd = rhf_ccsd(&reference, jk.eri(), &settings, &MemoryBudget::unlimited()).unwrap();
+        let ccsd = rhf_ccsd(
+            &reference,
+            &FrozenCore::none(),
+            jk.eri(),
+            &settings,
+            &MemoryBudget::unlimited(),
+        )
+        .unwrap();
         // The solution is the same, to the precision of these thresholds.
         assert_approx_eq!(abs => ccsd.correlation_energy, H2O_CC_PVDZ.correlation, 1e-8, "history {diis_history}");
         ccsd.n_iterations
@@ -241,7 +427,7 @@ fn test_history_is_reserved_from_the_budget() {
             diis_history,
         };
         let budget = MemoryBudget::new(limit);
-        let result = rhf_ccsd(&reference, jk.eri(), &settings, &budget);
+        let result = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget);
         assert_eq!(budget.used(), 0);
         result
     };
@@ -265,7 +451,7 @@ fn test_not_converged() {
     let budget = MemoryBudget::unlimited();
     let run = |convergence| {
         let settings = CcsdSettings { convergence, ..TIGHT };
-        rhf_ccsd(&reference, jk.eri(), &settings, &budget)
+        rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget)
     };
     let after = |max_iterations| {
         let convergence = CcsdConvergence {
@@ -324,8 +510,8 @@ fn test_memory_budget() {
     let run = |limit| {
         let budget = MemoryBudget::new(limit);
         let results = [
-            rhf_ccsd(&restricted, jk.eri(), &settings, &budget),
-            uhf_ccsd(&unrestricted, jk.eri(), &settings, &budget),
+            rhf_ccsd(&restricted, &FrozenCore::none(), jk.eri(), &settings, &budget),
+            uhf_ccsd(&unrestricted, &FrozenCore::none(), jk.eri(), &settings, &budget),
         ];
         assert_eq!(budget.used(), 0, "{limit} bytes");
         results.map(|result| match result {

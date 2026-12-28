@@ -1,8 +1,11 @@
 //! The CCSD energy and amplitude equations.
 
-use qc_integral::EriTensor;
 use qc_iteration::DiisVector;
-use qc_orbital_integrals::CorrelatedOrbitals;
+use qc_matrix::Matrix;
+use qc_orbital_integrals::{
+    CorrelatedOrbitals,
+    EriSource,
+};
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -113,7 +116,7 @@ impl<'a> CcsdEquations<'a> {
     /// each and have no Fock matrix elements between occupied and empty ones.
     pub(crate) fn restricted(
         orbitals: &'a CorrelatedOrbitals,
-        eri: &EriTensor<'_>,
+        eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         Self::new([orbitals, orbitals], true, eri, budget)
@@ -124,16 +127,36 @@ impl<'a> CcsdEquations<'a> {
     pub(crate) fn unrestricted(
         alpha: &'a CorrelatedOrbitals,
         beta: &'a CorrelatedOrbitals,
-        eri: &EriTensor<'_>,
+        eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         Self::new([alpha, beta], false, eri, budget)
     }
 
+    /// Returns the equations for the given orbitals of spin up and spin down, with the Fock
+    /// matrices `focks` of both spins over the basis functions. Their elements between occupied and
+    /// empty orbitals are taken into account, those within the two sets must be diagonal.
+    pub(crate) fn with_coupling(
+        alpha: &'a CorrelatedOrbitals,
+        beta: &'a CorrelatedOrbitals,
+        focks: [&Matrix; 2],
+        eri: EriSource<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let mut equations = Self::new([alpha, beta], false, eri, budget)?;
+        for block in &mut equations.coupling.blocks {
+            let spin = block.spins[0] as usize;
+            let orbitals = equations.orbitals[spin];
+            let coupling = orbitals.occupied.transpose() * focks[spin] * &orbitals.empty;
+            block.values.copy_from_slice(coupling.as_slice());
+        }
+        Ok(equations)
+    }
+
     fn new(
         orbitals: [&'a CorrelatedOrbitals; 2],
         closed_shell: bool,
-        eri: &EriTensor<'_>,
+        eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let counts = OrbitalCounts {
@@ -351,6 +374,7 @@ impl<'a> CcsdEquations<'a> {
 
 #[cfg(test)]
 mod tests {
+    use qc_integral::EriTensor;
     use qc_matrix::Matrix;
     use qc_shell::{
         AoBasis,
@@ -622,7 +646,10 @@ mod tests {
         let budget = MemoryBudget::unlimited();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let (alpha, beta) = (orbitals(3, 0.2), orbitals(2, 1.5));
-        check_equations(CcsdEquations::unrestricted(&alpha, &beta, &eri, &budget).unwrap(), &eri);
+        check_equations(
+            CcsdEquations::unrestricted(&alpha, &beta, (&eri).into(), &budget).unwrap(),
+            &eri,
+        );
     }
 
     #[test]
@@ -631,7 +658,32 @@ mod tests {
         let budget = MemoryBudget::unlimited();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let orbitals = orbitals(2, 0.2);
-        check_equations(CcsdEquations::restricted(&orbitals, &eri, &budget).unwrap(), &eri);
+        check_equations(CcsdEquations::restricted(&orbitals, (&eri).into(), &budget).unwrap(), &eri);
+    }
+
+    #[test]
+    fn test_coupling_from_fock_matrices() {
+        let basis = basis();
+        let budget = MemoryBudget::unlimited();
+        let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        let (alpha, beta) = (orbitals(3, 0.2), orbitals(2, 1.5));
+        let focks = [0.7, 2.2].map(|seed| Matrix::from_fn(5, 5, |i, j| (seed + (i * j) as f64 + (i + j) as f64).cos()));
+        let [f_alpha, f_beta] = &focks;
+        let equations = CcsdEquations::with_coupling(&alpha, &beta, [f_alpha, f_beta], (&eri).into(), &budget).unwrap();
+        for (spin, orbitals, fock) in [(Spin::Alpha, &alpha, f_alpha), (Spin::Beta, &beta, f_beta)] {
+            for i in 0..orbitals.occupied.ncols() {
+                for a in 0..orbitals.empty.ncols() {
+                    let mut expected = 0.0;
+                    for mu in 0..5 {
+                        for nu in 0..5 {
+                            expected += orbitals.occupied[(mu, i)] * fock[(mu, nu)] * orbitals.empty[(nu, a)];
+                        }
+                    }
+                    let computed = equations.coupling.element(&[(i, spin), (a, spin)]);
+                    assert_approx_eq!(abs => computed, expected, 1e-13, "{spin:?} {i} {a}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -3,6 +3,11 @@
 //!
 //! - [`rhf_ccsd`] computes the correlation energy for a restricted Hartree–Fock solution.
 //! - [`uhf_ccsd`] computes it for an unrestricted one.
+//! - [`rohf_ccsd`] computes it for a restricted open-shell one.
+//!
+//! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons. The integrals
+//! over basis functions are exact or products of vectors, see
+//! [`EriSource`](qc_orbital_integrals::EriSource).
 //!
 //! The wave function is `exp(T₁ + T₂)` applied to the Hartree–Fock determinant. `T₁` excites single
 //! electrons with the amplitudes `t_i^a`, and `T₂` pairs of electrons with the amplitudes
@@ -30,5 +35,6 @@ pub use ccsd::{
     CcsdResult,
     CcsdSettings,
     rhf_ccsd,
+    rohf_ccsd,
     uhf_ccsd,
 };

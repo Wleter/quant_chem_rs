@@ -2,9 +2,9 @@
 
 use std::cmp::Reverse;
 
-use qc_integral::EriTensor;
 use qc_orbital_integrals::{
     CorrelatedOrbitals,
+    EriSource,
     transform,
 };
 use qc_tensor::{
@@ -48,9 +48,10 @@ pub(crate) struct Integrals {
 
 impl Integrals {
     /// Computes the integrals over `orbitals`, those of spin up and of spin down, from the
-    /// integrals `eri` over the basis functions.
+    /// integrals `eri` over the basis functions. Integrals given by vectors are assembled
+    /// completely.
     pub(crate) fn new(
-        eri: &EriTensor<'_>,
+        eri: EriSource<'_>,
         orbitals: [&CorrelatedOrbitals; 2],
         counts: OrbitalCounts,
         budget: &MemoryBudget,
@@ -87,7 +88,7 @@ struct Use {
 /// both terms of the same block, are transformed once.
 fn antisymmetrized(
     labels: &str,
-    eri: &EriTensor<'_>,
+    eri: EriSource<'_>,
     orbitals: [&CorrelatedOrbitals; 2],
     counts: OrbitalCounts,
     budget: &MemoryBudget,

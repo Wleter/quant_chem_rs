@@ -3,14 +3,25 @@
 use log::debug;
 use qc_hartree_fock::{
     RhfResult,
+    SemicanonicalOrbitals,
+    SpinOrbitals,
     UhfResult,
 };
-use qc_integral::EriTensor;
 use qc_iteration::Diis;
-use qc_matrix::EigenError;
+use qc_matrix::{
+    EigenError,
+    Matrix,
+    MatrixRef,
+};
+use qc_operator::{
+    OperatorMatrix,
+    overlap,
+};
 use qc_orbital_integrals::{
     CorrelatedOrbitals,
+    EriSource,
     FrozenCore,
+    FrozenCoreError,
 };
 use qc_utils::memory::{
     MemoryBudget,
@@ -18,7 +29,11 @@ use qc_utils::memory::{
 };
 use thiserror::Error;
 
-use crate::equations::CcsdEquations;
+use crate::equations::{
+    Amplitudes,
+    CcsdEquations,
+};
+use crate::spin_tensor::SpinTensor;
 
 /// When the CCSD iterations stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,10 +98,20 @@ pub struct CcsdResult {
     /// The T₁ diagnostic of Lee and Taylor (<https://doi.org/10.1002/qua.560360824>), a measure of
     /// how well a single determinant describes the molecule.
     ///
-    /// It is `√(Σ_ia (t_i^a)² / (2 N))` over the spin orbitals, with the number `N` of correlated
-    /// electrons. For a closed shell this is the original definition, `√(Σ_ia (t_i^a)² / N)` over
-    /// the spatial orbitals. As a rule of thumb, CCSD is less reliable for closed shells above
-    /// 0.02.
+    /// With the number `N` of correlated electrons, it is
+    ///
+    /// - `√(Σ_ia (t_i^a)² / N)` over spatial orbitals for a closed shell, the original definition,
+    /// - `√(Σ_ia (t_i^a)² / (2 N))` over spin orbitals for unrestricted orbitals. Some programs,
+    ///   such as Psi4, leave out the 2, which gives values larger by `√2`.
+    /// - `½ √(S / N)` for restricted open-shell orbitals, as in Psi4. With the amplitudes `α_ia` of
+    ///   spin up and `β_ia` of spin down over spatial orbitals, `S` is the sum of `(α_ia + β_ia)²`
+    ///   for closed `i` and empty `a`, `2 β_ia²` for closed `i` and open `a`, and `2 α_ia²` for
+    ///   open `i` and empty `a`. The difference of both spins in the closed shells is left out,
+    ///   because it describes their spin polarisation and not a failure of the single determinant.
+    ///
+    /// All agree for a closed shell. As a rule of thumb, CCSD is less reliable for closed shells
+    /// above 0.02. Large values for unrestricted orbitals mostly show spin contamination, and their
+    /// size says little about the error of the energy.
     pub t1_diagnostic: f64,
     /// The number of iterations.
     pub n_iterations: usize,
@@ -95,6 +120,9 @@ pub struct CcsdResult {
 /// Error returned if a CCSD energy cannot be computed.
 #[derive(Debug, Error)]
 pub enum CcsdError {
+    /// The frozen core doesn't fit the orbitals.
+    #[error(transparent)]
+    FrozenCore(#[from] FrozenCoreError),
     /// The iterations didn't meet the thresholds of the [`CcsdConvergence`].
     #[error(
         "CCSD not converged after {iterations} iterations: last energy change {energy_change:e} Eₕ, \
@@ -117,11 +145,11 @@ pub enum CcsdError {
     Memory(#[from] MemoryError),
 }
 
-/// Returns the CCSD correlation energy of the restricted Hartree–Fock solution `reference`, with
-/// all electrons correlated.
+/// Returns the CCSD correlation energy of the restricted Hartree–Fock solution `reference`.
 ///
-/// `eri` must have the integrals over the basis functions of `reference`, normally those of its
-/// Hartree–Fock calculation.
+/// The orbitals of `core` are left out of the occupied orbitals, [`FrozenCore::none`] correlates
+/// all electrons. `eri` must have the integrals over the basis functions of `reference`, normally
+/// those of its Hartree–Fock calculation.
 ///
 /// # Method
 ///
@@ -129,8 +157,8 @@ pub enum CcsdError {
 /// iterated from the amplitudes of MP2 until the changes of the energy and of the amplitudes are
 /// below the thresholds of `settings`. Each iteration starts from the combination of the earlier
 /// amplitudes for which the same combination of their changes is smallest (DIIS, Scuseria, Lee and
-/// Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is logged at debug level. An iteration takes
-/// of the order of `n_occ² n_empty⁴` operations.
+/// Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is logged at debug
+/// level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
 ///
 /// The amplitudes are those of spin orbitals, of which only the combinations of spins `αα` and `αβ`
 /// are computed, because the others are equal.
@@ -141,6 +169,9 @@ pub enum CcsdError {
 /// be converged to a smaller commutator than the Hartree–Fock energy alone needs. For two electrons
 /// CCSD is exact in the given basis.
 ///
+/// With vectors of a Cholesky decomposition or density fitting as `eri`, the energy also has their
+/// error, as in MP2.
+///
 /// The iterations can diverge if occupied and empty orbitals are close in energy, as in stretched
 /// bonds.
 ///
@@ -150,8 +181,13 @@ pub enum CcsdError {
 /// `2 n_empty⁴` numbers, and half as many more while they are computed. The DIIS history takes up
 /// to `4 n_occ² n_empty²` numbers per iteration kept.
 ///
+/// Vectors as `eri` don't reduce the memory, because all integrals over orbitals are assembled from
+/// them.
+///
 /// # Errors
 ///
+/// - [`CcsdError::FrozenCore`] if `core` can't be separated from the other occupied orbitals (see
+///   [`CorrelatedOrbitals::new`]).
 /// - [`CcsdError::NotConverged`] if the thresholds are not met within
 ///   [`CcsdConvergence::max_iterations`], or if the iterations diverge.
 /// - [`CcsdError::Eigen`] if the extrapolation fails.
@@ -159,7 +195,7 @@ pub enum CcsdError {
 ///
 /// # Panics
 ///
-/// Panics if `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
 ///
 /// # Examples
 ///
@@ -178,6 +214,7 @@ pub enum CcsdError {
 /// #     Molecule,
 /// # };
 /// # use qc_operator::CorePotentials;
+/// use qc_orbital_integrals::FrozenCore;
 /// # use qc_scf::{
 /// #     Convergence,
 /// #     ScfSettings,
@@ -217,29 +254,30 @@ pub enum CcsdError {
 ///     energy: 1e-9,
 ///     max_iterations: 100,
 /// });
-/// let ccsd = rhf_ccsd(&reference, jk.eri(), &settings, &budget)?;
+/// let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget)?;
 ///
 /// // Szabo and Ostlund, section 4.1, have −0.0206 for the exact correlation energy.
 /// assert!((ccsd.correlation_energy - (-0.0206)).abs() < 1e-4);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn rhf_ccsd(
+pub fn rhf_ccsd<'a>(
     reference: &RhfResult,
-    eri: &EriTensor<'_>,
+    core: &FrozenCore,
+    eri: impl Into<EriSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
-    let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &FrozenCore::none())
-        .expect("there is no core to separate");
-    solve(&CcsdEquations::restricted(&orbitals, eri, budget)?, settings)
+    let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
+    let equations = CcsdEquations::restricted(&orbitals, eri.into(), budget)?;
+    Ok(solve(&equations, settings)?.result(&equations))
 }
 
-/// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`, with
-/// all electrons correlated.
+/// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.
 ///
-/// `eri` must have the integrals over the basis functions of `reference`. The method and its
-/// accuracy are those of [`rhf_ccsd`], with separate amplitudes for the combinations of spins `αα`,
-/// `αβ` and `ββ`. An iteration takes about twice as long as for a closed shell of the same size.
+/// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
+/// integrals over the basis functions of `reference`. The method and its accuracy are those of
+/// [`rhf_ccsd`], with separate amplitudes for the combinations of spins `αα`, `αβ` and `ββ`. An
+/// iteration takes about twice as long as for a closed shell of the same size.
 ///
 /// # Memory
 ///
@@ -249,27 +287,125 @@ pub fn rhf_ccsd(
 ///
 /// # Errors
 ///
-/// - [`CcsdError::NotConverged`] if the thresholds are not met within
-///   [`CcsdConvergence::max_iterations`], or if the iterations diverge.
-/// - [`CcsdError::Memory`] if the tensors don't fit in the budget.
+/// The same as for [`rhf_ccsd`].
 ///
 /// # Panics
 ///
-/// Panics if `eri` and `reference` have different numbers of basis functions.
-pub fn uhf_ccsd(
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
-    eri: &EriTensor<'_>,
+    core: &FrozenCore,
+    eri: impl Into<EriSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
-    let [alpha, beta] = [&reference.alpha, &reference.beta].map(|set| {
-        CorrelatedOrbitals::new(&set.orbitals, &set.occupied, &FrozenCore::none()).expect("there is no core to separate")
+    let (alpha, beta) = correlated_orbitals(&reference.alpha, &reference.beta, core)?;
+    let equations = CcsdEquations::unrestricted(&alpha, &beta, eri.into(), budget)?;
+    Ok(solve(&equations, settings)?.result(&equations))
+}
+
+/// Returns the CCSD correlation energy of a restricted open-shell Hartree–Fock solution with the
+/// semi-canonical orbitals `reference` (see
+/// [`RohfResult::semicanonical`](qc_hartree_fock::RohfResult::semicanonical)).
+///
+/// The amplitudes of both spins are independent, as in [`uhf_ccsd`]. Several other definitions of
+/// CCSD exist for such a solution, which restrict the amplitudes to keep the total spin of the wave
+/// function and give slightly different energies. The Fock matrices have elements between occupied
+/// and empty orbitals, which enter the equations.
+///
+/// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
+/// integrals over the basis functions of `reference`. For a closed shell the energy is that of
+/// [`rhf_ccsd`]. Method, accuracy, time and memory are otherwise those of [`uhf_ccsd`].
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+pub fn rohf_ccsd<'a>(
+    reference: &SemicanonicalOrbitals,
+    core: &FrozenCore,
+    eri: impl Into<EriSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdResult, CcsdError> {
+    let eri = eri.into();
+    let SemicanonicalOrbitals { alpha, beta } = reference;
+    let focks = [&alpha.fock, &beta.fock];
+    let (alpha, beta) = correlated_orbitals(&alpha.orbitals, &beta.orbitals, core)?;
+    let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
+    let solution = solve(&equations, settings)?;
+    let overlap = eri.basis().matrix(&overlap());
+    Ok(CcsdResult {
+        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, [&alpha, &beta], &overlap),
+        ..solution.result(&equations)
+    })
+}
+
+/// Returns the correlated orbitals of spin up and of spin down.
+fn correlated_orbitals(
+    alpha: &SpinOrbitals,
+    beta: &SpinOrbitals,
+    core: &FrozenCore,
+) -> Result<(CorrelatedOrbitals, CorrelatedOrbitals), FrozenCoreError> {
+    let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
+    Ok((correlated(alpha)?, correlated(beta)?))
+}
+
+/// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].
+///
+/// `orbitals` are the semi-canonical ones of spin up and spin down, which differ, and `overlap` is
+/// the overlap matrix of the basis functions. The closed orbitals are those occupied by spin down,
+/// the orbitals empty for both spins those empty for spin up. The amplitudes of the other spin are
+/// projected on them, and what the projection leaves out belongs to the open orbitals.
+fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
+    let [alpha, beta] = orbitals;
+    let n_electrons = alpha.occupied.ncols() + beta.occupied.ncols();
+    if n_electrons == 0 {
+        return 0.0;
+    }
+    let [t_alpha, t_beta] = [0, 1].map(|spin| {
+        let block = &singles.blocks[spin];
+        MatrixRef::from_column_major_slice(&block.values, block.dims[0], block.dims[1])
     });
-    solve(&CcsdEquations::unrestricted(&alpha, &beta, eri, budget)?, settings)
+    let square = |matrix: MatrixRef<'_>| {
+        let matrix = matrix.to_owned();
+        matrix.elementwise_dot(&matrix)
+    };
+    let closed = beta.occupied.transpose() * overlap * &alpha.occupied;
+    let empty = beta.empty.transpose() * overlap * &alpha.empty;
+    let closed_alpha = closed * t_alpha;
+    let empty_beta = t_beta * empty;
+    let from_open = square(t_alpha) - square(closed_alpha.as_ref());
+    let to_open = square(t_beta) - square(empty_beta.as_ref());
+    let sum = square((closed_alpha + empty_beta).as_ref()) + 2.0 * (from_open + to_open);
+    0.5 * (sum / n_electrons as f64).sqrt()
+}
+
+/// The converged amplitudes.
+struct Solution<'a> {
+    amplitudes: Amplitudes<'a>,
+    energy: f64,
+    n_iterations: usize,
+}
+
+impl Solution<'_> {
+    /// Returns the result, with the T₁ diagnostic over spin orbitals.
+    fn result(&self, equations: &CcsdEquations<'_>) -> CcsdResult {
+        // Without electrons there are no amplitudes either.
+        let n_electrons = equations.n_electrons().max(1) as f64;
+        CcsdResult {
+            correlation_energy: self.energy,
+            t1_diagnostic: self.amplitudes.singles_norm() / (2.0 * n_electrons).sqrt(),
+            n_iterations: self.n_iterations,
+        }
+    }
 }
 
 /// Iterates `equations` from the amplitudes of first-order perturbation theory.
-fn solve(equations: &CcsdEquations<'_>, settings: &CcsdSettings) -> Result<CcsdResult, CcsdError> {
+fn solve<'a>(equations: &CcsdEquations<'a>, settings: &CcsdSettings) -> Result<Solution<'a>, CcsdError> {
     let convergence = &settings.convergence;
     let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history));
     let mut amplitudes = equations.first_order_amplitudes()?;
@@ -290,11 +426,9 @@ fn solve(equations: &CcsdEquations<'_>, settings: &CcsdSettings) -> Result<CcsdR
              amplitudes {amplitude_change:.1e}"
         );
         if energy_change < convergence.energy && amplitude_change < convergence.amplitudes {
-            // Without electrons there are no amplitudes either.
-            let n_electrons = equations.n_electrons().max(1) as f64;
-            return Ok(CcsdResult {
-                correlation_energy: energy,
-                t1_diagnostic: updated.singles_norm() / (2.0 * n_electrons).sqrt(),
+            return Ok(Solution {
+                amplitudes: updated,
+                energy,
                 n_iterations: iterations,
             });
         }
@@ -325,6 +459,7 @@ mod tests {
         rhf,
         uhf,
     };
+    use qc_integral::EriTensor;
     use qc_jk::InCoreJk;
     use qc_mp2::{
         rhf_mp2,
@@ -365,7 +500,7 @@ mod tests {
             let (computed, expected) = if multiplicity == 1 {
                 let reference = rhf(&system, &mut jk, &ScfSettings::new(convergence)).unwrap();
                 let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &none).unwrap();
-                let equations = CcsdEquations::restricted(&orbitals, jk.eri(), &budget).unwrap();
+                let equations = CcsdEquations::restricted(&orbitals, jk.eri().into(), &budget).unwrap();
                 (
                     first_energy(equations),
                     rhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
@@ -374,7 +509,7 @@ mod tests {
                 let reference = uhf(&system, &mut jk, &UhfSettings::new(convergence)).unwrap();
                 let [alpha, beta] = [&reference.alpha, &reference.beta]
                     .map(|set| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, &none).unwrap());
-                let equations = CcsdEquations::unrestricted(&alpha, &beta, jk.eri(), &budget).unwrap();
+                let equations = CcsdEquations::unrestricted(&alpha, &beta, jk.eri().into(), &budget).unwrap();
                 (
                     first_energy(equations),
                     uhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
