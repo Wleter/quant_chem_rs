@@ -89,6 +89,7 @@ changes are noted as `Deviation: <what and why>`.
 | D48 | CCSD when these integrals don't fit in memory | M11 | decided: error until C–E of D47 exist (F38, later) (2026-12-28) |
 | D49 | The closed-shell path of the spin-orbital code | M11 | decided: removed, tests compare with `uhf_ccsd` (2026-12-28) |
 | D50 | When symmetry blocks come | M11 | decided: after M11.9, as an own design (2026-12-28) |
+| D51–D56 | Open-shell CCSD: form of the UHF equations, which RCCSD, how, input, references, frozen core | M11 | open (asked 2026-12-28) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -739,6 +740,23 @@ Todo of high priority (author). Zero blocks reduce memory and operations. Estima
 of the functions are A″), much more for diatomics. It concerns transformation, tensors and both CCSD codes. CCSD with symmetry and Cholesky vectors: <https://arxiv.org/abs/2312.03375> (found, not read).
 - **A.** (recommended) After M11.7–M11.9, as an own design: the closed-shell code has few contractions, so blocks are easier to add there, and M11.9 decides the storage order first.
 - **B.** Before: everything is written for blocks once, but the first closed-shell energies come later and both concepts are reviewed together.
+
+### D51–D56 Open-shell CCSD (M11.10) — open
+Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
+RCCSD energies of <https://arxiv.org/abs/2412.11029>, table III (BeH, BH a³Π, CH, NH, OH; cc-pVDZ, 1s frozen, 5 digits; unrestricted: four of five, BeH differs by 1 in the last digit). The paper of Knowles et al. and its erratum
+(J. Chem. Phys. 112, 3106 (2000)) were not read; that their linear terms are spin-adapted is from <https://arxiv.org/abs/2109.12214>.
+- RCCSD − ROHF-UCCSD, µEₕ: OH 6-31G 22, at 1.5 rₑ 129, NH 6-31G 69, O2 cc-pVDZ 580. Errors vs. full CI U / R: 865 / 887, 2551 / 2680, 646 / 715. So R is not more accurate here.
+- In interaction energies, cm⁻¹: H–H2 aug-cc-pVDZ 4.0 / 6.5 bohr 2.3 / 0.017 (of 799 / −21.5), Li–He 6 / 11 bohr 0.019 / 0.0001, OH–He cc-pVDZ 5 bohr 0.04, NH–H2 6-31G 6 bohr 1.3.
+  Size consistent to 4e-10 Eₕ, both (Li–He, OH–He, NH–H2).
+- Ladder, numpy, one thread, ms, now / UHF over pairs / one set of orbitals: (oα, oβ, V) = (2, 1, 60) 29 / 13 / 6.5; (5, 4, 60) 66 / 31 / 13; (10, 9, 38) 29 / 12 / 6.5. Stored numbers 3 / 1.5 / 0.5 `V⁴`.
+
+- **D51 Form of the UHF and ROHF equations.** A (recommended): keep Stanton's equations and `SpinSum`, change ladder, storage orders and transformation. B: rewrite with T₁-dressed integrals like D46.
+- **D52 Which RCCSD.** A (recommended): partially spin-restricted, Knowles, Hampel, Werner (<https://doi.org/10.1063/1.465990>). B: spin constraints of Szalay and Gauss. C: fully spin-adapted (<https://arxiv.org/abs/2111.04186>).
+- **D53 How RCCSD is computed.** A: projection in the spin-orbital code, no gain in speed. B: own equations over one set of spatial orbitals. C (recommended): A, then B tested against A.
+- **D54 Input.** A (recommended): `variant: "rohf_uccsd" | "rohf_rccsd"` beside `method: "ccsd"`, only for ROHF, default `rohf_uccsd` as now. B: the same, default `rohf_rccsd`. C: separate methods.
+- **D55 Reference values for RCCSD** (not in PySCF). A (recommended): the probe as a reference script, checked with the published energies. B: also Molpro, if the author has access.
+- **D56 Frozen core of RCCSD with `canonical` separation.** One core for both spins is needed, semi-canonical α and β cores differ slightly. A (recommended): the closed ROHF orbitals with the largest core weights.
+  B: only the `rotated` separation. The two CCSD variants then have slightly different cores with A.
 
 ## Feature catalogue
 
