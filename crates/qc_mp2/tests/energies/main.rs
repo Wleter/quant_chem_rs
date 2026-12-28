@@ -205,7 +205,7 @@ fn restricted_open<const N: usize>(
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let budget = MemoryBudget::unlimited();
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
-    let reference = result.semicanonical(&system, &mut jk).unwrap();
+    let reference = result.with_fock_matrices(&system, &mut jk);
     let energies = cores.map(|(selection, separation)| {
         let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
         rohf_mp2(&reference, &core, jk.eri(), &budget).unwrap()
@@ -373,8 +373,8 @@ fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
     let system = ScfSystem::new(&hydroxyl, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
     assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
-    let orbitals = result.semicanonical(&system, &mut jk).unwrap();
-    let energy = rohf_mp2(&orbitals, &FrozenCore::none(), jk.factors(), &budget).unwrap();
+    let solution = result.with_fock_matrices(&system, &mut jk);
+    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap();
     check_parts("OH fitted", energy, reference.all_electrons, PYSCF_TOLERANCE);
 }
 
@@ -491,7 +491,7 @@ fn test_memory_budget() {
     let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
     let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
     let restricted_open = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
-    let semicanonical = restricted_open.semicanonical(&system, &mut jk).unwrap();
+    let restricted_open = restricted_open.with_fock_matrices(&system, &mut jk);
     // 5 occupied and 2 empty orbitals: 100 integrals of 8 bytes. The half-transformed ones take
     // 28 pairs of functions times 5 for a single orbital.
     let enough = 8 * (100 + 28 * 5);
@@ -500,14 +500,14 @@ fn test_memory_budget() {
     assert_eq!(budget.used(), 0);
     // The three combinations of spins aren't held together.
     uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
-    rohf_mp2(&semicanonical, &FrozenCore::none(), jk.eri(), &budget).unwrap();
+    rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget).unwrap();
     assert_eq!(budget.used(), 0);
 
     let budget = MemoryBudget::new(enough - 1);
     for error in [
         rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
         uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
-        rohf_mp2(&semicanonical, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
+        rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
     ] {
         assert!(
             matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),

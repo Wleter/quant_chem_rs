@@ -3,7 +3,7 @@
 use log::debug;
 use qc_hartree_fock::{
     RhfResult,
-    SemicanonicalOrbitals,
+    RohfReference,
     SpinOrbitals,
     UhfResult,
 };
@@ -307,21 +307,23 @@ pub fn uhf_ccsd<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
-    let (alpha, beta) = correlated_orbitals(&reference.alpha, &reference.beta, core)?;
+    let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
+    let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
     let equations = CcsdEquations::unrestricted(&alpha, &beta, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
 
-/// Returns the CCSD correlation energy of a restricted open-shell Hartree–Fock solution with the
-/// semi-canonical orbitals `reference` (see
-/// [`RohfResult::semicanonical`](qc_hartree_fock::RohfResult::semicanonical)).
+/// Returns the CCSD correlation energy of the restricted open-shell Hartree–Fock solution
+/// `reference` (see
+/// [`RohfResult::with_fock_matrices`](qc_hartree_fock::RohfResult::with_fock_matrices)).
 ///
 /// The amplitudes of both spins are independent, as in [`uhf_ccsd`]. Several other definitions of
 /// CCSD exist for such a solution, which restrict the amplitudes to keep the total spin of the wave
 /// function and give slightly different energies. The Fock matrices have elements between occupied
 /// and empty orbitals, which enter the equations.
 ///
-/// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
+/// The orbitals of `core` are left out of the closed orbitals (see
+/// [`CorrelatedOrbitals::semicanonical`]), so they are the same for both spins. `eri` must have the
 /// integrals over the basis functions of `reference`. For a closed shell the energy is that of
 /// [`rhf_ccsd`]. Method, accuracy, time and memory are otherwise those of [`uhf_ccsd`].
 ///
@@ -333,16 +335,15 @@ pub fn uhf_ccsd<'a>(
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
 pub fn rohf_ccsd<'a>(
-    reference: &SemicanonicalOrbitals,
+    reference: &RohfReference<'_>,
     core: &FrozenCore,
     eri: impl Into<EriSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
     let eri = eri.into();
-    let SemicanonicalOrbitals { alpha, beta } = reference;
-    let focks = [&alpha.fock, &beta.fock];
-    let (alpha, beta) = correlated_orbitals(&alpha.orbitals, &beta.orbitals, core)?;
+    let focks = [&reference.fock_alpha, &reference.fock_beta];
+    let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
     let solution = solve(&equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
@@ -350,16 +351,6 @@ pub fn rohf_ccsd<'a>(
         t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, [&alpha, &beta], &overlap),
         ..solution.result(&equations)
     })
-}
-
-/// Returns the correlated orbitals of spin up and of spin down.
-fn correlated_orbitals(
-    alpha: &SpinOrbitals,
-    beta: &SpinOrbitals,
-    core: &FrozenCore,
-) -> Result<(CorrelatedOrbitals, CorrelatedOrbitals), FrozenCoreError> {
-    let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
-    Ok((correlated(alpha)?, correlated(beta)?))
 }
 
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].

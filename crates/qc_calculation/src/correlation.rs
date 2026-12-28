@@ -373,8 +373,8 @@ impl Correlation {
                     Reference::Rhf(result) => rhf_mp2(result, core, integrals.eri(), budget)?,
                     Reference::Uhf(result) => uhf_mp2(result, core, integrals.eri(), budget)?,
                     Reference::Rohf(result) => {
-                        let orbitals = result.semicanonical(system, integrals.jk())?;
-                        rohf_mp2(&orbitals, core, integrals.eri(), budget)?
+                        let reference = result.with_fock_matrices(system, integrals.jk());
+                        rohf_mp2(&reference, core, integrals.eri(), budget)?
                     }
                 })?;
                 let summary = CorrelationSummary {
@@ -394,8 +394,8 @@ impl Correlation {
                     Reference::Rhf(result) => rhf_ccsd(result, core, integrals.eri(), settings, budget)?,
                     Reference::Uhf(result) => uhf_ccsd(result, core, integrals.eri(), settings, budget)?,
                     Reference::Rohf(result) => {
-                        let orbitals = result.semicanonical(system, integrals.jk())?;
-                        rohf_ccsd(&orbitals, core, integrals.eri(), settings, budget)?
+                        let reference = result.with_fock_matrices(system, integrals.jk());
+                        rohf_ccsd(&reference, core, integrals.eri(), settings, budget)?
                     }
                 };
                 info!("CCSD converged in {n_iterations} iterations, T₁ diagnostic {t1_diagnostic:.4}");

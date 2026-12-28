@@ -33,10 +33,9 @@ import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
-from mp2 import core_orbitals, with_fitted_integrals, without_core
+from mp2 import closed_without_core, core_orbitals, with_fitted_integrals, without_core
 from pyscf import cc, fci, gto, scf
 from pyscf.cc import ccsd
-from pyscf.mp.romp2 import semi_canonicalize
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, H2, H2O, STO_3G, Atoms
 from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
@@ -129,28 +128,14 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
 
 def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n_frozen: dict[str, int]) -> None:
     """Prints one system twice, with a frozen core of `n_frozen` orbitals per atom of each element separated in both
-    ways. For ROHF, the orbitals that are divided are the semi-canonical ones."""
+    ways. For ROHF, the core is taken out of the closed orbitals, so it is the same for both spins."""
     hartree_fock = converge(name, mf)
     mol = mf.mol
     if isinstance(mf, scf.rohf.ROHF):
-        coefficients, energies, _, _ = semi_canonicalize(mf)
+        ways = restricted_open_orbitals(mf, n_frozen)
     else:
-        coefficients, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
-        if coefficients.ndim == 2:
-            coefficients, energies = np.stack([coefficients] * 2), np.stack([energies] * 2)
-    overlap = scf.hf.get_ovlp(mol)
-    core = core_orbitals(mol, n_frozen)
-    n_core = core.shape[1]
-    frozen, rotated = [], []
-    for c, e, n in zip(coefficients, energies, mol.nelec, strict=True):
-        overlaps = c[:, :n].T @ overlap @ core
-        indices, _, rest = without_core(overlaps, c, np.asarray(e))
-        frozen.append(indices)
-        rotated.append(np.hstack([c[:, :n] @ np.linalg.svd(overlaps)[0][:, :n_core], rest.occupied, rest.empty]))
-    for way, orbitals, indices in [
-        ("canonical", np.asarray(coefficients), frozen),
-        ("rotated", np.stack(rotated), [list(range(n_core))] * 2),
-    ]:
+        ways = spin_orbitals(mf, n_frozen)
+    for way, (orbitals, indices) in ways.items():
         if mol.spin == 0:
             solver = cc.CCSD(mf, frozen=indices[0], mo_coeff=orbitals[0])
         else:
@@ -160,37 +145,41 @@ def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n
                 assert np.all(occupations[spin][:n] == 1), "the occupied orbitals must come first"
             solver = cc.UCCSD(unrestricted, frozen=indices, mo_coeff=orbitals)
         correlation = solve_ccsd(name, solver)
-        diagnostic = t1_diagnostic(solver)
-        if isinstance(mf, scf.rohf.ROHF):
-            diagnostic = projected_t1_diagnostic(solver, orbitals, indices, overlap)
+        restricted_open = isinstance(mf, scf.rohf.ROHF)
+        diagnostic = restricted_open_t1_diagnostic(solver) if restricted_open else t1_diagnostic(solver)
         text = f"{description}, {way} core."
         print_reference(f"FROZEN_{name}_{way.upper()}", text, mol, atoms, hartree_fock, correlation, diagnostic)
 
 
-def projected_t1_diagnostic(
-    solver: ccsd.CCSDBase, orbitals: np.ndarray, frozen: list[list[int]], overlap: np.ndarray
-) -> float:
-    """Returns the T₁ diagnostic for ROHF from amplitudes over different orbitals of both spins.
+def restricted_open_orbitals(
+    mf: scf.rohf.ROHF, n_frozen: dict[str, int]
+) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+    """Returns the orbitals of the converged `mf`, the same for both spins, with the core first, and the indices of
+    the core, for both ways to separate it."""
+    others = np.asarray(mf.mo_coeff)[:, mf.mol.nelec[1] :]
+    ways = {}
+    for way, (frozen, closed) in closed_without_core(mf, n_frozen).items():
+        ways[way] = (np.stack([np.hstack([frozen, closed, others])] * 2), [list(range(frozen.shape[1]))] * 2)
+    return ways
 
-    The amplitudes become matrices over the basis functions, from which projectors on the closed, open and empty
-    orbitals pick the parts of the formula."""
-    densities, projectors = [], []
-    amplitudes = spin_blocks(solver)
-    for c, t, indices in zip(orbitals, amplitudes, frozen, strict=True):
-        n = len(t) + len(indices)
-        occupied = np.delete(c[:, :n], indices, axis=1)
-        densities.append(occupied @ t @ c[:, n:].T)
-        projectors.append((occupied @ occupied.T @ overlap, c[:, n:] @ c[:, n:].T @ overlap))
-    alpha, beta = densities
-    closed, empty = projectors[1][0], projectors[0][1]
 
-    def square(matrix: np.ndarray) -> float:
-        return float(np.trace(matrix.T @ overlap @ matrix @ overlap))
-
-    closed_alpha, empty_beta = closed @ alpha, beta @ empty.T
-    total = square(closed_alpha + empty_beta)
-    total += 2 * (square(alpha) - square(closed_alpha)) + 2 * (square(beta) - square(empty_beta))
-    return float(np.sqrt(total / sum(len(t) for t in amplitudes)) / 2)
+def spin_orbitals(mf: hf.SCF, n_frozen: dict[str, int]) -> dict[str, tuple[np.ndarray, list[list[int]]]]:
+    """Returns the orbitals of both spins of the converged RHF or UHF solution `mf` and the indices of the core, for
+    both ways to separate it."""
+    mol = mf.mol
+    coefficients, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
+    if coefficients.ndim == 2:
+        coefficients, energies = np.stack([coefficients] * 2), np.stack([energies] * 2)
+    overlap = scf.hf.get_ovlp(mol)
+    core = core_orbitals(mol, n_frozen)
+    n_core = core.shape[1]
+    frozen, rotated = [], []
+    for c, e, n in zip(coefficients, energies, mol.nelec, strict=True):
+        overlaps = c[:, :n].T @ overlap @ core
+        indices, _, rest = without_core(overlaps, c, np.asarray(e))
+        frozen.append(indices)
+        rotated.append(np.hstack([c[:, :n] @ np.linalg.svd(overlaps)[0][:, :n_core], rest.occupied, rest.empty]))
+    return {"canonical": (coefficients, frozen), "rotated": (np.stack(rotated), [list(range(n_core))] * 2)}
 
 
 def check_published_energy() -> None:

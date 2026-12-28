@@ -167,52 +167,6 @@ impl Orbitals {
         (orbitals, order)
     }
 
-    /// Returns the orbitals that diagonalise `fock` within the space of the orbitals `occupied` and
-    /// within that of the others, with their expectation values of `fock` as energies, and the
-    /// indices of the occupied ones in the result, ascending.
-    ///
-    /// Only orbitals of the same symmetry are rotated among each other, so `fock` must have the
-    /// symmetry of the orbitals. The two spaces, and with them the density of the occupied
-    /// orbitals, stay the same. The elements of `fock` between them remain. If they are not zero,
-    /// the result is called semi-canonical.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`EigenError`] if a part of the matrix cannot be diagonalised.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `fock` is not a square matrix over the basis functions, or if an index is out of
-    /// range.
-    pub fn semicanonical(&self, fock: &Matrix, occupied: &[usize]) -> Result<(Self, Vec<usize>), EigenError> {
-        let mut is_occupied = vec![false; self.len()];
-        for &i in occupied {
-            is_occupied[i] = true;
-        }
-        let mut groups: BTreeMap<(SymmetryLabel, bool), Vec<usize>> = BTreeMap::new();
-        for (i, label) in self.labels.iter().enumerate() {
-            groups.entry((label.symmetry, is_occupied[i])).or_default().push(i);
-        }
-
-        // Each group keeps its places until all orbitals are sorted.
-        let mut rotated = self.clone();
-        for indices in groups.values() {
-            let coefficients = self.coefficients_of(indices);
-            let within = coefficients.transpose() * fock * &coefficients;
-            let SymmetricEigen { values, vectors } = within.as_ref().symmetric_eigen()?;
-            let coefficients = coefficients * vectors;
-            for (column, (&i, energy)) in indices.iter().zip(values).enumerate() {
-                rotated.energies[i] = energy;
-                for mu in 0..coefficients.nrows() {
-                    rotated.coefficients[(mu, i)] = coefficients[(mu, column)];
-                }
-            }
-        }
-        let (sorted, order) = rotated.with_energies(&rotated.energies);
-        let occupied = (0..order.len()).filter(|&k| is_occupied[order[k]]).collect();
-        Ok((sorted, occupied))
-    }
-
     /// Returns the number of orbitals.
     pub fn len(&self) -> usize {
         self.energies.len()

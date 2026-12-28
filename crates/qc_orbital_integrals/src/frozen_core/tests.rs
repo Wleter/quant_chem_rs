@@ -1,7 +1,14 @@
 use qc_basis::BasisSet;
 use qc_basis::test_utils::molecule;
+use qc_hartree_fock::{
+    RohfSettings,
+    rohf,
+};
+use qc_integral::EriTensor;
+use qc_jk::InCoreJk;
 use qc_molecule::Molecule;
 use qc_operator::CorePotentials;
+use qc_scf::Convergence;
 use qc_shell::AoBasis;
 use qc_symmetry::Symmetry;
 use qc_utils::assert_approx_eq;
@@ -197,6 +204,68 @@ fn test_correlated_orbitals() {
             match separation {
                 CoreSeparation::Canonical => assert_eq!(correlated.occupied_energies, orbitals.energies()[2..7]),
                 CoreSeparation::Rotated => assert!(in_core < 1e-12, "{in_core:e}"),
+            }
+        }
+    });
+}
+
+#[test]
+fn test_semicanonical_orbitals() {
+    // Triplet CH2, with three closed and two open orbitals.
+    let methylene = [("C", [0.0; 3]), ("H", [0.0, 1.8693, 0.8154]), ("H", [0.0, -1.8693, 0.8154])];
+    with_system(molecule(&methylene, 0, 3), CC_PVDZ_HCNO, |system| {
+        let budget = MemoryBudget::unlimited();
+        let mut jk = InCoreJk::new(EriTensor::compute(system.basis(), 0.0, &budget).unwrap());
+        let settings = RohfSettings::new(Convergence {
+            energy: 1e-11,
+            commutator: 1e-10,
+            max_iterations: 100,
+        });
+        let result = rohf(system, &mut jk, &settings).unwrap();
+        assert_eq!((result.closed.len(), result.open.len()), (3, 2));
+        let reference = result.with_fock_matrices(system, &mut jk);
+        for (selection, separation) in [
+            (CoreSelection::None, CoreSeparation::Canonical),
+            (CoreSelection::Standard, CoreSeparation::Canonical),
+            (CoreSelection::Standard, CoreSeparation::Rotated),
+        ] {
+            let case = format!("{selection:?}, {separation:?}");
+            let core = FrozenCore::new(system, &selection, separation, &budget).unwrap();
+            let n_closed = 3 - core.n_orbitals();
+            let spins = CorrelatedOrbitals::semicanonical(&reference, &core).unwrap();
+            for (orbitals, fock, n_occupied) in [
+                (&spins[0], &reference.fock_alpha, n_closed + 2),
+                (&spins[1], &reference.fock_beta, n_closed),
+            ] {
+                assert_eq!(orbitals.occupied.ncols(), n_occupied, "{case}");
+                for (c, energies) in [
+                    (&orbitals.occupied, &orbitals.occupied_energies),
+                    (&orbitals.empty, &orbitals.empty_energies),
+                ] {
+                    let n = c.ncols();
+                    let overlap = c.transpose() * system.overlap() * c;
+                    assert_approx_eq!(abs mat => overlap, Matrix::identity(n), 1e-12, "{case}");
+                    assert!(energies.is_sorted(), "{case}");
+                    let expected = Matrix::from_fn(n, n, |i, j| if i == j { energies[i] } else { 0.0 });
+                    assert_approx_eq!(abs mat => c.transpose() * fock * c, expected, 1e-11, "{case}");
+                }
+                let between = orbitals.occupied.transpose() * system.overlap() * &orbitals.empty;
+                assert!(between.max_abs() < 1e-12, "{case}");
+                // The orbitals are not those of a solution for this spin alone.
+                assert!(
+                    (orbitals.occupied.transpose() * fock * &orbitals.empty).max_abs() > 1e-3,
+                    "{case}"
+                );
+            }
+
+            // Spin up occupies all orbitals that spin down occupies, so the core is the same.
+            let shared = spins[0].occupied.transpose() * system.overlap() * &spins[1].occupied;
+            assert_approx_eq!(abs mat => shared.transpose() * &shared, Matrix::identity(n_closed), 1e-12, "{case}");
+            if core.n_orbitals() == 0 {
+                for (orbitals, density) in spins.iter().zip([result.density.alpha(), result.density.beta()]) {
+                    let c = &orbitals.occupied;
+                    assert_approx_eq!(abs mat => c * c.transpose(), density, 1e-11, "{case}");
+                }
             }
         }
     });

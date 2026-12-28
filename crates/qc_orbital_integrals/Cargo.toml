@@ -20,6 +20,7 @@ thiserror.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
+qc_jk.workspace = true
 qc_operator.workspace = true
 qc_symmetry.workspace = true
 serde_json.workspace = true

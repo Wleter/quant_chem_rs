@@ -2,8 +2,7 @@
 
 use qc_hartree_fock::{
     RhfResult,
-    SemicanonicalOrbitals,
-    SemicanonicalSpin,
+    RohfReference,
     SpinOrbitals,
     UhfResult,
 };
@@ -232,21 +231,22 @@ pub fn uhf_mp2<'a>(
     })
 }
 
-/// Returns the MP2 correlation energy of a restricted open-shell Hartree–Fock solution with the
-/// semi-canonical orbitals `reference` (see
-/// [`RohfResult::semicanonical`](qc_hartree_fock::RohfResult::semicanonical)).
+/// Returns the MP2 correlation energy of the restricted open-shell Hartree–Fock solution
+/// `reference` (see
+/// [`RohfResult::with_fock_matrices`](qc_hartree_fock::RohfResult::with_fock_matrices)).
 ///
 /// Several definitions of MP2 exist for such a solution, with different energies. This one is known
 /// as RMP2 (Knowles, Andrews, Amos, Handy and Pople, *Chem. Phys. Lett.* **186**, 130 (1991)). The
-/// contributions of pairs are those of [`uhf_mp2`] with the semi-canonical orbitals of each spin.
+/// contributions of pairs are those of [`uhf_mp2`] with the semi-canonical orbitals of each spin
+/// (see [`CorrelatedOrbitals::semicanonical`]).
 /// The Fock matrices `F^σ` have elements between occupied and empty orbitals, so single excitations
 /// contribute too:
 ///
 /// - `Σ_σ Σ_ia |F^σ_ia|² / (ε_i − ε_a)`, with `i`, `a` of spin `σ`.
 ///
-/// The orbitals of `core` are left out of all sums over occupied orbitals of both spins. `eri` must
-/// have the integrals over the basis functions of `reference`. For a closed shell the energy is
-/// that of [`rhf_mp2`].
+/// The orbitals of `core` are left out of all sums over occupied orbitals. They are taken out of
+/// the closed orbitals, so they are the same for both spins. `eri` must have the integrals over the
+/// basis functions of `reference`. For a closed shell the energy is that of [`rhf_mp2`].
 ///
 /// The Hartree–Fock solution has a definite total spin, so the energy doesn't suffer from the spin
 /// contamination that can spoil [`uhf_mp2`].
@@ -264,26 +264,23 @@ pub fn uhf_mp2<'a>(
 /// # Errors
 ///
 /// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
-/// separated from the other occupied orbitals (see [`CorrelatedOrbitals::new`]).
+/// separated from the other closed orbitals (see [`CorrelatedOrbitals::semicanonical`]).
 ///
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
 pub fn rohf_mp2<'a>(
-    reference: &SemicanonicalOrbitals,
+    reference: &RohfReference<'_>,
     core: &FrozenCore,
     eri: impl Into<EriSource<'a>>,
     budget: &MemoryBudget,
 ) -> Result<Mp2Energy, Mp2Error> {
-    let correlated = |SemicanonicalSpin { orbitals: set, .. }: &SemicanonicalSpin| {
-        CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core)
-    };
-    let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
+    let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri.into(), budget)?;
     Ok(Mp2Energy {
         same_spin,
         opposite_spin,
-        singles: singles_energy(&reference.alpha.fock, &alpha) + singles_energy(&reference.beta.fock, &beta),
+        singles: singles_energy(&reference.fock_alpha, &alpha) + singles_energy(&reference.fock_beta, &beta),
     })
 }
 

@@ -15,9 +15,10 @@ Geometries in bohr, spherical functions, all electrons correlated:
   way is computed here from the textbook formulas, with integrals from PySCF. RbHe+ at R = 4.0 bohr mixes
   core and valence orbitals, so the first way is left out.
 - `ROHF_...`: MP2 of the open shells with ROHF, by the method of Knowles et al. (Chem. Phys. Lett. 186, 130
-  (1991)) with semi-canonical orbitals and single excitations: PySCF's `ROMP2` with all electrons and with whole
-  frozen orbitals, and the textbook formulas with a rotated core. The orbitals of the 1s shells of C and O are
-  frozen. `ROHF_OH_FITTED` has fitted integrals and no frozen core.
+  (1991)) with semi-canonical orbitals and single excitations: PySCF's `ROMP2` with all electrons, which also checks
+  the textbook formulas used here with a frozen core. The core is taken out of the closed orbitals of ROHF, so it is
+  the same for both spins. The orbitals of the 1s shells of C and O are frozen. `ROHF_OH_FITTED` has fitted integrals
+  and no frozen core.
 
 Each system is printed with its Hartree–Fock energy and the contributions of electron pairs with
 equal and with opposite spins to the correlation energy.
@@ -41,7 +42,7 @@ from compressed_integrals import JKFIT
 from core_potential_integrals import read_core_potentials
 from free_atom import solve_atom
 from pyscf import ao2mo, df, gto, mp, scf
-from pyscf.mp.romp2 import ROMP2, semi_canonicalize
+from pyscf.mp.romp2 import ROMP2
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, H2O, N2, STO_3G, Atoms
 from uhf import CC_PVTZ_LI, CH2, O2, OH, ORIGIN, build_molecule, converge, print_atoms
@@ -224,45 +225,71 @@ def singles(focks: list[np.ndarray], spins: list[SpinOrbitals]) -> float:
     return energy
 
 
+def diagonalizing(fock: np.ndarray, orbitals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Returns the combinations of `orbitals` that diagonalise `fock`, and its diagonal elements."""
+    energies, vectors = np.linalg.eigh(orbitals.T @ fock @ orbitals)
+    return orbitals @ vectors, energies
+
+
+def semicanonical(mf: scf.rohf.ROHF, closed: np.ndarray) -> list[SpinOrbitals]:
+    """Returns the semi-canonical orbitals of both spins of the converged `mf`, with only `closed` as closed orbitals
+    and all open and empty ones."""
+    c, occupations = np.asarray(mf.mo_coeff), np.asarray(mf.mo_occ)
+    opened, empty = c[:, occupations == 1], c[:, occupations == 0]
+    spins = []
+    for fock, occupied, others in zip(
+        fock_matrices(mf), (np.hstack([closed, opened]), closed), (empty, np.hstack([opened, empty])), strict=True
+    ):
+        spins.append(SpinOrbitals(*diagonalizing(fock, occupied), *diagonalizing(fock, others)))
+    return spins
+
+
+def fock_matrices(mf: scf.rohf.ROHF) -> list[np.ndarray]:
+    """Returns the Fock matrices of spin up and spin down over the basis functions."""
+    potential = np.asarray(mf.get_veff())
+    return [mf.get_hcore() + potential[spin] for spin in range(2)]
+
+
+def closed_without_core(mf: scf.rohf.ROHF, n_frozen: dict[str, int]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Returns the frozen and the other closed orbitals of the converged `mf`, for both ways to separate the core."""
+    c, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
+    n = mf.mol.nelec[1]
+    assert np.all(np.asarray(mf.mo_occ)[:n] == 2), "the closed orbitals must come first"
+    overlaps = c[:, :n].T @ scf.hf.get_ovlp(mf.mol) @ core_orbitals(mf.mol, n_frozen)
+    indices, whole, rotated = without_core(overlaps, c, energies)
+    frozen = c[:, :n] @ np.linalg.svd(overlaps)[0][:, : overlaps.shape[1]]
+    return {"canonical": (c[:, indices], whole.occupied), "rotated": (frozen, rotated.occupied)}
+
+
 def print_restricted_open(
     name: str, description: str, mf: scf.rohf.ROHF, atoms: Atoms, n_frozen: dict[str, int]
 ) -> None:
     """Prints one system with ROHF: all electrons, and a frozen core in both ways if `n_frozen` has orbitals."""
     hartree_fock = converge(name, mf)
+    focks = fock_matrices(mf)
 
-    def parts(frozen: list[list[int]] | None) -> list[float]:
-        mp2 = ROMP2(mf, frozen=frozen)
-        mp2.kernel()
-        same_spin, opposite_spin, single = mp2.e_corr_ss, mp2.e_corr_os, mp2.e_corr_singles
-        assert same_spin is not None and opposite_spin is not None and single is not None
-        assert mp2.e_corr is not None and abs(same_spin + opposite_spin + single - mp2.e_corr) < 1e-12
-        return [float(same_spin), float(opposite_spin), float(single)]
+    def parts(closed: np.ndarray) -> list[float]:
+        spins = semicanonical(mf, closed)
+        return [*correlation_parts(mf.mol, spins), singles(focks, spins)]
 
-    canonical, rotated = None, None
+    mp2 = ROMP2(mf)
+    mp2.kernel()
+    all_electrons = [float(part) for part in (mp2.e_corr_ss, mp2.e_corr_os, mp2.e_corr_singles) if part is not None]
+    assert mp2.e_corr is not None and abs(sum(all_electrons) - mp2.e_corr) < 1e-12
+    frozen = {}
     if n_frozen:
-        coefficients, energies, _, _ = semi_canonicalize(mf)
-        overlap = scf.hf.get_ovlp(mf.mol)
-        core = core_orbitals(mf.mol, n_frozen)
-        split = [
-            without_core(coefficients[spin][:, :n].T @ overlap @ core, coefficients[spin], np.asarray(energies[spin]))
-            for spin, n in enumerate(mf.mol.nelec)
-        ]
-        potential = np.asarray(mf.get_veff())
-        focks = [mf.get_hcore() + potential[spin] for spin in range(2)]
-        canonical = parts([frozen for frozen, _, _ in split])
-        whole, rest = [orbitals for _, orbitals, _ in split], [orbitals for _, _, orbitals in split]
-        computed = [*correlation_parts(mf.mol, whole), singles(focks, whole)]
-        assert np.allclose(computed, canonical, rtol=0, atol=1e-10), name
-        rotated = [*correlation_parts(mf.mol, rest), singles(focks, rest)]
+        closed = np.asarray(mf.mo_coeff)[:, np.asarray(mf.mo_occ) == 2]
+        assert np.allclose(parts(closed), all_electrons, rtol=0, atol=1e-10), name
+        frozen = {way: parts(rest) for way, (_, rest) in closed_without_core(mf, n_frozen).items()}
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: RohfReference = RohfReference {{")
     print_atoms(atoms)
     print(f"    multiplicity: {mf.mol.spin + 1},")
     print(f"    hartree_fock: {hartree_fock!r},")
-    print(f"    all_electrons: {parts(None)},")
-    for way, energies in [("canonical", canonical), ("rotated", rotated)]:
-        print(f"    {way}: {f'Some({energies})' if energies else 'None'},")
+    print(f"    all_electrons: {all_electrons},")
+    for way in ("canonical", "rotated"):
+        print(f"    {way}: {f'Some({frozen[way]})' if n_frozen else 'None'},")
     print("};")
 
 

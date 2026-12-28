@@ -94,7 +94,7 @@ fn bench_water(c: &mut Criterion) {
         let restricted = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
         let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
         let restricted_open = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
-        let semicanonical = restricted_open.semicanonical(&system, &mut jk).unwrap();
+        let restricted_open = restricted_open.with_fock_matrices(&system, &mut jk);
         let factors = EriFactors::cholesky(&basis, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
         for (part, max_iterations) in PARTS {
             let settings = settings(max_iterations);
@@ -105,7 +105,7 @@ fn bench_water(c: &mut Criterion) {
                 b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
             });
             group.bench_function(BenchmarkId::new(format!("rohf/{part}"), n_molecules), |b| {
-                b.iter(|| rohf_ccsd(black_box(&semicanonical), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| rohf_ccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
             });
             if max_iterations == 0 {
                 group.bench_function(BenchmarkId::new("rhf_cholesky/setup", n_molecules), |b| {

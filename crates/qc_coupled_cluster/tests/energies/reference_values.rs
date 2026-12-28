@@ -13,9 +13,9 @@ pub(super) const H2O_STO_3G: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -74.94207995404278,
-    correlation: -0.07068008880792982,
-    t1_diagnostic: 0.007009761501536745,
+    hartree_fock: -74.94207995404277,
+    correlation: -0.07068008880788686,
+    t1_diagnostic: 0.007009761501620321,
 };
 
 /// Water in cc-pVDZ, RHF.
@@ -26,9 +26,9 @@ pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.9897958199183,
-    correlation: -0.22391001238679087,
-    t1_diagnostic: 0.007872082998875877,
+    hartree_fock: -75.98979581991826,
+    correlation: -0.2239100123867902,
+    t1_diagnostic: 0.007872082998874774,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF.
@@ -38,9 +38,9 @@ pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732502,
-    correlation: -0.16551240739579012,
-    t1_diagnostic: 0.005073530793107571,
+    hartree_fock: -75.39384686732505,
+    correlation: -0.16551240739579084,
+    t1_diagnostic: 0.0050735307931079705,
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF.
@@ -50,9 +50,9 @@ pub(super) const ROHF_OH_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39001127551894,
-    correlation: -0.1693175720216834,
-    t1_diagnostic: 0.004410470573045982,
+    hartree_fock: -75.390011275519,
+    correlation: -0.16931757202168166,
+    t1_diagnostic: 0.004410470570149481,
 };
 
 /// Triplet CH2 in cc-pVDZ, UHF.
@@ -63,9 +63,9 @@ pub(super) const CH2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92680761537207,
-    correlation: -0.1148276711495747,
-    t1_diagnostic: 0.00770904322739732,
+    hartree_fock: -38.926807615372105,
+    correlation: -0.11482767114957436,
+    t1_diagnostic: 0.007709043227397196,
 };
 
 /// Triplet CH2 in cc-pVDZ, ROHF.
@@ -76,9 +76,9 @@ pub(super) const ROHF_CH2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746238,
-    correlation: -0.12001593436021646,
-    t1_diagnostic: 0.007558084526625235,
+    hartree_fock: -38.921574057462365,
+    correlation: -0.12001593436022157,
+    t1_diagnostic: 0.007558084527167667,
 };
 
 /// Triplet O2 in cc-pVDZ, UHF.
@@ -88,9 +88,9 @@ pub(super) const O2_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.62774296985745,
-    correlation: -0.3518132714879121,
-    t1_diagnostic: 0.011839412376701951,
+    hartree_fock: -149.62774296985737,
+    correlation: -0.3518132714877592,
+    t1_diagnostic: 0.01183941237245684,
 };
 
 /// Triplet O2 in cc-pVDZ, ROHF.
@@ -100,9 +100,9 @@ pub(super) const ROHF_O2_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.6080683892898,
-    correlation: -0.3703448312425278,
-    t1_diagnostic: 0.005074329129527506,
+    hartree_fock: -149.60806838928985,
+    correlation: -0.3703448312425211,
+    t1_diagnostic: 0.005074329129546494,
 };
 
 /// H2 in cc-pVDZ, RHF, full configuration interaction.
@@ -113,8 +113,8 @@ pub(super) const H2_CC_PVDZ: CcsdReference = CcsdReference {
     ],
     multiplicity: 1,
     hartree_fock: -1.1287094489798921,
-    correlation: -0.034689283017251604,
-    t1_diagnostic: 0.005159795308809705,
+    correlation: -0.03468928301725205,
+    t1_diagnostic: 0.005159795308807632,
 };
 
 /// Water in cc-pVDZ, RHF, canonical core.
@@ -125,9 +125,9 @@ pub(super) const FROZEN_H2O_CANONICAL: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98979581991843,
-    correlation: -0.22202980776699846,
-    t1_diagnostic: 0.008830229111421747,
+    hartree_fock: -75.98979581991829,
+    correlation: -0.22202980776699555,
+    t1_diagnostic: 0.008830229111389105,
 };
 
 /// Water in cc-pVDZ, RHF, rotated core.
@@ -138,9 +138,9 @@ pub(super) const FROZEN_H2O_ROTATED: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98979581991843,
-    correlation: -0.2220350076935628,
-    t1_diagnostic: 0.00883020062936772,
+    hartree_fock: -75.98979581991829,
+    correlation: -0.22203500769356146,
+    t1_diagnostic: 0.008830200629336569,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, canonical core.
@@ -150,9 +150,9 @@ pub(super) const FROZEN_OH_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.393846867325,
-    correlation: -0.1636896875910709,
-    t1_diagnostic: 0.005752706965382738,
+    hartree_fock: -75.39384686732502,
+    correlation: -0.16368968759107136,
+    t1_diagnostic: 0.005752706965381474,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, rotated core.
@@ -162,9 +162,9 @@ pub(super) const FROZEN_OH_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.393846867325,
-    correlation: -0.1636908962021998,
-    t1_diagnostic: 0.005753500063863745,
+    hartree_fock: -75.39384686732502,
+    correlation: -0.16369089620219984,
+    t1_diagnostic: 0.005753500063862759,
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF, canonical core.
@@ -175,8 +175,8 @@ pub(super) const FROZEN_ROHF_OH_CANONICAL: CcsdReference = CcsdReference {
     ],
     multiplicity: 2,
     hartree_fock: -75.39001127551897,
-    correlation: -0.16747004007393554,
-    t1_diagnostic: 0.0050079995318712016,
+    correlation: -0.1674644153107522,
+    t1_diagnostic: 0.005008791685810054,
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF, rotated core.
@@ -187,8 +187,8 @@ pub(super) const FROZEN_ROHF_OH_ROTATED: CcsdReference = CcsdReference {
     ],
     multiplicity: 2,
     hartree_fock: -75.39001127551897,
-    correlation: -0.1674723283845771,
-    t1_diagnostic: 0.005008744903794469,
+    correlation: -0.16747232838466997,
+    t1_diagnostic: 0.005008744908445167,
 };
 
 /// Triplet CH2 in cc-pVDZ, ROHF, canonical core.
@@ -199,9 +199,9 @@ pub(super) const FROZEN_ROHF_CH2_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746236,
-    correlation: -0.1180781848112541,
-    t1_diagnostic: 0.008675208715972755,
+    hartree_fock: -38.92157405746239,
+    correlation: -0.11806822606425119,
+    t1_diagnostic: 0.008661327438223709,
 };
 
 /// Triplet CH2 in cc-pVDZ, ROHF, rotated core.
@@ -212,9 +212,9 @@ pub(super) const FROZEN_ROHF_CH2_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746236,
-    correlation: -0.11809427194715456,
-    t1_diagnostic: 0.00867017322119655,
+    hartree_fock: -38.92157405746239,
+    correlation: -0.11809446421760156,
+    t1_diagnostic: 0.008667895342856561,
 };
 
 /// Water in cc-pVDZ, RHF, fitted integrals.
@@ -225,9 +225,9 @@ pub(super) const H2O_FITTED: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98976274456614,
-    correlation: -0.2239408678382742,
-    t1_diagnostic: 0.00785787257853068,
+    hartree_fock: -75.98976274456612,
+    correlation: -0.22394086783827621,
+    t1_diagnostic: 0.007857872578596185,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, fitted integrals.
@@ -237,9 +237,9 @@ pub(super) const OH_FITTED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39382310406701,
-    correlation: -0.16555527334293252,
-    t1_diagnostic: 0.005068839786511306,
+    hartree_fock: -75.39382310406704,
+    correlation: -0.16555527334293152,
+    t1_diagnostic: 0.005068839786511168,
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF, fitted integrals.
@@ -249,7 +249,7 @@ pub(super) const ROHF_OH_FITTED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.38998810575266,
-    correlation: -0.16935980394933978,
-    t1_diagnostic: 0.00440383384216447,
+    hartree_fock: -75.3899881057526,
+    correlation: -0.169359803949341,
+    t1_diagnostic: 0.00440383384214126,
 };

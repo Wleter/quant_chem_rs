@@ -200,7 +200,7 @@ fn solve<J: JkBuilder>(
         }
         Method::Rohf => {
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
-            let reference = result.semicanonical(system, jk).unwrap();
+            let reference = result.with_fock_matrices(system, jk);
             (result.energy, rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
         }
     }

@@ -6,11 +6,13 @@ use qc_core_potential::replaced_shells;
 use qc_hartree_fock::{
     AtomicLevel,
     FreeAtomError,
+    RohfReference,
     free_atom,
 };
 use qc_matrix::{
     EigenError,
     Matrix,
+    SymmetricEigen,
 };
 use qc_molecule::{
     Atom,
@@ -169,8 +171,9 @@ pub enum FrozenCoreError {
 /// The frozen core of a molecule: the space spanned by the core orbitals of its free atoms.
 ///
 /// It depends on the geometry and the basis, but not on the solution of the Hartree–Fock method,
-/// whose orbitals are separated by [`CorrelatedOrbitals::new`]. The core orbitals of an atom are
-/// the levels of [`free_atom`].
+/// whose orbitals are separated by [`CorrelatedOrbitals::new`] or
+/// [`CorrelatedOrbitals::semicanonical`]. The core orbitals of an atom are the levels of
+/// [`free_atom`].
 #[derive(Clone, Debug, Default)]
 pub struct FrozenCore {
     /// `S Q`, with orthonormal core orbitals `Q` in the columns, or `None` without a core.
@@ -350,6 +353,67 @@ impl CorrelatedOrbitals {
             }
         }
     }
+
+    /// Returns the semi-canonical orbitals of a restricted open-shell solution, for spin up and for
+    /// spin down, without `core`.
+    ///
+    /// The core is taken out of the closed orbitals of the solution, in the same ways as in
+    /// [`new`](Self::new), so it is the same for both spins. The other orbitals are then rotated
+    /// separately for each spin, so that the Fock matrix of that spin is diagonal within the
+    /// occupied and within the empty orbitals. The open orbitals are occupied for spin up and empty
+    /// for spin down.
+    ///
+    /// The Fock matrices also have elements between occupied and empty orbitals, which don't
+    /// vanish (see [`RohfReference`]). Those with the frozen orbitals are left out.
+    ///
+    /// # Errors
+    ///
+    /// As for [`new`](Self::new), where the closed orbitals are the occupied ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `core` belongs to a basis with another number of functions.
+    pub fn semicanonical(reference: &RohfReference<'_>, core: &FrozenCore) -> Result<[Self; 2], FrozenCoreError> {
+        let RohfReference {
+            result,
+            fock_alpha,
+            fock_beta,
+        } = reference;
+        let orbitals = &result.orbitals;
+        let closed = Self::new(orbitals, &result.closed, core)?.occupied;
+        let open = orbitals.coefficients_of(&result.open);
+        let is_empty = |i: &usize| !result.closed.contains(i) && !result.open.contains(i);
+        let empty = orbitals.coefficients_of(&(0..orbitals.len()).filter(is_empty).collect::<Vec<_>>());
+
+        let of_spin = |fock: &Matrix, occupied: &Matrix, empty: &Matrix| -> Result<Self, FrozenCoreError> {
+            let (occupied, occupied_energies) = diagonalizing(fock, occupied)?;
+            let (empty, empty_energies) = diagonalizing(fock, empty)?;
+            Ok(Self {
+                occupied,
+                occupied_energies,
+                empty,
+                empty_energies,
+            })
+        };
+        Ok([
+            of_spin(fock_alpha, &side_by_side(&closed, &open), &empty)?,
+            of_spin(fock_beta, &closed, &side_by_side(&open, &empty))?,
+        ])
+    }
+}
+
+/// Returns the combinations of `orbitals` that diagonalise `fock`, and its diagonal elements in
+/// ascending order.
+fn diagonalizing(fock: &Matrix, orbitals: &Matrix) -> Result<(Matrix, Vec<f64>), EigenError> {
+    let within = orbitals.transpose() * fock * orbitals;
+    let SymmetricEigen { values, vectors } = within.as_ref().symmetric_eigen()?;
+    Ok((orbitals * vectors, values))
+}
+
+/// Returns the matrix with the columns of `left`, followed by those of `right`.
+fn side_by_side(left: &Matrix, right: &Matrix) -> Matrix {
+    let columns = [left.as_slice(), right.as_slice()].concat();
+    Matrix::from_column_major(left.nrows(), left.ncols() + right.ncols(), columns)
 }
 
 /// The highest angular momentum in a frozen core, plus one.

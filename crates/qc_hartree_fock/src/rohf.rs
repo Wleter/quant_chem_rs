@@ -3,10 +3,7 @@
 use std::collections::BTreeMap;
 
 use qc_jk::JkBuilder;
-use qc_matrix::{
-    EigenError,
-    Matrix,
-};
+use qc_matrix::Matrix;
 use qc_scf::{
     Density,
     FilledOrbitals,
@@ -26,14 +23,11 @@ use qc_scf::{
 };
 use qc_symmetry::SymmetryLabel;
 
+use crate::HartreeFockError;
 use crate::common::{
     check_system,
     energy_and_focks,
     occupied_by,
-};
-use crate::{
-    HartreeFockError,
-    SpinOrbitals,
 };
 
 /// The least distance in Eₕ between the closed and the open orbitals of one symmetry in iterations
@@ -94,61 +88,38 @@ impl RohfResult {
         }
     }
 
-    /// Returns the semi-canonical orbitals of the solution, which correlated methods start from.
+    /// Returns the solution with its Fock matrices, which correlated methods start from.
     ///
-    /// They give the same determinant. `system` and `jk` must be those of the calculation. The Fock
-    /// matrices of the two spins are built once more, from [`density`](Self::density).
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`EigenError`] if a Fock matrix cannot be diagonalised.
+    /// `system` and `jk` must be those of the calculation. The Fock matrices are built once more,
+    /// from [`density`](Self::density).
     ///
     /// # Panics
     ///
     /// Panics if `system`, `jk` and the solution have different numbers of basis functions.
-    pub fn semicanonical(
-        &self,
-        system: &ScfSystem<'_>,
-        jk: &mut dyn JkBuilder,
-    ) -> Result<SemicanonicalOrbitals, EigenError> {
+    pub fn with_fock_matrices(&self, system: &ScfSystem<'_>, jk: &mut dyn JkBuilder) -> RohfReference<'_> {
         let (_, [fock_alpha, fock_beta]) = energy_and_focks(system, jk, &self.density);
-        let of_spin = |fock: Matrix, occupied: &[usize]| {
-            let (orbitals, occupied) = self.orbitals.semicanonical(&fock, occupied)?;
-            Ok(SemicanonicalSpin {
-                orbitals: SpinOrbitals { orbitals, occupied },
-                fock,
-            })
-        };
-        Ok(SemicanonicalOrbitals {
-            alpha: of_spin(fock_alpha, &[self.closed.as_slice(), &self.open].concat())?,
-            beta: of_spin(fock_beta, &self.closed)?,
-        })
+        RohfReference {
+            result: self,
+            fock_alpha,
+            fock_beta,
+        }
     }
 }
 
-/// The orbitals of a restricted open-shell solution, rotated separately for the electrons of each
-/// spin so that the Fock matrix of that spin is diagonal within the occupied and within the empty
-/// orbitals. Created by [`RohfResult::semicanonical`].
+/// A restricted open-shell solution with the Fock matrices `F^σ = h + J[P] − K[P^σ]` of both spins
+/// over the basis functions, in Eₕ. Created by [`RohfResult::with_fock_matrices`].
 ///
-/// The open orbitals are occupied for spin up and empty for spin down, so the two spins no longer
-/// share their orbitals. Unlike in unrestricted Hartree–Fock, the Fock matrices also have elements
-/// between occupied and empty orbitals: the energy is stationary only for rotations that act on
-/// both spins alike.
+/// Unlike in unrestricted Hartree–Fock, the Fock matrix of a spin has elements between orbitals
+/// that this spin occupies and those that it doesn't: the energy is stationary only for rotations
+/// that act on both spins alike.
 #[derive(Clone, Debug)]
-pub struct SemicanonicalOrbitals {
-    /// The orbitals of the spin-up electrons.
-    pub alpha: SemicanonicalSpin,
-    /// The orbitals of the spin-down electrons.
-    pub beta: SemicanonicalSpin,
-}
-
-/// The [`SemicanonicalOrbitals`] of one spin.
-#[derive(Clone, Debug)]
-pub struct SemicanonicalSpin {
-    /// The orbitals. Their energies are the diagonal elements of [`fock`](Self::fock).
-    pub orbitals: SpinOrbitals,
-    /// The Fock matrix `F^σ = h + J[P] − K[P^σ]` over the basis functions, in Eₕ.
-    pub fock: Matrix,
+pub struct RohfReference<'a> {
+    /// The solution.
+    pub result: &'a RohfResult,
+    /// The Fock matrix of the spin-up electrons.
+    pub fock_alpha: Matrix,
+    /// The Fock matrix of the spin-down electrons.
+    pub fock_beta: Matrix,
 }
 
 /// Returns the restricted open-shell Hartree–Fock solution of `system` with the highest spin: the
@@ -706,49 +677,6 @@ mod tests {
                 let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
                 reference.check(&format!("{name}, {symmetry:?}"), &result);
             }
-        }
-    }
-
-    #[test]
-    fn test_semicanonical_orbitals() {
-        for (name, reference, symmetry) in [
-            ("O2", &O2_CC_PVDZ, None),
-            ("O2 without symmetry", &O2_CC_PVDZ, Some(Symmetry::None)),
-            ("OH", &OH_CC_PVDZ, Some(plane())),
-        ] {
-            let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
-            let symmetry = symmetry.unwrap_or_else(|| Symmetry::detect(&molecule, &basis));
-            let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
-            let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
-            let SemicanonicalOrbitals { alpha, beta } = result.semicanonical(&system, &mut jk).unwrap();
-
-            let mut largest_coupling: f64 = 0.0;
-            for (spin, SemicanonicalSpin { orbitals: set, fock }, density) in [
-                ("alpha", &alpha, result.density.alpha()),
-                ("beta", &beta, result.density.beta()),
-            ] {
-                let c = set.orbitals.coefficients();
-                let n = c.ncols();
-                let overlap = c.transpose() * system.overlap() * c;
-                assert_approx_eq!(abs mat => overlap, Matrix::identity(n), 1e-12, "{name}, {spin}");
-                let occupied = set.orbitals.coefficients_of(&set.occupied);
-                assert_approx_eq!(abs mat => &occupied * occupied.transpose(), density, 1e-11, "{name}, {spin}");
-
-                // Diagonal within the occupied and within the empty orbitals, not between them.
-                assert!(set.orbitals.energies().is_sorted(), "{name}, {spin}");
-                let fock = c.transpose() * fock * c;
-                for i in 0..n {
-                    for j in 0..n {
-                        if set.occupied.contains(&i) != set.occupied.contains(&j) {
-                            largest_coupling = largest_coupling.max(fock[(i, j)].abs());
-                            continue;
-                        }
-                        let expected = if i == j { set.orbitals.energies()[i] } else { 0.0 };
-                        assert_approx_eq!(abs => fock[(i, j)], expected, 1e-10, "{name}, {spin}, {i}, {j}");
-                    }
-                }
-            }
-            assert!(largest_coupling > 1e-3, "{name}: {largest_coupling:e}");
         }
     }
 

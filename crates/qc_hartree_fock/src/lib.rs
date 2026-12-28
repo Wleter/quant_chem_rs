@@ -39,10 +39,9 @@ pub use rhf::{
     rhf,
 };
 pub use rohf::{
+    RohfReference,
     RohfResult,
     RohfSettings,
-    SemicanonicalOrbitals,
-    SemicanonicalSpin,
     rohf,
 };
 pub use stability::{

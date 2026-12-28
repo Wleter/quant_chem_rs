@@ -1586,6 +1586,7 @@ dependencies = [
  "qc_core_potential",
  "qc_hartree_fock",
  "qc_integral",
+ "qc_jk",
  "qc_matrix",
  "qc_molecule",
  "qc_operator",

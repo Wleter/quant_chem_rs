@@ -13,9 +13,9 @@ pub(super) const H2O_STO_3G: Mp2Reference = Mp2Reference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -74.94207995404277,
-    same_spin: -0.0031062211139995894,
-    opposite_spin: -0.0460434155754562,
+    hartree_fock: -74.94207995404278,
+    same_spin: -0.0031062211139998054,
+    opposite_spin: -0.04604341557545922,
 };
 
 /// Water in cc-pVDZ, RHF.
@@ -26,9 +26,9 @@ pub(super) const H2O_CC_PVDZ: Mp2Reference = Mp2Reference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98979581991837,
-    same_spin: -0.05306660264457923,
-    opposite_spin: -0.16128099876391408,
+    hartree_fock: -75.98979581991823,
+    same_spin: -0.05306660264459564,
+    opposite_spin: -0.16128099876392402,
 };
 
 /// The Li atom in cc-pVTZ, UHF.
@@ -37,9 +37,9 @@ pub(super) const LI_CC_PVTZ: Mp2Reference = Mp2Reference {
         ("Li", [0.0, 0.0, 0.0]),
     ],
     multiplicity: 2,
-    hartree_fock: -7.432702051224545,
-    same_spin: -9.152086661345666e-05,
-    opposite_spin: -0.011094216449603707,
+    hartree_fock: -7.432702051224543,
+    same_spin: -9.152086661346273e-05,
+    opposite_spin: -0.011094216449603648,
 };
 
 /// Triplet CH2 in cc-pVDZ, UHF.
@@ -50,9 +50,9 @@ pub(super) const CH2_CC_PVDZ: Mp2Reference = Mp2Reference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92680761537207,
-    same_spin: -0.021727185254585318,
-    opposite_spin: -0.07309511261662442,
+    hartree_fock: -38.926807615372056,
+    same_spin: -0.02172718525458519,
+    opposite_spin: -0.07309511261662482,
 };
 
 /// Triplet O2 in cc-pVDZ, UHF.
@@ -62,9 +62,9 @@ pub(super) const O2_CC_PVDZ: Mp2Reference = Mp2Reference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.6277429698575,
-    same_spin: -0.10700601411318236,
-    opposite_spin: -0.24168968516789952,
+    hartree_fock: -149.6277429698574,
+    same_spin: -0.10700601411495239,
+    opposite_spin: -0.24168968516956013,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF.
@@ -74,9 +74,9 @@ pub(super) const OH_CC_PVDZ: Mp2Reference = Mp2Reference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732497,
-    same_spin: -0.03680950921470964,
-    opposite_spin: -0.11418838375014115,
+    hartree_fock: -75.39384686732507,
+    same_spin: -0.036809509214709615,
+    opposite_spin: -0.11418838375014126,
 };
 
 /// Water in cc-pVDZ, RHF, with integrals fitted in def2-universal-JKFIT.
@@ -87,9 +87,9 @@ pub(super) const H2O_FITTED: Mp2Reference = Mp2Reference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98976274456614,
-    same_spin: -0.053210871584005115,
-    opposite_spin: -0.16110702515245567,
+    hartree_fock: -75.98976274456605,
+    same_spin: -0.05321087158400506,
+    opposite_spin: -0.16110702515245648,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, with integrals fitted in def2-universal-JKFIT.
@@ -99,9 +99,9 @@ pub(super) const OH_FITTED: Mp2Reference = Mp2Reference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39382310406698,
-    same_spin: -0.036925332673079445,
-    opposite_spin: -0.11408473417735475,
+    hartree_fock: -75.39382310406704,
+    same_spin: -0.03692533267307929,
+    opposite_spin: -0.1140847341773543,
 };
 
 /// Water in cc-pVDZ, RHF, with O 1s frozen.
@@ -113,9 +113,9 @@ pub(super) const FROZEN_H2O: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -75.98979581991837,
-    canonical: Some([-0.0523497765244422, -0.15988018334233114]),
-    rotated: [-0.05234470301871507, -0.1598833487263348],
+    hartree_fock: -75.9897958199184,
+    canonical: Some([-0.05234977652444181, -0.15988018334233178]),
+    rotated: [-0.0523447030187147, -0.15988334872633553],
 };
 
 /// N2 in cc-pVDZ, RHF, with both 1s frozen.
@@ -126,9 +126,9 @@ pub(super) const FROZEN_N2: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -108.9541534668966,
-    canonical: Some([-0.08176690237560834, -0.22447400381397567]),
-    rotated: [-0.08174929139331519, -0.22448350303644188],
+    hartree_fock: -108.95415346689654,
+    canonical: Some([-0.08176690237560892, -0.22447400381397653]),
+    rotated: [-0.0817492913933157, -0.22448350303644254],
 };
 
 /// OH (²Π) in cc-pVDZ, UHF, with O 1s frozen.
@@ -139,9 +139,9 @@ pub(super) const FROZEN_OH: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 2,
-    hartree_fock: -75.39384686732507,
-    canonical: Some([-0.03615886323714128, -0.11281587793290734]),
-    rotated: [-0.036154221483063936, -0.11281724600899241],
+    hartree_fock: -75.39384686732497,
+    canonical: Some([-0.036158863237141355, -0.11281587793290736]),
+    rotated: [-0.036154221483064075, -0.11281724600899264],
 };
 
 /// HI in def2-SVP, RHF, with I 4s4p frozen.
@@ -152,9 +152,9 @@ pub(super) const FROZEN_HI: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 0,
     multiplicity: 1,
-    hartree_fock: -297.2315333600238,
-    canonical: Some([-0.035027604317994454, -0.09352309699310928]),
-    rotated: [-0.035021950222962756, -0.09351757574351857],
+    hartree_fock: -297.2315333600236,
+    canonical: Some([-0.035027604317994405, -0.09352309699310933]),
+    rotated: [-0.035021950222962756, -0.09351757574351867],
 };
 
 /// RbHe+ at R = 4.0 in def2-SVP, RHF, with Rb 4s4p frozen.
@@ -165,9 +165,9 @@ pub(super) const FROZEN_RBHE_4: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 1,
     multiplicity: 1,
-    hartree_fock: -26.499520454394812,
+    hartree_fock: -26.499520454394837,
     canonical: None,
-    rotated: [-5.8259380817713885e-33, -0.02490588780877863],
+    rotated: [-3.562970397116386e-33, -0.02490588780871753],
 };
 
 /// RbHe+ at R = 10.0 in def2-SVP, RHF, with Rb 4s4p frozen.
@@ -178,9 +178,9 @@ pub(super) const FROZEN_RBHE_10: FrozenCoreReference = FrozenCoreReference {
     ],
     charge: 1,
     multiplicity: 1,
-    hartree_fock: -26.51797425986599,
-    canonical: Some([-7.101866669927932e-34, -0.02507975123564849]),
-    rotated: [-1.6370404527291505e-33, -0.02508302410072673],
+    hartree_fock: -26.517974259865987,
+    canonical: Some([-5.296307347064899e-34, -0.025079751235648685]),
+    rotated: [-4.81482486096809e-34, -0.02508302410072667],
 };
 
 /// The Li atom in cc-pVTZ, ROHF.
@@ -189,8 +189,8 @@ pub(super) const ROHF_LI: RohfReference = RohfReference {
         ("Li", [0.0, 0.0, 0.0]),
     ],
     multiplicity: 2,
-    hartree_fock: -7.432678855852966,
-    all_electrons: [-9.234708352364677e-05, -0.011094743013454205, -1.594459120967301e-05],
+    hartree_fock: -7.432678855852968,
+    all_electrons: [-9.234708352365544e-05, -0.01109474301345446, -1.5944591209669293e-05],
     canonical: None,
     rotated: None,
 };
@@ -203,10 +203,10 @@ pub(super) const ROHF_CH2: RohfReference = RohfReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746238,
-    all_electrons: [-0.021538813408776704, -0.07522088766509019, -0.0028300417506942482],
-    canonical: Some([-0.02098099055532156, -0.07373687034603112, -0.0027959328940876287]),
-    rotated: Some([-0.020974266105295996, -0.07374899904816794, -0.0027986220827264296]),
+    hartree_fock: -38.921574057462344,
+    all_electrons: [-0.021538813408765158, -0.07522088766507386, -0.002830041750697893],
+    canonical: Some([-0.02097867427537767, -0.07373035061863731, -0.0027957767150711297]),
+    rotated: Some([-0.020974318930068778, -0.0737491720654488, -0.0027985964782182753]),
 };
 
 /// Triplet O2 in cc-pVDZ, ROHF.
@@ -216,10 +216,10 @@ pub(super) const ROHF_O2: RohfReference = RohfReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.60806838928977,
-    all_electrons: [-0.1157162256984211, -0.2551388767274075, -0.012108386038996097],
-    canonical: Some([-0.11441810004607475, -0.2524215369086055, -0.012065834578861293]),
-    rotated: Some([-0.11440413918576517, -0.2524127641522945, -0.012066292208766444]),
+    hartree_fock: -149.60806838928994,
+    all_electrons: [-0.11571622569842174, -0.2551388767274082, -0.012108386038995961],
+    canonical: Some([-0.11441565846674354, -0.2524097626701884, -0.01206577720548801]),
+    rotated: Some([-0.114404139185766, -0.25241276415229535, -0.012066292208766278]),
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF.
@@ -229,10 +229,10 @@ pub(super) const ROHF_OH: RohfReference = RohfReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39001127551896,
-    all_electrons: [-0.03696379795117599, -0.11526934341375815, -0.0027249094302594797],
-    canonical: Some([-0.0363085214546653, -0.11388986333841877, -0.0026972667159456017]),
-    rotated: Some([-0.03630393708270426, -0.1138913021301477, -0.0026980611339107374]),
+    hartree_fock: -75.39001127551903,
+    all_electrons: [-0.03696379795117631, -0.11526934341375875, -0.002724909430260195],
+    canonical: Some([-0.03630717089528343, -0.11388575143226323, -0.0026972579121885038]),
+    rotated: Some([-0.036303937082704525, -0.11389130213014807, -0.002698061133911492]),
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF, with integrals fitted in def2-universal-JKFIT.
@@ -242,8 +242,8 @@ pub(super) const ROHF_OH_FITTED: RohfReference = RohfReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.38998810575261,
-    all_electrons: [-0.037080090774686346, -0.11516600619509357, -0.0027246290765280175],
+    hartree_fock: -75.38998810575264,
+    all_electrons: [-0.03708009077467051, -0.11516600619495843, -0.002724629076431954],
     canonical: None,
     rotated: None,
 };
