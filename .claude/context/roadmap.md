@@ -84,6 +84,11 @@ changes are noted as `Deviation: <what and why>`.
 | D43 | T₁ diagnostic | M11 | decided: always in the output, no warning (2026-12-27) |
 | D44 | T₁ diagnostic for ROHF | M11 | decided: Psi4's formula, without the spin polarisation of closed shells (2026-12-28) |
 | D45 | Vectors (Cholesky, fitting) in CCSD | M11 | decided: assemble all integrals once; batches for `⟨ab‖ef⟩` considered in M11.6 (2026-12-28) |
+| D46 | Form of the closed-shell CCSD equations | M11 | decided: integrals dressed with T₁ (2026-12-28) |
+| D47 | The integrals over four empty orbitals | M11 | decided: B, C, D and E, to choose between fast and small (2026-12-28) |
+| D48 | CCSD when these integrals don't fit in memory | M11 | decided: error until C–E of D47 exist (M11.10) (2026-12-28) |
+| D49 | The closed-shell path of the spin-orbital code | M11 | decided: removed, tests compare with `uhf_ccsd` (2026-12-28) |
+| D50 | When symmetry blocks come | M11 | decided: after M11.9, as an own design (2026-12-28) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -100,7 +105,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–5 done |
+| M11 CCSD | agreed (2026-12-27), increments 1–5 done, 6 (design) agreed 2026-12-28 |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -295,8 +300,28 @@ threads, restart from the amplitudes of the previous scan point.
      Lee and Taylor's for closed shells (author, 2026-12-28; ROHF: D44). (done: 25e80a0)
   4. [x] ROHF (D44), frozen core, Cholesky and fitted integrals (D45); benchmark and profile. (done: 8c0b7fc)
   5. [x] Input (`convergence`, `diis_history`, only with `"ccsd"`), output, scans, `collect`; He–H2 and H–H2 test scans against PySCF. (done: 3faf0a6)
-  6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)` (also with `⟨ab‖ef⟩` from vectors in batches, D45 B), integrals stored in the order the contractions need and reused copies (todo), symmetry blocks (todo, high priority). With D40 the open-shell
-     code exists already; what is left of F17 (speed, partially spin-restricted RCCSD) is designed after it.
+  6. [x] Design of closed-shell spin-adapted CCSD: "Design of M11.7–M11.9" below. Agreed (D46–D50).
+  7. [ ] Closed-shell equations over spatial orbitals (D46), with all `(ac|bd)` stored plainly; compared with the spin-orbital code.
+  8. [ ] Ladder with symmetric and antisymmetric pairs (D47); the closed-shell path of the spin-orbital code goes (D49).
+  9. [ ] Setup: all classes of integrals from one pass, stored in the order the contractions need; reordered copies and buffers reused (todo).
+  10. [ ] Ladder without `V⁴` numbers in memory: C and D from vectors, E from exact integrals (D47), measured against B; probably one increment for C and D and one for E.
+      Open, to ask before it: the input entry that chooses the way, and whether the default picks one by memory and numbers of orbitals.
+  Then symmetry blocks (D50, own design). What is left of F17 (partially spin-restricted RCCSD) after that.
+
+#### Design of M11.7–M11.9: closed-shell spin-adapted CCSD — agreed 2026-12-28
+- **Goal:** the same energies and T₁ as now for RHF, faster and with a quarter of the memory. No new input entry, no change of the output or of `rhf_ccsd`'s signature.
+  Left out: UHF and ROHF (stay with the spin-orbital code), threads, (T).
+- **Idea:** in a closed shell the amplitudes `t_ij^ab` of the αβ block determine all others, `αα = t_ij^ab − t_ij^ba`. Summing over spin by hand leaves one tensor over
+  spatial orbitals with `t_ij^ab = t_ji^ba`. The αα block and the terms of αβ that are transposes of each other are no longer computed.
+- **Where the time goes** (one thread, this machine, other load, 2026-12-28): He–H2 aug-cc-pVTZ (o = 2, V = 67), 2.0–2.3 s: 1.4 s setup with the first iteration, 0.06–0.09 s for
+  each further one. PySCF: setup 0.49 s, iteration 0.10 s. So for few electrons in large basis sets the setup matters most, and there `add_permuted` (16 %) and
+  products (about 35 %) of the whole program. For two waters (o = 10, V = 38) the iterations dominate (`qc_coupled_cluster.md`).
+- **Prototype** (numpy, thrown away): the T₁-dressed equations of D46 A, with the terms A–E of Helgaker, Jørgensen, Olsen, section 13.7, from memory, not compared with
+  the book: H2O cc-pVDZ and He–H2 cc-pVTZ agree with PySCF to 7e-13 and 7e-12 Eₕ. The ladders below agree with the plain product to 1e-13.
+- **Placement:** module `closed_shell` in `qc_coupled_cluster` beside `equations`, with own integrals and amplitudes over `Tensor4`; `ccsd::solve` (iteration, DIIS, thresholds)
+  becomes generic over a private trait of the two kinds of equations (`first_order_amplitudes`, `energy`, `updated`).
+- **Verification:** new amplitudes for irregular ones against the spin-orbital code (1e-13), energies vs. PySCF (1e-9) as now, frozen core and vectors, H2 = full CI, memory
+  budget. Benchmarks `ccsd_water` and a new one for He–H2 aug-cc-pVTZ before and after each increment.
 
 ### M12 CCSD(T)
 1. Perturbative triples. Verification: H2O vs. PySCF/Crawford project 6.
@@ -660,6 +685,59 @@ H2O cc-pVDZ, SCF with the same vectors 5.2 / 1.1 / 0.26 / 0.02, with exact SCF o
 
 ---
 
+### D46 Form of the closed-shell equations — decided: A (author, 2026-12-28)
+- **A.** (recommended) Integrals dressed with T₁: the singles are moved from the equations into the integrals, `(pq|rs)` over orbitals changed by `t_i^a`
+  (Koch et al., <https://doi.org/10.1016/0009-2614(94)00898-1>; DePrince, Sherrill, <https://doi.org/10.1021/ct400250u>). The doubles equations are then those without singles, about ten
+  terms, easy to compare with the paper. With vectors only the vectors are dressed. The dressed integrals are recomputed in every iteration, except those over four empty
+  orbitals, whose dressing goes into the amplitudes. (T) and properties need the undressed amplitudes, which are still there.
+- **B.** Explicit terms with `t_i^a` (Scuseria, Janssen, Schaefer, <https://doi.org/10.1063/1.455269>; PySCF's form): several times more terms and intermediates to check, no dressed integrals.
+  Upsides (asked by the author): the integrals never change, so they can be put in the best order once (M11.9), while A dresses `V³ o` integrals in every iteration, which costs
+  less than the ring terms; intermediates can be compared one by one with PySCF; closer to the present spin-orbital code. None matters much here.
+- Same energies. It commits only this module.
+
+### D47 Integrals over four empty orbitals (the ladder `Σ_cd (ac|bd) τ_ij^cd`) — decided: B, C, D and E as options (author, 2026-12-28)
+Largest tensor and, for many electrons, the largest cost. Numpy, one thread, ms per iteration, He–H2 (o 2, V 67, M 454 vectors) / two waters (o 10, V 38, M 240):
+
+| | stored numbers | He–H2 | two waters |
+|---|---|---|---|
+| now: αα and αβ | `2 V⁴`, 322 / 33 MB | 50 | 24 |
+| **A.** plain `(ac|bd)` | `V⁴` | 25 | 12 |
+| **B.** (recommended) `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d` | `V⁴/2`, 83 / 9 MB | 17 | 5 |
+
+Second test, only `i ≥ j`, D with `b ≤ a`, random numbers, `M = 6 V`, ms per iteration (memory A / B / vectors: V = 60 104 / 54 / 5 MB, V = 100 800 / 408 / 24 MB):
+
+| o, V | A | B | **C.** vectors, one product per pair `ij` | **D.** vectors, integrals in batches (D45 B) |
+|---|---|---|---|---|
+| 1, 60 | 6 | 2 | 15 | 150 |
+| 2, 60 | 19 | 11 | 42 | 169 |
+| 4, 60 | 21 | 11 | 153 | 195 |
+| 8, 60 | 34 | 21 | 489 | 141 |
+| 16, 60 | 78 | 45 | 1612 | 192 |
+| 2, 100 | – | 55 | 354 | 1612 |
+| 5, 100 | – | 90 | 1793 | 1618 |
+| 10, 100 | – | 172 | 4466 | 1707 |
+
+- B: `τ_ij^cd ± τ_ij^dc` don't mix, so there are two products of a quarter of the size, for `i ≥ j` only: an eighth of the operations now. Fastest per iteration everywhere, needs the
+  transformation once. A has no advantage except simplicity: it is the step of M11.7 and then a reference in tests.
+- C (`o² M V³`) and D (`M V⁴`) are only for memory: C below about `o = 4` to 5, D above. For `o ≤ 2` C may be equal to B in total time, since it saves the transformation (not measured).
+- **E.** With exact integrals, `τ_ij` in the basis functions and one exchange matrix per pair `ij` from `EriTensor`: no `V⁴` either, the transformation is saved. Estimate from the SCF:
+  some 10 ms per pair for He–H2, so competitive for `o²` up to about 10 and slow beyond. `InCoreJk` takes symmetric densities only, so K for antisymmetric ones would be needed. Not measured.
+
+### D48 When `(ac|bd)` don't fit in memory — decided: A until C–E of D47 exist (author, 2026-12-28)
+On 15 GB, D47 B reaches V ≈ 220 instead of ≈ 150 now (with scratch). He–H2 has V ≈ 136 in aug-cc-pVQZ and ≈ 238 in aug-cc-pV5Z, 13 GB with B.
+- **A.** (recommended) An error, as now; C, D or E of D47 as an own increment when a calculation needs it.
+- **B.** Build one of them now, chosen automatically if B doesn't fit. More code to test, needed only from quintuple zeta on.
+
+### D49 The closed-shell path of the spin-orbital code — decided: A (author, 2026-12-28)
+- **A.** (recommended) Remove it (`closed_shell` in `OrbitalCounts`). The tests compare with `uhf_ccsd` from the same orbitals, which stays an independent check.
+- **B.** Keep it for tests: a second path through `spin_tensor` that no user reaches.
+
+### D50 When symmetry blocks come — decided: A (author, 2026-12-28)
+Todo of high priority (author). Zero blocks reduce memory and operations. Estimates for the ladder: about 2 for atom + diatom, which has only a plane (H, He in aug-cc-pVTZ: 30 %
+of the functions are A″), much more for diatomics. It concerns transformation, tensors and both CCSD codes. CCSD with symmetry and Cholesky vectors: <https://arxiv.org/abs/2312.03375> (found, not read).
+- **A.** (recommended) After M11.7–M11.9, as an own design: the closed-shell code has few contractions, so blocks are easier to add there, and M11.9 decides the storage order first.
+- **B.** Before: everything is written for blocks once, but the first closed-shell energies come later and both concepts are reviewed together.
+
 ## Feature catalogue
 
 What each feature is for, so it can be chosen in or out. `core` = needed for the goal of HF +
@@ -704,6 +782,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F35 | Two-electron integrals as local rules (Rys quadrature) | Derivative integrals: gradients (F26), relativistic terms (D27) | later | direction agreed (2026-12-17), consider with F26 |
 | F36 | Maximum overlap method (MOM) | Follow a configuration without symmetry, or through crossings within one symmetry | later | recorded by the author (2026-12-21), not scheduled |
 | F37 | Other rules for generated auxiliary basis sets | Fitting errors controlled by a threshold (atomic Cholesky), or fewer functions; numbers in D30 | later | noted by the author (2026-12-26), not scheduled |
+| F38 | CCSD without integrals over four empty orbitals in memory | Basis sets from quintuple zeta on: ways C, D (vectors) and E (exact integrals) of D47, the best one picked by the numbers of orbitals | M11.10 | wanted by the author (2026-12-28), D47 |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution

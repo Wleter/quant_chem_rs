@@ -81,7 +81,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   expectation values of `F^α` and `F^β` for each orbital (PySCF's `mo_ea`, `mo_eb`). (added: 86e36bd)
 - [ ] **qc_coupled_cluster** `src/equations.rs`, **qc_tensor** `src/contraction.rs` — reordering tensors takes a quarter of the CCSD time (profile, two waters
   cc-pVDZ), because copies are made in every contraction and iteration, also of integrals that never change. Possible: store the integrals in the order the contractions
-  need, reuse reordered copies and their buffers. Consider in the design of M11.6. (found: 25e80a0)
+  need, reuse reordered copies and their buffers. Planned as M11.9. (found: 25e80a0)
 - [ ] **qc_orbital_integrals** `src/frozen_core.rs` (`FrozenCore::new`) — reuse the free atom for atoms of the same element (author, 2026-12-27). Now
   `qc_hartree_fock::free_atom` runs once per atom, also for equal ones, and again at every scan point: 0.17 s for Rb in def2-QZVPPD, 1.5 s for Yb in x2c-SVPall
   (all-electron). The orbitals depend only on the element, its ECP and its shells, not on the position, so one calculation per distinct atom is enough,
