@@ -18,13 +18,18 @@
 //!
 //! # Notation inside the crate
 //!
-//! The equations are written over spin orbitals with antisymmetrised integrals in physicists'
-//! notation, `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)`, where `(pr|qs)` are the integrals in chemists' notation
-//! that the other crates use. The letters `i` to `n` are occupied orbitals and `a` to `h` empty
-//! ones. `P(ij)` antisymmetrises, `P(ij) X_ij = X_ij − X_ji`. Only the blocks of the tensors with
-//! different combinations of spins are stored.
+//! The letters `i` to `n` are occupied orbitals and `a` to `h` empty ones.
+//!
+//! For a closed shell the equations are written over spatial orbitals with integrals `(pq|rs)` in
+//! chemists' notation, which the other crates use too.
+//!
+//! For open shells they are written over spin orbitals with antisymmetrised integrals in
+//! physicists' notation, `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)`. `P(ij)` antisymmetrises,
+//! `P(ij) X_ij = X_ij − X_ji`. Only the blocks of the tensors with different combinations of spins
+//! are stored.
 
 mod ccsd;
+mod closed_shell;
 mod equations;
 mod integrals;
 mod spin_tensor;

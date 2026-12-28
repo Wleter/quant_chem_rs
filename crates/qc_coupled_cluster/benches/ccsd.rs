@@ -1,4 +1,5 @@
-//! CCSD for one and two water molecules in cc-pVDZ.
+//! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ in aug-cc-pVTZ, which has few
+//! occupied and many empty orbitals.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -48,13 +49,28 @@ use qc_shell::ShellKind;
 use qc_symmetry::Symmetry;
 use qc_utils::memory::MemoryBudget;
 
+/// The aug-cc-pVTZ basis set of H and He in Basis Set Exchange JSON.
+const AUG_CC_PVTZ: &str = include_str!("../../../basis_files/aug-cc-pvtz_h_he.json");
+
 const CONVERGENCE: Convergence = Convergence {
     energy: 1e-10,
     commutator: 1e-7,
     max_iterations: 100,
 };
 
-fn bench_ccsd(c: &mut Criterion) {
+/// The parts of a calculation that are measured, with their numbers of iterations.
+const PARTS: [(&str, usize); 2] = [("setup", 0), ("5_iterations", 5)];
+
+/// Settings that do all iterations, because the thresholds are never met.
+fn settings(max_iterations: usize) -> CcsdSettings {
+    CcsdSettings::new(CcsdConvergence {
+        amplitudes: 0.0,
+        energy: 0.0,
+        max_iterations,
+    })
+}
+
+fn bench_water(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
     let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_water");
@@ -80,13 +96,8 @@ fn bench_ccsd(c: &mut Criterion) {
         let restricted_open = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
         let semicanonical = restricted_open.semicanonical(&system, &mut jk).unwrap();
         let factors = EriFactors::cholesky(&basis, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
-        for (part, max_iterations) in [("setup", 0), ("5_iterations", 5)] {
-            // Never met, so all iterations are done.
-            let settings = CcsdSettings::new(CcsdConvergence {
-                amplitudes: 0.0,
-                energy: 0.0,
-                max_iterations,
-            });
+        for (part, max_iterations) in PARTS {
+            let settings = settings(max_iterations);
             group.bench_function(BenchmarkId::new(format!("rhf/{part}"), n_molecules), |b| {
                 b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget).unwrap_err())
             });
@@ -106,5 +117,28 @@ fn bench_ccsd(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_ccsd);
+fn bench_he_h2(c: &mut Criterion) {
+    let budget = MemoryBudget::unlimited();
+    // 69 functions and 2 occupied orbitals.
+    let he_h2 = molecule(
+        &[("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
+        0,
+        1,
+    );
+    let basis = ao_basis(&he_h2, AUG_CC_PVTZ, ShellKind::Spherical);
+    let system = ScfSystem::new(&he_h2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
+    let mut jk = InCoreJk::new(EriTensor::compute(&basis, 1e-12, &budget).unwrap());
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+    let mut group = c.benchmark_group("ccsd_he_h2");
+    group.sample_size(10);
+    for (part, max_iterations) in PARTS {
+        let settings = settings(max_iterations);
+        group.bench_function(format!("rhf/{part}"), |b| {
+            b.iter(|| rhf_ccsd(black_box(&reference), &FrozenCore::none(), jk.eri(), &settings, &budget).unwrap_err())
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_water, bench_he_h2);
 criterion_main!(benches);

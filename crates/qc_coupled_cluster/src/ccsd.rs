@@ -7,7 +7,10 @@ use qc_hartree_fock::{
     SpinOrbitals,
     UhfResult,
 };
-use qc_iteration::Diis;
+use qc_iteration::{
+    Diis,
+    DiisVector,
+};
 use qc_matrix::{
     EigenError,
     Matrix,
@@ -29,10 +32,8 @@ use qc_utils::memory::{
 };
 use thiserror::Error;
 
-use crate::equations::{
-    Amplitudes,
-    CcsdEquations,
-};
+use crate::closed_shell::ClosedShellEquations;
+use crate::equations::CcsdEquations;
 use crate::spin_tensor::SpinTensor;
 
 /// When the CCSD iterations stop.
@@ -153,15 +154,17 @@ pub enum CcsdError {
 ///
 /// # Method
 ///
-/// The equations of Stanton, Gauss, Watts and Bartlett (<https://doi.org/10.1063/1.460620>) are
-/// iterated from the amplitudes of MP2 until the changes of the energy and of the amplitudes are
-/// below the thresholds of `settings`. Each iteration starts from the combination of the earlier
-/// amplitudes for which the same combination of their changes is smallest (DIIS, Scuseria, Lee and
-/// Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is logged at debug
-/// level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
+/// The equations are written over spatial orbitals, and the single excitations enter as changes of
+/// the orbitals of the integrals (Koch et al., <https://doi.org/10.1016/0009-2614(94)00898-1>).
 ///
-/// The amplitudes are those of spin orbitals, of which only the combinations of spins `αα` and `αβ`
-/// are computed, because the others are equal.
+/// They are iterated from the amplitudes of MP2 until the changes of the energy and of the
+/// amplitudes are below the thresholds of `settings`. Each iteration starts from the combination of
+/// the earlier amplitudes for which the same combination of their changes is smallest (DIIS,
+/// Scuseria, Lee and Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is
+/// logged at debug level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
+///
+/// Only the amplitudes of pairs of electrons with different spins are computed, because those of
+/// pairs with the same spin follow from them.
 ///
 /// # Accuracy
 ///
@@ -178,8 +181,8 @@ pub enum CcsdError {
 /// # Memory
 ///
 /// All tensors are reserved from `budget`. The largest are the integrals over four empty orbitals,
-/// `2 n_empty⁴` numbers, and half as many more while they are computed. The DIIS history takes up
-/// to `4 n_occ² n_empty²` numbers per iteration kept.
+/// `n_empty⁴` numbers, and as many more while they are computed. The DIIS history takes up to
+/// `2 n_occ² n_empty²` numbers per iteration kept.
 ///
 /// Vectors as `eri` don't reduce the memory, because all integrals over orbitals are assembled from
 /// them.
@@ -268,16 +271,19 @@ pub fn rhf_ccsd<'a>(
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
-    let equations = CcsdEquations::restricted(&orbitals, eri.into(), budget)?;
+    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
 
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.
 ///
 /// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
-/// integrals over the basis functions of `reference`. The method and its accuracy are those of
-/// [`rhf_ccsd`], with separate amplitudes for the combinations of spins `αα`, `αβ` and `ββ`. An
-/// iteration takes about twice as long as for a closed shell of the same size.
+/// integrals over the basis functions of `reference`.
+///
+/// The iterations and the accuracy are those of [`rhf_ccsd`]. The equations are those of Stanton,
+/// Gauss, Watts and Bartlett (<https://doi.org/10.1063/1.460620>) over spin orbitals, with separate
+/// amplitudes for the combinations of spins `αα`, `αβ` and `ββ`. An iteration takes several times
+/// as long as for a closed shell of the same size.
 ///
 /// # Memory
 ///
@@ -384,16 +390,47 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
     0.5 * (sum / n_electrons as f64).sqrt()
 }
 
+/// The CCSD equations of a molecule for given orbitals, in a form for certain kinds of orbitals.
+pub(crate) trait Equations {
+    type Amplitudes: CcsdAmplitudes;
+
+    /// Returns the number of correlated electrons.
+    fn n_electrons(&self) -> usize;
+
+    /// Returns the amplitudes of first-order perturbation theory. Their energy is that of MP2.
+    fn first_order_amplitudes(&self) -> Result<Self::Amplitudes, MemoryError>;
+
+    /// Returns the correlation energy of `amplitudes` in Eₕ.
+    fn energy(&self, amplitudes: &Self::Amplitudes) -> Result<f64, MemoryError>;
+
+    /// Returns the amplitudes that the CCSD equations give if `amplitudes` are inserted in all
+    /// terms except those with orbital energies. The solution of the equations is unchanged by it.
+    fn updated(&self, amplitudes: &Self::Amplitudes) -> Result<Self::Amplitudes, MemoryError>;
+}
+
+/// The amplitudes of the excitations of one and two electrons.
+pub(crate) trait CcsdAmplitudes: DiisVector<Error = CcsdError> {
+    /// Subtracts `other`.
+    fn subtract(&mut self, other: &Self);
+
+    /// Returns the Euclidean norm, in which every distinct amplitude over spin orbitals counts
+    /// once.
+    fn norm(&self) -> f64;
+
+    /// Returns the Euclidean norm of the amplitudes of one electron over spin orbitals.
+    fn singles_norm(&self) -> f64;
+}
+
 /// The converged amplitudes.
-struct Solution<'a> {
-    amplitudes: Amplitudes<'a>,
+struct Solution<A> {
+    amplitudes: A,
     energy: f64,
     n_iterations: usize,
 }
 
-impl Solution<'_> {
+impl<A: CcsdAmplitudes> Solution<A> {
     /// Returns the result, with the T₁ diagnostic over spin orbitals.
-    fn result(&self, equations: &CcsdEquations<'_>) -> CcsdResult {
+    fn result(&self, equations: &impl Equations<Amplitudes = A>) -> CcsdResult {
         // Without electrons there are no amplitudes either.
         let n_electrons = equations.n_electrons().max(1) as f64;
         CcsdResult {
@@ -405,7 +442,7 @@ impl Solution<'_> {
 }
 
 /// Iterates `equations` from the amplitudes of first-order perturbation theory.
-fn solve<'a>(equations: &CcsdEquations<'a>, settings: &CcsdSettings) -> Result<Solution<'a>, CcsdError> {
+fn solve<E: Equations>(equations: &E, settings: &CcsdSettings) -> Result<Solution<E::Amplitudes>, CcsdError> {
     let convergence = &settings.convergence;
     let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history));
     let mut amplitudes = equations.first_order_amplitudes()?;
@@ -477,6 +514,11 @@ mod tests {
 
     use super::*;
 
+    fn first_energy(equations: impl Equations) -> f64 {
+        let amplitudes = equations.first_order_amplitudes().unwrap();
+        equations.energy(&amplitudes).unwrap()
+    }
+
     #[test]
     fn test_first_amplitudes_give_mp2_energy() {
         let budget = MemoryBudget::unlimited();
@@ -493,14 +535,10 @@ mod tests {
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
             let mut jk = InCoreJk::new(EriTensor::compute(&basis, 0.0, &budget).unwrap());
             let none = FrozenCore::none();
-            let first_energy = |equations: CcsdEquations<'_>| {
-                let amplitudes = equations.first_order_amplitudes().unwrap();
-                equations.energy(&amplitudes).unwrap()
-            };
             let (computed, expected) = if multiplicity == 1 {
                 let reference = rhf(&system, &mut jk, &ScfSettings::new(convergence)).unwrap();
                 let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &none).unwrap();
-                let equations = CcsdEquations::restricted(&orbitals, jk.eri().into(), &budget).unwrap();
+                let equations = ClosedShellEquations::new(&orbitals, jk.eri().into(), &budget).unwrap();
                 (
                     first_energy(equations),
                     rhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),

@@ -1,4 +1,4 @@
-//! The CCSD energy and amplitude equations.
+//! The CCSD energy and amplitude equations over spin orbitals, for open shells.
 
 use qc_iteration::DiisVector;
 use qc_matrix::Matrix;
@@ -12,6 +12,10 @@ use qc_utils::memory::{
 };
 
 use crate::CcsdError;
+use crate::ccsd::{
+    CcsdAmplitudes,
+    Equations,
+};
 use crate::integrals::Integrals;
 use crate::spin_tensor::{
     OrbitalCounts,
@@ -33,21 +37,19 @@ pub(crate) struct Amplitudes<'a> {
     budget: &'a MemoryBudget,
 }
 
-impl Amplitudes<'_> {
-    /// Subtracts `other`.
-    pub(crate) fn subtract(&mut self, other: &Self) {
+impl CcsdAmplitudes for Amplitudes<'_> {
+    fn subtract(&mut self, other: &Self) {
         self.singles.subtract(&other.singles);
         self.doubles.subtract(&other.doubles);
     }
 
-    /// Returns the Euclidean norm, in which every distinct amplitude counts once:
-    /// `√(Σ_ia (t_i^a)² + ¼ Σ_ijab (t_ij^ab)²)` over all spin orbitals.
-    pub(crate) fn norm(&self) -> f64 {
+    /// Returns `√(Σ_ia (t_i^a)² + ¼ Σ_ijab (t_ij^ab)²)` over all spin orbitals.
+    fn norm(&self) -> f64 {
         square(self.blocks()).sqrt()
     }
 
-    /// Returns the norm `√(Σ_ia (t_i^a)²)` of the singles over all spin orbitals.
-    pub(crate) fn singles_norm(&self) -> f64 {
+    /// Returns `√(Σ_ia (t_i^a)²)` over all spin orbitals.
+    fn singles_norm(&self) -> f64 {
         square(weighted_blocks(&self.singles, 1.0)).sqrt()
     }
 }
@@ -114,6 +116,7 @@ pub(crate) struct CcsdEquations<'a> {
 impl<'a> CcsdEquations<'a> {
     /// Returns the equations for a closed shell with the given orbitals, which hold two electrons
     /// each and have no Fock matrix elements between occupied and empty ones.
+    #[cfg(test)]
     pub(crate) fn restricted(
         orbitals: &'a CorrelatedOrbitals,
         eri: EriSource<'_>,
@@ -172,15 +175,17 @@ impl<'a> CcsdEquations<'a> {
             budget,
         })
     }
+}
 
-    /// Returns the number of correlated electrons.
-    pub(crate) fn n_electrons(&self) -> usize {
+impl<'a> Equations for CcsdEquations<'a> {
+    type Amplitudes = Amplitudes<'a>;
+
+    fn n_electrons(&self) -> usize {
         self.counts.occupied.iter().sum()
     }
 
-    /// Returns the amplitudes of first-order perturbation theory, `f_ia / (ε_i − ε_a)` and
-    /// `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`. Their energy is that of MP2.
-    pub(crate) fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
+    /// Returns `f_ia / (ε_i − ε_a)` and `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`.
+    fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
         let mut singles = self.sum("ia")?;
         singles.add("", 1.0, &self.coupling, "ia");
         let mut doubles = self.sum("ijab")?;
@@ -188,18 +193,14 @@ impl<'a> CcsdEquations<'a> {
         Ok(self.divided(singles, doubles))
     }
 
-    /// Returns the correlation energy of `amplitudes`,
-    /// `Σ_ia f_ia t_i^a + ¼ Σ_ijab ⟨ij‖ab⟩ t_ij^ab + ½ Σ_ijab ⟨ij‖ab⟩ t_i^a t_j^b`.
-    pub(crate) fn energy(&self, Amplitudes { singles, doubles, .. }: &Amplitudes<'_>) -> Result<f64, MemoryError> {
+    /// Returns `Σ_ia f_ia t_i^a + ¼ Σ_ijab ⟨ij‖ab⟩ t_ij^ab + ½ Σ_ijab ⟨ij‖ab⟩ t_i^a t_j^b`.
+    fn energy(&self, Amplitudes { singles, doubles, .. }: &Amplitudes<'_>) -> Result<f64, MemoryError> {
         // The two sums over pairs are one over τ.
         let tau = self.pair_amplitudes(1.0, singles, doubles)?;
         Ok(full_contraction(1.0, (&self.coupling, "ia"), (singles, "ia"), self.budget)?
             + full_contraction(0.25, (&self.integrals.oovv, "ijab"), (&tau, "ijab"), self.budget)?)
     }
 
-    /// Returns the amplitudes that the CCSD equations give if `amplitudes` are inserted in all
-    /// terms except those with orbital energies. The solution of the equations is unchanged by it.
-    ///
     /// The equations are those of Stanton, Gauss, Watts and Bartlett
     /// (<https://doi.org/10.1063/1.460620>), with their names of the intermediate quantities. Sums
     /// over repeated indices are left out in the comments. Terms are grouped differently in three
@@ -212,7 +213,7 @@ impl<'a> CcsdEquations<'a> {
     ///   there, where the factor is therefore 1/2 and not 1/4.
     /// - All terms with `t_m^a` and integrals are collected in `Z_mbij`, and the part of `W_mbej`
     ///   with `t_n^b` in `Y_mnej`.
-    pub(crate) fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
+    fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
         let Amplitudes {
             singles: t1,
             doubles: t2,
@@ -284,7 +285,9 @@ impl<'a> CcsdEquations<'a> {
 
         Ok(self.divided(singles, doubles))
     }
+}
 
+impl<'a> CcsdEquations<'a> {
     /// Returns `t_i^a (ε_i − ε_a)` from the equation of the singles.
     fn singles_numerators(
         &self,
@@ -373,7 +376,7 @@ impl<'a> CcsdEquations<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qc_integral::EriTensor;
     use qc_matrix::Matrix;
     use qc_shell::{
@@ -391,7 +394,7 @@ mod tests {
     type SpinOrbital = (bool, usize, Spin);
 
     /// Five functions without any symmetry.
-    fn basis() -> AoBasis {
+    pub(crate) fn basis() -> AoBasis {
         let shell = |center, l, exponent| Shell::new(center, l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
         AoBasis::new(vec![
             shell([0.0, 0.0, 0.0], 0, 0.9),
@@ -402,7 +405,7 @@ mod tests {
 
     /// Orbitals with irregular coefficients and energies. The equations hold for any orbitals, they
     /// need not be orthogonal.
-    fn orbitals(n_occupied: usize, seed: f64) -> CorrelatedOrbitals {
+    pub(crate) fn orbitals(n_occupied: usize, seed: f64) -> CorrelatedOrbitals {
         let coefficients = |n, seed: f64| Matrix::from_fn(5, n, |i, p| (seed + 1.3 * i as f64 + 2.9 * p as f64).sin());
         let energies = |n, start: f64| (0..n).map(|p| start + 0.37 * p as f64).collect();
         CorrelatedOrbitals {

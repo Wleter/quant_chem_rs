@@ -347,8 +347,6 @@ fn test_unrestricted_closed_shell_is_restricted() {
     let (_, expected) = restricted(&water, &basis, &symmetry);
     let (_, ccsd) = unrestricted(&water, &basis, &symmetry);
     assert_approx_eq!(abs => ccsd.correlation_energy, expected.correlation_energy, 1e-10);
-    // The extrapolation counts the amplitudes in the same way.
-    assert_eq!(ccsd.n_iterations, expected.n_iterations);
     assert_approx_eq!(abs => ccsd.t1_diagnostic, expected.t1_diagnostic, 1e-10);
 }
 
@@ -437,9 +435,8 @@ fn test_history_is_reserved_from_the_budget() {
         matches!(error, CcsdError::Memory(MemoryError::ExceedsBudget { .. })),
         "{error:?}"
     );
-    // Two sets of amplitudes for each of the 8 iterations: 10 singles and two blocks of 100
-    // doubles.
-    let history = 8 * 2 * 8 * 210;
+    // Two sets of 100 doubles for each of the 8 iterations.
+    let history = 8 * 2 * 8 * 100;
     run(8, enough_without + history).unwrap();
 }
 
