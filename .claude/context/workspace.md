@@ -1,4 +1,4 @@
-<!-- synced: 9a0e3d1 -->
+<!-- synced: 25e80a0 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -153,7 +153,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
-  (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output.
+  (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals (2026-12-28).
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
   Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).

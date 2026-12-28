@@ -98,7 +98,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–2 done |
+| M11 CCSD | agreed (2026-12-27), increments 1–3 done |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -289,7 +289,8 @@ threads, restart from the amplitudes of the previous scan point.
   1. [x] Contractions of labelled tensors as matrix products: `qc_tensor::add_contraction`, `add_permuted`. (done: 5f52ecd)
   2. [x] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration. Deviation: `W_abef` is not stored, its terms are contracted one by
      one (same sums, one `V⁴` tensor per spin block less). Thresholds in `CcsdSettings` and `NotConverged` came here, because the iteration needs them. (done: 9a0e3d1)
-  3. [ ] Solver: DIIS for amplitudes and its history in `CcsdSettings` (D42), T₁ diagnostic (D43).
+  3. [x] Solver: DIIS for amplitudes and its history in `CcsdSettings` (D42), T₁ diagnostic (D43). For open shells `√(Σ t²/(2N))` over spin orbitals, equal to
+     Lee and Taylor's for closed shells (author, 2026-12-28; the definition for ROHF is open, increment 4). (done: 25e80a0)
   4. [ ] ROHF, frozen core, Cholesky and fitted integrals; benchmark and profile.
   5. [ ] Input, output, scans, `collect`; test scan against PySCF.
   6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)`, symmetry blocks (todo, high priority). With D40 the open-shell
