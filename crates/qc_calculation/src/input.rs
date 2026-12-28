@@ -64,9 +64,11 @@ use sysinfo::{
 };
 use thiserror::Error;
 
+use crate::correlation::Correlation;
 use crate::integrals::Integrals;
 use crate::{
     CorrelationInput,
+    CorrelationInputError,
     IntegralsInput,
     IntegralsInputError,
     ResolvedScan,
@@ -347,6 +349,9 @@ pub enum CalculationInputError {
     /// different orbitals for the two spins.
     #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\" or \"rohf\"; \"rhf\" can only \"check\"")]
     FollowWithRhf,
+    /// The `correlation` section is invalid.
+    #[error("`correlation`: {0}")]
+    Correlation(#[from] CorrelationInputError),
     /// The frozen core doesn't fit the atoms of the molecule.
     #[error("`correlation.frozen_core`: {0}")]
     FrozenCore(#[from] FrozenCoreError),
@@ -413,6 +418,7 @@ pub struct ResolvedInput {
     core_potentials: CorePotentials,
     symmetry: Symmetry,
     integrals: Integrals<AoBasis>,
+    correlation: Option<Correlation>,
     memory: MemoryBudget,
     method: Method,
 }
@@ -424,7 +430,8 @@ impl CalculationInput {
     /// Settings that decide only whether and how fast a calculation gets to its result are not
     /// compared: `memory`, `output`, and in `scf` the guess, the acceleration, the damping, the
     /// level shift, the number of iterations, and whether the stability is checked (but following
-    /// instabilities changes the result). Compare resolved inputs, in which the hashes
+    /// instabilities changes the result); in `correlation` the DIIS history and the number of
+    /// iterations. Compare resolved inputs, in which the hashes
     /// stand for the content of the files.
     pub fn difference(&self, other: &Self) -> Option<&'static str> {
         let (is_same_method, is_same_scf) = match (&self.method, &other.method) {
@@ -433,13 +440,18 @@ impl CalculationInput {
             | (MethodInput::Rohf { scf }, MethodInput::Rohf { scf: other }) => (true, has_same_results(scf, other)),
             (MethodInput::Rhf { .. } | MethodInput::Uhf { .. } | MethodInput::Rohf { .. }, _) => (false, false),
         };
+        let is_same_correlation = match (&self.correlation, &other.correlation) {
+            (Some(correlation), Some(other)) => correlation.has_same_result(other),
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
         [
             ("molecule", self.molecule == other.molecule),
             ("scan", self.scan == other.scan),
             ("basis", self.basis == other.basis),
             ("symmetry", self.symmetry == other.symmetry),
             ("integrals", self.integrals == other.integrals),
-            ("correlation", self.correlation == other.correlation),
+            ("correlation", is_same_correlation),
             ("method", is_same_method),
             ("scf", is_same_scf),
         ]
@@ -461,7 +473,8 @@ impl CalculationInput {
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
-    /// molecule doesn't have, invalid SCF settings or memory size, or, without `memory`, an unknown
+    /// molecule doesn't have, settings of an iterative correlation method for one without
+    /// iterations, invalid SCF settings or memory size, or, without `memory`, an unknown
     /// physical memory size. In a scan, what is wrong with a geometry is an error only if no point
     /// can be computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
@@ -475,6 +488,9 @@ impl CalculationInput {
             self.basis.file_sha256 = Some(hash);
         }
         self.integrals.fill_defaults(base_dir)?;
+        if let Some(correlation) = &mut self.correlation {
+            correlation.fill_defaults()?;
+        }
         let scan = match &mut self.scan {
             None => None,
             Some(section) => {
@@ -560,9 +576,13 @@ impl ResolvedInput {
         if matches!(&input.method, MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow) {
             return Err(CalculationInputError::FollowWithRhf);
         }
-        if let Some(correlation) = &input.correlation {
-            correlation.frozen_core.selection().n_orbitals(molecule.atoms())?;
-        }
+        let correlation = match &input.correlation {
+            Some(correlation) => {
+                correlation.frozen_core.selection().n_orbitals(molecule.atoms())?;
+                Some(correlation.to_correlation()?)
+            }
+            None => None,
+        };
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let core_potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element))?;
         let integrals = integrals.on_molecule(&molecule)?;
@@ -593,6 +613,7 @@ impl ResolvedInput {
             core_potentials,
             symmetry,
             integrals,
+            correlation,
             memory,
             method,
         })
@@ -642,6 +663,11 @@ impl ResolvedInput {
     /// Returns the electron-repulsion integrals to compute.
     pub(crate) fn integrals(&self) -> &Integrals<AoBasis> {
         &self.integrals
+    }
+
+    /// Returns the correlation energy to compute, if any.
+    pub(crate) fn correlation(&self) -> Option<&Correlation> {
+        self.correlation.as_ref()
     }
 
     /// Returns the memory budget the large arrays of the calculation are reserved from.
@@ -761,7 +787,7 @@ pub(crate) mod tests {
     fn test_resolved_input_resolves_to_itself() {
         let text = water_input(
             "symmetry: 'none', memory: [1.5, 'GiB'], scf: { guess: 'core' },
-             correlation: { method: 'mp2', frozen_core: { O: 1 } }",
+             correlation: { method: 'ccsd', frozen_core: { O: 1 }, convergence: { energy: [1e-8, 'eV'] } }",
         );
         let first = resolve(&text).unwrap();
         assert_eq!(first.memory().limit(), 3 << 29);
@@ -875,6 +901,24 @@ pub(crate) mod tests {
             ("method: 'mp2', frozen_core: { Xx: 1 }", "correlation.frozen_core"),
             ("method: 'mp2', frozen_core: { O: -1 }", "correlation.frozen_core.O"),
             ("method: 'mp2', core_separation: 'none'", "correlation.core_separation"),
+            ("method: 'ccsd', diis_history: -1", "correlation.diis_history"),
+            (
+                "method: 'ccsd', convergence: { amplitudes: 0 }",
+                "correlation.convergence.amplitudes",
+            ),
+            (
+                "method: 'ccsd', convergence: { energy: 1e-9 }",
+                "correlation.convergence.energy",
+            ),
+            (
+                "method: 'ccsd', convergence: { energy: [0, 'Hartree'] }",
+                "correlation.convergence.energy.0",
+            ),
+            (
+                "method: 'ccsd', convergence: { max_iterations: 0 }",
+                "correlation.convergence.max_iterations",
+            ),
+            ("method: 'ccsd', convergence: { commutator: 1 }", "correlation.convergence"),
         ] {
             let input = water_input(&format!("correlation: {{ {entries} }}"));
             assert_eq!(violation_paths(&input), [path], "{entries}");
@@ -967,6 +1011,16 @@ pub(crate) mod tests {
             "`correlation.frozen_core`: frozen orbitals are given for N, which is not in the molecule"
         );
 
+        for entry in ["convergence: {}", "diis_history: 8"] {
+            let error = resolve(&correlated(entry)).unwrap_err();
+            let name = entry.split(':').next().unwrap();
+            assert_eq!(
+                error.to_string(),
+                format!("`correlation`: `{name}` has no effect with `method: \"mp2\"`, only with \"ccsd\"")
+            );
+            assert!(resolve(&correlated(entry).replace("'mp2'", "'ccsd'")).is_ok());
+        }
+
         let follow = water_input("scf: { stability: 'follow' }");
         let error = resolve(&follow).unwrap_err();
         assert!(matches!(error, CalculationInputError::FollowWithRhf), "{error:?}");
@@ -1004,6 +1058,18 @@ pub(crate) mod tests {
         ] {
             let other = parse(&water_input(extra)).unwrap();
             assert_eq!(water.difference(&other), Some(section), "{extra}");
+        }
+        let ccsd = |entries: &str| parse(&water_input(&format!("correlation: {{ method: 'ccsd', {entries} }}"))).unwrap();
+        let default = ccsd("diis_history: 8, convergence: {}");
+        let aided = ccsd("diis_history: 5, convergence: { max_iterations: 7 }");
+        assert_eq!(default.difference(&aided), None);
+        for other in [
+            ccsd("diis_history: 8, convergence: { amplitudes: 1e-6 }"),
+            ccsd("diis_history: 8, convergence: {}, frozen_core: 'standard'"),
+            parse(&water_input("correlation: { method: 'mp2' }")).unwrap(),
+            water.clone(),
+        ] {
+            assert_eq!(default.difference(&other), Some("correlation"));
         }
         let unrestricted = |extra: &str| parse(&water_input(extra).replace("'rhf'", "'uhf'")).unwrap();
         let uhf = unrestricted("");

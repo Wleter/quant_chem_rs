@@ -71,6 +71,7 @@ qc_iteration = { path = "crates/qc_iteration" }
 qc_scf = { path = "crates/qc_scf" }
 qc_hartree_fock = { path = "crates/qc_hartree_fock" }
 qc_mp2 = { path = "crates/qc_mp2" }
+qc_coupled_cluster = { path = "crates/qc_coupled_cluster" }
 qc_properties = { path = "crates/qc_properties" }
 qc_scan = { path = "crates/qc_scan" }
 qc_calculation = { path = "crates/qc_calculation" }

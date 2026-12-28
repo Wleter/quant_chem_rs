@@ -60,7 +60,10 @@ mod scan;
 mod summary;
 
 pub use correlation::{
+    CcsdConvergenceInput,
+    CcsdVariant,
     CorrelationInput,
+    CorrelationInputError,
     CorrelationMethod,
     CorrelationSummary,
     FrozenCoreInput,

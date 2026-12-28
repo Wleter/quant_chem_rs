@@ -141,7 +141,8 @@ pub struct PointSummary {
 pub enum Status {
     /// The result meets the convergence thresholds.
     Converged,
-    /// The iterations ended before they met the convergence thresholds.
+    /// The iterations, of Hartree–Fock or of the method for the correlation energy, ended before
+    /// they met the convergence thresholds. The `error` says which.
     NotConverged,
     /// The calculation could not be carried out, for example because its input is invalid or it
     /// needs more memory than allowed.

@@ -10,14 +10,16 @@ independently of the input files, in bohr:
   the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
-- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux) and with MP2, and H and H2 with ROHF,
-  also with MP2 (`ROMP2` of PySCF, which includes single excitations), in aug-cc-pVTZ, in Jacobi coordinates:
+- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2 and with CCSD, and H and H2
+  with ROHF, also with MP2 (`ROMP2` of PySCF, which includes single excitations) and with CCSD (separate
+  amplitudes for each spin), in aug-cc-pVTZ, in Jacobi coordinates:
   the distance `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom
   and to the second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
 
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
 total energy in hartree, the Hartree-Fock dipole moment about the origin in e bohr and, where they apply, the
-expectation value of the squared total spin (UHF) and the correlation energy, which the total energy includes.
+expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes, and
+the T₁ diagnostic of CCSD (see `ccsd.py`).
 
 Usage (from the repository root):
     uv run reference_scripts/test_inputs.py
@@ -28,7 +30,8 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
-from pyscf import df, mp, scf
+from ccsd import restricted_open_t1_diagnostic, solve_ccsd, t1_diagnostic
+from pyscf import cc, df, mp, scf
 from pyscf.mp.romp2 import ROMP2
 from rhf import Atoms
 from scan import HE_H2_BOND, atom_h2, converged_open_shell, solve
@@ -45,6 +48,8 @@ RBHE_CATION_DISTANCES = [4.5, 6.5, 12.0]
 HE_H2_DISTANCES = [3.0, 9.0, 20.0]
 H_H2_DISTANCES = [2.0, 4.0, 10.0]
 N_ANGLES = 2
+# CCSD takes long, so its scans have only the shorter distances.
+N_CCSD_DISTANCES = 2
 CC_PVTZ_LI = BASIS_FILES / "cc-pvtz_li.json"
 AUG_CC_PVTZ_H_HE = BASIS_FILES / "aug-cc-pvtz_h_he.json"
 DEF2_QZVPPD_HE_RB = BASIS_FILES / "def2-qzvppd_he_rb.json"
@@ -188,6 +193,18 @@ def he_h2_mp2_points() -> list[Point]:
     return points
 
 
+def he_h2_ccsd_points() -> list[Point]:
+    """Returns the points of `test_inputs/he_h2_ccsd.json5`."""
+    points = []
+    for variables, atoms in atom_h2_geometries("He", HE_H2_DISTANCES[:N_CCSD_DISTANCES]):
+        mf = solve(atoms, AUG_CC_PVTZ_H_HE)
+        solver = cc.CCSD(mf)
+        entry = correlated_point(variables, mf, solve_ccsd(f"He + H2 at {variables}", solver))
+        entry["t1_diagnostic"] = t1_diagnostic(solver)
+        points.append(entry)
+    return points
+
+
 def h_h2_points() -> list[Point]:
     """Returns the points of `test_inputs/h_h2_rohf.json5`."""
     geometries = atom_h2_geometries("H", H_H2_DISTANCES)
@@ -208,6 +225,18 @@ def h_h2_mp2_points() -> list[Point]:
     return points
 
 
+def h_h2_ccsd_points() -> list[Point]:
+    """Returns the points of `test_inputs/h_h2_rohf_ccsd.json5`."""
+    points = []
+    for variables, atoms in atom_h2_geometries("H", H_H2_DISTANCES[:N_CCSD_DISTANCES]):
+        mf = converged_open_shell(atoms, 2, AUG_CC_PVTZ_H_HE, restricted=True)
+        solver = cc.CCSD(mf)
+        entry = correlated_point(variables, mf, solve_ccsd(f"H + H2 at {variables}", solver))
+        entry["t1_diagnostic"] = restricted_open_t1_diagnostic(solver)
+        points.append(entry)
+    return points
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     scans = {
@@ -220,8 +249,10 @@ def main() -> None:
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,
         "he_h2_mp2": he_h2_mp2_points,
+        "he_h2_ccsd": he_h2_ccsd_points,
         "h_h2_rohf": h_h2_points,
         "h_h2_rohf_mp2": h_h2_mp2_points,
+        "h_h2_rohf_ccsd": h_h2_ccsd_points,
     }
     for name, compute in scans.items():
         source = f"reference_scripts/test_inputs.py (PySCF {pyscf.__version__})"

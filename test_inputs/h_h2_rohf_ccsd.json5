@@ -1,0 +1,29 @@
+// The points of `h_h2_rohf.json5` at the shorter distances with the CCSD correlation energy.
+{
+  molecule: { charge: 0, multiplicity: 2 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "H",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 2, unit: "deg" },
+        { type: "points", name: "R", values: [2, 4], unit: "bohr" },
+      ],
+    },
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rohf",
+  // The error of the CCSD energy is proportional to the commutator, and larger than 1e-9 at the default 1e-7.
+  scf: { convergence: { commutator: [1e-9, "Hartree"] } },
+  correlation: {
+    method: "ccsd",
+    // Tighter than the defaults, to compare with PySCF to 1e-9.
+    convergence: { amplitudes: 1e-9, energy: [1e-11, "Hartree"] },
+  },
+}

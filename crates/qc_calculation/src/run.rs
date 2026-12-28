@@ -10,6 +10,7 @@ use log::{
     debug,
     info,
 };
+use qc_coupled_cluster::CcsdError;
 use qc_hartree_fock::{
     Followed,
     HartreeFockError,
@@ -180,9 +181,14 @@ impl ResolvedInput {
         let solution = match self.run_method(&mut output, &mut timings) {
             Ok(solution) => Some(solution),
             Err(error) => {
-                output.status = match error.downcast_ref() {
-                    Some(HartreeFockError::Scf(ScfError::NotConverged { .. })) => Status::NotConverged,
-                    _ => Status::Failed,
+                let is_not_converged = matches!(
+                    error.downcast_ref(),
+                    Some(HartreeFockError::Scf(ScfError::NotConverged { .. }))
+                ) || matches!(error.downcast_ref(), Some(CcsdError::NotConverged { .. }));
+                output.status = if is_not_converged {
+                    Status::NotConverged
+                } else {
+                    Status::Failed
                 };
                 output.error = Some(error_text(&*error));
                 None
@@ -267,7 +273,7 @@ impl ResolvedInput {
         }
 
         // Before the expensive parts, because it can fail.
-        let core = match &self.input().correlation {
+        let core = match self.correlation() {
             Some(correlation) => Some(timed("frozen core", &mut timings.frozen_core, || {
                 correlation.frozen_core(&system, self.memory())
             })?),
@@ -299,11 +305,11 @@ impl ResolvedInput {
             .then(|| atomic_charges(&system, self.molecule(), &result.density))
             .transpose()?;
         let mut energy = result.energy;
-        if let (Some(correlation), Some(core)) = (&self.input().correlation, &core) {
-            let summary = timed(correlation.method.description(), &mut timings.correlation, || {
+        if let (Some(correlation), Some(core)) = (self.correlation(), &core) {
+            let (correlation_energy, summary) = timed(correlation.description(), &mut timings.correlation, || {
                 correlation.energy(&result.reference, core, &system, &mut eri, self.memory())
             })?;
-            energy = summary.added_to(energy);
+            energy = with_correlation(&energy, correlation_energy);
             output.correlation = Some(summary);
         }
 
@@ -455,6 +461,17 @@ fn hartree_fock_energy(total: f64, electronic: f64) -> Energies {
         electronic,
         hartree_fock: None,
         correlation: None,
+    }
+}
+
+/// Returns the energies of a calculation with the energies `hartree_fock` of its Hartree–Fock
+/// solution and the energy `correlation` in addition.
+fn with_correlation(hartree_fock: &Energies, correlation: f64) -> Energies {
+    Energies {
+        total: hartree_fock.total + correlation,
+        electronic: hartree_fock.electronic + correlation,
+        hartree_fock: Some(hartree_fock.total),
+        correlation: Some(correlation),
     }
 }
 
@@ -836,8 +853,10 @@ pub(crate) mod tests {
         assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
         let summary = output.correlation.unwrap();
         assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
-        assert_approx_eq!(abs => summary.same_spin, same_spin, 1e-9, "{name}, same spin");
-        assert_approx_eq!(abs => summary.opposite_spin, opposite_spin, 1e-9, "{name}, opposite spin");
+        let pairs = [summary.same_spin.unwrap(), summary.opposite_spin.unwrap()];
+        assert_approx_eq!(abs => pairs[0], same_spin, 1e-9, "{name}, same spin");
+        assert_approx_eq!(abs => pairs[1], opposite_spin, 1e-9, "{name}, opposite spin");
+        assert_eq!((summary.t1_diagnostic, summary.n_iterations), (None, None), "{name}");
         assert_eq!(summary.singles.is_some(), singles.is_some(), "{name}");
         if let (Some(value), Some(expected)) = (summary.singles, singles) {
             assert_approx_eq!(abs => value, expected, 1e-9, "{name}, singles");
@@ -850,11 +869,106 @@ pub(crate) mod tests {
         let energy = output.energy.unwrap();
         let correlation = energy.correlation.unwrap();
         assert_approx_eq!(abs => energy.hartree_fock.unwrap(), hartree_fock, 1e-9, "{name}");
-        let sum = summary.same_spin + summary.opposite_spin + summary.singles.unwrap_or(0.0);
+        let sum = pairs[0] + pairs[1] + summary.singles.unwrap_or(0.0);
         assert_eq!(correlation, sum, "{name}");
         assert_eq!(energy.total, energy.hartree_fock.unwrap() + correlation, "{name}");
         let timings = output.timings.unwrap();
         assert!(timings.frozen_core.is_some() && timings.correlation.is_some(), "{name}");
+    }
+
+    /// As [`mp2`], for CCSD with tight thresholds.
+    fn ccsd(entries: &str) -> String {
+        let convergence = "convergence: { amplitudes: 1e-9, energy: [1e-11, 'Hartree'] }";
+        mp2(&format!("{convergence}, {entries}")).replace("'mp2'", "'ccsd'")
+    }
+
+    #[test]
+    fn test_ccsd_vs_pyscf() {
+        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`.
+        let water = |entries: &str| input(H2O, "cc-pvdz_h_o", &ccsd(entries));
+        let plane = "symmetry: { plane: 'xz' }";
+        let uhf_hydroxyl = |entries: &str| uhf_input(OH, 2, &format!("{plane}, {}", ccsd(entries)));
+        let rohf_hydroxyl = |extra: &str| rohf_input(OH, 2, &format!("{plane}, {extra}"));
+        let auxiliary = "auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' }";
+        let fitted = format!("integrals: {{ storage: 'density_fitting', {auxiliary} }}, {}", ccsd(""));
+        let rotated = "frozen_core: { O: 1 }, core_separation: 'rotated'";
+        for (name, input, correlation, t1_diagnostic, n_frozen) in [
+            ("H2O", water(""), -0.22391001238679, Some(0.007872082999), 0),
+            (
+                "H2O, standard core",
+                water("frozen_core: 'standard'"),
+                -0.222029807767,
+                None,
+                1,
+            ),
+            ("H2O, rotated", water(rotated), -0.222035007694, None, 1),
+            ("OH, UHF", uhf_hydroxyl(""), -0.16551240739579, Some(0.005073530793), 0),
+            (
+                "OH, ROHF",
+                rohf_hydroxyl(&ccsd("")),
+                -0.16931757202168,
+                Some(0.004410470573),
+                0,
+            ),
+            ("OH, ROHF, rotated", rohf_hydroxyl(&ccsd(rotated)), -0.167472328385, None, 1),
+            ("OH, ROHF, fitted", rohf_hydroxyl(&fitted), -0.169359803949, None, 0),
+        ] {
+            let output = run(&input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            let energy = output.energy.unwrap();
+            assert_approx_eq!(abs => energy.correlation.unwrap(), correlation, 1e-9, "{name}");
+            assert_eq!(
+                energy.total,
+                energy.hartree_fock.unwrap() + energy.correlation.unwrap(),
+                "{name}"
+            );
+            let summary = output.correlation.unwrap();
+            assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
+            if let Some(expected) = t1_diagnostic {
+                assert_approx_eq!(abs => summary.t1_diagnostic.unwrap(), expected, 1e-8, "{name}, T₁");
+            }
+
+            // The variant is named only where there are several.
+            let json = serde_json::to_value(&summary).unwrap();
+            let is_rohf = name.contains("ROHF");
+            assert_eq!(
+                json.get("variant"),
+                is_rohf.then(|| Value::from("rohf_uccsd")).as_ref(),
+                "{name}"
+            );
+            let mut expected = vec!["method", "n_frozen_orbitals", "n_iterations", "t1_diagnostic"];
+            expected.extend(is_rohf.then_some("variant"));
+            let mut entries: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
+            entries.sort_unstable();
+            assert_eq!(entries, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_ccsd_settings() {
+        let water = |entries: &str| {
+            run(&input(
+                H2O,
+                "sto-3g_h_o",
+                &format!("correlation: {{ method: 'ccsd', {entries} }}"),
+            ))
+        };
+        let n_iterations = |entries: &str| water(entries).correlation.unwrap().n_iterations.unwrap();
+        let default = n_iterations("");
+        assert!(n_iterations("diis_history: 0") > default);
+        // Each threshold alone asks for more iterations.
+        assert!(n_iterations("convergence: { amplitudes: 1e-11 }") > default);
+        assert!(n_iterations("convergence: { energy: [1e-13, 'Hartree'] }") > default);
+        // A tenth of a wavenumber is 5e-7 Eₕ.
+        assert!(n_iterations("convergence: { amplitudes: 1e-3, energy: [0.1, 'cm_inv'] }") < default);
+
+        let output = water("convergence: { max_iterations: 2 }");
+        assert_eq!(output.status, Status::NotConverged);
+        let error = output.error.as_ref().unwrap();
+        assert!(error.starts_with("CCSD not converged after 2 iterations"), "{error}");
+        assert_eq!((&output.energy, &output.correlation), (&None, &None));
+        // That of the SCF iterations, which converged.
+        assert!(output.convergence.unwrap().commutator < 1e-7);
     }
 
     #[test]

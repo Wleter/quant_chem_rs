@@ -37,6 +37,8 @@ struct ReferencePoint {
     s_squared: Option<f64>,
     /// Correlation energy in hartree, which `energy` includes.
     correlation_energy: Option<f64>,
+    /// T₁ diagnostic of CCSD.
+    t1_diagnostic: Option<f64>,
 }
 
 /// Whether the dipole moments of a scan have a definite sign.
@@ -54,6 +56,7 @@ struct Surface {
     axes: Vec<Axis>,
     energy: Value,
     correlation_energy: Option<Value>,
+    t1_diagnostic: Option<Value>,
     dipole: Dipole,
 }
 
@@ -121,6 +124,11 @@ fn compare_scan_with_pyscf(name: &str, dipole_sign: DipoleSign) {
             let computed = surface.value_at(computed, &point.variables);
             assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
         }
+        assert_eq!(surface.t1_diagnostic.is_some(), point.t1_diagnostic.is_some());
+        if let (Some(computed), Some(expected)) = (&surface.t1_diagnostic, point.t1_diagnostic) {
+            let computed = surface.value_at(computed, &point.variables);
+            assert_approx_eq!(abs => computed, expected, 1e-8, "{:?}", point.variables);
+        }
         let Dipole { x, y, z } = &surface.dipole;
         let mut dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
         let projection: f64 = dipole.iter().zip(&point.dipole).map(|(a, b)| a * b).sum();
@@ -182,6 +190,11 @@ fn test_he_h2_mp2_vs_pyscf() {
 }
 
 #[test]
+fn test_he_h2_ccsd_vs_pyscf() {
+    compare_scan_with_pyscf("he_h2_ccsd", DipoleSign::Definite);
+}
+
+#[test]
 fn test_h_h2_rohf_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf", DipoleSign::Definite);
 }
@@ -189,6 +202,11 @@ fn test_h_h2_rohf_vs_pyscf() {
 #[test]
 fn test_h_h2_rohf_mp2_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf_mp2", DipoleSign::Definite);
+}
+
+#[test]
+fn test_h_h2_rohf_ccsd_vs_pyscf() {
+    compare_scan_with_pyscf("h_h2_rohf_ccsd", DipoleSign::Definite);
 }
 
 #[test]

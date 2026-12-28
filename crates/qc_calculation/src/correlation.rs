@@ -5,6 +5,14 @@ use std::collections::BTreeMap;
 use std::error::Error;
 
 use log::info;
+use qc_coupled_cluster::{
+    CcsdConvergence,
+    CcsdResult,
+    CcsdSettings,
+    rhf_ccsd,
+    rohf_ccsd,
+    uhf_ccsd,
+};
 use qc_hartree_fock::{
     RhfResult,
     RohfResult,
@@ -24,15 +32,24 @@ use qc_orbital_integrals::{
     FrozenCoreError,
 };
 use qc_scf::ScfSystem;
-use qc_utils::input::choice_by_type;
+use qc_utils::input::{
+    choice_by_type,
+    positive_quantity,
+};
 use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
     Serialize,
 };
+use thiserror::Error;
+use unit_systems::quantities::Scalar;
+use unit_systems::quantities::phys_quantities::Energy;
+use unit_systems::{
+    UnitError,
+    units_converter,
+};
 
-use crate::Energies;
 use crate::integrals::ComputedIntegrals;
 
 /// The `correlation` section of an input file: how the correlation energy is computed from the
@@ -40,22 +57,30 @@ use crate::integrals::ComputedIntegrals;
 ///
 /// ```json5
 /// correlation: {
-///   method: "mp2",
+///   method: "ccsd",                // or "mp2"
 ///   frozen_core: "none",           // or "standard", or orbitals per element: { O: 1 }
 ///   core_separation: "canonical",  // or "rotated"
+///   // Only for "ccsd":
+///   convergence: {
+///     amplitudes: 1e-7,
+///     energy: [1e-9, "Hartree"],
+///     max_iterations: 100,
+///   },
+///   diis_history: 8,
 /// }
 /// ```
 ///
 /// The error of the correlation energy is proportional to the commutator that is left in the SCF
 /// iterations, while that of the Hartree–Fock energy is proportional to its square. With the
 /// default `scf.convergence.commutator` of 1e-7 Eₕ, the MP2 energies of small molecules (H2O, N2,
-/// O2, Li2, He–H2) are converged to 1e-8 Eₕ, 0.002 cm⁻¹.
+/// O2, Li2, He–H2) are converged to 1e-8 Eₕ, 0.002 cm⁻¹. With the default
+/// `convergence` too, the CCSD energies of He–H2 and H–H2 are converged to 5e-9 Eₕ.
 ///
 /// Correlation energies need basis sets made for them, such as the correlation-consistent ones.
 /// With `integrals`, a Cholesky decomposition with the threshold `1e-6` is accurate enough for weak
 /// interactions; auxiliary basis sets for Coulomb and exchange matrices ("JK-fit") are not made for
 /// correlation energies.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CorrelationInput {
     /// The method for the correlation energy.
@@ -66,6 +91,43 @@ pub struct CorrelationInput {
     /// How the frozen core is separated from the other occupied orbitals.
     #[serde(default)]
     pub core_separation: CoreSeparation,
+    /// Only with `method: "ccsd"`: when the iterations stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CcsdConvergenceInput")]
+    pub convergence: Option<CcsdConvergenceInput>,
+    /// Only with `method: "ccsd"`: the largest number of iterations whose amplitudes DIIS combines
+    /// to converge faster, by default 8. With 0 or 1 there is no DIIS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
+    pub diis_history: Option<usize>,
+}
+
+/// The convergence criteria of coupled cluster in the `correlation` section, see
+/// [`CcsdConvergence`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CcsdConvergenceInput {
+    /// The norm of the change of all amplitudes in an iteration must be below this.
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub amplitudes: f64,
+    /// The energy change between two iterations must be below this.
+    #[schemars(transform = positive_quantity)]
+    pub energy: Scalar<Energy>,
+    /// The largest number of iterations.
+    #[schemars(range(min = 1))]
+    pub max_iterations: usize,
+}
+
+impl Default for CcsdConvergenceInput {
+    /// Returns a change of the amplitudes of `1e-7`, an energy change of `1e-9` Eₕ and at most 100
+    /// iterations, tight enough for interaction energies.
+    fn default() -> Self {
+        Self {
+            amplitudes: 1e-7,
+            energy: Scalar::new(1e-9, Energy, "Hartree"),
+            max_iterations: 100,
+        }
+    }
 }
 
 /// The `method` entry of the `correlation` section.
@@ -79,6 +141,29 @@ pub enum CorrelationMethod {
     /// Chem. Phys. Lett. 186, 130 (1991)), with separate orbitals for each spin and single
     /// excitations.
     Mp2,
+    /// Coupled cluster with single and double excitations. It is iterative, takes much more time
+    /// and memory than `"mp2"`, and is exact for two electrons in the given basis set.
+    ///
+    /// For solutions of `"uhf"` and `"rohf"`, the amplitudes of both spins are independent. With
+    /// `"rohf"` this is often called ROHF-UCCSD. The partially spin-restricted RCCSD (Knowles et
+    /// al., J. Chem. Phys. 99, 5219 (1993)), the default of some programs, gives slightly different
+    /// energies.
+    Ccsd,
+}
+
+/// Why the `correlation` section of an input is invalid.
+#[derive(Debug, Error)]
+pub enum CorrelationInputError {
+    /// An entry is given that the `method` doesn't use.
+    #[error("`{entry}` has no effect with `method: \"mp2\"`, only with \"ccsd\"")]
+    UnusedEntry {
+        /// The name of the entry.
+        entry: &'static str,
+    },
+    /// The unit of `convergence.energy` is not an energy unit. The schema rules this out, values
+    /// built in code may not.
+    #[error("`convergence.energy`: {0}")]
+    Unit(#[from] UnitError),
 }
 
 /// The `frozen_core` entry of the `correlation` section: `"none"`, `"standard"` or the number of
@@ -109,15 +194,45 @@ pub struct CorrelationSummary {
     pub method: CorrelationMethod,
     /// The number of frozen orbitals, each with one electron of each spin.
     pub n_frozen_orbitals: usize,
-    /// The contribution of the pairs of electrons with equal spins, of both spins together.
-    pub same_spin: f64,
-    /// The contribution of the pairs of electrons with opposite spins.
-    pub opposite_spin: f64,
-    /// The contribution of excitations of single electrons, which only solutions of `"rohf"` have;
-    /// absent for the other methods.
+    /// The variant of CCSD; absent for MP2, and for solutions of `"rhf"` and `"uhf"`, for which
+    /// there is only one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CcsdVariant")]
+    pub variant: Option<CcsdVariant>,
+    /// Only for MP2: the contribution of the pairs of electrons with equal spins, of both spins
+    /// together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub same_spin: Option<f64>,
+    /// Only for MP2: the contribution of the pairs of electrons with opposite spins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub opposite_spin: Option<f64>,
+    /// Only for MP2 of solutions of `"rohf"`, which alone have it: the contribution of excitations
+    /// of single electrons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub singles: Option<f64>,
+    /// Only for CCSD: the T₁ diagnostic, a number without unit that measures how well a single
+    /// determinant describes the molecule. As a rule of thumb, CCSD is less reliable for closed
+    /// shells above 0.02. The definitions for open shells are those of
+    /// [`CcsdResult::t1_diagnostic`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub t1_diagnostic: Option<f64>,
+    /// Only for CCSD: the number of its iterations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
+    pub n_iterations: Option<usize>,
+}
+
+/// The variant of CCSD, where several are in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CcsdVariant {
+    /// For a solution of `"rohf"`, independent amplitudes of both spins, which don't keep the total
+    /// spin exactly.
+    RohfUccsd,
 }
 
 /// A Hartree–Fock solution from which a correlation energy can be computed.
@@ -128,13 +243,19 @@ pub(crate) enum Reference {
     Rohf(RohfResult),
 }
 
-impl CorrelationMethod {
-    /// Returns what is computed, for the log.
-    pub(crate) fn description(self) -> &'static str {
-        match self {
-            Self::Mp2 => "MP2 correlation energy",
-        }
-    }
+/// The correlation energy to compute.
+#[derive(Clone, Debug)]
+pub(crate) struct Correlation {
+    method: MethodSettings,
+    frozen_core: CoreSelection,
+    core_separation: CoreSeparation,
+}
+
+/// A [`CorrelationMethod`] with its settings.
+#[derive(Clone, Copy, Debug)]
+enum MethodSettings {
+    Mp2,
+    Ccsd(CcsdSettings),
 }
 
 impl FrozenCoreInput {
@@ -149,10 +270,82 @@ impl FrozenCoreInput {
 }
 
 impl CorrelationInput {
+    /// Fills in the default of every entry the method uses.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CorrelationInputError`] if there is an entry the method doesn't use.
+    pub(crate) fn fill_defaults(&mut self) -> Result<(), CorrelationInputError> {
+        match self.method {
+            CorrelationMethod::Mp2 => {
+                let entries = [
+                    ("convergence", self.convergence.is_some()),
+                    ("diis_history", self.diis_history.is_some()),
+                ];
+                if let Some((entry, _)) = entries.into_iter().find(|(_, is_given)| *is_given) {
+                    return Err(CorrelationInputError::UnusedEntry { entry });
+                }
+            }
+            CorrelationMethod::Ccsd => {
+                self.convergence.get_or_insert_default();
+                self.diis_history.get_or_insert(8);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns what this section describes. The [defaults](Self::fill_defaults) must be filled in.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CorrelationInputError`] if an energy has a unit that is not an energy unit.
+    pub(crate) fn to_correlation(&self) -> Result<Correlation, CorrelationInputError> {
+        let method = match self.method {
+            CorrelationMethod::Mp2 => MethodSettings::Mp2,
+            CorrelationMethod::Ccsd => {
+                let convergence = self.convergence.as_ref().expect("the defaults are filled in");
+                MethodSettings::Ccsd(CcsdSettings {
+                    convergence: CcsdConvergence {
+                        amplitudes: convergence.amplitudes,
+                        energy: units_converter().try_scalar_value(&convergence.energy)?,
+                        max_iterations: convergence.max_iterations,
+                    },
+                    diis_history: self.diis_history.expect("the defaults are filled in"),
+                })
+            }
+        };
+        Ok(Correlation {
+            method,
+            frozen_core: self.frozen_core.selection(),
+            core_separation: self.core_separation,
+        })
+    }
+
+    /// Returns whether both sections give the same energy up to its convergence: they may differ
+    /// in the DIIS history and the largest number of iterations.
+    pub(crate) fn has_same_result(&self, other: &Self) -> bool {
+        let mut aligned = other.clone();
+        aligned.diis_history = self.diis_history;
+        if let (Some(convergence), Some(aligned)) = (&self.convergence, &mut aligned.convergence) {
+            aligned.max_iterations = convergence.max_iterations;
+        }
+        *self == aligned
+    }
+}
+
+impl Correlation {
+    /// Returns what is computed, for the log.
+    pub(crate) fn description(&self) -> &'static str {
+        match self.method {
+            MethodSettings::Mp2 => "MP2 correlation energy",
+            MethodSettings::Ccsd(_) => "CCSD correlation energy",
+        }
+    }
+
     /// Computes the frozen core of the molecule of `system`, and logs its size beside that of the
     /// standard core.
     pub(crate) fn frozen_core(&self, system: &ScfSystem<'_>, budget: &MemoryBudget) -> Result<FrozenCore, FrozenCoreError> {
-        let core = FrozenCore::new(system, &self.frozen_core.selection(), self.core_separation, budget)?;
+        let core = FrozenCore::new(system, &self.frozen_core, self.core_separation, budget)?;
         let n_frozen = core.n_orbitals();
         // Unknown for some effective core potentials, which matters only if this core is asked for.
         match CoreSelection::Standard.n_orbitals(system.atoms()) {
@@ -163,7 +356,7 @@ impl CorrelationInput {
     }
 
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
-    /// over the basis functions, within the memory `budget`.
+    /// over the basis functions, within the memory `budget`. Returns it in Eₕ with its details.
     pub(crate) fn energy(
         &self,
         reference: &Reference,
@@ -171,27 +364,50 @@ impl CorrelationInput {
         system: &ScfSystem<'_>,
         integrals: &mut ComputedIntegrals<'_>,
         budget: &MemoryBudget,
-    ) -> Result<CorrelationSummary, Box<dyn Error>> {
-        let energy = match (self.method, reference) {
-            (CorrelationMethod::Mp2, Reference::Rhf(result)) => rhf_mp2(result, core, integrals.eri(), budget)?,
-            (CorrelationMethod::Mp2, Reference::Uhf(result)) => uhf_mp2(result, core, integrals.eri(), budget)?,
-            (CorrelationMethod::Mp2, Reference::Rohf(result)) => {
-                let orbitals = result.semicanonical(system, integrals.jk())?;
-                rohf_mp2(&orbitals, core, integrals.eri(), budget)?
+    ) -> Result<(f64, CorrelationSummary), Box<dyn Error>> {
+        let n_frozen_orbitals = core.n_orbitals();
+        let is_restricted_open = matches!(reference, Reference::Rohf(_));
+        match &self.method {
+            MethodSettings::Mp2 => {
+                let energy = finite(match reference {
+                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.eri(), budget)?,
+                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.eri(), budget)?,
+                    Reference::Rohf(result) => {
+                        let orbitals = result.semicanonical(system, integrals.jk())?;
+                        rohf_mp2(&orbitals, core, integrals.eri(), budget)?
+                    }
+                })?;
+                let summary = CorrelationSummary {
+                    same_spin: Some(energy.same_spin),
+                    opposite_spin: Some(energy.opposite_spin),
+                    singles: is_restricted_open.then_some(energy.singles),
+                    ..CorrelationSummary::empty(CorrelationMethod::Mp2, n_frozen_orbitals)
+                };
+                Ok((energy.total(), summary))
             }
-        };
-        let Mp2Energy {
-            same_spin,
-            opposite_spin,
-            singles,
-        } = finite(energy)?;
-        Ok(CorrelationSummary {
-            method: self.method,
-            n_frozen_orbitals: core.n_orbitals(),
-            same_spin,
-            opposite_spin,
-            singles: matches!(reference, Reference::Rohf(_)).then_some(singles),
-        })
+            MethodSettings::Ccsd(settings) => {
+                let CcsdResult {
+                    correlation_energy,
+                    t1_diagnostic,
+                    n_iterations,
+                } = match reference {
+                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.eri(), settings, budget)?,
+                    Reference::Uhf(result) => uhf_ccsd(result, core, integrals.eri(), settings, budget)?,
+                    Reference::Rohf(result) => {
+                        let orbitals = result.semicanonical(system, integrals.jk())?;
+                        rohf_ccsd(&orbitals, core, integrals.eri(), settings, budget)?
+                    }
+                };
+                info!("CCSD converged in {n_iterations} iterations, T₁ diagnostic {t1_diagnostic:.4}");
+                let summary = CorrelationSummary {
+                    variant: is_restricted_open.then_some(CcsdVariant::RohfUccsd),
+                    t1_diagnostic: Some(t1_diagnostic),
+                    n_iterations: Some(n_iterations),
+                    ..CorrelationSummary::empty(CorrelationMethod::Ccsd, n_frozen_orbitals)
+                };
+                Ok((correlation_energy, summary))
+            }
+        }
     }
 }
 
@@ -205,15 +421,17 @@ fn finite(energy: Mp2Energy) -> Result<Mp2Energy, &'static str> {
 }
 
 impl CorrelationSummary {
-    /// Returns the energies of a calculation whose Hartree–Fock solution has the energies
-    /// `hartree_fock`.
-    pub(crate) fn added_to(&self, hartree_fock: Energies) -> Energies {
-        let correlation = self.same_spin + self.opposite_spin + self.singles.unwrap_or(0.0);
-        Energies {
-            total: hartree_fock.total + correlation,
-            electronic: hartree_fock.electronic + correlation,
-            hartree_fock: Some(hartree_fock.total),
-            correlation: Some(correlation),
+    /// Returns a summary without the entries that only some methods have.
+    fn empty(method: CorrelationMethod, n_frozen_orbitals: usize) -> Self {
+        Self {
+            method,
+            n_frozen_orbitals,
+            variant: None,
+            same_spin: None,
+            opposite_spin: None,
+            singles: None,
+            t1_diagnostic: None,
+            n_iterations: None,
         }
     }
 }
@@ -241,6 +459,36 @@ mod tests {
             assert_eq!(input, expected);
             assert_eq!(serde_json::to_value(input).unwrap(), value);
         }
+    }
+
+    #[test]
+    fn test_defaults() {
+        let resolve = |value| {
+            let mut input: CorrelationInput = deserialize_validated(value).unwrap();
+            input.fill_defaults().unwrap();
+            serde_json::to_value(input).unwrap()
+        };
+        assert_eq!(
+            resolve(json!({ "method": "ccsd", "convergence": { "amplitudes": 1e-6 } })),
+            json!({
+                "method": "ccsd",
+                "frozen_core": "none",
+                "core_separation": "canonical",
+                "convergence": { "amplitudes": 1e-6, "energy": [1e-9, "Hartree"], "max_iterations": 100 },
+                "diis_history": 8,
+            })
+        );
+        // As recorded before there were methods with iterations.
+        let mp2 = json!({ "method": "mp2", "frozen_core": "none", "core_separation": "canonical" });
+        assert_eq!(resolve(mp2.clone()), mp2);
+    }
+
+    #[test]
+    fn test_summary_before_ccsd() {
+        let value = json!({ "method": "mp2", "n_frozen_orbitals": 1, "same_spin": -0.1, "opposite_spin": -0.2 });
+        let summary: CorrelationSummary = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!((summary.same_spin, summary.opposite_spin), (Some(-0.1), Some(-0.2)));
+        assert_eq!(serde_json::to_value(summary).unwrap(), value);
     }
 
     #[test]
