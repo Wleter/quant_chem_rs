@@ -114,17 +114,6 @@ pub(crate) struct CcsdEquations<'a> {
 }
 
 impl<'a> CcsdEquations<'a> {
-    /// Returns the equations for a closed shell with the given orbitals, which hold two electrons
-    /// each and have no Fock matrix elements between occupied and empty ones.
-    #[cfg(test)]
-    pub(crate) fn restricted(
-        orbitals: &'a CorrelatedOrbitals,
-        eri: EriSource<'_>,
-        budget: &'a MemoryBudget,
-    ) -> Result<Self, MemoryError> {
-        Self::new([orbitals, orbitals], true, eri, budget)
-    }
-
     /// Returns the equations for the given orbitals of spin up and spin down, which have no Fock
     /// matrix elements between occupied and empty ones.
     pub(crate) fn unrestricted(
@@ -133,7 +122,7 @@ impl<'a> CcsdEquations<'a> {
         eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        Self::new([alpha, beta], false, eri, budget)
+        Self::new([alpha, beta], eri, budget)
     }
 
     /// Returns the equations for the given orbitals of spin up and spin down, with the Fock
@@ -146,7 +135,7 @@ impl<'a> CcsdEquations<'a> {
         eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        let mut equations = Self::new([alpha, beta], false, eri, budget)?;
+        let mut equations = Self::new([alpha, beta], eri, budget)?;
         for block in &mut equations.coupling.blocks {
             let spin = block.spins[0] as usize;
             let orbitals = equations.orbitals[spin];
@@ -158,14 +147,12 @@ impl<'a> CcsdEquations<'a> {
 
     fn new(
         orbitals: [&'a CorrelatedOrbitals; 2],
-        closed_shell: bool,
         eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let counts = OrbitalCounts {
             occupied: orbitals.map(|orbitals| orbitals.occupied_energies.len()),
             empty: orbitals.map(|orbitals| orbitals.empty_energies.len()),
-            closed_shell,
         };
         Ok(Self {
             integrals: Integrals::new(eri, orbitals, counts, budget)?,
@@ -656,15 +643,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn test_closed_shell_vs_plain_sums() {
-        let basis = basis();
-        let budget = MemoryBudget::unlimited();
-        let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
-        let orbitals = orbitals(2, 0.2);
-        check_equations(CcsdEquations::restricted(&orbitals, (&eri).into(), &budget).unwrap(), &eri);
-    }
-
-    #[test]
     fn test_coupling_from_fock_matrices() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
@@ -694,7 +672,6 @@ pub(crate) mod tests {
         let counts = OrbitalCounts {
             occupied: [2, 1],
             empty: [2, 1],
-            closed_shell: false,
         };
         let budget = MemoryBudget::unlimited();
         let mut ones = Amplitudes {

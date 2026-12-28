@@ -101,10 +101,7 @@ fn antisymmetrized(
             if spins[p] != spins[r] || spins[q] != spins[s] {
                 continue;
             }
-            let set = |k: usize| {
-                let spin = if counts.closed_shell { Spin::Alpha } else { spins[k] };
-                (Space::of(names[k]), spin)
-            };
+            let set = |k: usize| (Space::of(names[k]), spins[k]);
             // Among the equivalent orders of the indices, the one in which the transformation is
             // cheapest: the smaller set of each pair first, the pair with fewer products last.
             let mut pairs = [[p, r], [q, s]];

@@ -21,13 +21,6 @@ pub(crate) enum Spin {
 
 impl Spin {
     pub(crate) const BOTH: [Self; 2] = [Self::Alpha, Self::Beta];
-
-    fn flipped(self) -> Self {
-        match self {
-            Self::Alpha => Self::Beta,
-            Self::Beta => Self::Alpha,
-        }
-    }
 }
 
 /// The set of orbitals over which an index runs.
@@ -56,9 +49,6 @@ pub(crate) struct OrbitalCounts {
     pub(crate) occupied: [usize; 2],
     /// The numbers of empty orbitals with spin up and down.
     pub(crate) empty: [usize; 2],
-    /// Whether the orbitals of both spins are the same, so that no tensor changes if all spins are
-    /// flipped.
-    pub(crate) closed_shell: bool,
 }
 
 impl OrbitalCounts {
@@ -89,8 +79,7 @@ pub(crate) struct SpinBlock {
 /// With four indices, the tensor changes its sign if the first two indices are exchanged or the
 /// last two, provided that both run over the same [`Space`]. Only blocks that don't follow from
 /// each other by such exchanges are stored: `αααα`, `αβαβ` and `ββββ` for `t_ij^ab`, but also
-/// `αββα`, `βααβ` and `βαβα` for `⟨mb‖ej⟩`. For a closed shell, blocks that follow from flipping
-/// all spins are left out too.
+/// `αββα`, `βααβ` and `βαβα` for `⟨mb‖ej⟩`.
 #[derive(Debug)]
 pub(crate) struct SpinTensor {
     spaces: Vec<Space>,
@@ -153,22 +142,14 @@ impl SpinTensor {
     /// Returns where the elements with the indices `labels` of the given `spins` are stored, and
     /// their sign there. `None` if they are zero because of the spins.
     fn find(&self, labels: &[char], spins: &[Spin]) -> Option<(f64, BlockView)> {
-        let flips: &[bool] = if self.counts.closed_shell { &[false, true] } else { &[false] };
-        for &flip in flips {
-            for (sign, order) in orders(self.spaces.len(), |pair| self.is_antisymmetric(pair)) {
-                let is_stored = |block: &SpinBlock| {
-                    block.spins.iter().zip(&order).all(|(&stored, &k)| {
-                        let spin = if flip { spins[k].flipped() } else { spins[k] };
-                        stored == spin
-                    })
-                };
-                if let Some(block) = self.blocks.iter().position(is_stored) {
-                    let labels = order.iter().map(|&k| labels[k]).collect();
-                    return Some((sign, BlockView { block, labels }));
-                }
-            }
-        }
-        None
+        orders(self.spaces.len(), |pair| self.is_antisymmetric(pair))
+            .into_iter()
+            .find_map(|(sign, order)| {
+                let is_stored = |block: &SpinBlock| block.spins.iter().zip(&order).all(|(&stored, &k)| stored == spins[k]);
+                let block = self.blocks.iter().position(is_stored)?;
+                let labels = order.iter().map(|&k| labels[k]).collect();
+                Some((sign, BlockView { block, labels }))
+            })
     }
 
     /// Returns whether exchanging the two indices of `pair`, 0 for the first two and 1 for the last
@@ -536,35 +517,17 @@ pub(crate) mod tests {
         let budget = MemoryBudget::unlimited();
         let mut sum = SpinSum::new(labels, counts, &budget).unwrap();
         for (k, block) in sum.tensor.blocks.iter_mut().enumerate() {
-            let dims = block.dims.clone();
             for (position, value) in block.values.iter_mut().enumerate() {
-                let irregular = |position: usize| (seed + k as f64 + 1.7 * position as f64).sin();
-                // For a closed shell, X_ijab with the spins αβαβ equals X_jiba.
-                let exchanged = if counts.closed_shell && dims.len() == 4 {
-                    let [n_i, n_j, n_a, _] = dims[..] else { unreachable!() };
-                    let (i, rest) = (position % n_i, position / n_i);
-                    let (j, rest) = (rest % n_j, rest / n_j);
-                    let (a, b) = (rest % n_a, rest / n_a);
-                    j + n_i * (i + n_j * (b + n_a * a))
-                } else {
-                    position
-                };
-                *value = 0.05 * (irregular(position) + irregular(exchanged));
+                *value = 0.1 * (seed + k as f64 + 1.7 * position as f64).sin();
             }
         }
         // Only antisymmetrises, the factors 1/2 don't matter.
         sum.finish()
     }
 
-    const OPEN_SHELL: OrbitalCounts = OrbitalCounts {
+    const COUNTS: OrbitalCounts = OrbitalCounts {
         occupied: [3, 2],
         empty: [2, 4],
-        closed_shell: false,
-    };
-    const CLOSED_SHELL: OrbitalCounts = OrbitalCounts {
-        occupied: [2, 2],
-        empty: [3, 3],
-        closed_shell: true,
     };
 
     /// All spin orbitals over which `label` runs.
@@ -577,37 +540,27 @@ pub(crate) mod tests {
     #[test]
     fn test_stored_blocks() {
         let budget = MemoryBudget::unlimited();
-        let n_blocks = |labels, counts| SpinTensor::zeros(labels, counts, &budget).unwrap().blocks.len();
-        for (labels, open_shell, closed_shell) in [("", 1, 1), ("ia", 2, 1), ("ijab", 3, 2), ("mnie", 4, 2), ("mbej", 6, 3)]
-        {
-            assert_eq!(n_blocks(labels, OPEN_SHELL), open_shell, "{labels}");
-            assert_eq!(n_blocks(labels, CLOSED_SHELL), closed_shell, "{labels}");
+        for (labels, n_blocks) in [("", 1), ("ia", 2), ("ijab", 3), ("mnie", 4), ("mbej", 6)] {
+            let tensor = SpinTensor::zeros(labels, COUNTS, &budget).unwrap();
+            assert_eq!(tensor.blocks.len(), n_blocks, "{labels}");
         }
-        let doubles = SpinTensor::zeros("ijab", OPEN_SHELL, &budget).unwrap();
+        let doubles = SpinTensor::zeros("ijab", COUNTS, &budget).unwrap();
         assert_eq!(doubles.blocks[1].spins, [Spin::Alpha, Spin::Beta, Spin::Alpha, Spin::Beta]);
         assert_eq!(doubles.blocks[1].dims, [3, 2, 2, 4]);
         assert_eq!(doubles.multiplicities(), [1, 4, 1]);
-        let doubles = SpinTensor::zeros("ijab", CLOSED_SHELL, &budget).unwrap();
-        assert_eq!(doubles.multiplicities(), [2, 4]);
     }
 
     #[test]
     fn test_antisymmetry_of_elements() {
-        for counts in [OPEN_SHELL, CLOSED_SHELL] {
-            let tensor = irregular("ijab", counts, 0.3);
-            let (occupied, empty) = (spin_orbitals('i', counts), spin_orbitals('a', counts));
-            for &i in &occupied {
-                for &j in &occupied {
-                    for &a in &empty {
-                        for &b in &empty {
-                            let element = tensor.element(&[i, j, a, b]);
-                            assert_eq!(element, -tensor.element(&[j, i, a, b]));
-                            assert_eq!(element, -tensor.element(&[i, j, b, a]));
-                            if counts.closed_shell {
-                                let flipped = [i, j, a, b].map(|(k, spin)| (k, spin.flipped()));
-                                assert_eq!(element, tensor.element(&flipped));
-                            }
-                        }
+        let tensor = irregular("ijab", COUNTS, 0.3);
+        let (occupied, empty) = (spin_orbitals('i', COUNTS), spin_orbitals('a', COUNTS));
+        for &i in &occupied {
+            for &j in &occupied {
+                for &a in &empty {
+                    for &b in &empty {
+                        let element = tensor.element(&[i, j, a, b]);
+                        assert_eq!(element, -tensor.element(&[j, i, a, b]));
+                        assert_eq!(element, -tensor.element(&[i, j, b, a]));
                     }
                 }
             }
@@ -618,36 +571,34 @@ pub(crate) mod tests {
     fn test_different_permutations_vs_direct_sum() {
         // One term without a permutation, one with P(ab) and one with P(ij) P(ab).
         let budget = MemoryBudget::unlimited();
-        for counts in [OPEN_SHELL, CLOSED_SHELL] {
-            let doubles = irregular("ijab", counts, 0.3);
-            let singles = irregular("ia", counts, 1.1);
-            let matrix = irregular("ab", counts, 2.9);
-            let mut sum = SpinSum::new("ijab", counts, &budget).unwrap();
-            sum.add("", 1.5, &doubles, "ijab");
-            sum.add_product("ab", 0.7, (&doubles, "ijae"), (&matrix, "be")).unwrap();
-            sum.add_product("ijab", -0.4, (&singles, "ia"), (&singles, "jb")).unwrap();
-            let sum = sum.finish();
+        let doubles = irregular("ijab", COUNTS, 0.3);
+        let singles = irregular("ia", COUNTS, 1.1);
+        let matrix = irregular("ab", COUNTS, 2.9);
+        let mut sum = SpinSum::new("ijab", COUNTS, &budget).unwrap();
+        sum.add("", 1.5, &doubles, "ijab");
+        sum.add_product("ab", 0.7, (&doubles, "ijae"), (&matrix, "be")).unwrap();
+        sum.add_product("ijab", -0.4, (&singles, "ia"), (&singles, "jb")).unwrap();
+        let sum = sum.finish();
 
-            let (occupied, empty) = (spin_orbitals('i', counts), spin_orbitals('a', counts));
-            for &i in &occupied {
-                for &j in &occupied {
-                    for &a in &empty {
-                        for &b in &empty {
-                            let product = |a, b| -> f64 {
-                                let terms = empty
-                                    .iter()
-                                    .map(|&e| doubles.element(&[i, j, a, e]) * matrix.element(&[b, e]));
-                                terms.sum()
-                            };
-                            let single = |i, a| singles.element(&[i, a]);
-                            let expected = 1.5 * doubles.element(&[i, j, a, b]) + 0.7 * (product(a, b) - product(b, a))
-                                - 0.8 * (single(i, a) * single(j, b) - single(i, b) * single(j, a));
-                            let computed = sum.element(&[i, j, a, b]);
-                            assert!(
-                                (computed - expected).abs() < 1e-15,
-                                "{i:?} {j:?} {a:?} {b:?}: {computed} {expected}"
-                            );
-                        }
+        let (occupied, empty) = (spin_orbitals('i', COUNTS), spin_orbitals('a', COUNTS));
+        for &i in &occupied {
+            for &j in &occupied {
+                for &a in &empty {
+                    for &b in &empty {
+                        let product = |a, b| -> f64 {
+                            let terms = empty
+                                .iter()
+                                .map(|&e| doubles.element(&[i, j, a, e]) * matrix.element(&[b, e]));
+                            terms.sum()
+                        };
+                        let single = |i, a| singles.element(&[i, a]);
+                        let expected = 1.5 * doubles.element(&[i, j, a, b]) + 0.7 * (product(a, b) - product(b, a))
+                            - 0.8 * (single(i, a) * single(j, b) - single(i, b) * single(j, a));
+                        let computed = sum.element(&[i, j, a, b]);
+                        assert!(
+                            (computed - expected).abs() < 1e-15,
+                            "{i:?} {j:?} {a:?} {b:?}: {computed} {expected}"
+                        );
                     }
                 }
             }
@@ -659,11 +610,11 @@ pub(crate) mod tests {
         let occupied = [[-3.0, -2.0, -1.5], [-2.5, -1.0, f64::NAN]];
         let empty = [[0.5, 1.0, f64::NAN, f64::NAN], [0.25, 0.75, 2.0, 3.0]];
         let energies = |space: Space, spin: Spin| match space {
-            Space::Occupied => &occupied[spin as usize][..OPEN_SHELL.occupied[spin as usize]],
-            Space::Empty => &empty[spin as usize][..OPEN_SHELL.empty[spin as usize]],
+            Space::Occupied => &occupied[spin as usize][..COUNTS.occupied[spin as usize]],
+            Space::Empty => &empty[spin as usize][..COUNTS.empty[spin as usize]],
         };
-        let original = irregular("ijab", OPEN_SHELL, 0.3);
-        let mut divided = irregular("ijab", OPEN_SHELL, 0.3);
+        let original = irregular("ijab", COUNTS, 0.3);
+        let mut divided = irregular("ijab", COUNTS, 0.3);
         divided.divide_by_energies(energies);
         let index = [(2, Spin::Alpha), (1, Spin::Beta), (1, Spin::Alpha), (3, Spin::Beta)];
         assert_eq!(divided.element(&index), original.element(&index) / (-1.5 - 1.0 - 1.0 - 3.0));
@@ -675,8 +626,8 @@ pub(crate) mod tests {
     #[should_panic(expected = "are not pairs of")]
     fn test_permutation_of_unknown_indices_panics() {
         let budget = MemoryBudget::unlimited();
-        let doubles = irregular("ijab", OPEN_SHELL, 0.3);
-        SpinSum::new("ijab", OPEN_SHELL, &budget)
+        let doubles = irregular("ijab", COUNTS, 0.3);
+        SpinSum::new("ijab", COUNTS, &budget)
             .unwrap()
             .add("mn", 1.0, &doubles, "ijab");
     }

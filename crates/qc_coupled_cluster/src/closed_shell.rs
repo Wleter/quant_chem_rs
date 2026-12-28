@@ -31,6 +31,7 @@ use crate::ccsd::{
     CcsdAmplitudes,
     Equations,
 };
+use crate::ladder::Ladder;
 use crate::spin_tensor::Space;
 
 /// What the memory of the tensors is used for, in errors.
@@ -118,11 +119,10 @@ struct Integrals {
     ovov_combined: Tensor4,
     /// `(bd|kc)` in the order `cdbk`.
     ///
-    /// The equations sum over `c` and `d`, which is fastest over the first indices, here and for
-    /// `vvvv`.
+    /// The equations sum over `c` and `d`, which is fastest over the first indices.
     vvov: Tensor4,
-    /// `(ac|bd)` in the order `cdab`.
-    vvvv: Tensor4,
+    /// `(ac|bd)`
+    vvvv: Ladder,
 }
 
 impl Integrals {
@@ -137,7 +137,7 @@ impl Integrals {
             Ok::<_, MemoryError>(tensor)
         };
         // The largest first, because the transformation needs scratch space beside them.
-        let vvvv = reordered(&transform(eri, [v, v, v, v], budget)?, "acbd", "cdab")?;
+        let vvvv = Ladder::new(eri, v, budget)?;
         let vvov = reordered(&transform(eri, [v, v, o, v], budget)?, "bdkc", "cdbk")?;
         let ovov = transform(eri, [o, v, o, v], budget)?;
         let mut ovov_combined = Tensor4::zeros(ovov.dims(), budget, PURPOSE)?;
@@ -366,7 +366,7 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         let mut doubles = self.tensor("ijab")?;
         // (ia|jb) + τ_ij^cd (ac|bd)
         add_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
-        self.add((&mut doubles, "ijab"), 1.0, (&tau, "ijcd"), (vvvv, "cdab"))?;
+        vvvv.add_to(&mut doubles, &tau, self.budget)?;
         // τ_kl^ab B_klij with B_klij = (ki|lj)~ + t_ij^cd (kc|ld)
         let mut b = self.tensor("klij")?;
         add_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"));

@@ -32,6 +32,7 @@ mod ccsd;
 mod closed_shell;
 mod equations;
 mod integrals;
+mod ladder;
 mod spin_tensor;
 
 pub use ccsd::{
