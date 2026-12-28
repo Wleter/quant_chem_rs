@@ -84,6 +84,7 @@ unit_systems = { git = "https://github.com/Wleter/coupled_chan_rs.git", rev = "4
 # So the dev profile is optimised
 [profile.dev]
 opt-level = 3
+debug = "line-tables-only"
 
 # Release with whole-program optimisation: slower builds, possibly faster code. Use with
 # `--profile release-lto`; whether it pays off against `release` is still to be measured.
