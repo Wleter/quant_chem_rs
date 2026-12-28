@@ -82,8 +82,8 @@ changes are noted as `Deviation: <what and why>`.
 | D41 | Open-shell CCSD in the input | M11 | decided: `method: "ccsd"` for RHF, UHF and ROHF in M11 (2026-12-27) |
 | D42 | Convergence of CCSD | M11 | decided: amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8 (2026-12-27) |
 | D43 | T₁ diagnostic | M11 | decided: always in the output, no warning (2026-12-27) |
-| D44 | T₁ diagnostic for ROHF | M11 | open |
-| D45 | Vectors (Cholesky, fitting) in CCSD | M11 | open |
+| D44 | T₁ diagnostic for ROHF | M11 | decided: Psi4's formula, without the spin polarisation of closed shells (2026-12-28) |
+| D45 | Vectors (Cholesky, fitting) in CCSD | M11 | decided: assemble all integrals once; batches for `⟨ab‖ef⟩` considered in M11.6 (2026-12-28) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -100,7 +100,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–3 done |
+| M11 CCSD | agreed (2026-12-27), increments 1–4 done |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -292,10 +292,10 @@ threads, restart from the amplitudes of the previous scan point.
   2. [x] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration. Deviation: `W_abef` is not stored, its terms are contracted one by
      one (same sums, one `V⁴` tensor per spin block less). Thresholds in `CcsdSettings` and `NotConverged` came here, because the iteration needs them. (done: 9a0e3d1)
   3. [x] Solver: DIIS for amplitudes and its history in `CcsdSettings` (D42), T₁ diagnostic (D43). For open shells `√(Σ t²/(2N))` over spin orbitals, equal to
-     Lee and Taylor's for closed shells (author, 2026-12-28; the definition for ROHF is open, increment 4). (done: 25e80a0)
-  4. [ ] ROHF, frozen core, Cholesky and fitted integrals; benchmark and profile.
+     Lee and Taylor's for closed shells (author, 2026-12-28; ROHF: D44). (done: 25e80a0)
+  4. [x] ROHF (D44), frozen core, Cholesky and fitted integrals (D45); benchmark and profile. (done: 8c0b7fc)
   5. [ ] Input, output, scans, `collect`; test scan against PySCF.
-  6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)`, symmetry blocks (todo, high priority). With D40 the open-shell
+  6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)` (also with `⟨ab‖ef⟩` from vectors in batches, D45 B), integrals stored in the order the contractions need and reused copies (todo), symmetry blocks (todo, high priority). With D40 the open-shell
      code exists already; what is left of F17 (speed, partially spin-restricted RCCSD) is designed after it.
 
 ### M12 CCSD(T)
@@ -647,16 +647,16 @@ H2O cc-pVDZ, SCF with the same vectors 5.2 / 1.1 / 0.26 / 0.02, with exact SCF o
   HF 0.006 / 0.8, HF 1.5 rₑ 0.018 / 1.6, HF 2 rₑ 0.045 / 3.0, BeO 0.056 / 5.5; UHF OH 0.006 / 0.9, NH 0.007 / 0.9, CH2 0.006 / 1.2, BO 0.035 / 4.5, CN 0.097 / 4.9,
   CH 0.103 / 1.9, OH 1.5 rₑ 0.091 / 2.0, OH 2 rₑ 0.060 / 5.5. For UHF every value above 0.02 comes with spin contamination, and its size doesn't follow the error.
 
-### D44 T₁ diagnostic for ROHF — open
+### D44 T₁ diagnostic for ROHF — decided: B (author, 2026-12-28)
 - **A.** The formula of UHF. It contains the spin polarisation `t_α − t_β` of the closed shells, so harmless molecules reach the limit.
-- **B.** (recommended) Psi4's, attributed to Jayatilaka and Lee (paper not checked): `½ √(Σ/N)`, `Σ` of `(t_α + t_β)²` for closed → empty, `2 t_β²` for closed → open and
+- **B.** (chosen) Psi4's, attributed to Jayatilaka and Lee (paper not checked): `½ √(Σ/N)`, `Σ` of `(t_α + t_β)²` for closed → empty, `2 t_β²` for closed → open and
   `2 t_α²` for open → empty. Equal to RHF for closed shells. Both spins must be in the same spatial orbitals, so the semi-canonical amplitudes are rotated back.
 - Same test, A / B / error in %: NH 0.018 / 0.005 / 0.9, CH2 0.021 / 0.007 / 1.2, OH 0.010 / 0.006 / 0.9, CH 0.011 / 0.006 / 1.6, BO 0.036 / 0.029 / 4.4,
   CN 0.055 / 0.051 / 4.8, OH 1.5 rₑ 0.026 / 0.015 / 1.9, OH 2 rₑ 0.080 / 0.032 / 3.2.
 
-### D45 Vectors in CCSD — open
-- **A.** (recommended for M11.4) All `⟨pq‖rs⟩` are assembled once from the vectors: equations unchanged, `2 V⁴` (RHF) or `3 V⁴` numbers as with exact integrals.
-- **B.** `⟨ab‖ef⟩` from the `M` vectors in batches in every iteration: no `V⁴` in memory, but about `M V⁴` operations beside the `o² V⁴` of the ladder. Fits increment 6.
+### D45 Vectors in CCSD — decided: A (author, 2026-12-28)
+- **A.** (chosen) All `⟨pq‖rs⟩` are assembled once from the vectors: equations unchanged, `2 V⁴` (RHF) or `3 V⁴` numbers as with exact integrals.
+- **B.** `⟨ab‖ef⟩` from the `M` vectors in batches in every iteration: no `V⁴` in memory, but about `M V⁴` operations beside the `o² V⁴` of the ladder. To be considered in increment 6 (author).
 
 ---
 

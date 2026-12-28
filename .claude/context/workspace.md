@@ -1,4 +1,4 @@
-<!-- synced: 25e80a0 -->
+<!-- synced: 8c0b7fc -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -32,7 +32,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis, spherical free atoms (`free_atom`) |
 | `qc_mp2` | MP2 correlation energies of RHF and UHF solutions: `rhf_mp2`, `uhf_mp2` |
-| `qc_coupled_cluster` | CCSD correlation energies of RHF and UHF solutions, spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd` |
+| `qc_coupled_cluster` | CCSD correlation energies of RHF, UHF and ROHF solutions, spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd` |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
 | `qc_cli` | The command line program: `run`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
@@ -153,7 +153,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
-  (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals (2026-12-28).
+  (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
   Whole canonical orbitals by default (`"canonical"`), rotated ones (`"rotated"`, entry `core_separation`) as an option for cores that mix with valence orbitals; an unclear core is an error (D35, 2026-12-27).
   The core comes from spherically averaged HF of the free atoms (author, 2026-12-27).
