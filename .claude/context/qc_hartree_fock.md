@@ -6,7 +6,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 `rhf_stability`, `uhf_stability`, `rohf_stability`, `uhf_follow`, `rohf_follow`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_iteration`, `qc_jk`, `qc_integral`, `qc_core_potential`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils`
-(dev: `qc_basis`, `qc_operator`) · **Used by:** `qc_calculation`, `qc_orbital_integrals`, `qc_mp2`
+(dev: `qc_basis`, `qc_operator`) · **Used by:** `qc_calculation`, `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
 
 ## Modules
 

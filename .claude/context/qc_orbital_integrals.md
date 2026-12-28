@@ -4,7 +4,7 @@
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`.
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`, `qc_calculation`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 

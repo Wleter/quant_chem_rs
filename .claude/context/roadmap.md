@@ -98,7 +98,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increment 1 done |
+| M11 CCSD | agreed (2026-12-27), increments 1–2 done |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -284,11 +284,12 @@ threads, restart from the amplitudes of the previous scan point.
 - **Verification:** PySCF correlation energies, all electrons (probe 2026-12-27, tests to 1e-9): RHF H2O STO-3G −0.070680088372, cc-pVDZ −0.223910012387; UHF / ROHF
   cc-pVDZ OH −0.165512407396 / −0.169317572022, CH2 −0.114827671150 / −0.120015934360, O2 −0.351813271488 / −0.370344831243. Amplitude equations against a plain
   spin-orbital sum in the tests, for arbitrary amplitudes. H2 = full CI, first iteration = MP2, UHF = RHF for closed shells, two distant He = 2 He.
-  Crawford project 5 (H2O STO-3G) still to be checked against the source.
+  Crawford project 5 (H2O STO-3G, −0.070680088376, `Project#05/output/h2o/STO-3G/output.txt`) is reproduced by PySCF in `ccsd.py`.
 - **Increments** (Deviation: re-split because of D40, spin blocks from the start):
   1. [x] Contractions of labelled tensors as matrix products: `qc_tensor::add_contraction`, `add_permuted`. (done: 5f52ecd)
-  2. [ ] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration.
-  3. [ ] Solver: DIIS for amplitudes, convergence settings and errors (D42), T₁ diagnostic (D43).
+  2. [x] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration. Deviation: `W_abef` is not stored, its terms are contracted one by
+     one (same sums, one `V⁴` tensor per spin block less). Thresholds in `CcsdSettings` and `NotConverged` came here, because the iteration needs them. (done: 9a0e3d1)
+  3. [ ] Solver: DIIS for amplitudes and its history in `CcsdSettings` (D42), T₁ diagnostic (D43).
   4. [ ] ROHF, frozen core, Cholesky and fitted integrals; benchmark and profile.
   5. [ ] Input, output, scans, `collect`; test scan against PySCF.
   6. [ ] Design of closed-shell spin-adapted CCSD: form of the equations, avoiding storage of all `(ab|cd)`, symmetry blocks (todo, high priority). With D40 the open-shell

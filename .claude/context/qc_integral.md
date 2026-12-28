@@ -8,7 +8,7 @@ D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_she
 instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_core_potential`; overlap and kinetic energy are in `qc_operator` only.
 
 **Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`)
+(dev: `criterion`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`), `qc_coupled_cluster`
 
 ## Modules
 

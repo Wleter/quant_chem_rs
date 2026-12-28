@@ -4,7 +4,7 @@
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
 `add_contraction` and `add_permuted` on the views `Labelled`, `LabelledMut`, which name indices by letters (any rank, also of a `Matrix`).
 
-**Depends on (internal):** `qc_matrix`, `qc_utils` (`memory`) · **Used by:** `qc_orbital_integrals`, `qc_mp2`
+**Depends on (internal):** `qc_matrix`, `qc_utils` (`memory`) · **Used by:** `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
 
 ## Modules
 
