@@ -1,4 +1,4 @@
-<!-- synced: e8457e5 -->
+<!-- synced: 67e5410 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -18,7 +18,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   `configurations.rs` from `atom_configurations.py` (lowest in this theory, not experimental: Fe is 3d⁸), `reference_values.rs` from `free_atom.py`. H, He, N, O, K, Fe, Yb, and Rb, I
   with ECPs vs. PySCF: energy 1e-9 Eₕ (1e-12 relative for heavy ones), levels 1e-6. Empty levels can lie below occupied ones (Yb, x2c-SVPall). Time, atom / ERIs of the molecule:
   RbHe⁺ def2-QZVPPD 0.17 / 0.50 s. Equal atoms are computed again each time.
-- `rohf` — `RohfResult::semicanonical` (orbitals per spin for MP2, one more J/K build); ROHF as a `ScfMethod` with one set, closed = `full`, open = `half`. Effective Fock matrix without `S⁻¹`:
+- `rohf` — `RohfResult::with_fock_matrices` gives `RohfReference` for MP2 and CCSD (one more J/K build); ROHF as a `ScfMethod` with one set, closed = `full`, open = `half`. Effective Fock matrix without `S⁻¹`:
   `F^c + ½(A + Aᵀ)`, `A = S P^s Δ (1 − P S)`, `Δ = F^α − F^β`; commutator with `P/2`. `RohfSettings` = `ScfSettings<SpinOccupation>`.
   `rohf/reference_values.rs` from `reference_scripts/rohf.py` (shares helpers with `uhf.py`).
   From a density (following, scans): energies decide the occupied set and the counts per species, overlap with the previous density decides which of a

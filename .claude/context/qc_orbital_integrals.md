@@ -1,4 +1,4 @@
-<!-- synced: 5e64482 -->
+<!-- synced: 67e5410 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
@@ -13,6 +13,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - `half_transform` — `HalfTransformed` keeps `(ij|rs)` (vectors: `B_rs,P`); `with_bra([p, q])` gives `OrbitalIntegrals`, which computes `(pq|rs)` for any range of pairs `rs`.
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
+  ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin, without regard to symmetry (no labels kept).
 - `benches/transform.rs` — criterion, `(ia|jb)`.
 
 ## Conventions and invariants
@@ -33,6 +34,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 ## Verification
 
 - Frozen core: energies in `qc_mp2`; here every error, both sides of every step of the standard table, orthonormality and diagonal Hamiltonian of both ways.
+- `semicanonical` (CH2, both ways): orthonormal, `F^σ` diagonal within both sets, β occupied space inside the α one.
 - H2O cc-pVDZ vs. PySCF 2.15.1 `ao2mo`, element by element with coefficients given by a formula (no arbitrary signs): below 5e-13 for elements up to 70 (tested 1e-12).
 - Direct `N⁴` sums (1e-13), permutational symmetry, identity coefficients (exact), split by the memory budget.
 - `HalfTransformed` vs. `transform` (1e-13), exact and vectors, ranges of pairs, empty sets.

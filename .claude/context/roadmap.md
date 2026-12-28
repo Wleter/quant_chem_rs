@@ -106,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–10 done; next 11, one frozen core for ROHF |
+| M11 CCSD | agreed (2026-12-27), increments 1–11 done; next 12, ladder over pairs for UHF and ROHF |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -307,7 +307,8 @@ threads, restart from the amplitudes of the previous scan point.
   9. [x] Setup: all classes with an occupied orbital from one pass, the ladder from its own passes; stored in the order the contractions need. Buffers aren't reused, that would save
       at most 4 %. Setup 1.7–1.9 and iterations 1.4–2.1 times faster. (done: 5e64482)
   10. [x] Design of open-shell CCSD (author, 2026-12-28, instead of the ladder without `V⁴` numbers, now F38 for later). Agreed: D51–D56, numbers there.
-  11. [ ] One frozen core for both spins in RMP2 and ROHF-UCCSD, from the closed ROHF orbitals, both separations (D56). Reference values regenerated, projection for T₁ exact.
+  11. [x] One frozen core for both spins in RMP2 and ROHF-UCCSD, from the closed ROHF orbitals, both separations (D56). Reference values regenerated, projection for T₁ exact. (done: 67e5410)
+      Deviation: `rohf_mp2` and `rohf_ccsd` take `RohfReference` (solution and Fock matrices), because the semi-canonical rotation comes after the core is known; 14 needs the common orbitals too.
   12. [ ] Ladder over pairs for UHF and ROHF: αα and ββ antisymmetric, `(ac|bd)` for αβ stored once (D51); 1.5 instead of 3 `V⁴` numbers. Compared with the plain contraction.
   13. [ ] Setup of UHF and ROHF: `HalfTransformed` for classes with the same pair, storage orders without copies (todo).
   14. [ ] RCCSD by projection on `S₊ T|0⟩ = 0` in the spin-orbital code (D52, D53), over orbitals common to both spins; the probe as reference script (D55), checked with the published energies.
@@ -762,9 +763,10 @@ RCCSD energies of <https://arxiv.org/abs/2412.11029>, table III (BeH, BH a³Π, 
   Errors vs. full CI relative to the minimum (OH, NH 6-31G, BeH cc-pVDZ) or to 50 bohr, cm⁻¹, U / R: OH 2.75 bohr 370 / 394, NH 2.4 bohr 103 / 112, BeH 3.2 bohr 102 / 107, 5 bohr −66 / −50;
   H–H2 aug-cc-pVDZ 4 / 6.5 / 8 bohr 24.2, 2.190, 0.626 / 26.5, 2.206, 0.626; Li–He 6 / 11 bohr 3.97, 0.212 / 3.99, 0.212. To look at again with (T).
 - **D55 Reference values for RCCSD** (not in PySCF) — decided: the probe as a reference script, checked with the published energies.
-- **D56 Frozen core of ROHF methods** — decided: one core for both spins, both separations applied to the closed ROHF orbitals, for RMP2, ROHF-UCCSD and RCCSD. Until M11.11 they are applied to the semi-canonical
-  orbitals of each spin, so α and β cores differ slightly. Reference values change, the projection for T₁ (D44) becomes exact. Rejected: only for RCCSD.
-  ROHF-UCCSD with the common canonical core minus now canonical / rotated, cm⁻¹, cc-pVDZ: OH 1.2 / 1.7, CH2 2.2 / 5.7 (RCCSD − ROHF-UCCSD: 12.6 and 32.7).
+- **D56 Frozen core of ROHF methods** — decided: one core for both spins, both separations applied to the closed ROHF orbitals, for RMP2, ROHF-UCCSD and RCCSD (first two done in M11.11). Before, they were
+  applied to the semi-canonical orbitals of each spin, so α and β cores differed slightly. The projection for T₁ (D44) is now exact. Rejected: only for RCCSD.
+  ROHF-UCCSD with the common canonical core minus before M11.11, canonical / rotated, cm⁻¹, cc-pVDZ: OH 1.2 / 1.7, CH2 2.2 / 5.7 (RCCSD − ROHF-UCCSD: 12.6 and 32.7).
+  Shifts by M11.11, cm⁻¹, canonical / rotated: CCSD OH 1.23 / 0.00, CH2 2.19 / −0.04; MP2 OH 1.20 / 0.00, CH2 1.97 / −0.04, O2 3.13 / 0.00.
 
 ## Feature catalogue
 

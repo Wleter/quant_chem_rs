@@ -1,4 +1,4 @@
-<!-- synced: 3faf0a6 -->
+<!-- synced: 67e5410 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -33,7 +33,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   `history`), so that its last energy can't be taken for a result.
 - Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
   (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
-- ROHF: `RohfResult::semicanonical` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
+- ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - CCSD (M11.5): `convergence` and `diis_history` of `correlation` are `Option`, filled in only for `"ccsd"` and an error with `"mp2"`, so MP2 inputs stay as recorded. `difference` ignores `diis_history` and `max_iterations`.
   `CorrelationSummary` has only the entries of its method; the energy itself is only in `energy.correlation`. `variant: "rohf_uccsd"` for ROHF only (D41). Unconverged CCSD: status `not_converged`, no energy, `convergence` is that of the converged SCF, the `error` says which iterations.
 - The frozen core is computed before the integrals, so that its errors come early and its memory is free again; elements are checked in `resolve`.

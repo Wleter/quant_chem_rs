@@ -1,4 +1,4 @@
-<!-- synced: e8457e5 -->
+<!-- synced: 67e5410 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -15,7 +15,7 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 
 ## Conventions and invariants
 
-- `rohf_mp2` (RMP2, D37) takes `SemicanonicalOrbitals` with the Fock matrices, because `F_ia` is needed after the frozen core is taken out (rotated orbitals).
+- `rohf_mp2` (RMP2, D37) takes a `RohfReference`; `CorrelatedOrbitals::semicanonical` takes out the core, the same for both spins (D56), then rotates per spin. The Fock matrices are also needed for `F_ia`.
 - Orbital energies are those of the SCF result, not of a Fock matrix rebuilt from the final density (see the pitfall in `qc_hartree_fock.md`): the tests
   converge the commutator to 1e-11. Error of the MP2 energy, measured in M10.5 (H2O, N2, Li2, He–H2, OH, O2): at most
   0.4 of the final commutator; thresholds 1e-6 / 1e-7 (default) / 1e-8 give up to 8e-8 / 1e-8 / 1e-9 Eₕ, HF below 1e-11. The default is enough for weak interactions

@@ -1,4 +1,4 @@
-<!-- synced: 5e64482 -->
+<!-- synced: 67e5410 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
@@ -38,7 +38,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   spin orbitals; for the closed shell weight 2 for singles and 1 for `t_ij^ab`, without the equal-spin pairs, so RHF and UHF may need different numbers of iterations. The energy tested for convergence is that before the extrapolation.
 - Vectors (Cholesky, fitting) only change the transformation, all `⟨pq‖rs⟩` are assembled (D45).
 - T₁ diagnostic for ROHF (D44): α and β semi-canonical orbitals differ, so the amplitudes are projected on the closed orbitals (occupied for β) and the empty ones
-  (empty for α). With a canonical core, α and β cores differ slightly and the projection is approximate to that extent.
+  (empty for α). Exact also with a frozen core, because both spins have the same one (D56).
 - T₁ diagnostic for UHF: `√(Σ t²/(2N))` over spin orbitals (PySCF has none); equal to Lee and Taylor's for closed shells.
 
 ## Verification
