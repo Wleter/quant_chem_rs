@@ -1,0 +1,33 @@
+//! Coupled cluster with single and double excitations (CCSD), an accurate treatment of the electron
+//! correlation that Hartree–Fock theory leaves out.
+//!
+//! - [`rhf_ccsd`] computes the correlation energy for a restricted Hartree–Fock solution.
+//! - [`uhf_ccsd`] computes it for an unrestricted one.
+//!
+//! The wave function is `exp(T₁ + T₂)` applied to the Hartree–Fock determinant. `T₁` excites single
+//! electrons with the amplitudes `t_i^a`, and `T₂` pairs of electrons with the amplitudes
+//! `t_ij^ab`. The amplitudes are the solution of nonlinear equations, which are iterated from those
+//! of second-order perturbation theory (MP2).
+//!
+//! All quantities are in Hartree atomic units.
+//!
+//! # Notation inside the crate
+//!
+//! The equations are written over spin orbitals with antisymmetrised integrals in physicists'
+//! notation, `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)`, where `(pr|qs)` are the integrals in chemists' notation
+//! that the other crates use. The letters `i` to `n` are occupied orbitals and `a` to `h` empty
+//! ones. `P(ij)` antisymmetrises, `P(ij) X_ij = X_ij − X_ji`. Only the blocks of the tensors with
+//! different combinations of spins are stored.
+
+mod ccsd;
+mod equations;
+mod integrals;
+mod spin_tensor;
+
+pub use ccsd::{
+    CcsdError,
+    CcsdResult,
+    CcsdSettings,
+    rhf_ccsd,
+    uhf_ccsd,
+};

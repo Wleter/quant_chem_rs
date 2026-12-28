@@ -16,6 +16,7 @@ members = [
     "crates/qc_scf",
     "crates/qc_hartree_fock",
     "crates/qc_mp2",
+    "crates/qc_coupled_cluster",
     "crates/qc_properties",
     "crates/qc_scan",
     "crates/qc_calculation",

@@ -1,0 +1,594 @@
+//! The CCSD energy and amplitude equations.
+
+use qc_integral::EriTensor;
+use qc_orbital_integrals::CorrelatedOrbitals;
+use qc_utils::memory::{
+    MemoryBudget,
+    MemoryError,
+};
+
+use crate::integrals::Integrals;
+use crate::spin_tensor::{
+    OrbitalCounts,
+    Space,
+    Spin,
+    SpinSum,
+    SpinTensor,
+    full_contraction,
+};
+
+/// The amplitudes of the excitations of one and two electrons.
+#[derive(Debug)]
+pub(crate) struct Amplitudes {
+    /// `t_i^a`
+    pub(crate) singles: SpinTensor,
+    /// `t_ij^ab`
+    pub(crate) doubles: SpinTensor,
+}
+
+impl Amplitudes {
+    /// Returns the Euclidean norm of the difference to `other`, in which every distinct amplitude
+    /// counts once: `√(Σ_ia (Δt_i^a)² + ¼ Σ_ijab (Δt_ij^ab)²)` over all spin orbitals.
+    pub(crate) fn distance(mut self, other: &Self, budget: &MemoryBudget) -> Result<f64, MemoryError> {
+        self.singles.subtract(&other.singles);
+        self.doubles.subtract(&other.doubles);
+        let (singles, doubles) = (&self.singles, &self.doubles);
+        let square = full_contraction(1.0, (singles, "ia"), (singles, "ia"), budget)?
+            + full_contraction(0.25, (doubles, "ijab"), (doubles, "ijab"), budget)?;
+        Ok(square.sqrt())
+    }
+}
+
+/// The CCSD equations of a molecule for given orbitals.
+///
+/// The Fock matrix has to be diagonal within the occupied and within the empty orbitals of each
+/// spin. Elements `f_ia` between the two sets are allowed.
+#[derive(Debug)]
+pub(crate) struct CcsdEquations<'a> {
+    integrals: Integrals,
+    /// The elements `f_ia` of the Fock matrix between occupied and empty orbitals.
+    coupling: SpinTensor,
+    /// The orbitals of spin up and of spin down.
+    orbitals: [&'a CorrelatedOrbitals; 2],
+    counts: OrbitalCounts,
+    budget: &'a MemoryBudget,
+}
+
+impl<'a> CcsdEquations<'a> {
+    /// Returns the equations for a closed shell with the given orbitals, which hold two electrons
+    /// each and have no Fock matrix elements between occupied and empty ones.
+    pub(crate) fn restricted(
+        orbitals: &'a CorrelatedOrbitals,
+        eri: &EriTensor<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Self::new([orbitals, orbitals], true, eri, budget)
+    }
+
+    /// Returns the equations for the given orbitals of spin up and spin down, which have no Fock
+    /// matrix elements between occupied and empty ones.
+    pub(crate) fn unrestricted(
+        alpha: &'a CorrelatedOrbitals,
+        beta: &'a CorrelatedOrbitals,
+        eri: &EriTensor<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Self::new([alpha, beta], false, eri, budget)
+    }
+
+    fn new(
+        orbitals: [&'a CorrelatedOrbitals; 2],
+        closed_shell: bool,
+        eri: &EriTensor<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let counts = OrbitalCounts {
+            occupied: orbitals.map(|orbitals| orbitals.occupied_energies.len()),
+            empty: orbitals.map(|orbitals| orbitals.empty_energies.len()),
+            closed_shell,
+        };
+        Ok(Self {
+            integrals: Integrals::new(eri, orbitals, counts, budget)?,
+            coupling: SpinSum::new("ia", counts, budget)?.finish(),
+            orbitals,
+            counts,
+            budget,
+        })
+    }
+
+    /// Returns the amplitudes of first-order perturbation theory, `f_ia / (ε_i − ε_a)` and
+    /// `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`. Their energy is that of MP2.
+    pub(crate) fn first_order_amplitudes(&self) -> Result<Amplitudes, MemoryError> {
+        let mut singles = self.sum("ia")?;
+        singles.add("", 1.0, &self.coupling, "ia");
+        let mut doubles = self.sum("ijab")?;
+        doubles.add("", 1.0, &self.integrals.oovv, "ijab");
+        Ok(self.divided(singles, doubles))
+    }
+
+    /// Returns the correlation energy of `amplitudes`,
+    /// `Σ_ia f_ia t_i^a + ¼ Σ_ijab ⟨ij‖ab⟩ t_ij^ab + ½ Σ_ijab ⟨ij‖ab⟩ t_i^a t_j^b`.
+    pub(crate) fn energy(&self, Amplitudes { singles, doubles }: &Amplitudes) -> Result<f64, MemoryError> {
+        // The two sums over pairs are one over τ.
+        let tau = self.pair_amplitudes(1.0, singles, doubles)?;
+        Ok(full_contraction(1.0, (&self.coupling, "ia"), (singles, "ia"), self.budget)?
+            + full_contraction(0.25, (&self.integrals.oovv, "ijab"), (&tau, "ijab"), self.budget)?)
+    }
+
+    /// Returns the amplitudes that the CCSD equations give if `amplitudes` are inserted in all
+    /// terms except those with orbital energies. The solution of the equations is unchanged by it.
+    ///
+    /// The equations are those of Stanton, Gauss, Watts and Bartlett
+    /// (<https://doi.org/10.1063/1.460620>), with their names of the intermediate quantities. Sums
+    /// over repeated indices are left out in the comments. Terms are grouped differently in three
+    /// places, which gives the same sums with less work and memory:
+    ///
+    /// - `W_abef` is not computed, because it is as large as the largest integrals. Its three terms
+    ///   are multiplied with `½ τ_ij^ef` one by one. The first one is contracted directly, the
+    ///   second one is the last term of `Z_mbij`.
+    /// - The third one, `⅛ τ_mn^ab τ_ij^ef ⟨mn‖ef⟩`, is equal to a term from `W_mnij` and is added
+    ///   there, where the factor is therefore 1/2 and not 1/4.
+    /// - All terms with `t_m^a` and integrals are collected in `Z_mbij`, and the part of `W_mbej`
+    ///   with `t_n^b` in `Y_mnej`.
+    pub(crate) fn updated(&self, amplitudes: &Amplitudes) -> Result<Amplitudes, MemoryError> {
+        let Amplitudes {
+            singles: t1,
+            doubles: t2,
+        } = amplitudes;
+        let Integrals {
+            oooo,
+            ooov,
+            oovv,
+            ovvo,
+            vvov,
+            vvvv,
+        } = &self.integrals;
+        let f_ov = &self.coupling;
+
+        let tau_tilde = self.pair_amplitudes(0.5, t1, t2)?;
+        // F_ae = −½ f_me t_m^a + t_m^f ⟨ma‖fe⟩ − ½ τ̃_mn^af ⟨mn‖ef⟩
+        let mut f_vv = self.sum("ae")?;
+        f_vv.add_product("", -0.5, (f_ov, "me"), (t1, "ma"))?;
+        f_vv.add_product("", 1.0, (t1, "mf"), (vvov, "fema"))?;
+        f_vv.add_product("", -0.5, (&tau_tilde, "mnaf"), (oovv, "mnef"))?;
+        let f_vv = f_vv.finish();
+        // F_mi = ½ t_i^e f_me + t_n^e ⟨mn‖ie⟩ + ½ τ̃_in^ef ⟨mn‖ef⟩
+        let mut f_oo = self.sum("mi")?;
+        f_oo.add_product("", 0.5, (t1, "ie"), (f_ov, "me"))?;
+        f_oo.add_product("", 1.0, (t1, "ne"), (ooov, "mnie"))?;
+        f_oo.add_product("", 0.5, (&tau_tilde, "inef"), (oovv, "mnef"))?;
+        let f_oo = f_oo.finish();
+        drop(tau_tilde);
+        // F_me = f_me + t_n^f ⟨mn‖ef⟩
+        let mut f_me = self.sum("me")?;
+        f_me.add("", 1.0, f_ov, "me");
+        f_me.add_product("", 1.0, (t1, "nf"), (oovv, "mnef"))?;
+        let f_me = f_me.finish();
+
+        let singles = self.singles_numerators(amplitudes, &f_vv, &f_oo, &f_me)?;
+
+        let tau = self.pair_amplitudes(1.0, t1, t2)?;
+        let mut doubles = self.sum("ijab")?;
+        doubles.add("", 1.0, oovv, "ijab");
+        // P(ab) t_ij^ae (F_be − ½ t_m^b F_me)
+        let mut dressed = self.sum("be")?;
+        dressed.add("", 1.0, &f_vv, "be");
+        dressed.add_product("", -0.5, (t1, "mb"), (&f_me, "me"))?;
+        doubles.add_product("ab", 1.0, (t2, "ijae"), (&dressed.finish(), "be"))?;
+        // −P(ij) t_im^ab (F_mj + ½ t_j^e F_me)
+        let mut dressed = self.sum("mj")?;
+        dressed.add("", 1.0, &f_oo, "mj");
+        dressed.add_product("", 0.5, (t1, "je"), (&f_me, "me"))?;
+        doubles.add_product("ij", -1.0, (t2, "imab"), (&dressed.finish(), "mj"))?;
+        // ½ τ_mn^ab W_mnij with W_mnij = ⟨mn‖ij⟩ + P(ij) t_j^e ⟨mn‖ie⟩ + ½ τ_ij^ef ⟨mn‖ef⟩
+        let mut w_oooo = self.sum("mnij")?;
+        w_oooo.add("", 1.0, oooo, "mnij");
+        w_oooo.add_product("ij", 1.0, (t1, "je"), (ooov, "mnie"))?;
+        w_oooo.add_product("", 0.5, (&tau, "ijef"), (oovv, "mnef"))?;
+        doubles.add_product("", 0.5, (&tau, "mnab"), (&w_oooo.finish(), "mnij"))?;
+        // ½ τ_ij^ef ⟨ab‖ef⟩
+        doubles.add_product("", 0.5, (&tau, "ijef"), (vvvv, "efab"))?;
+        // P(ij) P(ab) t_im^ae W_mbej
+        doubles.add_product("ijab", 1.0, (t2, "imae"), (&self.ring_intermediate(amplitudes)?, "mbej"))?;
+        // P(ij) t_i^e ⟨ab‖ej⟩, with ⟨ab‖ej⟩ = −⟨ab‖je⟩
+        doubles.add_product("ij", -1.0, (t1, "ie"), (vvov, "abje"))?;
+        // −P(ab) t_m^a Z_mbij with Z_mbij = ⟨mb‖ij⟩ + P(ij) t_i^e ⟨mb‖ej⟩ + ½ τ_ij^ef ⟨mb‖ef⟩
+        let mut z = self.sum("mbij")?;
+        z.add("", 1.0, ooov, "ijmb");
+        z.add_product("ij", 1.0, (t1, "ie"), (ovvo, "mbej"))?;
+        z.add_product("", 0.5, (&tau, "ijef"), (vvov, "efmb"))?;
+        doubles.add_product("ab", -1.0, (t1, "ma"), (&z.finish(), "mbij"))?;
+
+        Ok(self.divided(singles, doubles))
+    }
+
+    /// Returns `t_i^a (ε_i − ε_a)` from the equation of the singles.
+    fn singles_numerators(
+        &self,
+        Amplitudes {
+            singles: t1,
+            doubles: t2,
+        }: &Amplitudes,
+        f_vv: &SpinTensor,
+        f_oo: &SpinTensor,
+        f_me: &SpinTensor,
+    ) -> Result<SpinSum<'a>, MemoryError> {
+        let Integrals { ooov, ovvo, vvov, .. } = &self.integrals;
+        let mut singles = self.sum("ia")?;
+        singles.add("", 1.0, &self.coupling, "ia");
+        singles.add_product("", 1.0, (t1, "ie"), (f_vv, "ae"))?;
+        singles.add_product("", -1.0, (t1, "ma"), (f_oo, "mi"))?;
+        singles.add_product("", 1.0, (t2, "imae"), (f_me, "me"))?;
+        // −t_n^f ⟨na‖if⟩, with ⟨na‖if⟩ = −⟨na‖fi⟩
+        singles.add_product("", 1.0, (t1, "nf"), (ovvo, "nafi"))?;
+        // −½ t_im^ef ⟨ma‖ef⟩
+        singles.add_product("", -0.5, (t2, "imef"), (vvov, "efma"))?;
+        // −½ t_mn^ae ⟨nm‖ei⟩, with ⟨nm‖ei⟩ = −⟨nm‖ie⟩
+        singles.add_product("", 0.5, (t2, "mnae"), (ooov, "nmie"))?;
+        Ok(singles)
+    }
+
+    /// Returns `W_mbej = ⟨mb‖ej⟩ + t_j^f ⟨mb‖ef⟩ − t_n^b Y_mnej − ½ t_jn^fb ⟨mn‖ef⟩` with
+    /// `Y_mnej = ⟨mn‖ej⟩ + t_j^f ⟨mn‖ef⟩`.
+    fn ring_intermediate(
+        &self,
+        Amplitudes {
+            singles: t1,
+            doubles: t2,
+        }: &Amplitudes,
+    ) -> Result<SpinTensor, MemoryError> {
+        let Integrals {
+            ooov, oovv, ovvo, vvov, ..
+        } = &self.integrals;
+        let mut y = self.sum("mnej")?;
+        y.add("", -1.0, ooov, "mnje");
+        y.add_product("", 1.0, (t1, "jf"), (oovv, "mnef"))?;
+        let mut w = self.sum("mbej")?;
+        w.add("", 1.0, ovvo, "mbej");
+        w.add_product("", 1.0, (t1, "jf"), (vvov, "efmb"))?;
+        w.add_product("", -1.0, (t1, "nb"), (&y.finish(), "mnej"))?;
+        w.add_product("", -0.5, (t2, "jnfb"), (oovv, "mnef"))?;
+        Ok(w.finish())
+    }
+
+    /// Returns `t_ij^ab + factor · (t_i^a t_j^b − t_i^b t_j^a)`, which is `τ` for the factor 1 and
+    /// `τ̃` for 1/2.
+    fn pair_amplitudes(&self, factor: f64, singles: &SpinTensor, doubles: &SpinTensor) -> Result<SpinTensor, MemoryError> {
+        let mut tau = self.sum("ijab")?;
+        tau.add("", 1.0, doubles, "ijab");
+        tau.add_product("ab", factor, (singles, "ia"), (singles, "jb"))?;
+        Ok(tau.finish())
+    }
+
+    fn sum(&self, labels: &str) -> Result<SpinSum<'a>, MemoryError> {
+        SpinSum::new(labels, self.counts, self.budget)
+    }
+
+    /// Returns the amplitudes with the given products of amplitudes and differences of orbital
+    /// energies.
+    fn divided(&self, singles: SpinSum<'_>, doubles: SpinSum<'_>) -> Amplitudes {
+        let energies = |space: Space, spin: Spin| {
+            let orbitals = self.orbitals[spin as usize];
+            match space {
+                Space::Occupied => orbitals.occupied_energies.as_slice(),
+                Space::Empty => orbitals.empty_energies.as_slice(),
+            }
+        };
+        let [singles, doubles] = [singles, doubles].map(|numerators| {
+            let mut amplitudes = numerators.finish();
+            amplitudes.divide_by_energies(energies);
+            amplitudes
+        });
+        Amplitudes { singles, doubles }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qc_matrix::Matrix;
+    use qc_shell::{
+        AoBasis,
+        Shell,
+        ShellKind,
+    };
+    use qc_utils::assert_approx_eq;
+
+    use super::*;
+    use crate::spin_tensor::tests::irregular;
+
+    /// A spin orbital: whether it is empty, its index among the occupied or empty orbitals of its
+    /// spin, and the spin.
+    type SpinOrbital = (bool, usize, Spin);
+
+    /// Five functions without any symmetry.
+    fn basis() -> AoBasis {
+        let shell = |center, l, exponent| Shell::new(center, l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
+        AoBasis::new(vec![
+            shell([0.0, 0.0, 0.0], 0, 0.9),
+            shell([0.3, -0.2, 1.4], 0, 0.4),
+            shell([-0.5, 0.8, 0.1], 1, 0.7),
+        ])
+    }
+
+    /// Orbitals with irregular coefficients and energies. The equations hold for any orbitals, they
+    /// need not be orthogonal.
+    fn orbitals(n_occupied: usize, seed: f64) -> CorrelatedOrbitals {
+        let coefficients = |n, seed: f64| Matrix::from_fn(5, n, |i, p| (seed + 1.3 * i as f64 + 2.9 * p as f64).sin());
+        let energies = |n, start: f64| (0..n).map(|p| start + 0.37 * p as f64).collect();
+        CorrelatedOrbitals {
+            occupied: coefficients(n_occupied, seed),
+            occupied_energies: energies(n_occupied, -2.0 - 0.1 * seed),
+            empty: coefficients(5 - n_occupied, seed + 0.6),
+            empty_energies: energies(5 - n_occupied, 0.4 + 0.1 * seed),
+        }
+    }
+
+    /// The CCSD equations as plain sums over spin orbitals, term by term as published.
+    struct PlainEquations<'a> {
+        occupied: Vec<SpinOrbital>,
+        empty: Vec<SpinOrbital>,
+        /// `(pq|rs)` over the orbitals of both spins, for `p`, `q` of spin up or down and the same
+        /// for `r`, `s`: the occupied orbitals first.
+        eri: Box<dyn Fn(SpinOrbital, SpinOrbital, SpinOrbital, SpinOrbital) -> f64 + 'a>,
+        equations: &'a CcsdEquations<'a>,
+        amplitudes: &'a Amplitudes,
+    }
+
+    fn sum(orbitals: &[SpinOrbital], term: impl Fn(SpinOrbital) -> f64) -> f64 {
+        orbitals.iter().map(|&p| term(p)).sum()
+    }
+
+    fn sum2(first: &[SpinOrbital], second: &[SpinOrbital], term: impl Fn(SpinOrbital, SpinOrbital) -> f64) -> f64 {
+        sum(first, |p| sum(second, |q| term(p, q)))
+    }
+
+    impl PlainEquations<'_> {
+        /// `⟨pq‖rs⟩`
+        fn v(&self, p: SpinOrbital, q: SpinOrbital, r: SpinOrbital, s: SpinOrbital) -> f64 {
+            (self.eri)(p, r, q, s) - (self.eri)(p, s, q, r)
+        }
+
+        fn f(&self, i: SpinOrbital, a: SpinOrbital) -> f64 {
+            self.equations.coupling.element(&[(i.1, i.2), (a.1, a.2)])
+        }
+
+        fn t1(&self, i: SpinOrbital, a: SpinOrbital) -> f64 {
+            self.amplitudes.singles.element(&[(i.1, i.2), (a.1, a.2)])
+        }
+
+        fn t2(&self, i: SpinOrbital, j: SpinOrbital, a: SpinOrbital, b: SpinOrbital) -> f64 {
+            self.amplitudes.doubles.element(&[i, j, a, b].map(|(_, k, spin)| (k, spin)))
+        }
+
+        fn tau(&self, factor: f64, i: SpinOrbital, j: SpinOrbital, a: SpinOrbital, b: SpinOrbital) -> f64 {
+            self.t2(i, j, a, b) + factor * (self.t1(i, a) * self.t1(j, b) - self.t1(i, b) * self.t1(j, a))
+        }
+
+        fn energy_of(&self, (is_empty, k, spin): SpinOrbital) -> f64 {
+            let orbitals = self.equations.orbitals[spin as usize];
+            if is_empty {
+                orbitals.empty_energies[k]
+            } else {
+                orbitals.occupied_energies[k]
+            }
+        }
+
+        fn energy(&self) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            sum2(o, v, |i, a| {
+                self.f(i, a) * self.t1(i, a)
+                    + sum2(o, v, |j, b| {
+                        self.v(i, j, a, b) * (0.25 * self.t2(i, j, a, b) + 0.5 * self.t1(i, a) * self.t1(j, b))
+                    })
+            })
+        }
+
+        // Equation (3)
+        fn f_ae(&self, a: SpinOrbital, e: SpinOrbital) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            sum(o, |m| {
+                -0.5 * self.f(m, e) * self.t1(m, a)
+                    + sum(v, |f| {
+                        self.t1(m, f) * self.v(m, a, f, e) - 0.5 * sum(o, |n| self.tau(0.5, m, n, a, f) * self.v(m, n, e, f))
+                    })
+            })
+        }
+
+        // Equation (4)
+        fn f_mi(&self, m: SpinOrbital, i: SpinOrbital) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            sum(v, |e| {
+                0.5 * self.t1(i, e) * self.f(m, e)
+                    + sum(o, |n| {
+                        self.t1(n, e) * self.v(m, n, i, e) + 0.5 * sum(v, |f| self.tau(0.5, i, n, e, f) * self.v(m, n, e, f))
+                    })
+            })
+        }
+
+        // Equation (5)
+        fn f_me(&self, m: SpinOrbital, e: SpinOrbital) -> f64 {
+            self.f(m, e) + sum2(&self.occupied, &self.empty, |n, f| self.t1(n, f) * self.v(m, n, e, f))
+        }
+
+        // Equation (6)
+        fn w_mnij(&self, m: SpinOrbital, n: SpinOrbital, i: SpinOrbital, j: SpinOrbital) -> f64 {
+            let v = &self.empty;
+            self.v(m, n, i, j)
+                + sum(v, |e| self.t1(j, e) * self.v(m, n, i, e) - self.t1(i, e) * self.v(m, n, j, e))
+                + 0.25 * sum2(v, v, |e, f| self.tau(1.0, i, j, e, f) * self.v(m, n, e, f))
+        }
+
+        // Equation (7)
+        fn w_abef(&self, a: SpinOrbital, b: SpinOrbital, e: SpinOrbital, f: SpinOrbital) -> f64 {
+            let o = &self.occupied;
+            self.v(a, b, e, f) - sum(o, |m| self.t1(m, b) * self.v(a, m, e, f) - self.t1(m, a) * self.v(b, m, e, f))
+                + 0.25 * sum2(o, o, |m, n| self.tau(1.0, m, n, a, b) * self.v(m, n, e, f))
+        }
+
+        // Equation (8)
+        fn w_mbej(&self, m: SpinOrbital, b: SpinOrbital, e: SpinOrbital, j: SpinOrbital) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            self.v(m, b, e, j) + sum(v, |f| self.t1(j, f) * self.v(m, b, e, f))
+                - sum(o, |n| self.t1(n, b) * self.v(m, n, e, j))
+                - sum2(o, v, |n, f| {
+                    (0.5 * self.t2(j, n, f, b) + self.t1(j, f) * self.t1(n, b)) * self.v(m, n, e, f)
+                })
+        }
+
+        // Equation (1)
+        fn new_t1(&self, i: SpinOrbital, a: SpinOrbital) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            let numerator = self.f(i, a) + sum(v, |e| self.t1(i, e) * self.f_ae(a, e))
+                - sum(o, |m| self.t1(m, a) * self.f_mi(m, i))
+                + sum2(o, v, |m, e| {
+                    self.t2(i, m, a, e) * self.f_me(m, e)
+                        - self.t1(m, e) * self.v(m, a, i, e)
+                        - 0.5 * sum(v, |f| self.t2(i, m, e, f) * self.v(m, a, e, f))
+                        - 0.5 * sum(o, |n| self.t2(m, n, a, e) * self.v(n, m, e, i))
+                });
+            numerator / (self.energy_of(i) - self.energy_of(a))
+        }
+
+        // Equation (2)
+        fn new_t2(&self, [i, j, a, b]: [SpinOrbital; 4]) -> f64 {
+            let (o, v) = (&self.occupied, &self.empty);
+            let ab = |a, b| {
+                sum(v, |e| {
+                    self.t2(i, j, a, e) * (self.f_ae(b, e) - 0.5 * sum(o, |m| self.t1(m, b) * self.f_me(m, e)))
+                }) - sum(o, |m| self.t1(m, a) * self.v(m, b, i, j))
+            };
+            let ij = |i, j| {
+                sum(v, |e| self.t1(i, e) * self.v(a, b, e, j))
+                    - sum(o, |m| {
+                        self.t2(i, m, a, b) * (self.f_mi(m, j) + 0.5 * sum(v, |e| self.t1(j, e) * self.f_me(m, e)))
+                    })
+            };
+            let ijab = |i, j, a, b| {
+                sum2(o, v, |m, e| {
+                    self.t2(i, m, a, e) * self.w_mbej(m, b, e, j) - self.t1(i, e) * self.t1(m, a) * self.v(m, b, e, j)
+                })
+            };
+            let numerator = self.v(i, j, a, b) + ab(a, b) - ab(b, a) + ij(i, j) - ij(j, i)
+                + 0.5 * sum2(o, o, |m, n| self.tau(1.0, m, n, a, b) * self.w_mnij(m, n, i, j))
+                + 0.5 * sum2(v, v, |e, f| self.tau(1.0, i, j, e, f) * self.w_abef(a, b, e, f))
+                + ijab(i, j, a, b)
+                - ijab(j, i, a, b)
+                - ijab(i, j, b, a)
+                + ijab(j, i, b, a);
+            numerator / (self.energy_of(i) + self.energy_of(j) - self.energy_of(a) - self.energy_of(b))
+        }
+    }
+
+    /// Compares the energy and the new amplitudes with plain sums, for arbitrary amplitudes,
+    /// orbitals and elements of the Fock matrix.
+    fn check_equations(mut equations: CcsdEquations<'_>, eri: &EriTensor<'_>) {
+        let counts = equations.counts;
+        equations.coupling = irregular("ia", counts, 4.2);
+        let amplitudes = Amplitudes {
+            singles: irregular("ia", counts, 0.9),
+            doubles: irregular("ijab", counts, 1.8),
+        };
+        let coefficients = equations.orbitals.map(|orbitals| {
+            let (occupied, empty) = (&orbitals.occupied, &orbitals.empty);
+            Matrix::from_fn(5, 5, |i, p| match p.checked_sub(occupied.ncols()) {
+                None => occupied[(i, p)],
+                Some(a) => empty[(i, a)],
+            })
+        });
+        let transformed = [(0, 0), (0, 1), (1, 1)].map(|(s, t)| {
+            let (c, d) = (&coefficients[s], &coefficients[t]);
+            qc_orbital_integrals::transform(eri, [c, c, d, d], &MemoryBudget::unlimited()).unwrap()
+        });
+        let n_occupied = counts.occupied;
+        let integrals = move |p: SpinOrbital, q: SpinOrbital, r: SpinOrbital, s: SpinOrbital| {
+            if p.2 != q.2 || r.2 != s.2 {
+                return 0.0;
+            }
+            let [p_k, q_k, r_k, s_k] =
+                [p, q, r, s].map(|(is_empty, k, spin)| if is_empty { n_occupied[spin as usize] + k } else { k });
+            match (p.2, r.2) {
+                (Spin::Alpha, Spin::Alpha) => transformed[0][[p_k, q_k, r_k, s_k]],
+                (Spin::Alpha, Spin::Beta) => transformed[1][[p_k, q_k, r_k, s_k]],
+                (Spin::Beta, Spin::Alpha) => transformed[1][[r_k, s_k, p_k, q_k]],
+                (Spin::Beta, Spin::Beta) => transformed[2][[p_k, q_k, r_k, s_k]],
+            }
+        };
+        let spin_orbitals = |is_empty: bool, numbers: [usize; 2]| -> Vec<SpinOrbital> {
+            let of_spin = |spin| (0..numbers[spin as usize]).map(move |k| (is_empty, k, spin));
+            Spin::BOTH.into_iter().flat_map(of_spin).collect()
+        };
+        let plain = PlainEquations {
+            occupied: spin_orbitals(false, counts.occupied),
+            empty: spin_orbitals(true, counts.empty),
+            eri: Box::new(integrals),
+            equations: &equations,
+            amplitudes: &amplitudes,
+        };
+
+        assert_approx_eq!(abs => equations.energy(&amplitudes).unwrap(), plain.energy(), 1e-13);
+        let updated = equations.updated(&amplitudes).unwrap();
+        let place = |(_, k, spin): SpinOrbital| (k, spin);
+        for &i in &plain.occupied {
+            for &a in &plain.empty {
+                let computed = updated.singles.element(&[place(i), place(a)]);
+                let expected = if i.2 == a.2 { plain.new_t1(i, a) } else { 0.0 };
+                assert_approx_eq!(abs => computed, expected, 1e-13, "{i:?} {a:?}");
+            }
+        }
+        // The other elements follow by exchanging i and j or a and b.
+        for (n, &i) in plain.occupied.iter().enumerate() {
+            for &j in &plain.occupied[n..] {
+                for (n, &a) in plain.empty.iter().enumerate() {
+                    for &b in &plain.empty[n..] {
+                        let computed = updated.doubles.element(&[i, j, a, b].map(place));
+                        let expected = plain.new_t2([i, j, a, b]);
+                        assert_approx_eq!(abs => computed, expected, 1e-13, "{i:?} {j:?} {a:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_open_shell_vs_plain_sums() {
+        let basis = basis();
+        let budget = MemoryBudget::unlimited();
+        let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        let (alpha, beta) = (orbitals(3, 0.2), orbitals(2, 1.5));
+        check_equations(CcsdEquations::unrestricted(&alpha, &beta, &eri, &budget).unwrap(), &eri);
+    }
+
+    #[test]
+    fn test_closed_shell_vs_plain_sums() {
+        let basis = basis();
+        let budget = MemoryBudget::unlimited();
+        let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        let orbitals = orbitals(2, 0.2);
+        check_equations(CcsdEquations::restricted(&orbitals, &eri, &budget).unwrap(), &eri);
+    }
+
+    #[test]
+    fn test_distance_counts_each_amplitude_once() {
+        let counts = OrbitalCounts {
+            occupied: [2, 1],
+            empty: [2, 1],
+            closed_shell: false,
+        };
+        let budget = MemoryBudget::unlimited();
+        let zero = || Amplitudes {
+            singles: SpinSum::new("ia", counts, &budget).unwrap().finish(),
+            doubles: SpinSum::new("ijab", counts, &budget).unwrap().finish(),
+        };
+        // 4 + 1 single and 1 + 4 double excitations.
+        let mut ones = zero();
+        for block in &mut ones.singles.blocks {
+            block.values.fill(1.0);
+        }
+        // t_ij^ab at position i + 2j + 4a + 8b, which changes its sign with i ↔ j and a ↔ b.
+        for (position, value) in [(10, 1.0), (9, -1.0), (6, -1.0), (5, 1.0)] {
+            ones.doubles.blocks[0].values[position] = value;
+        }
+        ones.doubles.blocks[1].values.fill(1.0);
+        assert_approx_eq!(ones.distance(&zero(), &budget).unwrap(), 10_f64.sqrt(), 1e-15);
+    }
+}

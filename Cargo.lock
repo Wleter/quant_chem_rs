@@ -1441,6 +1441,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "qc_coupled_cluster"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "qc_basis",
+ "qc_hartree_fock",
+ "qc_integral",
+ "qc_jk",
+ "qc_matrix",
+ "qc_molecule",
+ "qc_mp2",
+ "qc_operator",
+ "qc_orbital_integrals",
+ "qc_scf",
+ "qc_shell",
+ "qc_symmetry",
+ "qc_tensor",
+ "qc_utils",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "qc_hartree_fock"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,275 @@
+//! CCSD correlation energies against PySCF, and the relations between them that hold for every
+//! molecule.
+
+use qc_basis::test_utils::{
+    CC_PVDZ,
+    CC_PVDZ_HCNO,
+    STO_3G,
+    ao_basis,
+    molecule,
+};
+use qc_coupled_cluster::{
+    CcsdError,
+    CcsdResult,
+    CcsdSettings,
+    rhf_ccsd,
+    uhf_ccsd,
+};
+use qc_hartree_fock::{
+    UhfSettings,
+    rhf,
+    uhf,
+};
+use qc_integral::EriTensor;
+use qc_jk::InCoreJk;
+use qc_molecule::Molecule;
+use qc_operator::CorePotentials;
+use qc_scf::{
+    Convergence,
+    ScfSettings,
+    ScfSystem,
+};
+use qc_shell::{
+    AoBasis,
+    Shell,
+    ShellKind,
+};
+use qc_symmetry::Symmetry;
+use qc_utils::assert_approx_eq;
+use qc_utils::memory::{
+    MemoryBudget,
+    MemoryError,
+};
+
+// Generated file, kept as written so that regeneration gives no diff.
+#[rustfmt::skip]
+mod reference_values;
+
+use reference_values::{
+    CH2_CC_PVDZ,
+    H2_CC_PVDZ,
+    H2O_CC_PVDZ,
+    H2O_STO_3G,
+    O2_CC_PVDZ,
+    OH_CC_PVDZ,
+};
+
+const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
+
+/// The correlation energy is linear in the error of the orbitals.
+const TIGHT_SCF: Convergence = Convergence {
+    energy: 1e-11,
+    commutator: 1e-10,
+    max_iterations: 100,
+};
+
+const TIGHT: CcsdSettings = CcsdSettings {
+    amplitudes: 1e-10,
+    energy: 1e-11,
+    max_iterations: 200,
+};
+
+/// Absolute tolerance against PySCF, in Eₕ. PySCF's gradient is converged to 1e-9.
+const PYSCF_TOLERANCE: f64 = 1e-9;
+
+/// A molecule with its energies in Eₕ, all electrons correlated.
+struct CcsdReference {
+    /// Symbols and positions in bohr.
+    atoms: &'static [(&'static str, [f64; 3])],
+    multiplicity: u32,
+    hartree_fock: f64,
+    correlation: f64,
+}
+
+impl CcsdReference {
+    fn system(&self, basis_json: &str) -> (Molecule, AoBasis) {
+        system(self.atoms, self.multiplicity, basis_json)
+    }
+
+    fn check(&self, name: &str, (hartree_fock, ccsd): (f64, CcsdResult)) {
+        assert_approx_eq!(abs => hartree_fock, self.hartree_fock, PYSCF_TOLERANCE, "{name}");
+        assert_approx_eq!(abs => ccsd.correlation_energy, self.correlation, PYSCF_TOLERANCE, "{name}");
+    }
+}
+
+/// The molecule and its basis, with spherical functions.
+fn system(atoms: &[(&str, [f64; 3])], multiplicity: u32, basis_json: &str) -> (Molecule, AoBasis) {
+    let molecule = molecule(atoms, 0, multiplicity);
+    let basis = ao_basis(&molecule, basis_json, ShellKind::Spherical);
+    (molecule, basis)
+}
+
+fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (ScfSystem<'a>, InCoreJk<'a>) {
+    let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
+    let eri = EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap();
+    (system, InCoreJk::new(eri))
+}
+
+/// The RHF energy and the CCSD solution, both tightly converged.
+fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
+    let (system, mut jk) = setup(molecule, basis, symmetry);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let ccsd = rhf_ccsd(&reference, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    (reference.energy, ccsd)
+}
+
+/// The UHF energy and the CCSD solution, both tightly converged.
+fn unrestricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
+    let (system, mut jk) = setup(molecule, basis, symmetry);
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let ccsd = uhf_ccsd(&reference, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    (reference.energy, ccsd)
+}
+
+#[test]
+fn test_closed_shells_vs_pyscf() {
+    for (name, reference, basis_json) in [("H2O STO-3G", &H2O_STO_3G, STO_3G), ("H2O cc-pVDZ", &H2O_CC_PVDZ, CC_PVDZ)] {
+        let (molecule, basis) = reference.system(basis_json);
+        reference.check(name, restricted(&molecule, &basis, &Symmetry::detect(&molecule, &basis)));
+    }
+}
+
+#[test]
+fn test_hydroxyl_vs_pyscf() {
+    let (molecule, basis) = OH_CC_PVDZ.system(CC_PVDZ_HCNO);
+    OH_CC_PVDZ.check("OH", unrestricted(&molecule, &basis, &Symmetry::None));
+}
+
+#[test]
+fn test_methylene_vs_pyscf() {
+    let (molecule, basis) = CH2_CC_PVDZ.system(CC_PVDZ_HCNO);
+    CH2_CC_PVDZ.check("CH2", unrestricted(&molecule, &basis, &Symmetry::None));
+}
+
+#[test]
+fn test_oxygen_vs_pyscf() {
+    // With D∞h, the degenerate π orbitals are other combinations than PySCF's.
+    let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
+    O2_CC_PVDZ.check("O2", unrestricted(&molecule, &basis, &Symmetry::detect(&molecule, &basis)));
+}
+
+#[test]
+fn test_two_electrons_vs_full_configuration_interaction() {
+    let (hydrogen, basis) = H2_CC_PVDZ.system(CC_PVDZ);
+    let symmetry = Symmetry::detect(&hydrogen, &basis);
+    H2_CC_PVDZ.check("H2, RHF", restricted(&hydrogen, &basis, &symmetry));
+    H2_CC_PVDZ.check("H2, UHF", unrestricted(&hydrogen, &basis, &symmetry));
+}
+
+#[test]
+fn test_unrestricted_closed_shell_is_restricted() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let symmetry = Symmetry::detect(&water, &basis);
+    let (_, expected) = restricted(&water, &basis, &symmetry);
+    let (_, ccsd) = unrestricted(&water, &basis, &symmetry);
+    assert_approx_eq!(abs => ccsd.correlation_energy, expected.correlation_energy, 1e-10);
+    assert_eq!(ccsd.n_iterations, expected.n_iterations);
+}
+
+#[test]
+fn test_distant_atoms_are_independent() {
+    let (atom, atom_basis) = system(&[("He", [0.0; 3])], 1, CC_PVDZ_H_HE);
+    let (_, one) = restricted(&atom, &atom_basis, &Symmetry::None);
+    let (pair, pair_basis) = system(&[("He", [0.0; 3]), ("He", [0.0, 0.0, 100.0])], 1, CC_PVDZ_H_HE);
+    // With symmetry the orbitals extend over both atoms.
+    let (_, two) = restricted(&pair, &pair_basis, &Symmetry::detect(&pair, &pair_basis));
+    assert!(one.correlation_energy < -0.03, "{one:?}");
+    assert_approx_eq!(abs => two.correlation_energy, 2.0 * one.correlation_energy, 1e-10);
+}
+
+#[test]
+fn test_one_electron_has_no_correlation() {
+    let (hydrogen, basis) = system(&[("H", [0.0; 3])], 2, CC_PVDZ);
+    let (_, ccsd) = unrestricted(&hydrogen, &basis, &Symmetry::None);
+    assert_approx_eq!(abs => ccsd.correlation_energy, 0.0, 1e-14);
+}
+
+#[test]
+fn test_no_empty_orbitals() {
+    // He with a single function, whose orbital is occupied.
+    let shell = Shell::new([0.0; 3], 0, ShellKind::Spherical, vec![0.8], vec![1.0]).unwrap();
+    let basis = AoBasis::new(vec![shell]);
+    let helium = molecule(&[("He", [0.0; 3])], 0, 1);
+    assert_eq!(restricted(&helium, &basis, &Symmetry::None).1.correlation_energy, 0.0);
+    assert_eq!(unrestricted(&helium, &basis, &Symmetry::None).1.correlation_energy, 0.0);
+}
+
+#[test]
+fn test_not_converged() {
+    let (water, basis) = H2O_STO_3G.system(STO_3G);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let budget = MemoryBudget::unlimited();
+    let run = |settings| rhf_ccsd(&reference, jk.eri(), &settings, &budget);
+    let after = |max_iterations| {
+        let settings = CcsdSettings { max_iterations, ..TIGHT };
+        match run(settings).unwrap_err() {
+            CcsdError::NotConverged {
+                iterations,
+                energy_change,
+                amplitude_change,
+            } => (iterations, energy_change, amplitude_change),
+            error => panic!("{error:?}"),
+        }
+    };
+    assert_eq!(after(0), (0, f64::INFINITY, f64::INFINITY));
+    let (iterations, energy_change, amplitude_change) = after(3);
+    assert_eq!(iterations, 3);
+
+    // Each threshold alone prevents convergence.
+    let loose = CcsdSettings {
+        energy: 2.0 * energy_change,
+        amplitudes: 2.0 * amplitude_change,
+        max_iterations: 3,
+    };
+    assert_eq!(run(loose).unwrap().n_iterations, 3);
+    for settings in [
+        CcsdSettings {
+            energy: 0.5 * energy_change,
+            ..loose
+        },
+        CcsdSettings {
+            amplitudes: 0.5 * amplitude_change,
+            ..loose
+        },
+    ] {
+        let error = run(settings).unwrap_err();
+        assert!(matches!(error, CcsdError::NotConverged { iterations: 3, .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn test_memory_budget() {
+    let (water, basis) = H2O_STO_3G.system(STO_3G);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
+    let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    // Met by the first iteration.
+    let settings = CcsdSettings {
+        amplitudes: 1.0,
+        energy: 1.0,
+        max_iterations: 1,
+    };
+    // The memory runs out in the integrals, in the amplitudes, in the intermediate quantities and
+    // in copies for matrix products.
+    let run = |limit| {
+        let budget = MemoryBudget::new(limit);
+        let results = [
+            rhf_ccsd(&restricted, jk.eri(), &settings, &budget),
+            uhf_ccsd(&unrestricted, jk.eri(), &settings, &budget),
+        ];
+        assert_eq!(budget.used(), 0, "{limit} bytes");
+        results.map(|result| match result {
+            Ok(_) => true,
+            Err(CcsdError::Memory(MemoryError::ExceedsBudget { .. })) => false,
+            Err(error) => panic!("{limit} bytes: {error:?}"),
+        })
+    };
+    let is_enough: Vec<[bool; 2]> = (0..100).map(|k| run(1_000 * k)).collect();
+    assert_eq!(is_enough[0], [false; 2]);
+    assert_eq!(is_enough[99], [true; 2]);
+    // The closed shell has fewer blocks.
+    let first_enough = [0, 1].map(|k| is_enough.iter().position(|enough| enough[k]).unwrap());
+    assert!(first_enough[0] < first_enough[1], "{first_enough:?} kB");
+    assert!(is_enough.is_sorted(), "more memory must not fail");
+}
