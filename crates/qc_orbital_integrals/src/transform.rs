@@ -227,7 +227,7 @@ fn part_size(budget: &MemoryBudget, len: usize, n_items: usize) -> usize {
 /// fastest, then `r`, then `s`.
 ///
 /// `eri` has the integrals over basis functions in the packed order of [`EriTensor`].
-fn transform_ket(eri: &[f64], r: MatrixRef<'_>, s: MatrixRef<'_>, half: &mut [f64]) {
+pub(crate) fn transform_ket(eri: &[f64], r: MatrixRef<'_>, s: MatrixRef<'_>, half: &mut [f64]) {
     let n = r.nrows();
     let n_r = r.ncols();
     let n_pairs = n * (n + 1) / 2;
@@ -254,7 +254,7 @@ fn transform_ket(eri: &[f64], r: MatrixRef<'_>, s: MatrixRef<'_>, half: &mut [f6
 ///
 /// `packed` has the lower triangles of the matrices one after the other, such as the integrals
 /// `(ij|rs)` with the pair `i ≥ j` running fastest, or vectors `L_ij,P`.
-fn transform_packed(packed: &[f64], p: MatrixRef<'_>, q: MatrixRef<'_>, transformed: &mut [f64]) {
+pub(crate) fn transform_packed(packed: &[f64], p: MatrixRef<'_>, q: MatrixRef<'_>, transformed: &mut [f64]) {
     let n = p.nrows();
     let n_pairs = n * (n + 1) / 2;
     let (n_p, n_q) = (p.ncols(), q.ncols());

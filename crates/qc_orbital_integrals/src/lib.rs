@@ -3,7 +3,8 @@
 //! [`transform`] computes the integrals from the integrals over basis functions, exact or
 //! approximated by products of vectors (see [`EriSource`]), and the coefficients of the orbitals.
 //! Each of the four indices has its own set of orbitals, for example occupied and empty ones, so a
-//! method computes only the blocks that it needs.
+//! method computes only the blocks that it needs. [`HalfTransformed`] does the first half of the
+//! work once for several blocks.
 //!
 //! [`CorrelatedOrbitals`] are the occupied and empty orbitals of a Hartree–Fock solution, without
 //! those of a [`FrozenCore`]. The core consists of orbitals of the free atoms, chosen by a
@@ -13,6 +14,7 @@
 //! `(pq|rs) = ∫∫ φ_p(1) φ_q(1) r₁₂⁻¹ φ_r(2) φ_s(2)`.
 
 mod frozen_core;
+mod half_transform;
 mod transform;
 
 pub use frozen_core::{
@@ -21,6 +23,10 @@ pub use frozen_core::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
+};
+pub use half_transform::{
+    HalfTransformed,
+    OrbitalIntegrals,
 };
 pub use transform::{
     EriSource,

@@ -7,12 +7,15 @@
 //!
 //! Integrals are in chemists' notation, `(pq|rs)`.
 
+use std::ops::Range;
+
 use qc_iteration::DiisVector;
 use qc_matrix::Matrix;
 use qc_orbital_integrals::{
     CorrelatedOrbitals,
     EriSource,
-    transform,
+    HalfTransformed,
+    OrbitalIntegrals,
 };
 use qc_tensor::{
     Labelled,
@@ -105,6 +108,9 @@ impl DiisVector for ClosedShellAmplitudes<'_> {
 
 /// The integrals `(pq|rs)` over spatial orbitals, named by the kinds of `p`, `q`, `r` and `s`: `o`
 /// for occupied, `v` for empty (virtual) ones.
+///
+/// The orders are those in which the equations need them. The largest ones are stored in two
+/// orders, because a reordered copy in every iteration would need the same memory.
 #[derive(Debug)]
 struct Integrals {
     /// `(kc|ij)` in the order `kcij`.
@@ -115,12 +121,14 @@ struct Integrals {
     vvoo: Tensor4,
     /// `(kc|ld)` in the order `kcld`.
     ovov: Tensor4,
+    /// `(kd|lc)` in the order `kcld`.
+    ovov_exchanged: Tensor4,
     /// `2 (kc|ld) − (kd|lc)` in the order `kcld`.
     ovov_combined: Tensor4,
-    /// `(bd|kc)` in the order `cdbk`.
-    ///
-    /// The equations sum over `c` and `d`, which is fastest over the first indices.
+    /// `(bd|kc)` in the order `bdkc`, for sums over one of the empty orbitals or over `kc`.
     vvov: Tensor4,
+    /// `(bd|kc)` in the order `cdkb`, for sums over `cd` or `cdk`.
+    vvov_exchanged: Tensor4,
     /// `(ac|bd)`
     vvvv: Ladder,
 }
@@ -130,26 +138,43 @@ impl Integrals {
         let CorrelatedOrbitals {
             occupied: o, empty: v, ..
         } = orbitals;
-        let reordered = |integrals: &Tensor4, from: &str, to: &str| {
-            let dims = dims(to, o.ncols(), v.ncols());
-            let mut tensor = Tensor4::zeros(dims, budget, PURPOSE)?;
-            add_permuted(tensor.labelled_mut(to), 1.0, integrals.labelled(from));
-            Ok::<_, MemoryError>(tensor)
-        };
+        let (n_occupied, n_empty) = (o.ncols(), v.ncols());
         // The largest first, because the transformation needs scratch space beside them.
         let vvvv = Ladder::new(eri, v, budget)?;
-        let vvov = reordered(&transform(eri, [v, v, o, v], budget)?, "bdkc", "cdbk")?;
-        let ovov = transform(eri, [o, v, o, v], budget)?;
+
+        // All others have a pair of an occupied orbital and any other one.
+        let all = Matrix::from_column_major(o.nrows(), n_occupied + n_empty, [o.as_slice(), v.as_slice()].concat());
+        let half = HalfTransformed::new(eri, [o, &all], budget)?;
+        let oo = 0..n_occupied * n_occupied;
+        let ov = oo.end..n_occupied * (n_occupied + n_empty);
+        let integrals = |labels: &str, bra: &OrbitalIntegrals<'_>, ket: &Range<usize>| {
+            let mut tensor = Tensor4::zeros(dims(labels, n_occupied, n_empty), budget, PURPOSE)?;
+            bra.compute(ket.clone(), tensor.as_mut_slice());
+            Ok::<_, MemoryError>(tensor)
+        };
+        let bra = half.with_bra([v, v], budget)?;
+        let vvov = integrals("bdkc", &bra, &ov)?;
+        let mut vvov_exchanged = Tensor4::zeros(dims("cdkb", n_occupied, n_empty), budget, PURPOSE)?;
+        add_permuted(vvov_exchanged.labelled_mut("cdkb"), 1.0, vvov.labelled("bdkc"));
+        let vvoo = integrals("acki", &bra, &oo)?;
+        let bra = half.with_bra([o, v], budget)?;
+        let ovov = integrals("kcld", &bra, &ov)?;
+        let ovoo = integrals("kcij", &bra, &oo)?;
+        let oooo = integrals("kilj", &half.with_bra([o, o], budget)?, &oo)?;
+        let mut ovov_exchanged = Tensor4::zeros(ovov.dims(), budget, PURPOSE)?;
+        add_permuted(ovov_exchanged.labelled_mut("kcld"), 1.0, ovov.labelled("kdlc"));
         let mut ovov_combined = Tensor4::zeros(ovov.dims(), budget, PURPOSE)?;
         add_permuted(ovov_combined.labelled_mut("kcld"), 2.0, ovov.labelled("kcld"));
-        add_permuted(ovov_combined.labelled_mut("kcld"), -1.0, ovov.labelled("kdlc"));
+        add_permuted(ovov_combined.labelled_mut("kcld"), -1.0, ovov_exchanged.labelled("kcld"));
         Ok(Self {
-            ovoo: transform(eri, [o, v, o, o], budget)?,
-            oooo: transform(eri, [o, o, o, o], budget)?,
-            vvoo: transform(eri, [v, v, o, o], budget)?,
+            ovoo,
+            oooo,
+            vvoo,
             ovov,
+            ovov_exchanged,
             ovov_combined,
             vvov,
+            vvov_exchanged,
             vvvv,
         })
     }
@@ -315,7 +340,11 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     ///
     /// The changed integrals over three and four empty orbitals are not computed. Their parts are
     /// multiplied with the amplitudes one by one, and those with the same integrals are collected
-    /// in `τ_ij^ab = t_ij^ab + t_i^a t_j^b` and `Z_kbij`.
+    /// in `τ_ij^ab = t_ij^ab + t_i^a t_j^b`, `Y_iakc` and `Z_kbij`.
+    ///
+    /// Quantities with two occupied and two empty orbitals are matrices with the pairs `ia` and
+    /// `jb` as far as possible, because most sums over them are then products without reordered
+    /// copies.
     fn updated(&self, amplitudes: &Self::Amplitudes) -> Result<Self::Amplitudes, MemoryError> {
         let ClosedShellAmplitudes {
             singles: t1,
@@ -329,11 +358,16 @@ impl<'a> Equations for ClosedShellEquations<'a> {
             ovov,
             ovov_combined,
             vvov,
+            vvov_exchanged,
             vvvv,
+            ..
         } = &self.integrals;
-        let mut u = self.tensor("ijab")?;
-        add_permuted(u.labelled_mut("ijab"), 2.0, t2.labelled("ijab"));
-        add_permuted(u.labelled_mut("ijab"), -1.0, t2.labelled("ijba"));
+        let pairs = PairAmplitudes::new(self, t2)?;
+        let u = &pairs.combined;
+
+        // Y_iakc = t_i^d (ad|kc)
+        let mut y = self.tensor("iakc")?;
+        self.add((&mut y, "iakc"), 1.0, (t1, "id"), (vvov, "dakc"))?;
 
         // F_kc = t_l^d (2 (kc|ld) − (kd|lc))
         let mut f_ov = self.matrix("kc");
@@ -343,12 +377,12 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         self.add((&mut f_oo, "kj"), 2.0, (t1, "lc"), (ovoo, "lckj"))?;
         self.add((&mut f_oo, "kj"), -1.0, (t1, "lc"), (ovoo, "kclj"))?;
         self.add((&mut f_oo, "kj"), 1.0, (&f_ov, "kc"), (t1, "jc"))?;
-        self.add((&mut f_oo, "kj"), 1.0, (&u, "ljcd"), (ovov, "kdlc"))?;
+        self.add((&mut f_oo, "kj"), 1.0, (u, "jdlc"), (ovov, "kdlc"))?;
         // F_bc = t_k^d (2 (bc|kd) − (bd|kc)) − u_kl^bd (ld|kc), without −t_k^b F_kc
         let mut f_vv = self.matrix("bc");
-        self.add((&mut f_vv, "bc"), 2.0, (t1, "kd"), (vvov, "dcbk"))?;
-        self.add((&mut f_vv, "bc"), -1.0, (t1, "kd"), (vvov, "cdbk"))?;
-        self.add((&mut f_vv, "bc"), -1.0, (&u, "klbd"), (ovov, "ldkc"))?;
+        self.add((&mut f_vv, "bc"), 2.0, (t1, "kd"), (vvov, "bckd"))?;
+        subtract_trace(&mut f_vv, &y);
+        self.add((&mut f_vv, "bc"), -1.0, (u, "ldkb"), (ovov, "ldkc"))?;
 
         // t_k^c (2 (ia|kc) − (ac|ki)) + t_i^c F_ac − t_k^a F_ki + u_ik^ac F_kc
         let mut singles = self.matrix("ia");
@@ -356,11 +390,11 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         self.add((&mut singles, "ia"), -1.0, (t1, "kc"), (vvoo, "acki"))?;
         self.add((&mut singles, "ia"), 1.0, (t1, "ic"), (&f_vv, "ac"))?;
         self.add((&mut singles, "ia"), -1.0, (&f_oo, "ki"), (t1, "ka"))?;
-        self.add((&mut singles, "ia"), 1.0, (&u, "ikac"), (&f_ov, "kc"))?;
+        self.add((&mut singles, "ia"), 1.0, (u, "iakc"), (&f_ov, "kc"))?;
         // + u_ki^cd (ad|kc) − u_kl^ac (ki|lc). The parts of (ad|kc)~ and (ki|lc)~ with t_l^a and
         // t_i^d are the terms of F_ki and F_ac with u.
-        self.add((&mut singles, "ia"), 1.0, (&u, "kicd"), (vvov, "cdak"))?;
-        self.add((&mut singles, "ia"), -1.0, (&u, "klac"), (ovoo, "lcki"))?;
+        self.add((&mut singles, "ia"), 1.0, (u, "kcid"), (vvov_exchanged, "cdka"))?;
+        self.add((&mut singles, "ia"), -1.0, (u, "lcka"), (ovoo, "lcki"))?;
 
         let tau = self.pair_amplitudes(amplitudes)?;
         let mut doubles = self.tensor("ijab")?;
@@ -377,83 +411,134 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         drop(b);
 
         // The other terms are added with both pairs in either order, X_ij^ab + X_ji^ba.
-        let half = self.half_of_doubles(amplitudes, &u, &tau, [&f_ov, &f_oo, &f_vv])?;
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("ijab"));
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jiba"));
+        let half = self.half_of_doubles(t1, &pairs, &tau, y, [&f_ov, &f_oo, &f_vv])?;
+        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"));
+        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"));
         drop(half);
         Ok(self.divided(singles, doubles))
     }
 }
 
 impl ClosedShellEquations<'_> {
-    /// Returns the terms `X_ij^ab` that enter the equations of the doubles as `X_ij^ab + X_ji^ba`.
-    /// The arguments are named as in [`updated`](Self::updated).
+    /// Returns the terms `X_ij^ab` that enter the equations of the doubles as `X_ij^ab + X_ji^ba`,
+    /// in the order `iajb`. The arguments are named as in [`updated`](Self::updated).
     fn half_of_doubles(
         &self,
-        ClosedShellAmplitudes {
-            singles: t1,
-            doubles: t2,
-            ..
-        }: &ClosedShellAmplitudes<'_>,
-        u: &Tensor4,
+        t1: &Matrix,
+        pairs: &PairAmplitudes,
         tau: &Tensor4,
+        y: Tensor4,
         [f_ov, f_oo, f_vv]: [&Matrix; 3],
     ) -> Result<Tensor4, MemoryError> {
         let Integrals {
             ovoo,
             vvoo,
             ovov,
+            ovov_exchanged,
             ovov_combined,
             vvov,
+            vvov_exchanged,
             ..
         } = &self.integrals;
-        let mut half = self.tensor("ijab")?;
-
-        // t_i^c (ac|jb)
-        self.add((&mut half, "ijab"), 1.0, (t1, "ic"), (vvov, "bcaj"))?;
-        // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
-        let mut z = self.tensor("kbij")?;
-        add_permuted(z.labelled_mut("kbij"), 1.0, ovoo.labelled("jbki"));
-        self.add((&mut z, "kbij"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
-        self.add((&mut z, "kbij"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
-        self.add((&mut z, "kbij"), 1.0, (tau, "ijcd"), (vvov, "cdbk"))?;
-        self.add((&mut half, "ijab"), -1.0, (t1, "ka"), (&z, "kbij"))?;
-        drop(z);
-
-        // t_ij^ac (F_bc − t_k^b F_kc) − t_ik^ab F_kj
-        let mut dressed = f_vv.clone();
-        self.add((&mut dressed, "bc"), -1.0, (t1, "kb"), (f_ov, "kc"))?;
-        self.add((&mut half, "ijab"), 1.0, (t2, "ijac"), (&dressed, "bc"))?;
-        self.add((&mut half, "ijab"), -1.0, (t2, "ikab"), (f_oo, "kj"))?;
+        let PairAmplitudes {
+            direct,
+            exchanged,
+            combined: u,
+        } = pairs;
 
         // (ki|lc)~ = (ki|lc) + t_i^d (kd|lc)
-        let mut y = self.tensor("lcki")?;
-        y.as_mut_slice().copy_from_slice(ovoo.as_slice());
-        self.add((&mut y, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
+        let mut ooov = self.tensor("lcki")?;
+        ooov.as_mut_slice().copy_from_slice(ovoo.as_slice());
+        self.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
         // W_kiac = (ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~
-        let mut w = self.tensor("kiac")?;
-        add_permuted(w.labelled_mut("kiac"), 1.0, vvoo.labelled("acki"));
-        self.add((&mut w, "kiac"), 1.0, (t1, "id"), (vvov, "dcak"))?;
-        self.add((&mut w, "kiac"), -1.0, (t1, "la"), (&y, "lcki"))?;
+        let mut vvoo_changed = self.tensor("acki")?;
+        vvoo_changed.as_mut_slice().copy_from_slice(vvoo.as_slice());
+        self.add((&mut vvoo_changed, "acki"), 1.0, (t1, "id"), (vvov, "ackd"))?;
+        self.add((&mut vvoo_changed, "acki"), -1.0, (t1, "la"), (&ooov, "lcki"))?;
+        let mut w = self.tensor("iakc")?;
+        add_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"));
+        drop(vvoo_changed);
         // D_aikc = 2 (ai|kc)~ − (ki|ac)~ + ½ u_il^ad (2 (ld|kc) − (lc|kd))
-        // with (ai|kc)~ = (ai|kc) + t_i^d (ad|kc) − t_l^a (li|kc)~
-        let mut d = self.tensor("aikc")?;
-        add_permuted(d.labelled_mut("aikc"), 2.0, ovov.labelled("iakc"));
-        self.add((&mut d, "aikc"), 2.0, (t1, "id"), (vvov, "cdak"))?;
-        self.add((&mut d, "aikc"), -2.0, (t1, "la"), (&y, "kcli"))?;
-        add_permuted(d.labelled_mut("aikc"), -1.0, w.labelled("kiac"));
-        self.add((&mut d, "aikc"), 0.5, (u, "ilad"), (ovov_combined, "ldkc"))?;
-        drop(y);
+        // with (ai|kc)~ = (ai|kc) + Y_iakc − t_l^a (li|kc)~
+        let mut d = self.tensor("iakc")?;
+        add_permuted(d.labelled_mut("iakc"), 2.0, ovov.labelled("iakc"));
+        add_permuted(d.labelled_mut("iakc"), 2.0, y.labelled("iakc"));
+        self.add((&mut d, "iakc"), -2.0, (t1, "la"), (&ooov, "kcli"))?;
+        add_permuted(d.labelled_mut("iakc"), -1.0, w.labelled("iakc"));
+        self.add((&mut d, "iakc"), 0.5, (u, "iald"), (ovov_combined, "ldkc"))?;
+        drop(ooov);
+
+        // t_i^c (ac|jb) = Y_iajb
+        let mut half = y;
         // ½ u_jk^bc D_aikc
-        self.add((&mut half, "ijab"), 0.5, (u, "jkbc"), (&d, "aikc"))?;
+        self.add((&mut half, "iajb"), 0.5, (&d, "iakc"), (u, "kcjb"))?;
         drop(d);
         // −(½ C_ij^ab + C_ji^ab) with C_ij^ab = t_kj^bc (W_kiac − ½ t_li^ad (kd|lc))
-        self.add((&mut w, "kiac"), -0.5, (t2, "liad"), (ovov, "kdlc"))?;
-        let mut c = self.tensor("ijab")?;
-        self.add((&mut c, "ijab"), 1.0, (t2, "kjbc"), (&w, "kiac"))?;
-        add_permuted(half.labelled_mut("ijab"), -0.5, c.labelled("ijab"));
-        add_permuted(half.labelled_mut("ijab"), -1.0, c.labelled("jiab"));
+        self.add((&mut w, "iakc"), -0.5, (exchanged, "iald"), (ovov_exchanged, "ldkc"))?;
+        let mut c = self.tensor("iajb")?;
+        self.add((&mut c, "iajb"), 1.0, (&w, "iakc"), (exchanged, "kcjb"))?;
+        drop(w);
+        add_permuted(half.labelled_mut("iajb"), -0.5, c.labelled("iajb"));
+        add_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"));
+        drop(c);
+
+        // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
+        let mut z = self.tensor("ijkb")?;
+        add_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
+        self.add((&mut z, "ijkb"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
+        self.add((&mut z, "ijkb"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
+        self.add((&mut z, "ijkb"), 1.0, (tau, "ijcd"), (vvov_exchanged, "cdkb"))?;
+        self.add((&mut half, "iajb"), -1.0, (t1, "ka"), (&z, "ijkb"))?;
+        drop(z);
+
+        // t_ij^ac (F_bc − t_k^b F_kc) − t_kj^ab F_ki
+        let mut dressed = f_vv.clone();
+        self.add((&mut dressed, "bc"), -1.0, (t1, "kb"), (f_ov, "kc"))?;
+        self.add((&mut half, "iajb"), 1.0, (direct, "iajc"), (&dressed, "bc"))?;
+        self.add((&mut half, "iajb"), -1.0, (f_oo, "ki"), (direct, "kajb"))?;
         Ok(half)
+    }
+}
+
+/// Subtracts `Σ_k Y_kbkc` from the element `bc` of `target`, for `y` in the order `iakc`.
+fn subtract_trace(target: &mut Matrix, y: &Tensor4) {
+    let [n_occupied, n_empty, ..] = y.dims();
+    for c in 0..n_empty {
+        for k in 0..n_occupied {
+            for b in 0..n_empty {
+                target[(b, c)] -= y[[k, b, k, c]];
+            }
+        }
+    }
+}
+
+/// The amplitudes of the double excitations as symmetric matrices over pairs of an occupied and an
+/// empty orbital, in the order `iajb`.
+#[derive(Debug)]
+struct PairAmplitudes {
+    /// `t_ij^ab`
+    direct: Tensor4,
+    /// `t_ij^ba = t_ji^ab`
+    exchanged: Tensor4,
+    /// `u_ij^ab = 2 t_ij^ab − t_ij^ba`
+    combined: Tensor4,
+}
+
+impl PairAmplitudes {
+    /// Returns the matrices of `doubles`, the `t_ij^ab` in the order `ijab`.
+    fn new(equations: &ClosedShellEquations<'_>, doubles: &Tensor4) -> Result<Self, MemoryError> {
+        let mut direct = equations.tensor("iajb")?;
+        add_permuted(direct.labelled_mut("iajb"), 1.0, doubles.labelled("ijab"));
+        let mut exchanged = equations.tensor("iajb")?;
+        add_permuted(exchanged.labelled_mut("iajb"), 1.0, doubles.labelled("ijba"));
+        let mut combined = equations.tensor("iajb")?;
+        add_permuted(combined.labelled_mut("iajb"), 2.0, direct.labelled("iajb"));
+        add_permuted(combined.labelled_mut("iajb"), -1.0, exchanged.labelled("iajb"));
+        Ok(Self {
+            direct,
+            exchanged,
+            combined,
+        })
     }
 }
 

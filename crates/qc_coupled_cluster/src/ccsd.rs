@@ -181,9 +181,10 @@ pub enum CcsdError {
 /// # Memory
 ///
 /// All tensors are reserved from `budget`. The largest are the integrals over four empty orbitals,
-/// `n_empty⁴ / 2` numbers. Computing them takes about as many more, or fewer if these don't fit,
-/// but then it takes longer. The DIIS history takes up to `2 n_occ² n_empty²` numbers per iteration
-/// kept.
+/// `n_empty⁴ / 2` numbers. Computing them takes about a third as many more, or fewer if these don't
+/// fit, but then it takes longer. With many electrons, the integrals over three empty orbitals,
+/// `2 n_occ n_empty³` numbers, and the DIIS history, up to `2 n_occ² n_empty²` numbers per
+/// iteration kept, are as large.
 ///
 /// Vectors as `eri` don't reduce the memory, because all integrals over orbitals are assembled from
 /// them.

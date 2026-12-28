@@ -1,5 +1,7 @@
 //! The sum over pairs of empty orbitals in the closed-shell equations, the largest one.
 
+use std::ops::Range;
+
 use qc_matrix::{
     Matrix,
     MatrixMut,
@@ -7,7 +9,7 @@ use qc_matrix::{
 };
 use qc_orbital_integrals::{
     EriSource,
-    transform,
+    HalfTransformed,
 };
 use qc_tensor::Tensor4;
 use qc_utils::memory::{
@@ -16,10 +18,11 @@ use qc_utils::memory::{
     MemoryReservation,
 };
 
-/// Least number of parts in which the integrals are computed.
+/// Least number of parts in which exact integrals are computed.
 ///
-/// Three parts take as long as one, because integrals with `c < d` are left out of each part, and
-/// need a third of the memory. More parts take longer.
+/// A part has pairs of orbitals `d ≤ b`, and is computed for a rectangle that contains them. More
+/// parts have less superfluous pairs in memory, but each goes through the integrals over basis
+/// functions once.
 const MIN_PARTS: usize = 3;
 
 /// How a quantity changes if the two orbitals of a pair are exchanged.
@@ -39,27 +42,34 @@ impl Exchange {
         }
     }
 
-    /// Returns the number of orbitals `q` in the pairs `pq` that are stored: those with `q ≤ p`, or
-    /// `q < p` if exchanging the two changes the sign.
-    fn n_partners(self, p: usize) -> usize {
+    /// Returns the first orbital `p` of the pairs `pq` that are stored: those with `p ≥ q`, or `p >
+    /// q` if exchanging the two changes the sign.
+    fn first(self, q: usize) -> usize {
         match self {
-            Self::Symmetric => p + 1,
-            Self::Antisymmetric => p,
+            Self::Symmetric => q,
+            Self::Antisymmetric => q + 1,
         }
     }
 
-    /// Returns the number of stored pairs with a first orbital below `p`, which is the position of
-    /// the pair `p0`. The pairs are in the order `00`, `10`, `11`, `20`, … or `10`, `20`, `21`, ….
-    fn n_pairs(self, p: usize) -> usize {
+    /// Returns the number of stored pairs of `n` orbitals.
+    fn n_pairs(self, n: usize) -> usize {
         match self {
-            Self::Symmetric => p * (p + 1) / 2,
-            Self::Antisymmetric => p * p.saturating_sub(1) / 2,
+            Self::Symmetric => n * (n + 1) / 2,
+            Self::Antisymmetric => n * n.saturating_sub(1) / 2,
         }
     }
 
-    /// Returns the stored pairs of `n` orbitals in their order.
+    /// Returns the positions of the pairs `pq` of `n` orbitals with the given `q`. They are one
+    /// after the other in the order of `p`.
+    fn positions(self, n: usize, q: usize) -> Range<usize> {
+        // The pairs of the orbitals from q on are those of n − q orbitals.
+        let before = |q: usize| self.n_pairs(n) - self.n_pairs(n - q);
+        before(q)..before(q + 1)
+    }
+
+    /// Returns the stored pairs `pq` of `n` orbitals in their order.
     fn pairs(self, n: usize) -> impl Iterator<Item = (usize, usize)> {
-        (0..n).flat_map(move |p| (0..self.n_partners(p)).map(move |q| (p, q)))
+        (0..n).flat_map(move |q| (self.first(q)..n).map(move |p| (p, q)))
     }
 }
 
@@ -84,13 +94,15 @@ impl Ladder {
     /// Computes the integrals over the `empty` orbitals from the integrals `eri` over the basis
     /// functions.
     ///
-    /// The `(ac|bd)` are computed for a third of the orbitals `d` at a time, or for fewer if they
-    /// don't fit in `budget` beside the result, which takes longer.
+    /// Exact integrals are computed for a third of the orbitals `d` at a time, those from vectors
+    /// for all of them. If the half-transformed integrals don't fit in `budget` beside the result,
+    /// it is done for fewer orbitals at a time.
     pub(crate) fn new(eri: EriSource<'_>, empty: &Matrix, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let n = empty.ncols();
+        let purpose = "integrals over four empty orbitals";
         let allocate = |exchange: Exchange| {
             let n_pairs = exchange.n_pairs(n);
-            budget.filled_vec(n_pairs * n_pairs, 0.0, "integrals over four empty orbitals")
+            budget.filled_vec(n_pairs * n_pairs, 0.0, purpose)
         };
         let (symmetric, symmetric_reservation) = allocate(Exchange::Symmetric)?;
         let (antisymmetric, antisymmetric_reservation) = allocate(Exchange::Antisymmetric)?;
@@ -103,46 +115,65 @@ impl Ladder {
             return Ok(ladder);
         }
 
-        // For each d the integrals and the half-transformed ones, without which the transformation
-        // would go through the integrals over basis functions several times.
-        let n_functions = empty.nrows();
-        let bytes = size_of::<f64>() * n * (n * n + n_functions * (n_functions + 1) / 2);
-        let part = (budget.limit().saturating_sub(budget.used()) / bytes).clamp(1, n.div_ceil(MIN_PARTS));
-        for start in (0..n).step_by(part) {
-            // Only c ≥ d is needed.
-            let c = empty.columns(start..n).to_owned();
-            let d = empty.columns(start..(start + part).min(n)).to_owned();
-            ladder.store(&transform(eri, [empty, &c, empty, &d], budget)?, start);
+        // The numbers needed beside the result, for any part and for each of its orbitals d: the
+        // half-transformed and the finished integrals. Vectors are also transformed for the pair
+        // ac, and need twice the memory while they are transformed for bd.
+        let size = HalfTransformed::size(eri);
+        let (fixed, per_orbital, max_part) = match eri {
+            EriSource::Exact(_) => (0, n * size + n * n, n.div_ceil(MIN_PARTS)),
+            EriSource::Factorized(_) => (n * n * size, 2 * n * size + n * n, n),
+        };
+        let mut start = 0;
+        while start < n {
+            let free = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
+            let part = (free.saturating_sub(fixed) / per_orbital).clamp(1, max_part);
+            let part = part.min(n - start);
+            let (mut matrices, _reservation) = budget.filled_vec(n * n * part, 0.0, purpose)?;
+            // (ac|bd) = (ac|db) for these d and b ≥ d.
+            let d = empty.columns(start..start + part).to_owned();
+            let b = empty.columns(start..n).to_owned();
+            let half = HalfTransformed::new(eri, [&d, &b], budget)?;
+            let integrals = half.with_bra([empty, empty], budget)?;
+            for b in 0..n - start {
+                let n_d = part.min(b + 1);
+                let matrices = &mut matrices[..n * n * n_d];
+                integrals.compute(part * b..part * b + n_d, matrices);
+                for (d, matrix) in matrices.chunks_exact(n * n).enumerate() {
+                    ladder.add_integrals(start + b, start + d, matrix);
+                }
+            }
+            start += part;
         }
         Ok(ladder)
     }
 
-    /// Stores the combinations of the given `(ac|bd)`, in which `c` and `d` start from the orbital
-    /// `start`.
-    fn store(&mut self, integrals: &Tensor4, start: usize) {
+    /// Adds the integrals `(ac|bd)` for one pair `b ≥ d` to the combinations in which they occur.
+    /// The element of `matrix` in row `a` and column `c` is `(ac|bd)`.
+    fn add_integrals(&mut self, b: usize, d: usize, matrix: &[f64]) {
         let n = self.n_empty;
-        let [_, n_c, _, n_d] = integrals.dims();
-        // (ac|bd) for one pair cd, with a running fastest. (ad|bc) = (bc|ad) is its transpose.
-        let mut matrix = vec![0.0; n * n];
-        for d in 0..n_d {
-            for c in d..n_c {
-                for (b, column) in matrix.chunks_exact_mut(n).enumerate() {
-                    column.copy_from_slice(integrals.column([c, b, d]));
+        // (ac|bd) = (ac|db), so the pair stands for two.
+        let both = [(b, d), (d, b)];
+        let orders = if b == d { &both[..1] } else { &both };
+        for (exchange, stored) in Exchange::BOTH.into_iter().zip(&mut self.integrals) {
+            let n_pairs = exchange.n_pairs(n);
+            // The elements a of a column of `matrix` belong to pairs ab with the same b.
+            let mut add = |ab: Range<usize>, first: usize, cd: usize, column: usize, factor: f64| {
+                let stored = &mut stored[n_pairs * cd..][ab];
+                for (value, integral) in stored.iter_mut().zip(&matrix[n * column + first..n * (column + 1)]) {
+                    *value += factor * integral;
                 }
-                for (exchange, stored) in Exchange::BOTH.into_iter().zip(&mut self.integrals) {
-                    if d >= exchange.n_partners(c) {
-                        continue;
-                    }
-                    let n_pairs = exchange.n_pairs(n);
-                    let mut stored = &mut stored[n_pairs * (exchange.n_pairs(start + c) + start + d)..][..n_pairs];
-                    for a in 0..n {
-                        let (row, rest) = stored.split_at_mut(exchange.n_partners(a));
-                        stored = rest;
-                        let transposed = &matrix[n * a..];
-                        for ((value, ba), ab) in row.iter_mut().zip(transposed).zip(matrix[a..].iter().step_by(n)) {
-                            *value = ab + exchange.sign() * ba;
-                        }
-                    }
+            };
+            for &(b, d) in orders {
+                let (ab, first) = (exchange.positions(n, b), exchange.first(b));
+                // (ac|bd) in the combinations with ab and cd
+                for (c, cd) in (exchange.first(d)..n).zip(exchange.positions(n, d)) {
+                    add(ab.clone(), first, cd, c, 1.0);
+                }
+                // and in those with ab and dc, where it is the second term.
+                let last = if first == b { d + 1 } else { d };
+                for c in 0..last {
+                    let dc = exchange.positions(n, c).start + d - exchange.first(c);
+                    add(ab.clone(), first, dc, c, exchange.sign());
                 }
             }
         }
@@ -209,6 +240,7 @@ mod tests {
         EriFactors,
         EriTensor,
     };
+    use qc_orbital_integrals::transform;
     use qc_tensor::add_contraction;
     use qc_utils::assert_approx_eq;
 
@@ -273,25 +305,24 @@ mod tests {
         let eri = EriTensor::compute(&basis, 0.0, &unlimited).unwrap();
         let factors = EriFactors::cholesky(&basis, 1e-8, &unlimited).unwrap();
         let empty = orbitals(5);
-        // 15² + 10² numbers are stored, and at least 5³ for one orbital d are computed at a time.
-        let least = 8 * (15 * 15 + 10 * 10 + 5 * 5 * 5);
-        for source in [EriSource::from(&eri), EriSource::from(&factors)] {
+        let n_vectors = factors.n_vectors();
+        // 15² + 10² numbers are stored. For one orbital d, the exact integrals (ij|bd) with 15
+        // pairs ij are needed and (ac|bd) for one b. Vectors are needed for the pairs bd and ac.
+        let stored = 15 * 15 + 10 * 10;
+        for (source, least) in [
+            (EriSource::from(&eri), stored + 5 * 15 + 5 * 5),
+            (EriSource::from(&factors), stored + (5 + 25) * n_vectors + 5 * 5),
+        ] {
             let expected = Ladder::new(source, &empty, &unlimited).unwrap();
-            assert!(Ladder::new(source, &empty, &MemoryBudget::new(least)).is_err());
-            let mut n_computed = 0;
-            for limit in (least..4 * least).step_by(200) {
-                let budget = MemoryBudget::new(limit);
-                let Ok(ladder) = Ladder::new(source, &empty, &budget) else {
-                    assert_eq!(n_computed, 0, "{limit} bytes are too few, but less was enough");
-                    continue;
-                };
-                n_computed += 1;
-                assert_eq!(budget.used(), 8 * (15 * 15 + 10 * 10));
+            assert!(Ladder::new(source, &empty, &MemoryBudget::new(8 * least - 1)).is_err());
+            for numbers in (least..3 * least).step_by(20) {
+                let budget = MemoryBudget::new(8 * numbers);
+                let ladder = Ladder::new(source, &empty, &budget).unwrap();
+                assert_eq!(budget.used(), 8 * stored);
                 for (computed, expected) in ladder.integrals.iter().zip(&expected.integrals) {
-                    assert_approx_eq!(abs iter => computed, expected, 1e-13, "{limit} bytes");
+                    assert_approx_eq!(abs iter => computed, expected, 1e-13, "{numbers} numbers");
                 }
             }
-            assert!(n_computed > 10);
         }
     }
 }
