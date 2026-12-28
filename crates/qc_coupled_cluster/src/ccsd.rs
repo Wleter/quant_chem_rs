@@ -6,6 +6,8 @@ use qc_hartree_fock::{
     UhfResult,
 };
 use qc_integral::EriTensor;
+use qc_iteration::Diis;
+use qc_matrix::EigenError;
 use qc_orbital_integrals::{
     CorrelatedOrbitals,
     FrozenCore,
@@ -20,10 +22,13 @@ use crate::equations::CcsdEquations;
 
 /// When the CCSD iterations stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CcsdSettings {
-    /// The norm of the change of all amplitudes between two iterations must be below this. Each
-    /// distinct amplitude counts once: `√(Σ_ia (Δt_i^a)² + Σ_{i<j, a<b} (Δt_ij^ab)²)` over the spin
+pub struct CcsdConvergence {
+    /// The norm of the change of all amplitudes in an iteration must be below this. Each distinct
+    /// amplitude counts once: `√(Σ_ia (Δt_i^a)² + Σ_{i<j, a<b} (Δt_ij^ab)²)` over the spin
     /// orbitals.
+    ///
+    /// The change is the difference between the amplitudes that are inserted in the equations and
+    /// those that the equations give, so it vanishes only at the solution.
     pub amplitudes: f64,
     /// The energy change between two iterations must be below this, in Eₕ.
     pub energy: f64,
@@ -31,11 +36,58 @@ pub struct CcsdSettings {
     pub max_iterations: usize,
 }
 
+/// How the CCSD equations are solved.
+///
+/// # Examples
+///
+/// ```
+/// use qc_coupled_cluster::{
+///     CcsdConvergence,
+///     CcsdSettings,
+/// };
+///
+/// let convergence = CcsdConvergence {
+///     amplitudes: 1e-7,
+///     energy: 1e-9,
+///     max_iterations: 100,
+/// };
+/// let settings = CcsdSettings::new(convergence);
+/// assert_eq!(settings.diis_history, 8);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CcsdSettings {
+    /// When the iterations count as converged, and when they give up.
+    pub convergence: CcsdConvergence,
+    /// The largest number of iterations whose amplitudes are combined to converge faster (DIIS, see
+    /// [`Diis`]). With 0 or 1 every iteration starts from the amplitudes of the last one.
+    ///
+    /// The history takes memory for two sets of amplitudes per iteration.
+    pub diis_history: usize,
+}
+
+impl CcsdSettings {
+    /// Returns settings with the given thresholds and a DIIS history of 8 iterations.
+    pub fn new(convergence: CcsdConvergence) -> Self {
+        Self {
+            convergence,
+            diis_history: 8,
+        }
+    }
+}
+
 /// A solution of the CCSD equations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CcsdResult {
     /// The correlation energy in Eₕ, to be added to the Hartree–Fock energy.
     pub correlation_energy: f64,
+    /// The T₁ diagnostic of Lee and Taylor (<https://doi.org/10.1002/qua.560360824>), a measure of
+    /// how well a single determinant describes the molecule.
+    ///
+    /// It is `√(Σ_ia (t_i^a)² / (2 N))` over the spin orbitals, with the number `N` of correlated
+    /// electrons. For a closed shell this is the original definition, `√(Σ_ia (t_i^a)² / N)` over
+    /// the spatial orbitals. As a rule of thumb, CCSD is less reliable for closed shells above
+    /// 0.02.
+    pub t1_diagnostic: f64,
     /// The number of iterations.
     pub n_iterations: usize,
 }
@@ -43,7 +95,7 @@ pub struct CcsdResult {
 /// Error returned if a CCSD energy cannot be computed.
 #[derive(Debug, Error)]
 pub enum CcsdError {
-    /// The iterations didn't meet the thresholds of the [`CcsdSettings`].
+    /// The iterations didn't meet the thresholds of the [`CcsdConvergence`].
     #[error(
         "CCSD not converged after {iterations} iterations: last energy change {energy_change:e} Eₕ, \
          change of the amplitudes {amplitude_change:e}"
@@ -51,12 +103,15 @@ pub enum CcsdError {
     NotConverged {
         /// The number of iterations, fewer than allowed if the energy was no longer finite.
         iterations: usize,
-        /// The absolute energy difference of the last two iterations in Eₕ, infinite if there was
-        /// none.
+        /// The absolute energy change in the last iteration in Eₕ, infinite if there was none.
         energy_change: f64,
-        /// The norm of the last change of the amplitudes, infinite if there was none.
+        /// The norm of the change of the amplitudes in the last iteration, infinite if there was
+        /// none.
         amplitude_change: f64,
     },
+    /// The amplitudes cannot be extrapolated.
+    #[error("cannot extrapolate the amplitudes")]
+    Eigen(#[from] EigenError),
     /// The integrals and amplitudes don't fit in the memory budget.
     #[error(transparent)]
     Memory(#[from] MemoryError),
@@ -72,7 +127,9 @@ pub enum CcsdError {
 ///
 /// The equations of Stanton, Gauss, Watts and Bartlett (<https://doi.org/10.1063/1.460620>) are
 /// iterated from the amplitudes of MP2 until the changes of the energy and of the amplitudes are
-/// below the thresholds of `settings`. Every iteration is logged at debug level. An iteration takes
+/// below the thresholds of `settings`. Each iteration starts from the combination of the earlier
+/// amplitudes for which the same combination of their changes is smallest (DIIS, Scuseria, Lee and
+/// Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is logged at debug level. An iteration takes
 /// of the order of `n_occ² n_empty⁴` operations.
 ///
 /// The amplitudes are those of spin orbitals, of which only the combinations of spins `αα` and `αβ`
@@ -90,12 +147,14 @@ pub enum CcsdError {
 /// # Memory
 ///
 /// All tensors are reserved from `budget`. The largest are the integrals over four empty orbitals,
-/// `2 n_empty⁴` numbers, and half as many more while they are computed.
+/// `2 n_empty⁴` numbers, and half as many more while they are computed. The DIIS history takes up
+/// to `4 n_occ² n_empty²` numbers per iteration kept.
 ///
 /// # Errors
 ///
 /// - [`CcsdError::NotConverged`] if the thresholds are not met within
-///   [`CcsdSettings::max_iterations`], or if the iterations diverge.
+///   [`CcsdConvergence::max_iterations`], or if the iterations diverge.
+/// - [`CcsdError::Eigen`] if the extrapolation fails.
 /// - [`CcsdError::Memory`] if the tensors don't fit in the budget.
 ///
 /// # Panics
@@ -106,6 +165,7 @@ pub enum CcsdError {
 ///
 /// ```
 /// use qc_coupled_cluster::{
+///     CcsdConvergence,
 ///     CcsdSettings,
 ///     rhf_ccsd,
 /// };
@@ -152,11 +212,11 @@ pub enum CcsdError {
 /// # };
 /// // H2 in STO-3G with a bond length of 1.4 bohr.
 /// let reference = rhf(&system, &mut jk, &ScfSettings::new(convergence))?;
-/// let settings = CcsdSettings {
+/// let settings = CcsdSettings::new(CcsdConvergence {
 ///     amplitudes: 1e-7,
 ///     energy: 1e-9,
 ///     max_iterations: 100,
-/// };
+/// });
 /// let ccsd = rhf_ccsd(&reference, jk.eri(), &settings, &budget)?;
 ///
 /// // Szabo and Ostlund, section 4.1, have −0.0206 for the exact correlation energy.
@@ -171,7 +231,7 @@ pub fn rhf_ccsd(
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &FrozenCore::none())
         .expect("there is no core to separate");
-    solve(&CcsdEquations::restricted(&orbitals, eri, budget)?, settings, budget)
+    solve(&CcsdEquations::restricted(&orbitals, eri, budget)?, settings)
 }
 
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`, with
@@ -184,12 +244,13 @@ pub fn rhf_ccsd(
 /// # Memory
 ///
 /// As for [`rhf_ccsd`], but the integrals over four empty orbitals are `3 n_empty⁴` numbers, and a
-/// third as many more while they are computed.
+/// third as many more while they are computed. The DIIS history has up to three blocks of `t_ij^ab`
+/// for each of the two sets of amplitudes per iteration.
 ///
 /// # Errors
 ///
 /// - [`CcsdError::NotConverged`] if the thresholds are not met within
-///   [`CcsdSettings::max_iterations`], or if the iterations diverge.
+///   [`CcsdConvergence::max_iterations`], or if the iterations diverge.
 /// - [`CcsdError::Memory`] if the tensors don't fit in the budget.
 ///
 /// # Panics
@@ -204,32 +265,46 @@ pub fn uhf_ccsd(
     let [alpha, beta] = [&reference.alpha, &reference.beta].map(|set| {
         CorrelatedOrbitals::new(&set.orbitals, &set.occupied, &FrozenCore::none()).expect("there is no core to separate")
     });
-    solve(&CcsdEquations::unrestricted(&alpha, &beta, eri, budget)?, settings, budget)
+    solve(&CcsdEquations::unrestricted(&alpha, &beta, eri, budget)?, settings)
 }
 
 /// Iterates `equations` from the amplitudes of first-order perturbation theory.
-fn solve(equations: &CcsdEquations<'_>, settings: &CcsdSettings, budget: &MemoryBudget) -> Result<CcsdResult, CcsdError> {
+fn solve(equations: &CcsdEquations<'_>, settings: &CcsdSettings) -> Result<CcsdResult, CcsdError> {
+    let convergence = &settings.convergence;
+    let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history));
     let mut amplitudes = equations.first_order_amplitudes()?;
     let mut energy = equations.energy(&amplitudes)?;
     debug!("CCSD: MP2 correlation energy {energy:.10} Eₕ");
     let (mut iterations, mut energy_change, mut amplitude_change) = (0, f64::INFINITY, f64::INFINITY);
-    while iterations < settings.max_iterations && energy.is_finite() {
+    while iterations < convergence.max_iterations {
         iterations += 1;
         let updated = equations.updated(&amplitudes)?;
-        let previous = std::mem::replace(&mut amplitudes, updated);
-        amplitude_change = previous.distance(&amplitudes, budget)?;
-        let previous_energy = std::mem::replace(&mut energy, equations.energy(&amplitudes)?);
+        // The sign of the change matters neither for its norm nor for the extrapolation.
+        let mut change = amplitudes;
+        change.subtract(&updated);
+        amplitude_change = change.norm();
+        let previous_energy = std::mem::replace(&mut energy, equations.energy(&updated)?);
         energy_change = (energy - previous_energy).abs();
         debug!(
             "CCSD iteration {iterations}: correlation energy {energy:.10} Eₕ, change {energy_change:.1e} Eₕ, \
              amplitudes {amplitude_change:.1e}"
         );
-        if energy_change < settings.energy && amplitude_change < settings.amplitudes {
+        if energy_change < convergence.energy && amplitude_change < convergence.amplitudes {
+            // Without electrons there are no amplitudes either.
+            let n_electrons = equations.n_electrons().max(1) as f64;
             return Ok(CcsdResult {
                 correlation_energy: energy,
+                t1_diagnostic: updated.singles_norm() / (2.0 * n_electrons).sqrt(),
                 n_iterations: iterations,
             });
         }
+        if !(energy_change.is_finite() && amplitude_change.is_finite()) {
+            break;
+        }
+        amplitudes = match &mut diis {
+            Some(diis) => diis.extrapolate(updated, change)?,
+            None => updated,
+        };
     }
     Err(CcsdError::NotConverged {
         iterations,

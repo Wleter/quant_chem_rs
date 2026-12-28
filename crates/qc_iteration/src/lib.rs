@@ -14,4 +14,7 @@ pub use davidson::{
     LowestEigenpairs,
     lowest_eigenpairs,
 };
-pub use diis::Diis;
+pub use diis::{
+    Diis,
+    DiisVector,
+};

@@ -1,12 +1,14 @@
 //! The CCSD energy and amplitude equations.
 
 use qc_integral::EriTensor;
+use qc_iteration::DiisVector;
 use qc_orbital_integrals::CorrelatedOrbitals;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
 };
 
+use crate::CcsdError;
 use crate::integrals::Integrals;
 use crate::spin_tensor::{
     OrbitalCounts,
@@ -19,23 +21,75 @@ use crate::spin_tensor::{
 
 /// The amplitudes of the excitations of one and two electrons.
 #[derive(Debug)]
-pub(crate) struct Amplitudes {
+pub(crate) struct Amplitudes<'a> {
     /// `t_i^a`
     pub(crate) singles: SpinTensor,
     /// `t_ij^ab`
     pub(crate) doubles: SpinTensor,
+    /// The budget from which copies are reserved.
+    budget: &'a MemoryBudget,
 }
 
-impl Amplitudes {
-    /// Returns the Euclidean norm of the difference to `other`, in which every distinct amplitude
-    /// counts once: `√(Σ_ia (Δt_i^a)² + ¼ Σ_ijab (Δt_ij^ab)²)` over all spin orbitals.
-    pub(crate) fn distance(mut self, other: &Self, budget: &MemoryBudget) -> Result<f64, MemoryError> {
+impl Amplitudes<'_> {
+    /// Subtracts `other`.
+    pub(crate) fn subtract(&mut self, other: &Self) {
         self.singles.subtract(&other.singles);
         self.doubles.subtract(&other.doubles);
-        let (singles, doubles) = (&self.singles, &self.doubles);
-        let square = full_contraction(1.0, (singles, "ia"), (singles, "ia"), budget)?
-            + full_contraction(0.25, (doubles, "ijab"), (doubles, "ijab"), budget)?;
-        Ok(square.sqrt())
+    }
+
+    /// Returns the Euclidean norm, in which every distinct amplitude counts once:
+    /// `√(Σ_ia (t_i^a)² + ¼ Σ_ijab (t_ij^ab)²)` over all spin orbitals.
+    pub(crate) fn norm(&self) -> f64 {
+        square(self.blocks()).sqrt()
+    }
+
+    /// Returns the norm `√(Σ_ia (t_i^a)²)` of the singles over all spin orbitals.
+    pub(crate) fn singles_norm(&self) -> f64 {
+        square(weighted_blocks(&self.singles, 1.0)).sqrt()
+    }
+}
+
+/// Returns the sum of the squares of all elements of `blocks`, with their weights.
+fn square(blocks: Vec<(f64, &[f64])>) -> f64 {
+    blocks
+        .iter()
+        .map(|(weight, block)| weight * block.iter().map(|x| x * x).sum::<f64>())
+        .sum()
+}
+
+/// Returns the stored elements of `tensor`, each block with `factor` times the number of
+/// combinations of spins for which it stands.
+fn weighted_blocks(tensor: &SpinTensor, factor: f64) -> Vec<(f64, &[f64])> {
+    let weights = tensor.multiplicities().into_iter().map(|n| factor * n as f64);
+    weights
+        .zip(tensor.blocks.iter().map(|block| block.values.as_slice()))
+        .collect()
+}
+
+/// Scalar products count every distinct amplitude once, so the extrapolation doesn't depend on
+/// which of them are stored.
+impl DiisVector for Amplitudes<'_> {
+    type Error = CcsdError;
+
+    fn try_clone(&self) -> Result<Self, CcsdError> {
+        let copy = |tensor: &SpinTensor| tensor.try_clone(self.budget, "DIIS history of the coupled-cluster amplitudes");
+        Ok(Self {
+            singles: copy(&self.singles)?,
+            doubles: copy(&self.doubles)?,
+            budget: self.budget,
+        })
+    }
+
+    fn blocks(&self) -> Vec<(f64, &[f64])> {
+        let mut blocks = weighted_blocks(&self.singles, 1.0);
+        blocks.extend(weighted_blocks(&self.doubles, 0.25));
+        blocks
+    }
+
+    fn blocks_mut(&mut self) -> Vec<&mut [f64]> {
+        let tensors = [&mut self.singles, &mut self.doubles];
+        let blocks = tensors.into_iter().flat_map(|tensor| &mut tensor.blocks);
+        blocks.map(|block| block.values.as_mut_slice()).collect()
     }
 }
 
@@ -96,9 +150,14 @@ impl<'a> CcsdEquations<'a> {
         })
     }
 
+    /// Returns the number of correlated electrons.
+    pub(crate) fn n_electrons(&self) -> usize {
+        self.counts.occupied.iter().sum()
+    }
+
     /// Returns the amplitudes of first-order perturbation theory, `f_ia / (ε_i − ε_a)` and
     /// `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`. Their energy is that of MP2.
-    pub(crate) fn first_order_amplitudes(&self) -> Result<Amplitudes, MemoryError> {
+    pub(crate) fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
         let mut singles = self.sum("ia")?;
         singles.add("", 1.0, &self.coupling, "ia");
         let mut doubles = self.sum("ijab")?;
@@ -108,7 +167,7 @@ impl<'a> CcsdEquations<'a> {
 
     /// Returns the correlation energy of `amplitudes`,
     /// `Σ_ia f_ia t_i^a + ¼ Σ_ijab ⟨ij‖ab⟩ t_ij^ab + ½ Σ_ijab ⟨ij‖ab⟩ t_i^a t_j^b`.
-    pub(crate) fn energy(&self, Amplitudes { singles, doubles }: &Amplitudes) -> Result<f64, MemoryError> {
+    pub(crate) fn energy(&self, Amplitudes { singles, doubles, .. }: &Amplitudes<'_>) -> Result<f64, MemoryError> {
         // The two sums over pairs are one over τ.
         let tau = self.pair_amplitudes(1.0, singles, doubles)?;
         Ok(full_contraction(1.0, (&self.coupling, "ia"), (singles, "ia"), self.budget)?
@@ -130,10 +189,11 @@ impl<'a> CcsdEquations<'a> {
     ///   there, where the factor is therefore 1/2 and not 1/4.
     /// - All terms with `t_m^a` and integrals are collected in `Z_mbij`, and the part of `W_mbej`
     ///   with `t_n^b` in `Y_mnej`.
-    pub(crate) fn updated(&self, amplitudes: &Amplitudes) -> Result<Amplitudes, MemoryError> {
+    pub(crate) fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
         let Amplitudes {
             singles: t1,
             doubles: t2,
+            ..
         } = amplitudes;
         let Integrals {
             oooo,
@@ -208,7 +268,8 @@ impl<'a> CcsdEquations<'a> {
         Amplitudes {
             singles: t1,
             doubles: t2,
-        }: &Amplitudes,
+            ..
+        }: &Amplitudes<'_>,
         f_vv: &SpinTensor,
         f_oo: &SpinTensor,
         f_me: &SpinTensor,
@@ -235,7 +296,8 @@ impl<'a> CcsdEquations<'a> {
         Amplitudes {
             singles: t1,
             doubles: t2,
-        }: &Amplitudes,
+            ..
+        }: &Amplitudes<'_>,
     ) -> Result<SpinTensor, MemoryError> {
         let Integrals {
             ooov, oovv, ovvo, vvov, ..
@@ -266,7 +328,7 @@ impl<'a> CcsdEquations<'a> {
 
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital
     /// energies.
-    fn divided(&self, singles: SpinSum<'_>, doubles: SpinSum<'_>) -> Amplitudes {
+    fn divided(&self, singles: SpinSum<'_>, doubles: SpinSum<'_>) -> Amplitudes<'a> {
         let energies = |space: Space, spin: Spin| {
             let orbitals = self.orbitals[spin as usize];
             match space {
@@ -279,7 +341,11 @@ impl<'a> CcsdEquations<'a> {
             amplitudes.divide_by_energies(energies);
             amplitudes
         });
-        Amplitudes { singles, doubles }
+        Amplitudes {
+            singles,
+            doubles,
+            budget: self.budget,
+        }
     }
 }
 
@@ -331,7 +397,7 @@ mod tests {
         /// for `r`, `s`: the occupied orbitals first.
         eri: Box<dyn Fn(SpinOrbital, SpinOrbital, SpinOrbital, SpinOrbital) -> f64 + 'a>,
         equations: &'a CcsdEquations<'a>,
-        amplitudes: &'a Amplitudes,
+        amplitudes: &'a Amplitudes<'a>,
     }
 
     fn sum(orbitals: &[SpinOrbital], term: impl Fn(SpinOrbital) -> f64) -> f64 {
@@ -487,6 +553,7 @@ mod tests {
         let amplitudes = Amplitudes {
             singles: irregular("ia", counts, 0.9),
             doubles: irregular("ijab", counts, 1.8),
+            budget: equations.budget,
         };
         let coefficients = equations.orbitals.map(|orbitals| {
             let (occupied, empty) = (&orbitals.occupied, &orbitals.empty);
@@ -568,19 +635,19 @@ mod tests {
     }
 
     #[test]
-    fn test_distance_counts_each_amplitude_once() {
+    fn test_norm_counts_each_amplitude_once() {
         let counts = OrbitalCounts {
             occupied: [2, 1],
             empty: [2, 1],
             closed_shell: false,
         };
         let budget = MemoryBudget::unlimited();
-        let zero = || Amplitudes {
+        let mut ones = Amplitudes {
             singles: SpinSum::new("ia", counts, &budget).unwrap().finish(),
             doubles: SpinSum::new("ijab", counts, &budget).unwrap().finish(),
+            budget: &budget,
         };
         // 4 + 1 single and 1 + 4 double excitations.
-        let mut ones = zero();
         for block in &mut ones.singles.blocks {
             block.values.fill(1.0);
         }
@@ -589,6 +656,7 @@ mod tests {
             ones.doubles.blocks[0].values[position] = value;
         }
         ones.doubles.blocks[1].values.fill(1.0);
-        assert_approx_eq!(ones.distance(&zero(), &budget).unwrap(), 10_f64.sqrt(), 1e-15);
+        assert_approx_eq!(ones.norm(), 10_f64.sqrt(), 1e-15);
+        assert_approx_eq!(ones.singles_norm(), 5_f64.sqrt(), 1e-15);
     }
 }

@@ -8,7 +8,9 @@ Geometries in bohr, spherical functions, all electrons correlated:
 - `H2_CC_PVDZ`: H2 at R = 1.4 in cc-pVDZ. For two electrons CCSD is exact, so the energy comes from
   full configuration interaction, another method and another program of PySCF.
 
-Each system is printed with its Hartree–Fock energy and its correlation energy.
+Each system is printed with its Hartree–Fock energy, its correlation energy and the T₁ diagnostic,
+`sqrt(sum(t1**2) / (2 N))` over spin orbitals for N electrons. For closed shells this is PySCF's definition; PySCF has
+none for open shells.
 
 The published CCSD energy of water in STO-3G, from the Crawford group's programming project 5
 (<https://github.com/CrawfordGroup/ProgrammingProjects>, `Project#05/output/h2o/STO-3G/output.txt`), is
@@ -16,13 +18,15 @@ checked with PySCF's own copy of the basis set, because the fixture has more dig
 coefficients (see `rhf.py`).
 
 Usage (from the repository root):
-    uv run reference_scripts/ccsd.py > crates/qc_coupled_cluster/tests/energies/reference_values.rs
+    OMP_NUM_THREADS=4 uv run reference_scripts/ccsd.py > crates/qc_coupled_cluster/tests/energies/reference_values.rs
 """
 
+import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
 from pyscf import cc, fci, gto, scf
+from pyscf.cc import ccsd
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, H2, H2O, STO_3G, Atoms
 from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
@@ -30,8 +34,20 @@ from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
 CRAWFORD_H2O_STO_3G_CCSD = -0.070680088376
 
 
-def ccsd_energy(name: str, mf: hf.SCF) -> float:
-    """Returns the CCSD correlation energy of the converged `mf`."""
+def t1_diagnostic(solver: ccsd.CCSDBase) -> float:
+    """Returns the T₁ diagnostic of the converged `solver`."""
+    t1 = solver.t1
+    # One array for each spin, the same one twice for a closed shell.
+    spins = t1 if isinstance(t1, tuple) else (t1, t1)
+    square = sum(float(np.sum(np.asarray(t) ** 2)) for t in spins)
+    diagnostic = float(np.sqrt(square / (2 * solver.mol.nelectron)))
+    if isinstance(solver, ccsd.CCSD):
+        assert abs(diagnostic - float(solver.get_t1_diagnostic())) < 1e-14
+    return diagnostic
+
+
+def solve_ccsd(name: str, mf: hf.SCF) -> tuple[float, float]:
+    """Returns the CCSD correlation energy and the T₁ diagnostic of the converged `mf`."""
     solver = cc.CCSD(mf)
     solver.conv_tol = 1e-12
     solver.conv_tol_normt = 1e-10
@@ -40,7 +56,7 @@ def ccsd_energy(name: str, mf: hf.SCF) -> float:
     assert solver.converged, f"{name} did not converge"
     energy = solver.e_corr
     assert energy is not None
-    return float(energy)
+    return float(energy), t1_diagnostic(solver)
 
 
 def full_ci_energy(name: str, mf: hf.SCF, hartree_fock: float) -> float:
@@ -55,7 +71,11 @@ def full_ci_energy(name: str, mf: hf.SCF, hartree_fock: float) -> float:
 def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: bool = False) -> None:
     """Prints one reference system, with the energy of full configuration interaction if `exact`."""
     hartree_fock = converge(name, mf)
-    correlation = full_ci_energy(name, mf, hartree_fock) if exact else ccsd_energy(name, mf)
+    correlation, diagnostic = solve_ccsd(name, mf)
+    if exact:
+        exact_correlation = full_ci_energy(name, mf, hartree_fock)
+        assert abs(correlation - exact_correlation) < 1e-10, name
+        correlation = exact_correlation
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: CcsdReference = CcsdReference {{")
@@ -63,6 +83,7 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
     print(f"    multiplicity: {mf.mol.spin + 1},")
     print(f"    hartree_fock: {hartree_fock!r},")
     print(f"    correlation: {correlation!r},")
+    print(f"    t1_diagnostic: {diagnostic!r},")
     print("};")
 
 
@@ -70,7 +91,7 @@ def check_published_energy() -> None:
     """Checks PySCF against the energy published for water in STO-3G."""
     mf = scf.RHF(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
     converge("water", mf)
-    energy = ccsd_energy("water", mf)
+    energy, _ = solve_ccsd("water", mf)
     assert abs(energy - CRAWFORD_H2O_STO_3G_CCSD) < 1e-10, f"{energy} differs from the published value"
 
 

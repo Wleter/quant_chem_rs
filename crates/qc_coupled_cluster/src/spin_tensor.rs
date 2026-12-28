@@ -183,6 +183,40 @@ impl SpinTensor {
         Labelled::new(&block.values, &block.dims, &String::from_iter(&view.labels))
     }
 
+    /// Returns a copy, whose memory is reserved from `budget` for `purpose`.
+    pub(crate) fn try_clone(&self, budget: &MemoryBudget, purpose: &str) -> Result<Self, MemoryError> {
+        let copy = |block: &SpinBlock| {
+            let (mut values, reservation) = budget.filled_vec(block.values.len(), 0.0, purpose)?;
+            values.copy_from_slice(&block.values);
+            Ok(SpinBlock {
+                spins: block.spins.clone(),
+                dims: block.dims.clone(),
+                values,
+                _reservation: reservation,
+            })
+        };
+        Ok(Self {
+            spaces: self.spaces.clone(),
+            counts: self.counts,
+            blocks: self.blocks.iter().map(copy).collect::<Result<_, MemoryError>>()?,
+        })
+    }
+
+    /// Returns for each stored block how many combinations of spins it stands for, 4 for the block
+    /// `αβαβ` of `t_ij^ab`.
+    pub(crate) fn multiplicities(&self) -> Vec<usize> {
+        let rank = self.spaces.len();
+        let names: Vec<char> = (b'0'..).take(rank).map(char::from).collect();
+        let mut multiplicities = vec![0; self.blocks.len()];
+        for combination in 0..1_usize << rank {
+            let spins: Vec<Spin> = (0..rank).map(|k| Spin::BOTH[combination >> k & 1]).collect();
+            if let Some((_, view)) = self.find(&names, &spins) {
+                multiplicities[view.block] += 1;
+            }
+        }
+        multiplicities
+    }
+
     /// Subtracts `other`, which must have the same kind of indices.
     pub(crate) fn subtract(&mut self, other: &Self) {
         assert_eq!(
@@ -552,6 +586,9 @@ pub(crate) mod tests {
         let doubles = SpinTensor::zeros("ijab", OPEN_SHELL, &budget).unwrap();
         assert_eq!(doubles.blocks[1].spins, [Spin::Alpha, Spin::Beta, Spin::Alpha, Spin::Beta]);
         assert_eq!(doubles.blocks[1].dims, [3, 2, 2, 4]);
+        assert_eq!(doubles.multiplicities(), [1, 4, 1]);
+        let doubles = SpinTensor::zeros("ijab", CLOSED_SHELL, &budget).unwrap();
+        assert_eq!(doubles.multiplicities(), [2, 4]);
     }
 
     #[test]

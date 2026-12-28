@@ -11,6 +11,44 @@ use qc_matrix::{
 /// has a unit diagonal, so its rounding errors are near `1e-16`.
 const DEPENDENCE_THRESHOLD: f64 = 1e-12;
 
+/// What [`Diis`] can extrapolate: a vector whose elements are stored in one or several blocks.
+///
+/// All vectors of one iteration must have the same number of blocks, of the same lengths and
+/// weights.
+pub trait DiisVector: Sized {
+    /// The error of an extrapolation. It has at least the errors of the linear algebra, and those
+    /// of [`try_clone`](Self::try_clone).
+    type Error: From<EigenError>;
+
+    /// Returns a copy, for which there may not be enough memory.
+    fn try_clone(&self) -> Result<Self, Self::Error>;
+
+    /// Returns the elements, and for each block the weight of its elements in scalar products.
+    ///
+    /// The weights are positive. Elements that stand for several equal ones of the vector, of which
+    /// only one is stored, have their number as weight.
+    fn blocks(&self) -> Vec<(f64, &[f64])>;
+
+    /// Returns the elements for modification, in the same blocks.
+    fn blocks_mut(&mut self) -> Vec<&mut [f64]>;
+}
+
+impl DiisVector for Matrix {
+    type Error = EigenError;
+
+    fn try_clone(&self) -> Result<Self, EigenError> {
+        Ok(self.clone())
+    }
+
+    fn blocks(&self) -> Vec<(f64, &[f64])> {
+        vec![(1.0, self.as_slice())]
+    }
+
+    fn blocks_mut(&mut self) -> Vec<&mut [f64]> {
+        vec![self.as_mut_slice()]
+    }
+}
+
 /// Direct inversion in the iterative subspace (DIIS, Pulay,
 /// <https://doi.org/10.1002/jcc.540030413>): the last iterates `x_i` of an iteration and their
 /// errors `e_i`, from which it extrapolates to a vanishing error.
@@ -18,7 +56,13 @@ const DEPENDENCE_THRESHOLD: f64 = 1e-12;
 /// An iterate is whatever the iteration improves step by step, e.g. the Fock matrix of an SCF
 /// calculation. Its error is a quantity that vanishes at the solution and depends about linearly on
 /// the iterate near it, e.g. the commutator of the Fock and density matrices. Iterates and errors
-/// may have different shapes, but all iterates must have one shape and all errors another.
+/// may have different shapes, but all iterates must have one shape and all errors another. Both are
+/// of the type `V`, a [`Matrix`] or another [`DiisVector`].
+///
+/// # Memory
+///
+/// The iterates and the errors of the last iterations are kept, twice as many vectors as the length
+/// of the history.
 ///
 /// # Examples
 ///
@@ -36,20 +80,20 @@ const DEPENDENCE_THRESHOLD: f64 = 1e-12;
 /// # Ok::<(), qc_matrix::EigenError>(())
 /// ```
 #[derive(Debug)]
-pub struct Diis {
+pub struct Diis<V> {
     /// The largest number of iterations kept, at least 1.
     history: usize,
     /// The iterations kept, oldest first.
-    iterations: VecDeque<Iteration>,
+    iterations: VecDeque<Iteration<V>>,
 }
 
 #[derive(Debug)]
-struct Iteration {
-    iterate: Matrix,
-    error: Matrix,
+struct Iteration<V> {
+    iterate: V,
+    error: V,
 }
 
-impl Diis {
+impl<V: DiisVector> Diis<V> {
     /// Returns an empty history of at most `history` iterations, but at least one.
     ///
     /// With a history of one, [`extrapolate`](Self::extrapolate) returns each iterate unchanged.
@@ -70,44 +114,92 @@ impl Diis {
     ///
     /// # Errors
     ///
-    /// Returns an [`EigenError`] if the errors have infinite or NaN elements.
+    /// Returns [`EigenError::NotFinite`], as [`DiisVector::Error`], if the errors have infinite or
+    /// NaN elements, and the error of [`DiisVector::try_clone`] if the iterate can't be copied.
     ///
     /// # Panics
     ///
     /// Panics if the iterate or the error has another shape than the earlier ones still kept.
-    pub fn extrapolate(&mut self, iterate: Matrix, error: Matrix) -> Result<Matrix, EigenError> {
+    pub fn extrapolate(&mut self, iterate: V, error: V) -> Result<V, V::Error> {
         if self.iterations.len() == self.history {
             self.iterations.pop_front();
         }
-        let mut extrapolated = iterate.clone();
+        let mut extrapolated = iterate.try_clone()?;
         // With `c_last = 1 − Σ_i c_i` over the earlier iterations, the constraint is gone: the
         // error is `e_last + Σ_i c_i (e_i − e_last)`, and the `c_i` are free.
-        let differences: Vec<Matrix> = self.iterations.iter().map(|earlier| earlier.error.clone() - &error).collect();
-        let coefficients = least_squares(&differences, &error)?;
+        let earlier: Vec<&V> = self.iterations.iter().map(|earlier| &earlier.error).collect();
+        let coefficients = least_squares(&earlier, &error)?;
         for (earlier, coefficient) in self.iterations.iter().zip(&coefficients) {
-            extrapolated.add_scaled(*coefficient, &earlier.iterate);
+            add_scaled(&mut extrapolated, *coefficient, &earlier.iterate);
         }
-        extrapolated.add_scaled(-coefficients.iter().sum::<f64>(), &iterate);
+        add_scaled(&mut extrapolated, -coefficients.iter().sum::<f64>(), &iterate);
 
         self.iterations.push_back(Iteration { iterate, error });
         Ok(extrapolated)
     }
 }
 
-/// Returns the `c` that minimises `‖r + Σ_i c_i d_i‖`.
+/// Adds `factor · other` to `vector`.
+fn add_scaled<V: DiisVector>(vector: &mut V, factor: f64, other: &V) {
+    let (blocks, others) = (vector.blocks_mut(), other.blocks());
+    assert_eq!(blocks.len(), others.len(), "iterates of different shapes");
+    for (block, (_, other)) in blocks.into_iter().zip(others) {
+        assert_eq!(block.len(), other.len(), "iterates of different shapes");
+        for (x, y) in block.iter_mut().zip(other) {
+            *x += factor * y;
+        }
+    }
+}
+
+/// Returns the scalar products `d_i · d_j` of the differences `d_i = e_i − r`, and `d_i · r`.
+///
+/// The differences are taken element by element, because products of the vectors themselves would
+/// lose the digits of a small difference.
+fn difference_products<V: DiisVector>(e: &[&V], r: &V) -> (Matrix, Vec<f64>) {
+    let r = r.blocks();
+    let e: Vec<_> = e.iter().map(|e_i| e_i.blocks()).collect();
+    for e_i in &e {
+        assert!(
+            e_i.iter()
+                .map(|(_, block)| block.len())
+                .eq(r.iter().map(|(_, block)| block.len())),
+            "errors of different shapes"
+        );
+    }
+    let mut products = Matrix::zeros(e.len(), e.len());
+    let mut with_r = vec![0.0; e.len()];
+    for (block, &(weight, r)) in r.iter().enumerate() {
+        for (i, e_i) in e.iter().enumerate() {
+            let e_i = e_i[block].1;
+            with_r[i] += weight * e_i.iter().zip(r).map(|(x, r)| (x - r) * r).sum::<f64>();
+            for (j, e_j) in e[..=i].iter().enumerate() {
+                let terms = e_i.iter().zip(e_j[block].1).zip(r).map(|((x, y), r)| (x - r) * (y - r));
+                products[(i, j)] += weight * terms.sum::<f64>();
+            }
+        }
+    }
+    for i in 0..e.len() {
+        for j in 0..i {
+            products[(j, i)] = products[(i, j)];
+        }
+    }
+    (products, with_r)
+}
+
+/// Returns the `c` that minimises `‖r + Σ_i c_i d_i‖` with the differences `d_i = e_i − r`.
 ///
 /// The `d_i` are scaled to unit length, because the errors of an iteration often span many orders
 /// of magnitude. Combinations of them that vanish to rounding get no weight.
-fn least_squares(d: &[Matrix], r: &Matrix) -> Result<Vec<f64>, EigenError> {
-    let n = d.len();
+fn least_squares<V: DiisVector>(e: &[&V], r: &V) -> Result<Vec<f64>, EigenError> {
+    let n = e.len();
+    let (products, with_r) = difference_products(e, r);
     // A vanishing `d_i` has no influence. Its scale 0 leaves it out.
-    let scales: Vec<f64> = d
-        .iter()
-        .map(|d_i| d_i.elementwise_dot(d_i).sqrt())
+    let scales: Vec<f64> = (0..n)
+        .map(|i| products[(i, i)].sqrt())
         .map(|norm| if norm == 0.0 { 0.0 } else { 1.0 / norm })
         .collect();
-    let normal = Matrix::from_fn(n, n, |i, j| scales[i] * d[i].elementwise_dot(&d[j]) * scales[j]);
-    let rhs: Vec<f64> = (0..n).map(|i| -scales[i] * d[i].elementwise_dot(r)).collect();
+    let normal = Matrix::from_fn(n, n, |i, j| scales[i] * products[(i, j)] * scales[j]);
+    let rhs: Vec<f64> = (0..n).map(|i| -scales[i] * with_r[i]).collect();
 
     let eigen = normal.as_ref().symmetric_eigen()?;
     let mut solution = vec![0.0; n];
@@ -205,6 +297,77 @@ mod tests {
         let mut diis = Diis::new(8);
         diis.extrapolate(column(&[1.0]), column(&[1.0, 0.0])).unwrap();
         let _ = diis.extrapolate(column(&[2.0]), column(&[1.0]));
+    }
+
+    /// Two elements with weights, which can be copied if `can_copy` is set.
+    #[derive(Debug, PartialEq)]
+    struct Weighted {
+        elements: [f64; 2],
+        weights: [f64; 2],
+        can_copy: bool,
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum WeightedError {
+        Eigen(EigenError),
+        NoCopy,
+    }
+
+    impl From<EigenError> for WeightedError {
+        fn from(error: EigenError) -> Self {
+            Self::Eigen(error)
+        }
+    }
+
+    impl DiisVector for Weighted {
+        type Error = WeightedError;
+
+        fn try_clone(&self) -> Result<Self, WeightedError> {
+            if self.can_copy {
+                Ok(Self { ..*self })
+            } else {
+                Err(WeightedError::NoCopy)
+            }
+        }
+
+        fn blocks(&self) -> Vec<(f64, &[f64])> {
+            self.weights.iter().copied().zip(self.elements.chunks(1)).collect()
+        }
+
+        fn blocks_mut(&mut self) -> Vec<&mut [f64]> {
+            self.elements.chunks_mut(1).collect()
+        }
+    }
+
+    #[test]
+    fn test_weights_stand_for_repeated_elements() {
+        // The second element counts three times.
+        let weighted = |elements| Weighted {
+            elements,
+            weights: [1.0, 3.0],
+            can_copy: true,
+        };
+        let repeated = |[x, y]: [f64; 2]| column(&[x, y, y, y]);
+        let (mut diis, mut expected) = (Diis::new(8), Diis::new(8));
+        for (iterate, error) in [
+            ([10.0, 1.0], [1.0, 0.5]),
+            ([20.0, 5.0], [-0.3, 2.0]),
+            ([15.0, 4.0], [0.2, 0.7]),
+        ] {
+            let computed = diis.extrapolate(weighted(iterate), weighted(error)).unwrap();
+            let expected = expected.extrapolate(repeated(iterate), repeated(error)).unwrap();
+            assert_approx_eq!(abs mat => repeated(computed.elements), expected, 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_failed_copy_is_an_error() {
+        let vector = || Weighted {
+            elements: [1.0, 2.0],
+            weights: [1.0; 2],
+            can_copy: false,
+        };
+        assert_eq!(Diis::new(8).extrapolate(vector(), vector()), Err(WeightedError::NoCopy));
     }
 
     #[test]

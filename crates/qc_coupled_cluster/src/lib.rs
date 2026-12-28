@@ -7,7 +7,7 @@
 //! The wave function is `exp(T₁ + T₂)` applied to the Hartree–Fock determinant. `T₁` excites single
 //! electrons with the amplitudes `t_i^a`, and `T₂` pairs of electrons with the amplitudes
 //! `t_ij^ab`. The amplitudes are the solution of nonlinear equations, which are iterated from those
-//! of second-order perturbation theory (MP2).
+//! of second-order perturbation theory (MP2) with DIIS.
 //!
 //! All quantities are in Hartree atomic units.
 //!
@@ -25,6 +25,7 @@ mod integrals;
 mod spin_tensor;
 
 pub use ccsd::{
+    CcsdConvergence,
     CcsdError,
     CcsdResult,
     CcsdSettings,

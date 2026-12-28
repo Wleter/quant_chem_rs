@@ -9,6 +9,7 @@ use qc_basis::test_utils::{
     molecule,
 };
 use qc_coupled_cluster::{
+    CcsdConvergence,
     CcsdError,
     CcsdResult,
     CcsdSettings,
@@ -64,9 +65,12 @@ const TIGHT_SCF: Convergence = Convergence {
 };
 
 const TIGHT: CcsdSettings = CcsdSettings {
-    amplitudes: 1e-10,
-    energy: 1e-11,
-    max_iterations: 200,
+    convergence: CcsdConvergence {
+        amplitudes: 1e-10,
+        energy: 1e-11,
+        max_iterations: 50,
+    },
+    diis_history: 8,
 };
 
 /// Absolute tolerance against PySCF, in Eₕ. PySCF's gradient is converged to 1e-9.
@@ -79,6 +83,7 @@ struct CcsdReference {
     multiplicity: u32,
     hartree_fock: f64,
     correlation: f64,
+    t1_diagnostic: f64,
 }
 
 impl CcsdReference {
@@ -89,6 +94,8 @@ impl CcsdReference {
     fn check(&self, name: &str, (hartree_fock, ccsd): (f64, CcsdResult)) {
         assert_approx_eq!(abs => hartree_fock, self.hartree_fock, PYSCF_TOLERANCE, "{name}");
         assert_approx_eq!(abs => ccsd.correlation_energy, self.correlation, PYSCF_TOLERANCE, "{name}");
+        // Not variational, so its error is that of the amplitudes.
+        assert_approx_eq!(abs => ccsd.t1_diagnostic, self.t1_diagnostic, 1e-8, "{name}");
     }
 }
 
@@ -163,7 +170,9 @@ fn test_unrestricted_closed_shell_is_restricted() {
     let (_, expected) = restricted(&water, &basis, &symmetry);
     let (_, ccsd) = unrestricted(&water, &basis, &symmetry);
     assert_approx_eq!(abs => ccsd.correlation_energy, expected.correlation_energy, 1e-10);
+    // The extrapolation counts the amplitudes in the same way.
     assert_eq!(ccsd.n_iterations, expected.n_iterations);
+    assert_approx_eq!(abs => ccsd.t1_diagnostic, expected.t1_diagnostic, 1e-10);
 }
 
 #[test]
@@ -195,15 +204,75 @@ fn test_no_empty_orbitals() {
 }
 
 #[test]
+fn test_extrapolation_needs_fewer_iterations() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::detect(&water, &basis));
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let settings = CcsdSettings::new(CcsdConvergence {
+        amplitudes: 1e-7,
+        energy: 1e-9,
+        max_iterations: 100,
+    });
+    let [plain, single, short, default] = [0, 1, 3, settings.diis_history].map(|diis_history| {
+        let settings = CcsdSettings {
+            diis_history,
+            ..settings
+        };
+        let ccsd = rhf_ccsd(&reference, jk.eri(), &settings, &MemoryBudget::unlimited()).unwrap();
+        // The solution is the same, to the precision of these thresholds.
+        assert_approx_eq!(abs => ccsd.correlation_energy, H2O_CC_PVDZ.correlation, 1e-8, "history {diis_history}");
+        ccsd.n_iterations
+    });
+    assert_eq!(plain, single);
+    assert!(default <= short && short < plain, "{default}, {short}, {plain} iterations");
+}
+
+#[test]
+fn test_history_is_reserved_from_the_budget() {
+    let (water, basis) = H2O_STO_3G.system(STO_3G);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let run = |diis_history, limit| {
+        let settings = CcsdSettings {
+            convergence: CcsdConvergence {
+                max_iterations: 200,
+                ..TIGHT.convergence
+            },
+            diis_history,
+        };
+        let budget = MemoryBudget::new(limit);
+        let result = rhf_ccsd(&reference, jk.eri(), &settings, &budget);
+        assert_eq!(budget.used(), 0);
+        result
+    };
+    let enough_without = (1..100).map(|k| 1_000 * k).find(|&limit| run(0, limit).is_ok()).unwrap();
+    let error = run(8, enough_without).unwrap_err();
+    assert!(
+        matches!(error, CcsdError::Memory(MemoryError::ExceedsBudget { .. })),
+        "{error:?}"
+    );
+    // Two sets of amplitudes for each of the 8 iterations: 10 singles and two blocks of 100
+    // doubles.
+    let history = 8 * 2 * 8 * 210;
+    run(8, enough_without + history).unwrap();
+}
+
+#[test]
 fn test_not_converged() {
     let (water, basis) = H2O_STO_3G.system(STO_3G);
     let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
     let budget = MemoryBudget::unlimited();
-    let run = |settings| rhf_ccsd(&reference, jk.eri(), &settings, &budget);
+    let run = |convergence| {
+        let settings = CcsdSettings { convergence, ..TIGHT };
+        rhf_ccsd(&reference, jk.eri(), &settings, &budget)
+    };
     let after = |max_iterations| {
-        let settings = CcsdSettings { max_iterations, ..TIGHT };
-        match run(settings).unwrap_err() {
+        let convergence = CcsdConvergence {
+            max_iterations,
+            ..TIGHT.convergence
+        };
+        match run(convergence).unwrap_err() {
             CcsdError::NotConverged {
                 iterations,
                 energy_change,
@@ -217,23 +286,23 @@ fn test_not_converged() {
     assert_eq!(iterations, 3);
 
     // Each threshold alone prevents convergence.
-    let loose = CcsdSettings {
+    let loose = CcsdConvergence {
         energy: 2.0 * energy_change,
         amplitudes: 2.0 * amplitude_change,
         max_iterations: 3,
     };
     assert_eq!(run(loose).unwrap().n_iterations, 3);
-    for settings in [
-        CcsdSettings {
+    for convergence in [
+        CcsdConvergence {
             energy: 0.5 * energy_change,
             ..loose
         },
-        CcsdSettings {
+        CcsdConvergence {
             amplitudes: 0.5 * amplitude_change,
             ..loose
         },
     ] {
-        let error = run(settings).unwrap_err();
+        let error = run(convergence).unwrap_err();
         assert!(matches!(error, CcsdError::NotConverged { iterations: 3, .. }), "{error:?}");
     }
 }
@@ -245,11 +314,11 @@ fn test_memory_budget() {
     let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
     let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
     // Met by the first iteration.
-    let settings = CcsdSettings {
+    let settings = CcsdSettings::new(CcsdConvergence {
         amplitudes: 1.0,
         energy: 1.0,
         max_iterations: 1,
-    };
+    });
     // The memory runs out in the integrals, in the amplitudes, in the intermediate quantities and
     // in copies for matrix products.
     let run = |limit| {

@@ -13,8 +13,9 @@ pub(super) const H2O_STO_3G: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -74.94207995404274,
-    correlation: -0.07068008880792968,
+    hartree_fock: -74.94207995404277,
+    correlation: -0.07068008880797613,
+    t1_diagnostic: 0.0070097615014764495,
 };
 
 /// Water in cc-pVDZ, RHF.
@@ -25,8 +26,9 @@ pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98979581991826,
-    correlation: -0.22391001238679167,
+    hartree_fock: -75.98979581991831,
+    correlation: -0.2239100123867946,
+    t1_diagnostic: 0.007872082998863064,
 };
 
 /// OH (²Π) in cc-pVDZ, UHF.
@@ -36,8 +38,9 @@ pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732504,
-    correlation: -0.1655124073957908,
+    hartree_fock: -75.39384686732501,
+    correlation: -0.16551240739578998,
+    t1_diagnostic: 0.005073530793107401,
 };
 
 /// Triplet CH2 in cc-pVDZ, UHF.
@@ -48,8 +51,9 @@ pub(super) const CH2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92680761537203,
-    correlation: -0.11482767114957546,
+    hartree_fock: -38.926807615372056,
+    correlation: -0.11482767114957539,
+    t1_diagnostic: 0.007709043227398598,
 };
 
 /// Triplet O2 in cc-pVDZ, UHF.
@@ -59,8 +63,9 @@ pub(super) const O2_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.62774296985745,
-    correlation: -0.3518132714879118,
+    hartree_fock: -149.62774296985754,
+    correlation: -0.35181327148791214,
+    t1_diagnostic: 0.011839412376701781,
 };
 
 /// H2 in cc-pVDZ, RHF, full configuration interaction.
@@ -70,6 +75,7 @@ pub(super) const H2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.4]),
     ],
     multiplicity: 1,
-    hartree_fock: -1.1287094489798926,
-    correlation: -0.03468928301725205,
+    hartree_fock: -1.1287094489798921,
+    correlation: -0.03468928301725116,
+    t1_diagnostic: 0.005159795308809424,
 };
