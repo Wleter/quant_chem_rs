@@ -1,0 +1,47 @@
+// Potential energy surface of He + H2 in Jacobi coordinates, CCSD in aug-cc-pVTZ, with H2 fixed at
+// r = 1.4 bohr.
+//
+// The grid of `he_h2_mp2.json5`, to compare the van der Waals wells. CCSD is exact for the two electrons of
+// the separate He and H2 in this basis set. Of the four electrons together it lacks the triple and quadruple
+// excitations, which add to the dispersion. The energies are not corrected for the basis set superposition error.
+//
+// How to run it and plot the surface: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "He",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        // The atoms of H2 are equal, so 0 to 90 degrees is the whole surface. The nodes and weights
+        // integrate over cos(theta), for the expansion in (even) Legendre polynomials.
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 6, unit: "deg" },
+        {
+          type: "sum",
+          components: [
+            { type: "linear", name: "R", start: 3, end: 8, n: 21, unit: "bohr" },
+            { type: "linear", name: "R", start: 8, end: 12, n: 5, unit: "bohr" },
+            // Far enough to be the energy of the separate He and H2.
+            { type: "points", name: "R", values: [20], unit: "bohr" },
+          ],
+        },
+      ],
+    },
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  // Faster than the exact integrals, and accurate enough for the well.
+  integrals: { storage: "cholesky", cholesky_threshold: 1e-6 },
+
+  method: "rhf",
+  // The iterations stop at the default thresholds. `convergence` changes them, see the schema.
+  correlation: { method: "ccsd" },
+}

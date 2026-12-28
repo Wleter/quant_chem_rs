@@ -32,6 +32,8 @@ class Surface:
     """Total energies in hartree, NaN at points without one."""
     correlation_energy: np.ndarray | None
     """The correlation energies that `energy` includes, or None if the scan was computed without them."""
+    t1_diagnostic: np.ndarray | None
+    """The T₁ diagnostics of CCSD, or None for other methods."""
     dipole: np.ndarray | None
     """Dipole moments about the origin in e bohr, with the components x, y, z as the last dimension, or None if
     the scan was computed without them."""
@@ -45,15 +47,60 @@ def read_surface(name: str) -> Surface:
     data = json.loads(path.read_text())
     for point in data["missing"]:
         print(f"{name}: no energy at {point['variables']} ({point['status']})")
-    correlation_energy, dipole = data.get("correlation_energy"), data.get("dipole")
+    correlation_energy, t1_diagnostic = data.get("correlation_energy"), data.get("t1_diagnostic")
+    dipole = data.get("dipole")
     return Surface(
         axes={axis["name"]: np.array(axis["values"]) for axis in data["axes"]},
         weights={axis["name"]: np.array(axis["weights"], dtype=float) for axis in data["axes"] if "weights" in axis},
         energy=np.array(data["energy"], dtype=float),
         correlation_energy=None if correlation_energy is None else np.array(correlation_energy, dtype=float),
+        t1_diagnostic=None if t1_diagnostic is None else np.array(t1_diagnostic, dtype=float),
         dipole=None
         if dipole is None
         else np.stack([np.array(dipole[component], dtype=float) for component in "xyz"], axis=-1),
+    )
+
+
+@dataclass
+class Interaction:
+    """The interaction energies of an atom and a diatomic molecule of fixed length.
+
+    They are relative to the largest distance, at the same angle. The arrays have one row per distance and one
+    column per angle."""
+
+    distance: np.ndarray
+    """The distances `R` in bohr at which the energies of all angles are known."""
+    theta: np.ndarray
+    """The angles in degrees."""
+    theta_weights: np.ndarray
+    """The quadrature weights of the angles."""
+    energy: np.ndarray
+    """The interaction energies in cm⁻¹."""
+    t1_diagnostic: np.ndarray | None
+    """The T₁ diagnostics of CCSD, or None for other methods."""
+
+    def print_lowest_point(self, name: str) -> None:
+        """Prints the lowest computed energy with the `name` of the method."""
+        row, column = np.unravel_index(np.argmin(self.energy), self.energy.shape)
+        print(
+            f"{name}: lowest point {self.energy[row, column]:.2f} cm⁻¹ at R = {self.distance[row]:g} bohr, "
+            f"theta = {self.theta[column]:.1f}°"
+        )
+
+
+def read_interaction(name: str) -> Interaction:
+    """Reads the scan `name` of an atom and a diatomic molecule in Jacobi coordinates, with a single value of `r`."""
+    surface = read_surface(name)
+    assert list(surface.axes) == ["r", "R", "theta"] and len(surface.axes["r"]) == 1, "not a scan of R and theta"
+    energy = surface.energy[0]
+    complete = np.isfinite(energy).all(axis=1)
+    energy = energy[complete]
+    return Interaction(
+        distance=surface.axes["R"][complete],
+        theta=surface.axes["theta"],
+        theta_weights=surface.weights["theta"],
+        energy=(energy - energy[-1]) * HARTREE_IN_INVERSE_CM,
+        t1_diagnostic=None if surface.t1_diagnostic is None else surface.t1_diagnostic[0][complete],
     )
 
 

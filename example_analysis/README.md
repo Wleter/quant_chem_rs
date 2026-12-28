@@ -16,9 +16,11 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 | `he_h2_cholesky.json5` | The same surface with a Cholesky decomposition of the integrals | `he_h2_integrals.py` |
 | `he_h2_autoaux.json5` | The same with density fitting, generated auxiliary basis set | `he_h2_integrals.py` |
 | `he_h2_jkfit.json5` | The same with density fitting in def2-universal-JKFIT | `he_h2_integrals.py` |
-| `he_h2_mp2.json5` | The same surface with MP2, from a Cholesky decomposition | `he_h2_mp2.py` |
+| `he_h2_mp2.json5` | The same surface with MP2, from a Cholesky decomposition | `he_h2.py` |
+| `he_h2_ccsd.json5` | The same with CCSD, about 6 minutes | `he_h2.py` |
 | `h_h2.json5` | H + H2 surface, 4 angles × 16 distances, ROHF/aug-cc-pVTZ | `h_h2.py` |
-| `h_h2_mp2.json5` | H + H2 surface with MP2 from ROHF, 4 angles × 26 distances, from a Cholesky decomposition | `h_h2_mp2.py` |
+| `h_h2_mp2.json5` | H + H2 surface with MP2 from ROHF, 4 angles × 26 distances, from a Cholesky decomposition | `h_h2.py` |
+| `h_h2_ccsd.json5` | The same with CCSD, about 9 minutes | `h_h2.py` |
 
 Run all commands from the root of the repository.
 
@@ -73,20 +75,28 @@ target/release/qc_cli collect example_analysis/outputs/he_h2_jkfit
 target/release/qc_cli run example_inputs/he_h2_mp2.json5 -o example_analysis/outputs/he_h2_mp2
 target/release/qc_cli collect example_analysis/outputs/he_h2_mp2
 
+target/release/qc_cli run example_inputs/he_h2_ccsd.json5 -o example_analysis/outputs/he_h2_ccsd
+target/release/qc_cli collect example_analysis/outputs/he_h2_ccsd
+
 target/release/qc_cli run example_inputs/h_h2.json5 -o example_analysis/outputs/h_h2
 target/release/qc_cli collect example_analysis/outputs/h_h2
 
 target/release/qc_cli run example_inputs/h_h2_mp2.json5 -o example_analysis/outputs/h_h2_mp2
 target/release/qc_cli collect example_analysis/outputs/h_h2_mp2
+
+target/release/qc_cli run example_inputs/h_h2_ccsd.json5 -o example_analysis/outputs/h_h2_ccsd
+target/release/qc_cli collect example_analysis/outputs/h_h2_ccsd
 ```
 
 `run` writes one file per point and skips the points that have a result, so the same command
-continues an interrupted scan. Each scan takes up to about half a minute. Started in several
-terminals at once, it shares the points between them. `collect` writes the energies and dipole
+continues an interrupted scan. Each scan takes up to about half a minute,
+those with CCSD several minutes. Started in several terminals at once, it shares the points between them. `collect` writes the energies and dipole
 moments as tables: `surface.json`, read by the scripts, and a CSV file (with `--flat` it always has
 the dipole moments too).
 
 ## 3. Plot
+
+`he_h2.py` and `h_h2.py` compare Hartree–Fock, MP2 and CCSD, so they need all three scans.
 
 ```sh
 uv run --group analysis example_analysis/li2.py
@@ -94,9 +104,7 @@ uv run --group analysis example_analysis/he2_cation.py
 uv run --group analysis example_analysis/rbhe_cation.py
 uv run --group analysis example_analysis/he_h2.py
 uv run --group analysis example_analysis/he_h2_integrals.py
-uv run --group analysis example_analysis/he_h2_mp2.py
 uv run --group analysis example_analysis/h_h2.py
-uv run --group analysis example_analysis/h_h2_mp2.py
 ```
 
 The scripts are divided into cells (`# %%`), which editors with Jupyter support run one by one. The
