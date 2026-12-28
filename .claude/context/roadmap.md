@@ -554,6 +554,7 @@ Conventions in `workspace.md`, details in `qc_scan.md`, `qc_calculation.md` and 
 - **Output:** JSON per point; `collect` writes `surface.json` and `surface.csv` for a complete grid, otherwise `points.csv`.
 
 ### D25 Build profile and CPU targeting — decided (2026-12-15)
+Dev profile with `debug = "line-tables-only"` (author, 2026-12-28): line numbers in backtraces, a fresh build of all tests takes 3.6 instead of 8.3 GB. `CARGO_PROFILE_DEV_DEBUG=true` for a debugger.
 `-C target-cpu=native` for all builds (`.cargo/config.toml`), so binaries may not run on other
 CPUs (relevant for cluster nodes; a fixed baseline like `x86-64-v3` is the alternative). Plain
 `release` kept plus `release-lto` (`lto = "fat"`, `codegen-units = 1`); its gain is to be

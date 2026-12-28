@@ -8,6 +8,7 @@
 #   clippy  cargo clippy --all-targets --all-features -- -D warnings
 #   doc     cargo doc --no-deps --all-features with RUSTDOCFLAGS="-D warnings"
 #   py      uvx pyright on reference_scripts/ and example_analysis/ (needs `uv sync --group analysis`)
+#   clean   deletes builds in target/debug that no cargo command has used for 2 days
 #
 # Usage: .claude/scripts/check.sh [--repo PATH] [-p CRATE]... [--release] [--skip STEP]... [--only STEP]...
 #   --repo PATH  checkout to check (must come first; default: see common.sh)
@@ -21,7 +22,7 @@
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/common.sh"
 
-all_steps=(fmt test clippy doc py)
+all_steps=(fmt test clippy doc py clean)
 packages=()
 release=()
 skip=()
@@ -139,6 +140,40 @@ if wanted py; then
         echo "py      FAILED"
         clip 100 <"$log"
         failed+=(py)
+    fi
+fi
+
+# Prints the builds and the incremental data in target/debug without a file read or written in the
+# last 2 days. Cargo never deletes them, and reads those that it reuses without changing them, so
+# the access times count (file systems mounted with `relatime` update them once a day).
+unused_builds() {
+    local minutes=$((2 * 24 * 60)) kind
+    declare -A depth=([build]=2 [incremental]=1)
+    for kind in build incremental; do
+        [[ -d "target/debug/$kind" ]] || continue
+        comm -z -23 \
+            <(find "target/debug/$kind" -mindepth "${depth[$kind]}" -maxdepth "${depth[$kind]}" -type d \
+                -mmin +"$minutes" -print0 | sort -z) \
+            <(find "target/debug/$kind" -type f \( -amin -"$minutes" -o -mmin -"$minutes" \) -print0 |
+                cut -z -d / -f "1-$((3 + depth[$kind]))" | sort -zu)
+    done
+}
+
+if wanted clean; then
+    unused_builds >"$log"
+    count="$(tr -cd '\0' <"$log" | wc -c)"
+    if ((count == 0)); then
+        echo "clean   ok, no old builds"
+    else
+        size="$(du -ch --files0-from="$log" | tail -n 1 | cut -f 1)"
+        if xargs -0 rm -r -- <"$log" 2>"$log.errors"; then
+            echo "clean   ok, deleted $count old builds, $size"
+        else
+            echo "clean   FAILED"
+            clip 20 <"$log.errors"
+            failed+=(clean)
+        fi
+        rm -f "$log.errors"
     fi
 fi
 
