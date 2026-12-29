@@ -1,4 +1,4 @@
-<!-- synced: 3faf0a6 -->
+<!-- synced: b4fd7f4 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -51,6 +51,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   digits: keep only the new ones.
 - `he_h2_mp2`: the points of `he_h2` with MP2, total and correlation energy vs. PySCF (1e-9). `h_h2_rohf_mp2`: the same for `h_h2_rohf` (≤ 5e-11).
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
+- `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against

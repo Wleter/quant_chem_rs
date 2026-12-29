@@ -1,4 +1,4 @@
-<!-- synced: 29b7b57 -->
+<!-- synced: b4fd7f4 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` (not in the input yet, M11.15), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
@@ -54,7 +54,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Verification
 
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
-- `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `GCCSD`, projected with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
+- `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `UCCSD`, projected over spin orbitals with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
   energies (D55). `project`: no part raised by `S₊` (plain sum), orthogonal, idempotent. Closed shell = RHF, no closed orbitals = `rohf_ccsd`, H2 with a distant H.
   Iterations at 1e-10 / 1e-11, `rohf_ccsd` / `rohf_rccsd`: OH 19 / 14, at 2.75, 3.66 and 5 bohr 25 / 18, 29 / 30, 35 / 31, CH2 18 / 16, O2 17 / 16, N 12 / 10; same time per iteration.
 - `integrals` vs. every term transformed on its own by `transform` (1e-13), exact and Cholesky, also without occupied or empty orbitals of a spin.

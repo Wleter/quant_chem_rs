@@ -106,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–14 done; next 15, `variant` in the input |
+| M11 CCSD | agreed (2026-12-27), increments 1–15 done; next 16, RCCSD with own equations |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -314,7 +314,8 @@ threads, restart from the amplitudes of the previous scan point.
   13. [x] Setup of UHF and ROHF: one `HalfTransformed` per spin for all classes except the ladder; ring terms stored as matrices over pairs. Setup 1.4–2.0, iterations 1.2–1.4 times faster. (done: 905016d)
   14. [x] RCCSD by projection on `S₊ T|0⟩ = 0` in the spin-orbital code (D52, D53), over orbitals common to both spins; the probe as reference script (D55), checked with the published energies. (done: 29b7b57)
       As `rohf_rccsd` beside `rohf_ccsd`. The projection has a closed form, the reference script (`rccsd.py`) solves it iteratively. RCCSD − ROHF-UCCSD, cc-pVDZ, all electrons: OH 0.058, CH2 0.151, O2 0.580 mEₕ.
-  15. [ ] `variant` in the input (D54), output, scans.
+  15. [x] `variant` in the input (D54), output, scans. (done: b4fd7f4)
+      H–H2 aug-cc-pVTZ, RCCSD − ROHF-UCCSD: 0.051–0.074 mEₕ at R = 2 bohr, 0.005–0.009 at 4 (1.2–1.9 cm⁻¹).
   16. [ ] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers.
   Then symmetry blocks (D50, own design), after 16 (author, 2026-12-29).
 
