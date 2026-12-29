@@ -34,13 +34,12 @@ pub(crate) struct Amplitudes<'a> {
     /// `t_ij^ab`
     pub(crate) doubles: SpinTensor,
     /// The budget from which copies are reserved.
-    budget: &'a MemoryBudget,
+    pub(crate) budget: &'a MemoryBudget,
 }
 
 impl CcsdAmplitudes for Amplitudes<'_> {
     fn subtract(&mut self, other: &Self) {
-        self.singles.subtract(&other.singles);
-        self.doubles.subtract(&other.doubles);
+        self.add_scaled(-1.0, other);
     }
 
     /// Returns `√(Σ_ia (t_i^a)² + ¼ Σ_ijab (t_ij^ab)²)` over all spin orbitals.
@@ -51,6 +50,14 @@ impl CcsdAmplitudes for Amplitudes<'_> {
     /// Returns `√(Σ_ia (t_i^a)²)` over all spin orbitals.
     fn singles_norm(&self) -> f64 {
         square(weighted_blocks(&self.singles, 1.0)).sqrt()
+    }
+}
+
+impl Amplitudes<'_> {
+    /// Adds `factor · other`.
+    pub(crate) fn add_scaled(&mut self, factor: f64, other: &Self) {
+        self.singles.add_scaled(factor, &other.singles);
+        self.doubles.add_scaled(factor, &other.doubles);
     }
 }
 
@@ -100,13 +107,17 @@ impl DiisVector for Amplitudes<'_> {
 
 /// The CCSD equations of a molecule for given orbitals.
 ///
-/// The Fock matrix has to be diagonal within the occupied and within the empty orbitals of each
-/// spin. Elements `f_ia` between the two sets are allowed.
+/// The Fock matrix has elements `f_ia` between occupied and empty orbitals if these are not the
+/// orbitals of an unrestricted solution. Within the two sets it is diagonal, with the orbital
+/// energies, or given explicitly.
 #[derive(Debug)]
 pub(crate) struct CcsdEquations<'a> {
     integrals: Integrals,
     /// The elements `f_ia` of the Fock matrix between occupied and empty orbitals.
     coupling: SpinTensor,
+    /// The elements `f_mi` and `f_ae` within the occupied and within the empty orbitals, if the
+    /// Fock matrix is not diagonal there.
+    within: Option<[SpinTensor; 2]>,
     /// The orbitals of spin up and of spin down.
     orbitals: [&'a CorrelatedOrbitals; 2],
     counts: OrbitalCounts,
@@ -136,13 +147,43 @@ impl<'a> CcsdEquations<'a> {
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let mut equations = Self::new([alpha, beta], eri, budget)?;
-        for block in &mut equations.coupling.blocks {
-            let spin = block.spins[0] as usize;
-            let orbitals = equations.orbitals[spin];
-            let coupling = orbitals.occupied.transpose() * focks[spin] * &orbitals.empty;
-            block.values.copy_from_slice(coupling.as_slice());
-        }
+        equations.coupling = equations.fock_elements("ia", focks)?;
         Ok(equations)
+    }
+
+    /// Returns the equations for any orbitals of spin up and spin down, with the Fock matrices
+    /// `focks` of both spins over the basis functions.
+    ///
+    /// They are solved by amplitudes for which the [`numerators`](Self::numerators) vanish.
+    /// [`updated`](Equations::updated) must not be used, because it takes the Fock matrix to be
+    /// diagonal.
+    pub(crate) fn with_full_fock_matrices(
+        alpha: &'a CorrelatedOrbitals,
+        beta: &'a CorrelatedOrbitals,
+        focks: [&Matrix; 2],
+        eri: EriSource<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let mut equations = Self::with_coupling(alpha, beta, focks, eri, budget)?;
+        equations.within = Some([equations.fock_elements("mi", focks)?, equations.fock_elements("ae", focks)?]);
+        Ok(equations)
+    }
+
+    /// Returns the elements of the Fock matrices `focks` of both spins between the orbitals for
+    /// which `labels` stand.
+    fn fock_elements(&self, labels: &str, focks: [&Matrix; 2]) -> Result<SpinTensor, MemoryError> {
+        let mut elements = SpinTensor::zeros(labels, self.counts, self.budget)?;
+        let spaces: Vec<Space> = labels.chars().map(Space::of).collect();
+        for block in &mut elements.blocks {
+            let spin = block.spins[0] as usize;
+            let coefficients = |space| match space {
+                Space::Occupied => &self.orbitals[spin].occupied,
+                Space::Empty => &self.orbitals[spin].empty,
+            };
+            let matrix = coefficients(spaces[0]).transpose() * focks[spin] * coefficients(spaces[1]);
+            block.values.copy_from_slice(matrix.as_slice());
+        }
+        Ok(elements)
     }
 
     fn new(
@@ -156,7 +197,8 @@ impl<'a> CcsdEquations<'a> {
         };
         Ok(Self {
             integrals: Integrals::new(eri, orbitals, counts, budget)?,
-            coupling: SpinSum::new("ia", counts, budget)?.finish(),
+            coupling: SpinTensor::zeros("ia", counts, budget)?,
+            within: None,
             orbitals,
             counts,
             budget,
@@ -173,11 +215,9 @@ impl<'a> Equations for CcsdEquations<'a> {
 
     /// Returns `f_ia / (ε_i − ε_a)` and `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`.
     fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
-        let mut singles = self.sum("ia")?;
-        singles.add("", 1.0, &self.coupling, "ia");
-        let mut doubles = self.sum("ijab")?;
-        doubles.add("", 1.0, &self.integrals.oovv, "ijab");
-        Ok(self.divided(singles, doubles))
+        let mut amplitudes = self.first_order_numerators()?;
+        self.divide(&mut amplitudes, f64::INFINITY);
+        Ok(amplitudes)
     }
 
     /// Returns `Σ_ia f_ia t_i^a + ¼ Σ_ijab ⟨ij‖ab⟩ t_ij^ab + ½ Σ_ijab ⟨ij‖ab⟩ t_i^a t_j^b`.
@@ -188,6 +228,35 @@ impl<'a> Equations for CcsdEquations<'a> {
             + full_contraction(0.25, (&self.integrals.oovv, "ijab"), (&tau, "ijab"), self.budget)?)
     }
 
+    fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
+        assert!(self.within.is_none(), "the Fock matrix is not diagonal");
+        let mut updated = self.numerators(amplitudes)?;
+        self.divide(&mut updated, f64::INFINITY);
+        Ok(updated)
+    }
+}
+
+impl<'a> CcsdEquations<'a> {
+    /// Returns the numerators of the first-order amplitudes, `f_ia` and `⟨ij‖ab⟩`. They are those
+    /// of all [`numerators`](Self::numerators) for amplitudes that are zero.
+    pub(crate) fn first_order_numerators(&self) -> Result<Amplitudes<'a>, MemoryError> {
+        let mut singles = self.sum("ia")?;
+        singles.add("", 1.0, &self.coupling, "ia");
+        let mut doubles = self.sum("ijab")?;
+        doubles.add("", 1.0, &self.integrals.oovv, "ijab");
+        Ok(Amplitudes {
+            singles: singles.finish(),
+            doubles: doubles.finish(),
+            budget: self.budget,
+        })
+    }
+
+    /// Returns all terms of the equations except those with orbital energies, which are the new
+    /// amplitudes multiplied with `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b`.
+    ///
+    /// If the elements of the Fock matrix within the occupied and empty orbitals are given, their
+    /// terms are included. The result is then zero for a solution.
+    ///
     /// The equations are those of Stanton, Gauss, Watts and Bartlett
     /// (<https://doi.org/10.1063/1.460620>), with their names of the intermediate quantities. Sums
     /// over repeated indices are left out in the comments. Terms are grouped differently in three
@@ -204,7 +273,7 @@ impl<'a> Equations for CcsdEquations<'a> {
     /// Sums over an occupied and an empty orbital are products of matrices over such pairs, for
     /// which the tensors are stored in the order of the pairs. Where the names of two indices are
     /// exchanged compared with the paper, the product needs fewer reordered copies.
-    fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
+    pub(crate) fn numerators(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
         let Amplitudes {
             singles: t1,
             doubles: t2,
@@ -235,12 +304,18 @@ impl<'a> Equations for CcsdEquations<'a> {
         // t_m^f ⟨ma‖fe⟩ = −X_maem
         f_vv.add_trace(-1.0, &x, "maem");
         f_vv.add_product("", -0.5, (&tau_tilde, "mnfa"), (oovv, "mnfe"))?;
+        if let Some([_, within]) = &self.within {
+            f_vv.add("", 1.0, within, "ae");
+        }
         let f_vv = f_vv.finish();
         // F_mi = ½ t_i^e f_me + t_n^e ⟨mn‖ie⟩ + ½ τ̃_in^ef ⟨mn‖ef⟩
         let mut f_oo = self.sum("mi")?;
         f_oo.add_product("", 0.5, (t1, "ie"), (f_ov, "me"))?;
         f_oo.add_product("", 1.0, (t1, "ne"), (ooov, "mnie"))?;
         f_oo.add_product("", 0.5, (&tau_tilde, "inef"), (oovv, "mnef"))?;
+        if let Some([within, _]) = &self.within {
+            f_oo.add("", 1.0, within, "mi");
+        }
         let f_oo = f_oo.finish();
         drop(tau_tilde);
         // F_me = f_me + t_n^f ⟨mn‖ef⟩
@@ -287,11 +362,13 @@ impl<'a> Equations for CcsdEquations<'a> {
         z.add_product("", 0.5, (&tau, "ijef"), (vvov, "efmb"))?;
         doubles.add_product("ab", -1.0, (t1, "ma"), (&z.finish(), "mbij"))?;
 
-        Ok(self.divided(singles, doubles))
+        Ok(Amplitudes {
+            singles: singles.finish(),
+            doubles: doubles.finish(),
+            budget: self.budget,
+        })
     }
-}
 
-impl<'a> CcsdEquations<'a> {
     /// Returns `t_i^a (ε_i − ε_a)` from the equation of the singles. `t2_pairs` has the amplitudes
     /// `t_im^ae` in the order `iame`.
     fn singles_numerators(
@@ -365,9 +442,9 @@ impl<'a> CcsdEquations<'a> {
         SpinSum::in_order(labels, stored, self.counts, self.budget)
     }
 
-    /// Returns the amplitudes with the given products of amplitudes and differences of orbital
-    /// energies.
-    fn divided(&self, singles: SpinSum<'_>, doubles: SpinSum<'_>) -> Amplitudes<'a> {
+    /// Divides `amplitudes` by `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b`, where differences above
+    /// `largest` are replaced by it.
+    pub(crate) fn divide(&self, amplitudes: &mut Amplitudes<'_>, largest: f64) {
         let energies = |space: Space, spin: Spin| {
             let orbitals = self.orbitals[spin as usize];
             match space {
@@ -375,16 +452,8 @@ impl<'a> CcsdEquations<'a> {
                 Space::Empty => orbitals.empty_energies.as_slice(),
             }
         };
-        let [singles, doubles] = [singles, doubles].map(|numerators| {
-            let mut amplitudes = numerators.finish();
-            amplitudes.divide_by_energies(energies);
-            amplitudes
-        });
-        Amplitudes {
-            singles,
-            doubles,
-            budget: self.budget,
-        }
+        amplitudes.singles.divide_by_energies(energies, largest);
+        amplitudes.doubles.divide_by_energies(energies, largest);
     }
 }
 

@@ -248,8 +248,8 @@ impl SpinTensor {
         multiplicities
     }
 
-    /// Subtracts `other`, which must have the same kind of indices.
-    pub(crate) fn subtract(&mut self, other: &Self) {
+    /// Adds `factor · other`, which must have the same kind of indices.
+    pub(crate) fn add_scaled(&mut self, factor: f64, other: &Self) {
         assert_eq!(
             (&self.spaces, &self.storage, self.is_reduced, self.counts),
             (&other.spaces, &other.storage, other.is_reduced, other.counts),
@@ -257,7 +257,7 @@ impl SpinTensor {
         );
         for (block, other) in self.blocks.iter_mut().zip(&other.blocks) {
             for (x, y) in block.values.iter_mut().zip(&other.values) {
-                *x -= y;
+                *x += factor * y;
             }
         }
     }
@@ -266,8 +266,8 @@ impl SpinTensor {
     /// `ε_i + ε_j − ε_a − ε_b` for `t_ij^ab`.
     ///
     /// `energies` returns those of the orbitals of a set with the given spin. The elements must be
-    /// stored in the order of the indices.
-    pub(crate) fn divide_by_energies<'a>(&mut self, energies: impl Fn(Space, Spin) -> &'a [f64]) {
+    /// stored in the order of the indices. Differences above `largest` are replaced by it.
+    pub(crate) fn divide_by_energies<'a>(&mut self, energies: impl Fn(Space, Spin) -> &'a [f64], largest: f64) {
         assert!(self.storage.is_sorted(), "the tensor is stored in another order");
         for block in &mut self.blocks {
             if block.values.is_empty() {
@@ -291,7 +291,7 @@ impl SpinTensor {
                     rest /= energies.len();
                 }
                 for (value, energy) in run.iter_mut().zip(first) {
-                    *value /= energy + sum;
+                    *value /= (energy + sum).min(largest);
                 }
             }
         }
@@ -814,11 +814,18 @@ pub(crate) mod tests {
         };
         let original = irregular("ijab", COUNTS, 0.3);
         let mut divided = irregular("ijab", COUNTS, 0.3);
-        divided.divide_by_energies(energies);
+        divided.divide_by_energies(energies, f64::INFINITY);
         let index = [(2, Spin::Alpha), (1, Spin::Beta), (1, Spin::Alpha), (3, Spin::Beta)];
         assert_eq!(divided.element(&index), original.element(&index) / (-1.5 - 1.0 - 1.0 - 3.0));
         let index = [(0, Spin::Beta), (1, Spin::Beta), (0, Spin::Beta), (2, Spin::Beta)];
         assert_eq!(divided.element(&index), original.element(&index) / (-2.5 - 1.0 - 0.25 - 2.0));
+        // The first difference is below the limit, the second one above.
+        let mut limited = irregular("ijab", COUNTS, 0.3);
+        limited.divide_by_energies(energies, -6.0);
+        let index = [(2, Spin::Alpha), (1, Spin::Beta), (1, Spin::Alpha), (3, Spin::Beta)];
+        assert_eq!(limited.element(&index), divided.element(&index));
+        let index = [(0, Spin::Beta), (1, Spin::Beta), (0, Spin::Beta), (2, Spin::Beta)];
+        assert_eq!(limited.element(&index), original.element(&index) / -6.0);
     }
 
     #[test]

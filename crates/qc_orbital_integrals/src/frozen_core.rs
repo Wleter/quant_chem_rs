@@ -7,6 +7,7 @@ use qc_hartree_fock::{
     AtomicLevel,
     FreeAtomError,
     RohfReference,
+    RohfResult,
     free_atom,
 };
 use qc_matrix::{
@@ -249,16 +250,17 @@ impl FrozenCore {
 /// The orbitals of one spin that a correlated method uses: the occupied ones without the frozen
 /// core, and the empty ones.
 ///
-/// Within each of the two sets the Fock matrix is diagonal, with the orbital energies.
+/// Within each of the two sets the Fock matrix is diagonal, with the orbital energies in ascending
+/// order, unless they come from [`RestrictedOpenOrbitals::of_spins`].
 #[derive(Clone, Debug)]
 pub struct CorrelatedOrbitals {
     /// The coefficients of the correlated occupied orbitals, one column each.
     pub occupied: Matrix,
-    /// The energies of the correlated occupied orbitals in Eₕ, in ascending order.
+    /// The energies of the correlated occupied orbitals in Eₕ.
     pub occupied_energies: Vec<f64>,
     /// The coefficients of the empty orbitals, one column each.
     pub empty: Matrix,
-    /// The energies of the empty orbitals in Eₕ, in ascending order.
+    /// The energies of the empty orbitals in Eₕ.
     pub empty_energies: Vec<f64>,
 }
 
@@ -379,12 +381,7 @@ impl CorrelatedOrbitals {
             fock_alpha,
             fock_beta,
         } = reference;
-        let orbitals = &result.orbitals;
-        let closed = Self::new(orbitals, &result.closed, core)?.occupied;
-        let open = orbitals.coefficients_of(&result.open);
-        let is_empty = |i: &usize| !result.closed.contains(i) && !result.open.contains(i);
-        let empty = orbitals.coefficients_of(&(0..orbitals.len()).filter(is_empty).collect::<Vec<_>>());
-
+        let RestrictedOpenOrbitals { closed, open, empty, .. } = RestrictedOpenOrbitals::new(result, core)?;
         let of_spin = |fock: &Matrix, occupied: &Matrix, empty: &Matrix| -> Result<Self, FrozenCoreError> {
             let (occupied, occupied_energies) = diagonalizing(fock, occupied)?;
             let (empty, empty_energies) = diagonalizing(fock, empty)?;
@@ -399,6 +396,82 @@ impl CorrelatedOrbitals {
             of_spin(fock_alpha, &side_by_side(&closed, &open), &empty)?,
             of_spin(fock_beta, &closed, &side_by_side(&open, &empty))?,
         ])
+    }
+}
+
+/// The orbitals of a restricted open-shell solution that a correlated method uses, the same for
+/// both spins: the closed ones without the frozen core, the open ones and the empty ones.
+///
+/// The mean `(F^α + F^β)/2` of the Fock matrices of both spins is diagonal within each of the three
+/// sets, with the orbital energies in ascending order. The Fock matrix of one spin is not.
+#[derive(Clone, Debug)]
+pub struct RestrictedOpenOrbitals {
+    /// The coefficients of the correlated closed orbitals, one column each.
+    pub closed: Matrix,
+    /// The energies of the correlated closed orbitals in Eₕ.
+    pub closed_energies: Vec<f64>,
+    /// The coefficients of the open orbitals, which hold one electron with spin up each.
+    pub open: Matrix,
+    /// The energies of the open orbitals in Eₕ.
+    pub open_energies: Vec<f64>,
+    /// The coefficients of the empty orbitals.
+    pub empty: Matrix,
+    /// The energies of the empty orbitals in Eₕ.
+    pub empty_energies: Vec<f64>,
+}
+
+impl RestrictedOpenOrbitals {
+    /// Splits the orbitals of `result` into the three sets and takes `core` out of the closed ones,
+    /// in the same ways as in [`CorrelatedOrbitals::new`].
+    ///
+    /// # Errors
+    ///
+    /// As for [`CorrelatedOrbitals::new`], where the closed orbitals are the occupied ones.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `core` belongs to a basis with another number of functions.
+    pub fn new(result: &RohfResult, core: &FrozenCore) -> Result<Self, FrozenCoreError> {
+        let orbitals = &result.orbitals;
+        let of = |indices: &[usize]| {
+            let energies = indices.iter().map(|&i| orbitals.energies()[i]).collect();
+            (orbitals.coefficients_of(indices), energies)
+        };
+        let is_empty = |i: &usize| !result.closed.contains(i) && !result.open.contains(i);
+        let closed = CorrelatedOrbitals::new(orbitals, &result.closed, core)?;
+        let (open, open_energies) = of(&result.open);
+        let (empty, empty_energies) = of(&(0..orbitals.len()).filter(is_empty).collect::<Vec<_>>());
+        Ok(Self {
+            closed: closed.occupied,
+            closed_energies: closed.occupied_energies,
+            open,
+            open_energies,
+            empty,
+            empty_energies,
+        })
+    }
+
+    /// Returns the occupied and empty orbitals of spin up and of spin down.
+    ///
+    /// The closed orbitals come before the open ones, which are occupied for spin up, and the open
+    /// ones before the empty ones for spin down. Unlike those of
+    /// [`CorrelatedOrbitals::semicanonical`], the Fock matrix of a spin is not diagonal within its
+    /// occupied and empty orbitals.
+    pub fn of_spins(&self) -> [CorrelatedOrbitals; 2] {
+        [
+            CorrelatedOrbitals {
+                occupied: side_by_side(&self.closed, &self.open),
+                occupied_energies: [self.closed_energies.as_slice(), &self.open_energies].concat(),
+                empty: self.empty.clone(),
+                empty_energies: self.empty_energies.clone(),
+            },
+            CorrelatedOrbitals {
+                occupied: self.closed.clone(),
+                occupied_energies: self.closed_energies.clone(),
+                empty: side_by_side(&self.open, &self.empty),
+                empty_energies: [self.open_energies.as_slice(), &self.empty_energies].concat(),
+            },
+        ]
     }
 }
 

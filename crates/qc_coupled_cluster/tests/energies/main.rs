@@ -16,6 +16,7 @@ use qc_coupled_cluster::{
     CcsdSettings,
     rhf_ccsd,
     rohf_ccsd,
+    rohf_rccsd,
     uhf_ccsd,
 };
 use qc_hartree_fock::{
@@ -63,6 +64,8 @@ use qc_utils::memory::{
 // Generated file, kept as written so that regeneration gives no diff.
 #[rustfmt::skip]
 mod reference_values;
+#[rustfmt::skip]
+mod restricted_reference_values;
 
 use reference_values::{
     CH2_CC_PVDZ,
@@ -85,6 +88,15 @@ use reference_values::{
     ROHF_O2_CC_PVDZ,
     ROHF_OH_CC_PVDZ,
     ROHF_OH_FITTED,
+};
+use restricted_reference_values::{
+    FROZEN_RCCSD_CH2_CANONICAL,
+    FROZEN_RCCSD_CH2_ROTATED,
+    FROZEN_RCCSD_OH_CANONICAL,
+    FROZEN_RCCSD_OH_ROTATED,
+    RCCSD_CH2,
+    RCCSD_O2,
+    RCCSD_OH,
 };
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
@@ -171,6 +183,8 @@ enum Method {
     Rhf,
     Uhf,
     Rohf,
+    /// ROHF with restricted amplitudes.
+    RohfRestricted,
 }
 
 /// The Hartree–Fock energy and the CCSD solution, both tightly converged, with the integrals `eri`
@@ -202,6 +216,11 @@ fn solve<J: JkBuilder>(
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
             let reference = result.with_fock_matrices(system, jk);
             (result.energy, rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
+        }
+        Method::RohfRestricted => {
+            let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
+            let reference = result.with_fock_matrices(system, jk);
+            (result.energy, rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
         }
     }
 }
@@ -248,6 +267,58 @@ fn test_restricted_open_oxygen_vs_pyscf() {
     ROHF_O2_CC_PVDZ.check("O2", restricted_open(&molecule, &basis, &symmetry));
 }
 
+/// The ROHF energy and the solution of CCSD with restricted amplitudes, both tightly converged.
+fn spin_restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
+    let (system, mut jk) = setup(molecule, basis, symmetry);
+    solve(
+        Method::RohfRestricted,
+        &system,
+        &mut jk,
+        |jk| jk.eri().into(),
+        &FrozenCore::none(),
+    )
+}
+
+#[test]
+fn test_restricted_amplitudes_vs_projected_pyscf() {
+    for (name, reference) in [("OH", &RCCSD_OH), ("CH2", &RCCSD_CH2)] {
+        let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+        reference.check(name, spin_restricted(&molecule, &basis, &Symmetry::None));
+    }
+}
+
+#[test]
+fn test_restricted_amplitudes_of_oxygen_vs_projected_pyscf() {
+    let (molecule, basis) = RCCSD_O2.system(CC_PVDZ_HCNO);
+    RCCSD_O2.check("O2", spin_restricted(&molecule, &basis, &Symmetry::detect(&molecule, &basis)));
+}
+
+#[test]
+fn test_restricted_amplitudes_without_restriction() {
+    // Closed shells: the amplitudes of unrestricted CCSD already fulfil the conditions.
+    let (molecule, basis) = H2O_STO_3G.system(STO_3G);
+    H2O_STO_3G.check("H2O", spin_restricted(&molecule, &basis, &Symmetry::None));
+    // Only open shells: no amplitude is restricted.
+    let atoms = [("H", [0.0, 0.0, 0.0]), ("H", [0.0, 0.0, 3.0])];
+    let (molecule, basis) = system(&atoms, 3, CC_PVDZ_HCNO);
+    let (_, computed) = spin_restricted(&molecule, &basis, &Symmetry::None);
+    let (_, expected) = restricted_open(&molecule, &basis, &Symmetry::None);
+    assert!(expected.correlation_energy < -1e-4);
+    assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-10);
+}
+
+#[test]
+fn test_restricted_amplitudes_of_distant_molecules() {
+    // H2 with an H atom 100 bohr away, which has no correlation energy of its own.
+    let atoms = [("H", [0.0; 3]), ("H", [0.0, 0.0, 1.4]), ("H", [0.0, 100.0, 0.0])];
+    let (hydrogen, basis) = system(&atoms[..2], 1, CC_PVDZ_HCNO);
+    let (_, alone) = restricted(&hydrogen, &basis, &Symmetry::None);
+    let (all, basis) = system(&atoms, 2, CC_PVDZ_HCNO);
+    let (_, together) = spin_restricted(&all, &basis, &Symmetry::None);
+    assert!(alone.correlation_energy < -0.03, "{alone:?}");
+    assert_approx_eq!(abs => together.correlation_energy, alone.correlation_energy, 1e-9);
+}
+
 #[test]
 fn test_frozen_core_vs_pyscf() {
     for (method, canonical, rotated) in [
@@ -255,6 +326,8 @@ fn test_frozen_core_vs_pyscf() {
         (Method::Uhf, &FROZEN_OH_CANONICAL, &FROZEN_OH_ROTATED),
         (Method::Rohf, &FROZEN_ROHF_OH_CANONICAL, &FROZEN_ROHF_OH_ROTATED),
         (Method::Rohf, &FROZEN_ROHF_CH2_CANONICAL, &FROZEN_ROHF_CH2_ROTATED),
+        (Method::RohfRestricted, &FROZEN_RCCSD_OH_CANONICAL, &FROZEN_RCCSD_OH_ROTATED),
+        (Method::RohfRestricted, &FROZEN_RCCSD_CH2_CANONICAL, &FROZEN_RCCSD_CH2_ROTATED),
     ] {
         let (molecule, basis) = canonical.system(CC_PVDZ_HCNO);
         let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);

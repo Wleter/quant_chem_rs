@@ -25,6 +25,7 @@ use qc_orbital_integrals::{
     EriSource,
     FrozenCore,
     FrozenCoreError,
+    RestrictedOpenOrbitals,
 };
 use qc_utils::memory::{
     MemoryBudget,
@@ -33,7 +34,11 @@ use qc_utils::memory::{
 use thiserror::Error;
 
 use crate::closed_shell::ClosedShellEquations;
-use crate::equations::CcsdEquations;
+use crate::equations::{
+    Amplitudes,
+    CcsdEquations,
+};
+use crate::restricted_open_shell::RestrictedOpenShellEquations;
 use crate::spin_tensor::SpinTensor;
 
 /// When the CCSD iterations stop.
@@ -319,8 +324,8 @@ pub fn uhf_ccsd<'a>(
 ///
 /// The amplitudes of both spins are independent, as in [`uhf_ccsd`]. Several other definitions of
 /// CCSD exist for such a solution, which restrict the amplitudes to keep the total spin of the wave
-/// function and give slightly different energies. The Fock matrices have elements between occupied
-/// and empty orbitals, which enter the equations.
+/// function and give slightly different energies, among them that of [`rohf_rccsd`]. The Fock
+/// matrices have elements between occupied and empty orbitals, which enter the equations.
 ///
 /// The orbitals of `core` are left out of the closed orbitals (see
 /// [`CorrelatedOrbitals::semicanonical`]), so they are the same for both spins. `eri` must have the
@@ -345,20 +350,78 @@ pub fn rohf_ccsd<'a>(
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
-    let solution = solve(&equations, settings)?;
+    solve_restricted_open(&equations, [&alpha, &beta], eri, settings)
+}
+
+/// Returns the partially spin-restricted CCSD correlation energy (RCCSD) of the restricted
+/// open-shell Hartree–Fock solution `reference` (see
+/// [`RohfResult::with_fock_matrices`](qc_hartree_fock::RohfResult::with_fock_matrices)).
+///
+/// The amplitudes of both spins are not independent as in [`rohf_ccsd`], but restricted so that
+/// `S₊ T|0⟩ = 0`, where `S₊` raises the spin of an electron and `|0⟩` is the Hartree–Fock
+/// determinant (Knowles, Hampel and Werner, <https://doi.org/10.1063/1.465990>). The linear terms of
+/// the wave function `exp(T)|0⟩` then have the total spin of the determinant, but its products of
+/// amplitudes still don't have it exactly. This is the RCCSD method of Molpro.
+///
+/// The energy is usually a little higher than that of [`rohf_ccsd`], by 0.06 mEₕ for OH at its
+/// equilibrium distance in cc-pVDZ. For a closed shell both are that of [`rhf_ccsd`], and without
+/// closed orbitals they are the same too.
+///
+/// # Method
+///
+/// The equations over spin orbitals are those of [`rohf_ccsd`], but over orbitals common to both
+/// spins, whose Fock matrices are not diagonal. In each iteration, what is left of them is
+/// projected on the space of the restricted amplitudes. The solution doesn't depend on how the
+/// closed, open and empty orbitals are chosen within each of the three sets. Time and memory are
+/// those of [`rohf_ccsd`], although there are fewer independent amplitudes.
+///
+/// The orbitals of `core` are left out of the closed orbitals. `eri` must have the integrals over
+/// the basis functions of `reference`.
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+pub fn rohf_rccsd<'a>(
+    reference: &RohfReference<'_>,
+    core: &FrozenCore,
+    eri: impl Into<EriSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdResult, CcsdError> {
+    let eri = eri.into();
+    let focks = [&reference.fock_alpha, &reference.fock_beta];
+    let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
+    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget)?;
+    solve_restricted_open(&equations, [&alpha, &beta], eri, settings)
+}
+
+/// Solves `equations` for the given orbitals of spin up and spin down of a restricted open-shell
+/// solution, and returns the result with the T₁ diagnostic for such solutions.
+fn solve_restricted_open<'a>(
+    equations: &impl Equations<Amplitudes = Amplitudes<'a>>,
+    orbitals: [&CorrelatedOrbitals; 2],
+    eri: EriSource<'_>,
+    settings: &CcsdSettings,
+) -> Result<CcsdResult, CcsdError> {
+    let solution = solve(equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
     Ok(CcsdResult {
-        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, [&alpha, &beta], &overlap),
-        ..solution.result(&equations)
+        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, orbitals, &overlap),
+        ..solution.result(equations)
     })
 }
 
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].
 ///
-/// `orbitals` are the semi-canonical ones of spin up and spin down, which differ, and `overlap` is
-/// the overlap matrix of the basis functions. The closed orbitals are those occupied by spin down,
-/// the orbitals empty for both spins those empty for spin up. The amplitudes of the other spin are
-/// projected on them, and what the projection leaves out belongs to the open orbitals.
+/// `orbitals` are those of spin up and spin down, which may differ within the closed, open and
+/// empty ones, and `overlap` is the overlap matrix of the basis functions. The closed orbitals are
+/// those occupied by spin down, the orbitals empty for both spins those empty for spin up. The
+/// amplitudes of the other spin are projected on them, and what the projection leaves out belongs
+/// to the open orbitals.
 fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
     let [alpha, beta] = orbitals;
     let n_electrons = alpha.occupied.ncols() + beta.occupied.ncols();
@@ -390,7 +453,9 @@ pub(crate) trait Equations {
     /// Returns the number of correlated electrons.
     fn n_electrons(&self) -> usize;
 
-    /// Returns the amplitudes of first-order perturbation theory. Their energy is that of MP2.
+    /// Returns the amplitudes from which the iterations start, those of first-order perturbation
+    /// theory. Their energy is that of MP2 if the Fock matrix is diagonal within the occupied and
+    /// within the empty orbitals.
     fn first_order_amplitudes(&self) -> Result<Self::Amplitudes, MemoryError>;
 
     /// Returns the correlation energy of `amplitudes` in Eₕ.
@@ -440,7 +505,7 @@ fn solve<E: Equations>(equations: &E, settings: &CcsdSettings) -> Result<Solutio
     let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history));
     let mut amplitudes = equations.first_order_amplitudes()?;
     let mut energy = equations.energy(&amplitudes)?;
-    debug!("CCSD: MP2 correlation energy {energy:.10} Eₕ");
+    debug!("CCSD: correlation energy {energy:.10} Eₕ of the first-order amplitudes");
     let (mut iterations, mut energy_change, mut amplitude_change) = (0, f64::INFINITY, f64::INFINITY);
     while iterations < convergence.max_iterations {
         iterations += 1;

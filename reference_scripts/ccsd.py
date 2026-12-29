@@ -60,10 +60,9 @@ def t1_diagnostic(solver: ccsd.CCSDBase) -> float:
     return diagnostic
 
 
-def restricted_open_t1_diagnostic(solver: ccsd.CCSDBase) -> float:
-    """Returns the T₁ diagnostic of `solver`, whose orbitals are the same for both spins: first the closed, then the
-    open and then the empty ones."""
-    alpha, beta = spin_blocks(solver)
+def restricted_open_t1_diagnostic(alpha: np.ndarray, beta: np.ndarray) -> float:
+    """Returns the T₁ diagnostic for the singles amplitudes of both spins, over orbitals that are the same for both:
+    first the closed, then the open and then the empty ones."""
     n_closed, n_open = len(beta), len(alpha) - len(beta)
     total = np.sum((alpha[:n_closed] + beta[:, n_open:]) ** 2)
     total += 2 * np.sum(beta[:, :n_open] ** 2) + 2 * np.sum(alpha[n_closed:] ** 2)
@@ -122,7 +121,7 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
         assert abs(correlation - exact_correlation) < 1e-10, name
         correlation = exact_correlation
     restricted_open = isinstance(mf, scf.rohf.ROHF)
-    diagnostic = restricted_open_t1_diagnostic(solver) if restricted_open else t1_diagnostic(solver)
+    diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
     print_reference(name, description, mf.mol, atoms, hartree_fock, correlation, diagnostic)
 
 
@@ -146,7 +145,7 @@ def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n
             solver = cc.UCCSD(unrestricted, frozen=indices, mo_coeff=orbitals)
         correlation = solve_ccsd(name, solver)
         restricted_open = isinstance(mf, scf.rohf.ROHF)
-        diagnostic = restricted_open_t1_diagnostic(solver) if restricted_open else t1_diagnostic(solver)
+        diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
         text = f"{description}, {way} core."
         print_reference(f"FROZEN_{name}_{way.upper()}", text, mol, atoms, hartree_fock, correlation, diagnostic)
 

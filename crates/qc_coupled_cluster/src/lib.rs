@@ -3,7 +3,10 @@
 //!
 //! - [`rhf_ccsd`] computes the correlation energy for a restricted Hartree–Fock solution.
 //! - [`uhf_ccsd`] computes it for an unrestricted one.
-//! - [`rohf_ccsd`] computes it for a restricted open-shell one.
+//! - [`rohf_ccsd`] computes it for a restricted open-shell one, with independent amplitudes of both
+//!   spins.
+//! - [`rohf_rccsd`] does the same with amplitudes restricted to keep the total spin as far as
+//!   possible.
 //!
 //! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons. The integrals
 //! over basis functions are exact or products of vectors, see
@@ -33,6 +36,7 @@ mod closed_shell;
 mod equations;
 mod integrals;
 mod ladder;
+mod restricted_open_shell;
 mod spin_tensor;
 
 pub use ccsd::{
@@ -42,5 +46,6 @@ pub use ccsd::{
     CcsdSettings,
     rhf_ccsd,
     rohf_ccsd,
+    rohf_rccsd,
     uhf_ccsd,
 };

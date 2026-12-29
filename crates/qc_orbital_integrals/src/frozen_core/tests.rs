@@ -258,6 +258,31 @@ fn test_semicanonical_orbitals() {
                 );
             }
 
+            // The orbitals common to both spins diagonalise the mean Fock matrix, and span the same
+            // spaces as those of each spin.
+            let common = RestrictedOpenOrbitals::new(&result, &core).unwrap();
+            let mean = Matrix::from_fn(system.n_functions(), system.n_functions(), |i, j| {
+                0.5 * (reference.fock_alpha[(i, j)] + reference.fock_beta[(i, j)])
+            });
+            for (c, energies, n) in [
+                (&common.closed, &common.closed_energies, n_closed),
+                (&common.open, &common.open_energies, 2),
+                (&common.empty, &common.empty_energies, system.n_functions() - 5),
+            ] {
+                let expected = Matrix::from_fn(n, n, |i, j| if i == j { energies[i] } else { 0.0 });
+                assert_approx_eq!(abs mat => c.transpose() * &mean * c, expected, 1e-10, "{case}");
+            }
+            for (common, semicanonical) in common.of_spins().iter().zip(&spins) {
+                assert_eq!(common.occupied_energies.len(), common.occupied.ncols(), "{case}");
+                assert_eq!(common.empty_energies.len(), common.empty.ncols(), "{case}");
+                for (c, other) in [
+                    (&common.occupied, &semicanonical.occupied),
+                    (&common.empty, &semicanonical.empty),
+                ] {
+                    assert_approx_eq!(abs mat => c * c.transpose(), other * other.transpose(), 1e-11, "{case}");
+                }
+            }
+
             // Spin up occupies all orbitals that spin down occupies, so the core is the same.
             let shared = spins[0].occupied.transpose() * system.overlap() * &spins[1].occupied;
             assert_approx_eq!(abs mat => shared.transpose() * &shared, Matrix::identity(n_closed), 1e-12, "{case}");

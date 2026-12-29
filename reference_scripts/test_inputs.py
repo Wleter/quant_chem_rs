@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
-from ccsd import restricted_open_t1_diagnostic, solve_ccsd, t1_diagnostic
+from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic
 from pyscf import cc, df, mp, scf
 from pyscf.mp.romp2 import ROMP2
 from rhf import Atoms
@@ -232,7 +232,7 @@ def h_h2_ccsd_points() -> list[Point]:
         mf = converged_open_shell(atoms, 2, AUG_CC_PVTZ_H_HE, restricted=True)
         solver = cc.CCSD(mf)
         entry = correlated_point(variables, mf, solve_ccsd(f"H + H2 at {variables}", solver))
-        entry["t1_diagnostic"] = restricted_open_t1_diagnostic(solver)
+        entry["t1_diagnostic"] = restricted_open_t1_diagnostic(*spin_blocks(solver))
         points.append(entry)
     return points
 
