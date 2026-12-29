@@ -1,19 +1,22 @@
-<!-- synced: 2361886 -->
+<!-- synced: 846f1e6 -->
 # qc_coupled_cluster
 
-CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
+CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource` for `rhf_ccsd` (M14.6), any `EriSource` for the open shells.
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_iteration`, `qc_matrix` (`EigenError`), `qc_operator` (overlap), `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_integral`, `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
+**Depends on (internal):** `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_matrix`, `qc_operator` (overlap), `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
 
 ## Modules
 
 - `spin_tensor` — `SpinTensor` (blocks of equal spins, D40) and `SpinSum`, which adds terms written as over spin orbitals and does the sums over spin.
 - `integrals` — `⟨pq‖rs⟩` for open shells: the ladder on its own, all other classes from one `HalfTransformed` per spin with the pair (occupied, any); each distinct chemists' integral block is computed once.
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
-- `closed_shell` — the equations over spatial orbitals for RHF (D46), amplitudes over `Tensor4`.
-- `spatial` — shared by `closed_shell` and `restricted_open_shell`: `SpatialIntegrals`, contractions by letters (`SpatialEquations::add`).
-- `ladder` — sums over pairs of empty orbitals: `Ladder` for the closed shell (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
+- `closed_shell` — the equations over spatial orbitals for RHF (D46), every quantity a `BlockTensor` (M14.6). Without symmetry one block by the same code.
+- `spatial_blocks` — `OrbitalSpaces` (tensors and contractions by letters, a bar divides rows and columns: `"ij|ab"`) and `BlockIntegrals`. Its tests have
+  `for_each_symmetry` (2, 4, 8 irreps, irreps without occupied or empty orbitals) and irregular symmetric amplitudes, for the other block tests too.
+- `block_ladder` — `BlockLadder`, the ladder of the closed shell in blocks (D47 B). `PairSpace` orders the pairs.
+- `spatial` — the dense counterpart for `restricted_open_shell`: `SpatialIntegrals`, contractions by letters (`SpatialEquations::add`).
+- `ladder` — dense sums over pairs of empty orbitals: `Ladder` for RCCSD (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
   half of it, αβ as a plain matrix. Both use `PairIntegrals` and compute integrals in parts with `for_each_pair`.
 - `restricted_open_shell` — RCCSD of Knowles et al. (D52, D53): own equations over one set of spatial orbitals; `projection`: `project` on `S₊ T|0⟩ = 0`. Amplitudes, DIIS and T₁ diagnostic are those of `equations` (3 spin blocks).
 - `ccsd` — public functions and the iteration, generic over the private traits `Equations` and `CcsdAmplitudes`.
@@ -41,12 +44,17 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   cited for the dressed integrals (the author checked the definition in the paper, 2026-12-28); the grouping of terms is ours, checked against `equations` and PySCF.
 - `ladder`: built from `HalfTransformed` `(ij|db)` for a third of the orbitals `d` at a time (vectors: all; fewer if the budget is tight) and pairs `b ≥ d`. `d` is transformed
   first, so parts repeat only the reading of the integrals. Pairs `ab` are stored with `a` running fastest for each `b`, so that `(ac|bd)` is added in contiguous runs.
+- `BlockLadder`: per product `g` of the irreps of `ab` and per sign one symmetric matrix. Pairs of irreps `A > B` are full rectangles in both, `A = B` the triangles; `a` runs fastest. Exact blocks: `BlockHalfTransformed` for a third of the
+  sorted orbitals `d` at a time, `b ≥ d`, then the whole `(ac|db)` of the part is in memory (dense: only that for one `b`), so the scratch is up to twice as large. `Plain` sources use `for_each_pair` of `ladder`.
+- `BlockIntegrals`: `(bd|kc)` in three orders with several irreps (D63): `bd|kc`, `d|bkc`, `cd|kb`; the second is left out if the empty orbitals have one irrep, because it is then the first one.
+  From blocks there are two half transformations, `ov` and `oo`, since the orbitals of a set have to be sorted by irrep; from plain integrals one, as below.
+- Two contractions with `o V³` integrals still copy them in blocks in every iteration: `t_i^d (ac|kd)` (sum over the empty orbital of the pair with `k`, no order of D63 has it) and `u_ki^cd (ad|kc)` (sum over `cdk`). See the todo list.
 - `SpatialIntegrals`: all other classes share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
   need no reordered copies. Quantities with two occupied and two empty orbitals are in the order `iajb` as matrices over pairs (`PairAmplitudes`).
 - `Y_iakc = t_i^d (ad|kc)` is used three times: in F_bc (trace), in D and as the term `t_i^c (ac|jb)`.
 - Buffers of the contractions are not reused: allocating and zeroing them is about 4 % of the time (M11.9 profile).
   Order of the factors: `τ(ij, cd) · V(cd, ab)`; with the integrals first it took up to twice as long.
-- `closed_shell`: singles are a plain `Matrix`, not counted in the memory budget.
+- `closed_shell`: everything is counted in the memory budget, singles and the matrices of the Fock operator too.
 
 - DIIS: iterate = amplitudes from the equations, error = their change. Scalar products count each distinct amplitude once (`multiplicities`) for
   spin orbitals; for the closed shell weight 2 for singles and 1 for `t_ij^ab`, without the equal-spin pairs, so RHF and UHF may need different numbers of iterations. The energy tested for convergence is that before the extrapolation.
@@ -63,6 +71,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   Iterations at 1e-10 / 1e-11, `rohf_ccsd` / `rohf_rccsd`: OH 19 / 14, at 2.75, 3.66 and 5 bohr 25 / 18, 29 / 30, 35 / 31, CH2 18 / 16, O2 17 / 16, N 12 / 10; same time per iteration.
 - `integrals` vs. every term transformed on its own by `transform` (1e-13), exact and Cholesky, also without occupied or empty orbitals of a spin.
 - `ladder` vs. the plain contraction (1e-12), closed and open shell (there against `SpinSum::add_product` with all `⟨ef‖ab⟩`), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
+- Blocks vs. one block of the same orbitals, 2, 4 and 8 irreps, irregular orbitals and symmetric amplitudes, irreps without occupied or empty orbitals (1e-12): all integrals, energy, norms, new amplitudes; `BlockLadder` vs. the
+  plain contraction, the same integrals for every budget. Whole energies with detected symmetry vs. none (1e-10, equal iterations) for H2O, N2, CO, He–H2, without and with frozen core both ways; H2O, N2, CO also vs. PySCF (1e-9), also tilted.
 - `closed_shell` vs. `CcsdEquations::unrestricted`: energy, norms and new amplitudes (1e-13) for first-order and irregular amplitudes, 1–3 occupied orbitals.
 - `restricted_open_shell` vs. `CcsdEquations::with_coupling` plus the terms of `f_mi`, `f_ae`, both projected (1e-12): energy, first order, all terms, irregular amplitudes, orbitals and Fock matrices, 8 cases with 0–3 closed, 0–2 open, 0–3 empty.
 - PySCF 2.15.1 (1e-9): H2O STO-3G and cc-pVDZ, OH, CH2, O2 (D∞h) cc-pVDZ, each UHF and ROHF. Frozen 1s, both ways: H2O RHF, OH UHF and ROHF, CH2 ROHF. Fitted integrals: H2O RHF, OH UHF and
@@ -71,6 +81,18 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - T₁ diagnostic vs. PySCF amplitudes (1e-8), ROHF with common orbitals of both spins (no projection) and with a frozen core. Energy errors at 1e-7 / 1e-9 with DIIS: at most 4e-10 Eₕ (H2O, OH, CH2, O2).
 
 ## Performance
+
+M14.6, RHF, criterion, 1 thread, 2026-12-29, load ~4, `EriBlocks` with one irrep → with those of the molecule:
+
+| System | Setup | Setup + 5 iterations | One iteration (fastest of 12) | Integrals | of it third order of `(bd\|kc)` |
+|---|---|---|---|---|---|
+| He–H2 plane, aug-cc-pVTZ | 403 → 172 ms | 457 → 240 ms | 10.0 → 6.2 ms | 90.8 → 49.0 MB | 2.5 MB |
+| He2, aug-cc-pVTZ | 59 → 6.6 ms | 80 → 14 ms | 2.8 → 0.91 ms | 18.0 → 2.6 MB | 0.19 MB |
+| N2, cc-pVDZ | 7.1 → 1.7 ms | 25 → 14 ms | 2.6 → 2.2 ms | 2.59 → 0.42 MB | 0.07 MB |
+
+Ladder per iteration: 4.6 → 1.4, 0.72 → 0.061, 0.16 → 0.13 ms. What is left for N2 is the work per sub-block (up to 512) of about 45 contractions, not products.
+Setup of He–H2 in blocks, ladder 145 ms: first halves 51, second halves 68, adding to the pairs 18 ms. With one irrep `EriBlocks` is slower than `EriTensor` (He–H2 setup 339 ms).
+From `EriTensor` against 0f72195, `bench_compare.sh`, new / old: 1 water 5 iterations 1.07 (spread 1.4), 2 waters setup 0.96, 5 iterations 0.99, He–H2 0.83 and 0.96, Cholesky setup 0.91 and 0.97.
 
 M11.13, criterion, 1 thread, 2026-12-29, both builds run alternately (load ~4), before (7d71946) → after:
 

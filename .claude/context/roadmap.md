@@ -172,7 +172,8 @@ Comes before M12.
      `BlockHalfTransformed`, both halves 1.9 times (2 irreps) to 9 times (8 irreps) faster than plain; not used yet.
   5b. [x] MP2 from integrals in blocks (D60): RHF, UHF, ROHF. (done: 0f72195)
      Vectors go through the same energy code as one block until 7.
-  6. [ ] Closed-shell CCSD with its ladder. `vvov` in three orders (D63); report its share of the memory.
+  6. [x] Closed-shell CCSD with its ladder. `vvov` in three orders (D63). (done: 846f1e6)
+     CCSD step He–H2 495 → 250 ms, He2 90 → 16 ms, one block up to 8 % slower than the dense code before; integrals 91 → 49 and 18 → 2.6 MB, of which the third `vvov` order is 2.5 MB for He–H2.
   7. [ ] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks: transformation and J/K.
   8. [ ] RCCSD.
   9. [ ] UHF and ROHF-UCCSD.

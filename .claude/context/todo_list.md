@@ -41,6 +41,9 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
+- [ ] **qc_coupled_cluster** `src/closed_shell.rs` — in blocks, two contractions copy `o V³` integrals in every iteration: `u_ki^cd (ad|kc)` (2.2 ms) and `t_i^d (ac|kd)` (1.0 ms) of 6–8 ms for He–H2 aug-cc-pVTZ.
+  The first is also the trace of `Σ_cd τ_ij^cd (kc|bd)`, which is computed anyway: `Σ_k (2 Z_kika − Z_ikka)` gives it together with the part of `t_i^c F_ac` with `(ac|kd)` integrals. The second needs `(ac|kd)` divided `ack|d`;
+  this order could replace `bd|kc` of D63, because the sum over `kd` in `F_bc` is the trace of the second contraction. No more memory. (found: 0f72195)
 
 ## Planned work (author's requests)
 
