@@ -106,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–11 done; next 12, ladder over pairs for UHF and ROHF |
+| M11 CCSD | agreed (2026-12-27), increments 1–12 done; next 13, setup of UHF and ROHF |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -309,7 +309,8 @@ threads, restart from the amplitudes of the previous scan point.
   10. [x] Design of open-shell CCSD (author, 2026-12-28, instead of the ladder without `V⁴` numbers, now F38 for later). Agreed: D51–D56, numbers there.
   11. [x] One frozen core for both spins in RMP2 and ROHF-UCCSD, from the closed ROHF orbitals, both separations (D56). Reference values regenerated, projection for T₁ exact. (done: 67e5410)
       Deviation: `rohf_mp2` and `rohf_ccsd` take `RohfReference` (solution and Fock matrices), because the semi-canonical rotation comes after the core is known; 14 needs the common orbitals too.
-  12. [ ] Ladder over pairs for UHF and ROHF: αα and ββ antisymmetric, `(ac|bd)` for αβ stored once (D51); 1.5 instead of 3 `V⁴` numbers. Compared with the plain contraction.
+  12. [x] Ladder over pairs for UHF and ROHF: αα and ββ antisymmetric, `(ac|bd)` for αβ stored once (D51); 1.5 instead of 3 `V⁴` numbers. Compared with the plain contraction. (done: 7d71946)
+      The αβ and ββ integrals already share one `HalfTransformed`, so 13 concerns the other classes. He–H2 aug-cc-pVTZ UHF: setup 1.8, iterations 1.6 times faster; two waters 1.2 and 1.1.
   13. [ ] Setup of UHF and ROHF: `HalfTransformed` for classes with the same pair, storage orders without copies (todo).
   14. [ ] RCCSD by projection on `S₊ T|0⟩ = 0` in the spin-orbital code (D52, D53), over orbitals common to both spins; the probe as reference script (D55), checked with the published energies.
   15. [ ] `variant` in the input (D54), output, scans.

@@ -1,4 +1,4 @@
-<!-- synced: 67e5410 -->
+<!-- synced: 7d71946 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
@@ -12,7 +12,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `integrals` — `⟨pq‖rs⟩` from `transform`; each distinct chemists' integral block is transformed once.
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
 - `closed_shell` — the equations over spatial orbitals for RHF (D46), with own integrals and amplitudes over `Tensor4`; nothing of `spin_tensor` except `Space::of`.
-- `ladder` — `Σ_cd (ac|bd) τ_ij^cd` for the closed shell (D47 B): `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only.
+- `ladder` — sums over pairs of empty orbitals: `Ladder` for the closed shell (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
+  half of it, αβ as a plain matrix. Both use `PairIntegrals` and compute integrals in parts with `for_each_pair`.
 - `ccsd` — public functions and the iteration, generic over the private traits `Equations` and `CcsdAmplitudes`.
 
 ## Conventions and invariants
@@ -21,6 +22,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `SpinSum` takes the permutations explicitly (`"ab"` = `P(ab)`). A term must be antisymmetric in the pairs not named, nothing checks this.
   Same-spin blocks are antisymmetrised once in `finish`, so terms without a permutation get 1/2 per pair internally.
 - Spin assignments that give the same matrix product are merged by comparing the stored blocks and labels.
+- `OpenShellLadder` adds directly to `SpinSum::blocks_mut`: for equal spins only the elements `i > j`, `a > b`, `finish` makes the others. The αβ block needs no copies. β integrals (`αβ` and `ββ`) share the transformed pair `bf`.
 - `W_abef` is never formed: `¼ τ τ ⟨mn‖ef⟩` is in `W_mnij` with 1/2, the `t_m^b` part in `Z_mbij`.
 - `closed_shell`: integrals dressed with T₁, `a → a − Σ_k t_k^a k` in the first and `i → i + Σ_c t_i^c c` in the second index of a pair. Dressed `vvov` and `vvvv` are
   never formed, their parts are in `τ` and `Z_kbij`. Terms `X_ij^ab + X_ji^ba` are computed once (`half_of_doubles`). The equations were derived here; Koch et al. is
@@ -44,7 +46,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Verification
 
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
-- `ladder` vs. the plain contraction (1e-12), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
+- `ladder` vs. the plain contraction (1e-12), closed and open shell (there against `SpinSum::add_product` with all `⟨ef‖ab⟩`), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
 - `closed_shell` vs. `CcsdEquations::unrestricted`: energy, norms and new amplitudes (1e-13) for first-order and irregular amplitudes, 1–3 occupied orbitals.
 - PySCF 2.15.1 (1e-9): H2O STO-3G and cc-pVDZ, OH, CH2, O2 (D∞h) cc-pVDZ, each UHF and ROHF. Frozen 1s, both ways: H2O RHF, OH UHF and ROHF, CH2 ROHF. Fitted integrals: H2O RHF, OH UHF and
   ROHF. Cholesky vs. exact within the threshold for 1e-4, 1e-6, 1e-8. H2 cc-pVDZ = full CI, RHF and UHF. `reference_scripts/ccsd.py` also checks Crawford project 5.
@@ -52,6 +54,15 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - T₁ diagnostic vs. PySCF amplitudes (1e-8), ROHF with common orbitals of both spins (no projection) and with a frozen core. Energy errors at 1e-7 / 1e-9 with DIIS: at most 4e-10 Eₕ (H2O, OH, CH2, O2).
 
 ## Performance
+
+M11.12, criterion, 1 thread, 2026-12-29, both builds run alternately (load ~4), before (97486dd) → after, UHF. RHF unchanged:
+
+| System | Setup | Setup + 5 iterations | One iteration |
+|---|---|---|---|
+| 2 waters, cc-pVDZ | 444 → 372 ms | 1592 → 1413 ms | 230 → 208 ms |
+| He–H2, aug-cc-pVTZ | 2145 → 1185 ms | 2664 → 1500 ms | 104 → 63 ms |
+
+UHF stores 1.5 instead of 3 `V⁴` numbers for the ladder. Timings drift by 20 % between runs on this machine: compare builds alternately.
 
 M11.8 (9f31987) → M11.9, criterion, 1 thread, 2026-12-28, other load ~5, so only the ratios count, RHF:
 
@@ -83,7 +94,7 @@ Ladder alone (minimum of 15, ms, random numbers), plain → pairs (M11.8):
 | pairs | 2.0 | 5.0 | 8.5 | 0.07 | 2.9 |
 
 Whole calculation, setup + 5 iterations, M11.7 → M11.8 on a busier machine (only the ratios count): 1 water 20.8 → 19.3 ms, 2 waters 570 → 443 ms, He–H2 1025 → 925 ms; setup unchanged within noise.
-Memory for He–H2 (converged, all tensors): works with 0.6 `V⁴` numbers (2.7 times slower) and at full speed from 0.7 on; M11.7 needed 2.0. UHF needs `3 V⁴`.
+Memory for He–H2 (converged, all tensors): works with 0.6 `V⁴` numbers (2.7 times slower) and at full speed from 0.7 on; M11.7 needed 2.0.
 
 Before M11.7:
 
