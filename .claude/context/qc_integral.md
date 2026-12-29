@@ -1,14 +1,14 @@
-<!-- synced: 725869f -->
+<!-- synced: c370d4d -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
 D1, M2/M3), pure atomic units at the interface. Entry points, all over a `qc_shell::AoBasis`:
-`EriTensor::compute`, `EriFactors::cholesky`, `EriFactors::density_fitting`, `nuclear_attraction`, `gaussian_charge_attraction`, `gaussian_potential`; also `boys_reference`,
+`EriTensor::compute`, `EriBlocks::compute` (over a `SymmetryAdaptedBasis`), `EriFactors::cholesky`, `EriFactors::density_fitting`, `nuclear_attraction`, `gaussian_charge_attraction`, `gaussian_potential`; also `boys_reference`,
 `BoysTable`. The attraction functions are public for `qc_operator::Potential`, which other crates use
 instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_core_potential`; overlap and kinetic energy are in `qc_operator` only.
 
-**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_utils` (feature `memory`; test macros)
-(dev: `criterion`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`), `qc_coupled_cluster`
+**Depends on (internal):** `qc_shell`, `qc_matrix`, `qc_symmetry`, `qc_tensor` (`IndexSpace` only), `qc_utils` (feature `memory`; test macros)
+(dev: `criterion`, `qc_basis` with `test-utils`) · **Used by:** `qc_operator`, `qc_core_potential`, `qc_jk`, `qc_calculation` (dev: `qc_hartree_fock`, `qc_properties`), `qc_coupled_cluster`
 
 ## Modules
 
@@ -32,6 +32,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `two_electron` (cfg(test)) — reference kernel `electron_repulsion_quartet([&Shell; 4])`,
   deliberately simple; tests compare `EriKernel` with it.
 - `eri_tensor` — `EriTensor` (packed, screened, budget-reserved), `DEFAULT_SCREENING_THRESHOLD`.
+- `eri_blocks` — `EriBlocks` (M14.3): integrals over symmetry-adapted functions, a packed triangle per product of irreps. No other crate uses it yet.
 - `eri_factors` — `EriFactors` (F19): `M` vectors over packed pairs `i ≥ j`, one constructor per method (`eri_factors/cholesky`, `eri_factors/density_fitting`;
   the generated auxiliary basis of increment 3 only has to make an `AoBasis`).
 - `screened_pairs` (private) — `ScreenedPairs`: all pairs of groups with Schwarz bounds, negligible primitives dropped, and the kernel; shared by
@@ -78,6 +79,10 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
   `L = B W`, `W` from the eigenvectors of `(P|Q)` scaled to a unit diagonal; eigenvalues below 1e-10 are dropped. Only whole pairs `ij` (and primitives)
   are screened, never single `(ij|Q)`: fitting is a projection in the Coulomb norm, so the error stays below the screening threshold, while errors of
   single elements are amplified by `V^{-1/2}`. One group `a` at a time (consecutive rows), scratch `~n_a N N_aux` untracked; the budget holds exactly the vectors.
+- `EriBlocks`: the functions of each shell with definite irreps (`SymmetryAdaptedBasis::shell_functions`) go into the Hermite expansions through `ShellGroup::with_functions`, so the kernel
+  computes integrals over them directly. Only the inversion mixes shells: `PairMap` has, for each pair of groups, the sparse map from products of shell functions to stored products, and
+  `add_block` adds `Cᵀ B C`. Order: functions by irrep, pairs by product of irreps, then by irrep of `p`; rectangles `q` fastest, triangles if both irreps are equal. One irrep = order of `EriTensor`.
+  Storing only `p ≥ q` relies on real functions, to be redone for `m` (D57).
 - `EriTensor<'a>` borrows its `AoBasis` (`basis()`; author, R3), so J/K builders and later
   transformations know which functions the indices mean, and `rhf` can compare bases.
 - Primitive cutoff: per shell pair, the smallest primitive pairs are dropped while the sum of
@@ -125,6 +130,8 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   elements at τ = 1e-12/1e-6/1e-3, each dropped element below τ, the others within
   0.05 τ of the unscreened ones (primitive cutoff); budget holds exactly the tensor
   bytes and releases them on drop, one byte short gives `ExceedsBudget`.
+- `EriBlocks` (τ = 0) vs. `EriTensor` transformed with `U`, all elements, below 2e-14 (tested): N2, tilted N2 and CO, H2O (plane, none), cc-pVDZ, both kinds; CO2, tilted HNO spherical. Zero by symmetry
+  exactly. Documented order; one irrep equals `EriTensor` to 1e-15; screening errors below 4τ on two H2 far apart; budget exact.
 - `EriFactors::cholesky` vs. `EriTensor` (τ = 0), every element below the threshold: two atoms with s, p, d and general contractions 2.5 and 14 bohr
   apart, 1e-2 to 1e-11; mixed kinds up to g, 1e-3 to 1e-9; repeated functions add no vectors; budget exact.
 - `EriFactors::density_fitting`: fitted integrals of H2O cc-pVDZ / cc-pvdz-jkfit vs. PySCF, 300 elements worst 1.7e-14 (tested 1e-13), sum of all 4e-16 rel.;
@@ -191,6 +198,18 @@ systems; the gain is memory (2628 × 560 vs. 3.45 M elements) and is expected in
 Density fitting with cc-pVDZ-JKFIT (2026-12-26, i7-9750H, 1 thread, other load on the machine), exact with default τ / Cholesky 1e-6 / fitting / PySCF
 `df.incore.cholesky_eri`: H2O (N = 24, 116 vectors) 6.9 / 16.4 / 6.6 / 5.2 ms; (H2O)3 (N = 72, 348) 259 / 296 / 104 / 76 ms. With all 12 threads fitting is
 slower (20 and 160 ms), see the todo entry on faer's threads. Not profiled. Possible gain: auxiliary shells of one centre and `l` are separate kernel calls.
+
+`EriBlocks` (`benches/eri_blocks.rs`, 2026-12-29, i7-9750H, 1 thread, load ~5, default τ), `EriTensor` / one block / with symmetry in ms, and memory in MB:
+
+| System | time | memory |
+|---|---|---|
+| He–H2 aug-cc-pVTZ, coordinate plane | 72 / 76 / 71 | 23.3 → 12.0 |
+| the same, tilted plane | 73 / 81 / 88 | 23.3 → 12.0 |
+| He2 aug-cc-pVTZ | 17.7 / 17.4 / 19.5 | 4.7 → 0.62 |
+| N2 cc-pVDZ | 12.7 / 13.7 / 13.5 | 0.66 → 0.09 |
+
+All quartets are still computed (M14.10 saves up to half with g/u). In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
+frame, where they are the standard ones; not done.
 
 Boys (2026-12-16, AMD Ryzen 9 7950X, 1 thread, release), ns per evaluation of `F_0..F_n`:
 

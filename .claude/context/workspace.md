@@ -1,4 +1,4 @@
-<!-- synced: cf52852 -->
+<!-- synced: c370d4d -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -20,7 +20,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
 | `qc_tensor` | Tensors for correlated methods, dense (`Tensor4`) or without zeros by symmetry (`BlockTensor`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
-| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
+| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriBlocks` (symmetry), `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_core_potential` | Effective core potentials: `CorePotential`, integrals of the semi-local and local parts (F20) |
@@ -45,7 +45,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 From the bottom, each crate depends only on earlier ones (exact lists in the crate files):
 1. `qc_utils`, `qc_matrix`
 2. `qc_molecule`, `qc_shell`, `qc_iteration`
-3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis` and `qc_tensor`
+3. `qc_symmetry`, then `qc_tensor`, then `qc_integral`, then `qc_core_potential`, then `qc_basis`
 4. `qc_operator`, `qc_jk`, `qc_scan`
 5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`, then `qc_orbital_integrals`, then `qc_mp2` and `qc_coupled_cluster`
 6. `qc_calculation`, then `qc_cli`
@@ -61,7 +61,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   explicit required `unit`; `.xyz` files are in Å. PySCF uses CODATA 2010 bohr, so PySCF
   reference geometries are given in bohr (D6).
 - Integrals: own McMurchie–Davidson in `qc_integral`, Boys reference + tabulated fast path
-  (D1, D2). Neither `qc_shell` nor `qc_integral` (owns `PointCharge`) knows a molecule type.
+  (D1, D2). Neither `qc_shell` nor `qc_integral` (owns `PointCharge`) uses a molecule type (`qc_integral` depends on `qc_molecule` only through `qc_symmetry`).
 - Basis functions: Cartesian and spherical, kind required per shell (`ShellKind`); computed in
   Cartesian, then transformed (D3).
 - Ordering/normalisation (D4): PySCF/libcint order (Cartesian lexicographic, spherical
@@ -156,7 +156,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).
-- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, so far only the tensors): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
+- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, so far only the tensors and the exact integrals, not used by SCF or CCSD): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
 - Open-shell CCSD (author, 2026-12-28, D51–D56): spin-orbital equations stay for UHF and ROHF; RCCSD of Knowles et al. as `variant: "rohf_rccsd"`, default `rohf_uccsd`;
   one frozen core for both spins, from the closed ROHF orbitals, in all ROHF methods (MP2 too).
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.

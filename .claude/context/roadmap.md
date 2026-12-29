@@ -374,7 +374,8 @@ Comes before M12.
      Coefficients, energies and irreps of a kind of orbitals are now one `OrbitalSet`.
   2. [x] Block tensor and its contractions in `qc_tensor`. (done: cf52852)
      The division into rows and columns is free, not only pair × pair, because a sum over one index of a tensor of pairs needs copies (slower than without symmetry for He–H2).
-  3. [ ] Exact integrals over symmetry-adapted functions, stored in blocks.
+  3. [x] Exact integrals over symmetry-adapted functions, stored in blocks. (done: c370d4d)
+     `EriBlocks` in `qc_integral`, computed directly, without a transformation; same time as `EriTensor`, memory 1/2 to 1/8.
   4. [ ] J/K from these blocks, so that the SCF doesn't need the plain tensor.
   5. [ ] Transformation to orbitals in blocks.
   6. [ ] Closed-shell CCSD with its ladder. Store `vvov` also or only as `(d|akc)` for the sums with `t_i^d`.
