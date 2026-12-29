@@ -114,7 +114,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        let (o, v) = (&alpha.occupied, &beta.empty);
+        let (o, v) = (&alpha.occupied.coefficients, &beta.empty.coefficients);
         Ok(Self {
             integrals: SpatialIntegrals::new(eri, o, v, budget)?,
             focks: focks.map(|fock| Fock {
@@ -124,8 +124,8 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             }),
             orbitals: [alpha, beta],
             counts: OrbitalCounts {
-                occupied: [o.ncols(), beta.occupied.ncols()],
-                empty: [alpha.empty.ncols(), v.ncols()],
+                occupied: [o.ncols(), beta.occupied.len()],
+                empty: [alpha.empty.len(), v.ncols()],
             },
             budget,
         })
@@ -638,7 +638,10 @@ mod tests {
 
     use super::*;
     use crate::equations::CcsdEquations;
-    use crate::equations::tests::basis;
+    use crate::equations::tests::{
+        basis,
+        orbital_set,
+    };
     use crate::spin_tensor::SpinSum;
     use crate::spin_tensor::tests::irregular;
 
@@ -650,15 +653,11 @@ mod tests {
             let set = |orbitals: Range<usize>| {
                 let coefficient = |i: usize, p: usize| (0.4 + 1.3 * i as f64 + 2.9 * (orbitals.start + p) as f64).sin();
                 let energies = orbitals.clone().map(|p| 0.37 * p as f64 - 1.0).collect();
-                (Matrix::from_fn(5, orbitals.len(), coefficient), energies)
+                orbital_set(Matrix::from_fn(5, orbitals.len(), coefficient), energies)
             };
-            let (occupied, occupied_energies) = set(0..n_occupied);
-            let (empty, empty_energies) = set(n_occupied..n_closed + n_open + n_empty);
             CorrelatedOrbitals {
-                occupied,
-                occupied_energies,
-                empty,
-                empty_energies,
+                occupied: set(0..n_occupied),
+                empty: set(n_occupied..n_closed + n_open + n_empty),
             }
         };
         [correlated(n_closed + n_open), correlated(n_closed)]

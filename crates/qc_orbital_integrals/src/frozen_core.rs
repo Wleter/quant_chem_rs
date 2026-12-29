@@ -24,6 +24,7 @@ use qc_scf::{
     Orbitals,
     ScfSystem,
 };
+use qc_symmetry::Irrep;
 use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
 use serde::{
@@ -247,6 +248,101 @@ impl FrozenCore {
     }
 }
 
+/// Orbitals of one kind, such as the empty ones, with their energies and symmetries.
+#[derive(Clone, Debug)]
+pub struct OrbitalSet {
+    /// The coefficients of the orbitals, one column each.
+    pub coefficients: Matrix,
+    /// The energies of the orbitals in Eₕ.
+    pub energies: Vec<f64>,
+    /// The irreps of the orbitals.
+    pub irreps: Vec<Irrep>,
+}
+
+impl OrbitalSet {
+    /// Returns the orbitals with the given `indices`, in this order.
+    fn of(orbitals: &Orbitals, indices: &[usize]) -> Self {
+        Self {
+            coefficients: orbitals.coefficients_of(indices),
+            energies: indices.iter().map(|&i| orbitals.energies()[i]).collect(),
+            irreps: indices.iter().map(|&i| orbitals.labels()[i].symmetry.irrep()).collect(),
+        }
+    }
+
+    /// Returns the number of orbitals.
+    pub fn len(&self) -> usize {
+        self.energies.len()
+    }
+
+    /// Returns whether there are no orbitals.
+    pub fn is_empty(&self) -> bool {
+        self.energies.is_empty()
+    }
+
+    /// Returns these orbitals, followed by those of `other`.
+    fn followed_by(&self, other: &Self) -> Self {
+        let (left, right) = (&self.coefficients, &other.coefficients);
+        let columns = [left.as_slice(), right.as_slice()].concat();
+        Self {
+            coefficients: Matrix::from_column_major(left.nrows(), left.ncols() + right.ncols(), columns),
+            energies: [self.energies.as_slice(), &other.energies].concat(),
+            irreps: [self.irreps.as_slice(), &other.irreps].concat(),
+        }
+    }
+
+    /// Returns the indices of the orbitals of each irrep.
+    fn by_irrep(&self) -> BTreeMap<Irrep, Vec<usize>> {
+        let mut indices: BTreeMap<Irrep, Vec<usize>> = BTreeMap::new();
+        for (i, &irrep) in self.irreps.iter().enumerate() {
+            indices.entry(irrep).or_default().push(i);
+        }
+        indices
+    }
+
+    /// Returns combinations of the orbitals of each irrep, in ascending order of their energies.
+    ///
+    /// `rotation` gets an irrep and the indices of its orbitals, and returns the coefficients of
+    /// the combinations, with a row for each index, and their energies.
+    fn combined_per_irrep(
+        &self,
+        mut rotation: impl FnMut(Irrep, &[usize]) -> Result<SymmetricEigen, EigenError>,
+    ) -> Result<Self, EigenError> {
+        let n_functions = self.coefficients.nrows();
+        let mut combinations = Vec::new();
+        for (irrep, indices) in self.by_irrep() {
+            let SymmetricEigen { values, vectors } = rotation(irrep, &indices)?;
+            let orbitals = Matrix::from_fn(n_functions, indices.len(), |mu, i| self.coefficients[(mu, indices[i])]);
+            let combined = orbitals * vectors;
+            for (column, energy) in values.into_iter().enumerate() {
+                let coefficients = combined.columns(column..column + 1).to_owned();
+                combinations.push((energy, irrep, coefficients));
+            }
+        }
+        combinations.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+        let columns: Vec<&[f64]> = combinations.iter().map(|(.., column)| column.as_slice()).collect();
+        Ok(Self {
+            coefficients: Matrix::from_column_major(n_functions, columns.len(), columns.concat()),
+            energies: combinations.iter().map(|&(energy, ..)| energy).collect(),
+            irreps: combinations.iter().map(|&(_, irrep, _)| irrep).collect(),
+        })
+    }
+
+    /// Returns the combinations of the orbitals that diagonalise `fock`, with its diagonal elements
+    /// as energies.
+    ///
+    /// The elements of `fock` between orbitals of different irreps are not used, so it must have
+    /// the symmetry.
+    fn diagonalizing(&self, fock: &Matrix) -> Result<Self, EigenError> {
+        let within = self.coefficients.transpose() * fock * &self.coefficients;
+        self.combined_per_irrep(|_, indices| block(&within, indices).as_ref().symmetric_eigen())
+    }
+}
+
+/// Returns the rows and columns of `matrix` with the given `indices`.
+fn block(matrix: &Matrix, indices: &[usize]) -> Matrix {
+    Matrix::from_fn(indices.len(), indices.len(), |i, j| matrix[(indices[i], indices[j])])
+}
+
 /// The orbitals of one spin that a correlated method uses: the occupied ones without the frozen
 /// core, and the empty ones.
 ///
@@ -254,14 +350,10 @@ impl FrozenCore {
 /// order, unless they come from [`RestrictedOpenOrbitals::of_spins`].
 #[derive(Clone, Debug)]
 pub struct CorrelatedOrbitals {
-    /// The coefficients of the correlated occupied orbitals, one column each.
-    pub occupied: Matrix,
-    /// The energies of the correlated occupied orbitals in Eₕ.
-    pub occupied_energies: Vec<f64>,
-    /// The coefficients of the empty orbitals, one column each.
-    pub empty: Matrix,
-    /// The energies of the empty orbitals in Eₕ.
-    pub empty_energies: Vec<f64>,
+    /// The correlated occupied orbitals.
+    pub occupied: OrbitalSet,
+    /// The empty orbitals.
+    pub empty: OrbitalSet,
 }
 
 impl CorrelatedOrbitals {
@@ -276,6 +368,9 @@ impl CorrelatedOrbitals {
     ///   eigenvectors with nonzero eigenvalues are taken out, and the rest, which is orthogonal to
     ///   the core, is rotated to orbitals that diagonalise the Fock matrix.
     ///
+    /// Only orbitals of the same irrep are combined. The core has the symmetry of the molecule,
+    /// because it consists of whole shells of all atoms of an element.
+    ///
     /// Rotated orbitals are not eigenfunctions of the Fock matrix, which still couples them to the
     /// frozen orbitals. As the frozen orbitals are left out, so is this coupling.
     ///
@@ -289,22 +384,15 @@ impl CorrelatedOrbitals {
     /// Panics if `core` belongs to a basis with another number of functions, or if an index is out
     /// of range.
     pub fn new(orbitals: &Orbitals, occupied: &[usize], core: &FrozenCore) -> Result<Self, FrozenCoreError> {
-        let energies = |indices: &[usize]| indices.iter().map(|&i| orbitals.energies()[i]).collect::<Vec<_>>();
         let empty: Vec<usize> = (0..orbitals.len()).filter(|i| !occupied.contains(i)).collect();
-        let with_occupied = |coefficients, occupied_energies| Self {
-            occupied: coefficients,
-            occupied_energies,
-            empty: orbitals.coefficients_of(&empty),
-            empty_energies: energies(&empty),
-        };
-
-        let coefficients = orbitals.coefficients_of(occupied);
+        let empty = OrbitalSet::of(orbitals, &empty);
+        let all = OrbitalSet::of(orbitals, occupied);
         let Some(projection) = &core.projection else {
-            return Ok(with_occupied(coefficients, energies(occupied)));
+            return Ok(Self { occupied: all, empty });
         };
         assert_eq!(
             projection.nrows(),
-            coefficients.nrows(),
+            all.coefficients.nrows(),
             "the frozen core and the orbitals must have the same basis"
         );
         let n_core = projection.ncols();
@@ -316,9 +404,9 @@ impl CorrelatedOrbitals {
         }
         let n_correlated = occupied.len() - n_core;
         // Overlaps of the occupied orbitals with the core orbitals.
-        let overlaps = coefficients.transpose() * projection;
+        let overlaps = all.coefficients.transpose() * projection;
         let projector = &overlaps * overlaps.transpose();
-        match core.separation {
+        let occupied = match core.separation {
             CoreSeparation::Canonical => {
                 let mut by_weight: Vec<usize> = (0..occupied.len()).collect();
                 by_weight.sort_by(|&i, &j| projector[(i, i)].total_cmp(&projector[(j, j)]));
@@ -338,22 +426,38 @@ impl CorrelatedOrbitals {
                 }
                 correlated.sort_unstable();
                 let correlated: Vec<usize> = correlated.iter().map(|&i| occupied[i]).collect();
-                Ok(with_occupied(orbitals.coefficients_of(&correlated), energies(&correlated)))
+                OrbitalSet::of(orbitals, &correlated)
             }
             CoreSeparation::Rotated => {
+                let weights = all
+                    .by_irrep()
+                    .into_iter()
+                    .map(|(irrep, indices)| Ok((irrep, block(&projector, &indices).as_ref().symmetric_eigen()?)))
+                    .collect::<Result<BTreeMap<_, _>, EigenError>>()?;
                 // The projector has the rank of the core, so the other eigenvalues are zero.
-                let weights = projector.as_ref().symmetric_eigen()?;
-                let smallest = weights.values[n_correlated];
+                let mut ascending: Vec<(f64, Irrep)> = weights
+                    .iter()
+                    .flat_map(|(&irrep, eigen)| eigen.values.iter().map(move |&weight| (weight, irrep)))
+                    .collect();
+                ascending.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+                let (rest, in_core) = ascending.split_at(n_correlated);
+                let (smallest, _) = in_core[0];
                 if smallest < OCCUPIED_LIMIT {
                     return Err(FrozenCoreError::CoreNotOccupied { weight: smallest });
                 }
-                let rest = weights.vectors.columns(0..n_correlated);
-                let occupied_energies = energies(occupied);
-                let scaled = Matrix::from_fn(occupied.len(), n_correlated, |i, k| occupied_energies[i] * rest[(i, k)]);
-                let fock = (rest.transpose() * scaled).as_ref().symmetric_eigen()?;
-                Ok(with_occupied(coefficients * (rest * fock.vectors), fock.values))
+                all.combined_per_irrep(|irrep, indices| {
+                    let n_rest = rest.iter().filter(|&&(_, other)| other == irrep).count();
+                    let rest = weights[&irrep].vectors.columns(0..n_rest);
+                    let scaled = Matrix::from_fn(indices.len(), n_rest, |i, k| all.energies[indices[i]] * rest[(i, k)]);
+                    let SymmetricEigen { values, vectors } = (rest.transpose() * scaled).as_ref().symmetric_eigen()?;
+                    Ok(SymmetricEigen {
+                        values,
+                        vectors: rest * vectors,
+                    })
+                })?
             }
-        }
+        };
+        Ok(Self { occupied, empty })
     }
 
     /// Returns the semi-canonical orbitals of a restricted open-shell solution, for spin up and for
@@ -363,7 +467,7 @@ impl CorrelatedOrbitals {
     /// [`new`](Self::new), so it is the same for both spins. The other orbitals are then rotated
     /// separately for each spin, so that the Fock matrix of that spin is diagonal within the
     /// occupied and within the empty orbitals. The open orbitals are occupied for spin up and empty
-    /// for spin down.
+    /// for spin down. Only orbitals of the same irrep are combined.
     ///
     /// The Fock matrices also have elements between occupied and empty orbitals, which don't
     /// vanish (see [`RohfReference`]). Those with the frozen orbitals are left out.
@@ -381,20 +485,16 @@ impl CorrelatedOrbitals {
             fock_alpha,
             fock_beta,
         } = reference;
-        let RestrictedOpenOrbitals { closed, open, empty, .. } = RestrictedOpenOrbitals::new(result, core)?;
-        let of_spin = |fock: &Matrix, occupied: &Matrix, empty: &Matrix| -> Result<Self, FrozenCoreError> {
-            let (occupied, occupied_energies) = diagonalizing(fock, occupied)?;
-            let (empty, empty_energies) = diagonalizing(fock, empty)?;
+        let RestrictedOpenOrbitals { closed, open, empty } = RestrictedOpenOrbitals::new(result, core)?;
+        let of_spin = |fock: &Matrix, occupied: &OrbitalSet, empty: &OrbitalSet| -> Result<Self, FrozenCoreError> {
             Ok(Self {
-                occupied,
-                occupied_energies,
-                empty,
-                empty_energies,
+                occupied: occupied.diagonalizing(fock)?,
+                empty: empty.diagonalizing(fock)?,
             })
         };
         Ok([
-            of_spin(fock_alpha, &side_by_side(&closed, &open), &empty)?,
-            of_spin(fock_beta, &closed, &side_by_side(&open, &empty))?,
+            of_spin(fock_alpha, &closed.followed_by(&open), &empty)?,
+            of_spin(fock_beta, &closed, &open.followed_by(&empty))?,
         ])
     }
 }
@@ -406,18 +506,12 @@ impl CorrelatedOrbitals {
 /// sets, with the orbital energies in ascending order. The Fock matrix of one spin is not.
 #[derive(Clone, Debug)]
 pub struct RestrictedOpenOrbitals {
-    /// The coefficients of the correlated closed orbitals, one column each.
-    pub closed: Matrix,
-    /// The energies of the correlated closed orbitals in Eₕ.
-    pub closed_energies: Vec<f64>,
-    /// The coefficients of the open orbitals, which hold one electron with spin up each.
-    pub open: Matrix,
-    /// The energies of the open orbitals in Eₕ.
-    pub open_energies: Vec<f64>,
-    /// The coefficients of the empty orbitals.
-    pub empty: Matrix,
-    /// The energies of the empty orbitals in Eₕ.
-    pub empty_energies: Vec<f64>,
+    /// The correlated closed orbitals.
+    pub closed: OrbitalSet,
+    /// The open orbitals, which hold one electron with spin up each.
+    pub open: OrbitalSet,
+    /// The empty orbitals.
+    pub empty: OrbitalSet,
 }
 
 impl RestrictedOpenOrbitals {
@@ -433,21 +527,12 @@ impl RestrictedOpenOrbitals {
     /// Panics if `core` belongs to a basis with another number of functions.
     pub fn new(result: &RohfResult, core: &FrozenCore) -> Result<Self, FrozenCoreError> {
         let orbitals = &result.orbitals;
-        let of = |indices: &[usize]| {
-            let energies = indices.iter().map(|&i| orbitals.energies()[i]).collect();
-            (orbitals.coefficients_of(indices), energies)
-        };
         let is_empty = |i: &usize| !result.closed.contains(i) && !result.open.contains(i);
-        let closed = CorrelatedOrbitals::new(orbitals, &result.closed, core)?;
-        let (open, open_energies) = of(&result.open);
-        let (empty, empty_energies) = of(&(0..orbitals.len()).filter(is_empty).collect::<Vec<_>>());
+        let empty: Vec<usize> = (0..orbitals.len()).filter(is_empty).collect();
         Ok(Self {
-            closed: closed.occupied,
-            closed_energies: closed.occupied_energies,
-            open,
-            open_energies,
-            empty,
-            empty_energies,
+            closed: CorrelatedOrbitals::new(orbitals, &result.closed, core)?.occupied,
+            open: OrbitalSet::of(orbitals, &result.open),
+            empty: OrbitalSet::of(orbitals, &empty),
         })
     }
 
@@ -460,33 +545,15 @@ impl RestrictedOpenOrbitals {
     pub fn of_spins(&self) -> [CorrelatedOrbitals; 2] {
         [
             CorrelatedOrbitals {
-                occupied: side_by_side(&self.closed, &self.open),
-                occupied_energies: [self.closed_energies.as_slice(), &self.open_energies].concat(),
+                occupied: self.closed.followed_by(&self.open),
                 empty: self.empty.clone(),
-                empty_energies: self.empty_energies.clone(),
             },
             CorrelatedOrbitals {
                 occupied: self.closed.clone(),
-                occupied_energies: self.closed_energies.clone(),
-                empty: side_by_side(&self.open, &self.empty),
-                empty_energies: [self.open_energies.as_slice(), &self.empty_energies].concat(),
+                empty: self.open.followed_by(&self.empty),
             },
         ]
     }
-}
-
-/// Returns the combinations of `orbitals` that diagonalise `fock`, and its diagonal elements in
-/// ascending order.
-fn diagonalizing(fock: &Matrix, orbitals: &Matrix) -> Result<(Matrix, Vec<f64>), EigenError> {
-    let within = orbitals.transpose() * fock * orbitals;
-    let SymmetricEigen { values, vectors } = within.as_ref().symmetric_eigen()?;
-    Ok((orbitals * vectors, values))
-}
-
-/// Returns the matrix with the columns of `left`, followed by those of `right`.
-fn side_by_side(left: &Matrix, right: &Matrix) -> Matrix {
-    let columns = [left.as_slice(), right.as_slice()].concat();
-    Matrix::from_column_major(left.nrows(), left.ncols() + right.ncols(), columns)
 }
 
 /// The highest angular momentum in a frozen core, plus one.

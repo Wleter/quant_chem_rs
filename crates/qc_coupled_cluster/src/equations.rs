@@ -66,8 +66,8 @@ impl Amplitudes<'_> {
         let energies = |space: Space, spin: Spin| {
             let orbitals = orbitals[spin as usize];
             match space {
-                Space::Occupied => orbitals.occupied_energies.as_slice(),
-                Space::Empty => orbitals.empty_energies.as_slice(),
+                Space::Occupied => orbitals.occupied.energies.as_slice(),
+                Space::Empty => orbitals.empty.energies.as_slice(),
             }
         };
         self.singles.divide_by_energies(energies, largest);
@@ -170,8 +170,8 @@ impl<'a> CcsdEquations<'a> {
         for block in &mut elements.blocks {
             let spin = block.spins[0] as usize;
             let coefficients = |space| match space {
-                Space::Occupied => &self.orbitals[spin].occupied,
-                Space::Empty => &self.orbitals[spin].empty,
+                Space::Occupied => &self.orbitals[spin].occupied.coefficients,
+                Space::Empty => &self.orbitals[spin].empty.coefficients,
             };
             let matrix = coefficients(spaces[0]).transpose() * focks[spin] * coefficients(spaces[1]);
             block.values.copy_from_slice(matrix.as_slice());
@@ -185,8 +185,8 @@ impl<'a> CcsdEquations<'a> {
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let counts = OrbitalCounts {
-            occupied: orbitals.map(|orbitals| orbitals.occupied_energies.len()),
-            empty: orbitals.map(|orbitals| orbitals.empty_energies.len()),
+            occupied: orbitals.map(|orbitals| orbitals.occupied.energies.len()),
+            empty: orbitals.map(|orbitals| orbitals.empty.energies.len()),
         };
         Ok(Self {
             integrals: Integrals::new(eri, orbitals, counts, budget)?,
@@ -428,11 +428,13 @@ impl<'a> CcsdEquations<'a> {
 pub(crate) mod tests {
     use qc_integral::EriTensor;
     use qc_matrix::Matrix;
+    use qc_orbital_integrals::OrbitalSet;
     use qc_shell::{
         AoBasis,
         Shell,
         ShellKind,
     };
+    use qc_symmetry::Irrep;
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -452,16 +454,27 @@ pub(crate) mod tests {
         ])
     }
 
+    /// Orbitals without symmetry.
+    pub(crate) fn orbital_set(coefficients: Matrix, energies: Vec<f64>) -> OrbitalSet {
+        let irreps = vec![Irrep::IDENTITY; energies.len()];
+        OrbitalSet {
+            coefficients,
+            energies,
+            irreps,
+        }
+    }
+
     /// Orbitals with irregular coefficients and energies. The equations hold for any orbitals, they
     /// need not be orthogonal.
     pub(crate) fn orbitals(n_occupied: usize, seed: f64) -> CorrelatedOrbitals {
         let coefficients = |n, seed: f64| Matrix::from_fn(5, n, |i, p| (seed + 1.3 * i as f64 + 2.9 * p as f64).sin());
         let energies = |n, start: f64| (0..n).map(|p| start + 0.37 * p as f64).collect();
         CorrelatedOrbitals {
-            occupied: coefficients(n_occupied, seed),
-            occupied_energies: energies(n_occupied, -2.0 - 0.1 * seed),
-            empty: coefficients(5 - n_occupied, seed + 0.6),
-            empty_energies: energies(5 - n_occupied, 0.4 + 0.1 * seed),
+            occupied: orbital_set(coefficients(n_occupied, seed), energies(n_occupied, -2.0 - 0.1 * seed)),
+            empty: orbital_set(
+                coefficients(5 - n_occupied, seed + 0.6),
+                energies(5 - n_occupied, 0.4 + 0.1 * seed),
+            ),
         }
     }
 
@@ -509,9 +522,9 @@ pub(crate) mod tests {
         fn energy_of(&self, (is_empty, k, spin): SpinOrbital) -> f64 {
             let orbitals = self.equations.orbitals[spin as usize];
             if is_empty {
-                orbitals.empty_energies[k]
+                orbitals.empty.energies[k]
             } else {
-                orbitals.occupied_energies[k]
+                orbitals.occupied.energies[k]
             }
         }
 
@@ -632,7 +645,7 @@ pub(crate) mod tests {
             budget: equations.budget,
         };
         let coefficients = equations.orbitals.map(|orbitals| {
-            let (occupied, empty) = (&orbitals.occupied, &orbitals.empty);
+            let (occupied, empty) = (&orbitals.occupied.coefficients, &orbitals.empty.coefficients);
             Matrix::from_fn(5, 5, |i, p| match p.checked_sub(occupied.ncols()) {
                 None => occupied[(i, p)],
                 Some(a) => empty[(i, a)],
@@ -714,12 +727,13 @@ pub(crate) mod tests {
         let [f_alpha, f_beta] = &focks;
         let equations = CcsdEquations::with_coupling(&alpha, &beta, [f_alpha, f_beta], (&eri).into(), &budget).unwrap();
         for (spin, orbitals, fock) in [(Spin::Alpha, &alpha, f_alpha), (Spin::Beta, &beta, f_beta)] {
-            for i in 0..orbitals.occupied.ncols() {
-                for a in 0..orbitals.empty.ncols() {
+            let (occupied, empty) = (&orbitals.occupied.coefficients, &orbitals.empty.coefficients);
+            for i in 0..occupied.ncols() {
+                for a in 0..empty.ncols() {
                     let mut expected = 0.0;
                     for mu in 0..5 {
                         for nu in 0..5 {
-                            expected += orbitals.occupied[(mu, i)] * fock[(mu, nu)] * orbitals.empty[(nu, a)];
+                            expected += occupied[(mu, i)] * fock[(mu, nu)] * empty[(nu, a)];
                         }
                     }
                     let computed = equations.coupling.element(&[(i, spin), (a, spin)]);

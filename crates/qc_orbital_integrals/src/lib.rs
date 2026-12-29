@@ -9,6 +9,7 @@
 //! [`CorrelatedOrbitals`] are the occupied and empty orbitals of a Hartree–Fock solution, without
 //! those of a [`FrozenCore`]. The core consists of orbitals of the free atoms, chosen by a
 //! [`CoreSelection`] and separated from the other occupied orbitals as [`CoreSeparation`] says.
+//! Each is an [`OrbitalSet`], which also has the symmetry of every orbital.
 //! [`RestrictedOpenOrbitals`] are those of a restricted open-shell solution, common to both spins.
 //!
 //! All quantities are in Hartree atomic units, and integrals are in chemists' notation,
@@ -24,6 +25,7 @@ pub use frozen_core::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
+    OrbitalSet,
     RestrictedOpenOrbitals,
 };
 pub use half_transform::{

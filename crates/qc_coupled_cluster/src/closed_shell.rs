@@ -115,7 +115,7 @@ pub(crate) struct ClosedShellEquations<'a> {
 
 impl SpatialEquations for ClosedShellEquations<'_> {
     fn n_orbitals(&self) -> [usize; 2] {
-        [self.orbitals.occupied_energies.len(), self.orbitals.empty_energies.len()]
+        [self.orbitals.occupied.energies.len(), self.orbitals.empty.energies.len()]
     }
 
     fn budget(&self) -> &MemoryBudget {
@@ -131,7 +131,7 @@ impl<'a> ClosedShellEquations<'a> {
         eri: EriSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        let integrals = SpatialIntegrals::new(eri, &orbitals.occupied, &orbitals.empty, budget)?;
+        let integrals = SpatialIntegrals::new(eri, &orbitals.occupied.coefficients, &orbitals.empty.coefficients, budget)?;
         let mut ovov_combined = Tensor4::zeros(integrals.ovov.dims(), budget, PURPOSE)?;
         add_permuted(ovov_combined.labelled_mut("kcld"), 2.0, integrals.ovov.labelled("kcld"));
         add_permuted(
@@ -159,11 +159,7 @@ impl<'a> ClosedShellEquations<'a> {
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital
     /// energies.
     fn divided(&self, mut singles: Matrix, mut doubles: Tensor4) -> ClosedShellAmplitudes<'a> {
-        let CorrelatedOrbitals {
-            occupied_energies: occupied,
-            empty_energies: empty,
-            ..
-        } = self.orbitals;
+        let [occupied, empty] = [&self.orbitals.occupied, &self.orbitals.empty].map(|set| &set.energies);
         let n = occupied.len();
         if n > 0 {
             for (column, e_a) in singles.as_mut_slice().chunks_exact_mut(n).zip(empty) {
@@ -195,7 +191,7 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     type Amplitudes = ClosedShellAmplitudes<'a>;
 
     fn n_electrons(&self) -> usize {
-        2 * self.orbitals.occupied_energies.len()
+        2 * self.orbitals.occupied.energies.len()
     }
 
     /// Returns `t_i^a = 0` and `t_ij^ab = (ia|jb) / (ε_i + ε_j − ε_a − ε_b)`.

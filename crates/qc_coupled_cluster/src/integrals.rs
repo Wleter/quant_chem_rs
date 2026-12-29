@@ -61,7 +61,7 @@ impl Integrals {
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
         // The largest first, because the transformation needs scratch space beside them.
-        let vvvv = OpenShellLadder::new(eri, orbitals.map(|orbitals| &orbitals.empty), budget)?;
+        let vvvv = OpenShellLadder::new(eri, orbitals.map(|orbitals| &orbitals.empty.coefficients), budget)?;
         let zeros = |labels| SpinTensor::zeros(labels, counts, budget);
         let mut vvov = zeros("efmb")?;
         let mut oooo = zeros("mnij")?;
@@ -154,8 +154,8 @@ fn add_antisymmetrized(
     }
 
     let coefficients = |space: Space, spin: Spin| match space {
-        Space::Occupied => &orbitals[spin as usize].occupied,
-        Space::Empty => &orbitals[spin as usize].empty,
+        Space::Occupied => &orbitals[spin as usize].occupied.coefficients,
+        Space::Empty => &orbitals[spin as usize].empty.coefficients,
     };
     for (spin, transformations) in Spin::BOTH.into_iter().zip(transformations) {
         let (o, v) = (coefficients(Space::Occupied, spin), coefficients(Space::Empty, spin));
@@ -227,8 +227,8 @@ pub(crate) mod tests {
                     continue;
                 }
                 let coefficients = order.map(|k| match Space::of(names[k]) {
-                    Space::Occupied => &orbitals[spins[k] as usize].occupied,
-                    Space::Empty => &orbitals[spins[k] as usize].empty,
+                    Space::Occupied => &orbitals[spins[k] as usize].occupied.coefficients,
+                    Space::Empty => &orbitals[spins[k] as usize].empty.coefficients,
                 });
                 let integrals = transform(eri, coefficients, &budget).unwrap();
                 let order: String = order.iter().map(|&k| names[k]).collect();

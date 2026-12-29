@@ -432,7 +432,7 @@ fn solve_restricted_open<'a>(
 /// to the open orbitals.
 fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
     let [alpha, beta] = orbitals;
-    let n_electrons = alpha.occupied.ncols() + beta.occupied.ncols();
+    let n_electrons = alpha.occupied.len() + beta.occupied.len();
     if n_electrons == 0 {
         return 0.0;
     }
@@ -444,8 +444,8 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
         let matrix = matrix.to_owned();
         matrix.elementwise_dot(&matrix)
     };
-    let closed = beta.occupied.transpose() * overlap * &alpha.occupied;
-    let empty = beta.empty.transpose() * overlap * &alpha.empty;
+    let closed = beta.occupied.coefficients.transpose() * overlap * &alpha.occupied.coefficients;
+    let empty = beta.empty.coefficients.transpose() * overlap * &alpha.empty.coefficients;
     let closed_alpha = closed * t_alpha;
     let empty_beta = t_beta * empty;
     let from_open = square(t_alpha) - square(closed_alpha.as_ref());

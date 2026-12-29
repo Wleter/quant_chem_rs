@@ -596,7 +596,10 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
-    use crate::equations::tests::basis;
+    use crate::equations::tests::{
+        basis,
+        orbital_set,
+    };
     use crate::integrals::tests::antisymmetrized;
     use crate::spin_tensor::tests::irregular;
 
@@ -696,10 +699,8 @@ mod tests {
         ] {
             let counts = OrbitalCounts { occupied, empty };
             let orbitals = [0, 1].map(|spin| CorrelatedOrbitals {
-                occupied: orbitals(occupied[spin], 2.1),
-                occupied_energies: Vec::new(),
-                empty: orbitals(empty[spin], 0.8 + 0.9 * spin as f64),
-                empty_energies: Vec::new(),
+                occupied: orbital_set(orbitals(occupied[spin], 2.1), vec![0.0; occupied[spin]]),
+                empty: orbital_set(orbitals(empty[spin], 0.8 + 0.9 * spin as f64), vec![0.0; empty[spin]]),
             });
             let [alpha, beta] = &orbitals;
             let tau = irregular("ijab", counts, 1.8);
@@ -707,7 +708,8 @@ mod tests {
 
             let mut computed = SpinSum::new("ijab", counts, &budget).unwrap();
             computed.add("", 1.0, &other_term, "ijab");
-            let ladder = OpenShellLadder::new((&eri).into(), [&alpha.empty, &beta.empty], &budget).unwrap();
+            let ladder =
+                OpenShellLadder::new((&eri).into(), [&alpha.empty.coefficients, &beta.empty.coefficients], &budget).unwrap();
             ladder.add_to(&mut computed, &tau, &budget).unwrap();
 
             let mut expected = SpinSum::new("ijab", counts, &budget).unwrap();

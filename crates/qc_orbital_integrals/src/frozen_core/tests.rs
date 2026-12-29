@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use qc_basis::BasisSet;
 use qc_basis::test_utils::molecule;
 use qc_hartree_fock::{
@@ -31,15 +33,26 @@ fn per_element<const N: usize>(numbers: [(&str, usize); N]) -> CoreSelection {
     CoreSelection::PerElement(numbers.map(|(symbol, n)| (element(symbol), n)).into())
 }
 
-/// Calls `test` with the system of `molecule` and the effective core potentials of its basis set.
+/// Calls `test` with the system of `molecule` and the effective core potentials of its basis set,
+/// without symmetry.
 fn with_system<T>(molecule: Molecule, basis_json: &str, test: impl FnOnce(&ScfSystem<'_>) -> T) -> T {
+    with_symmetry(molecule, basis_json, |_, _| Symmetry::None, test)
+}
+
+/// As [`with_system`], with the symmetry that `symmetry` returns.
+fn with_symmetry<T>(
+    molecule: Molecule,
+    basis_json: &str,
+    symmetry: impl FnOnce(&Molecule, &AoBasis) -> Symmetry,
+    test: impl FnOnce(&ScfSystem<'_>) -> T,
+) -> T {
     let basis_set = BasisSet::from_bse_json(basis_json).unwrap();
     let molecule = molecule
         .with_core_electrons(|element| basis_set.core_electrons(element))
         .unwrap();
     let basis = basis_set.ao_basis(&molecule).unwrap();
     let potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element)).unwrap();
-    test(&ScfSystem::new(&molecule, &basis, &potentials, &Symmetry::None, 1e-8).unwrap())
+    test(&ScfSystem::new(&molecule, &basis, &potentials, &symmetry(&molecule, &basis), 1e-8).unwrap())
 }
 
 /// The error of the core `selection` in a molecule.
@@ -182,27 +195,27 @@ fn test_correlated_orbitals() {
         let orbitals = Orbitals::of(system, &hamiltonian).unwrap();
         let occupied: Vec<usize> = (0..7).collect();
         let all = CorrelatedOrbitals::new(&orbitals, &occupied, &FrozenCore::none()).unwrap();
-        assert_eq!(all.occupied_energies, orbitals.energies()[..7]);
-        assert_eq!(all.empty_energies, orbitals.energies()[7..]);
+        assert_eq!(all.occupied.energies, orbitals.energies()[..7]);
+        assert_eq!(all.empty.energies, orbitals.energies()[7..]);
 
         for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
             let core = FrozenCore::new(system, &CoreSelection::Standard, separation, &MemoryBudget::unlimited()).unwrap();
             let correlated = CorrelatedOrbitals::new(&orbitals, &occupied, &core).unwrap();
-            assert_eq!(correlated.empty, all.empty);
-            assert_eq!(correlated.empty_energies, all.empty_energies);
+            assert_eq!(correlated.empty.coefficients, all.empty.coefficients);
+            assert_eq!(correlated.empty.energies, all.empty.energies);
 
             // Orthonormal, with a diagonal Hamiltonian, and orthogonal to the empty orbitals.
-            let c = &correlated.occupied;
+            let c = &correlated.occupied.coefficients;
             assert_eq!(c.ncols(), 5);
             let overlap = c.transpose() * system.overlap() * c;
             assert_approx_eq!(abs mat => overlap, Matrix::identity(5), 1e-12, "{separation:?}");
-            let expected = Matrix::from_fn(5, 5, |i, j| if i == j { correlated.occupied_energies[i] } else { 0.0 });
+            let expected = Matrix::from_fn(5, 5, |i, j| if i == j { correlated.occupied.energies[i] } else { 0.0 });
             assert_approx_eq!(abs mat => c.transpose() * &hamiltonian * c, expected, 1e-11, "{separation:?}");
-            assert!((c.transpose() * system.overlap() * &all.empty).max_abs() < 1e-12);
+            assert!((c.transpose() * system.overlap() * &all.empty.coefficients).max_abs() < 1e-12);
 
             let in_core = (c.transpose() * core.projection.as_ref().unwrap()).max_abs();
             match separation {
-                CoreSeparation::Canonical => assert_eq!(correlated.occupied_energies, orbitals.energies()[2..7]),
+                CoreSeparation::Canonical => assert_eq!(correlated.occupied.energies, orbitals.energies()[2..7]),
                 CoreSeparation::Rotated => assert!(in_core < 1e-12, "{in_core:e}"),
             }
         }
@@ -237,11 +250,13 @@ fn test_semicanonical_orbitals() {
                 (&spins[0], &reference.fock_alpha, n_closed + 2),
                 (&spins[1], &reference.fock_beta, n_closed),
             ] {
-                assert_eq!(orbitals.occupied.ncols(), n_occupied, "{case}");
-                for (c, energies) in [
-                    (&orbitals.occupied, &orbitals.occupied_energies),
-                    (&orbitals.empty, &orbitals.empty_energies),
-                ] {
+                assert_eq!(orbitals.occupied.len(), n_occupied, "{case}");
+                for OrbitalSet {
+                    coefficients: c,
+                    energies,
+                    ..
+                } in [&orbitals.occupied, &orbitals.empty]
+                {
                     let n = c.ncols();
                     let overlap = c.transpose() * system.overlap() * c;
                     assert_approx_eq!(abs mat => overlap, Matrix::identity(n), 1e-12, "{case}");
@@ -249,13 +264,11 @@ fn test_semicanonical_orbitals() {
                     let expected = Matrix::from_fn(n, n, |i, j| if i == j { energies[i] } else { 0.0 });
                     assert_approx_eq!(abs mat => c.transpose() * fock * c, expected, 1e-11, "{case}");
                 }
-                let between = orbitals.occupied.transpose() * system.overlap() * &orbitals.empty;
+                let (occupied, empty) = (&orbitals.occupied.coefficients, &orbitals.empty.coefficients);
+                let between = occupied.transpose() * system.overlap() * empty;
                 assert!(between.max_abs() < 1e-12, "{case}");
                 // The orbitals are not those of a solution for this spin alone.
-                assert!(
-                    (orbitals.occupied.transpose() * fock * &orbitals.empty).max_abs() > 1e-3,
-                    "{case}"
-                );
+                assert!((occupied.transpose() * fock * empty).max_abs() > 1e-3, "{case}");
             }
 
             // The orbitals common to both spins diagonalise the mean Fock matrix, and span the same
@@ -264,36 +277,195 @@ fn test_semicanonical_orbitals() {
             let mean = Matrix::from_fn(system.n_functions(), system.n_functions(), |i, j| {
                 0.5 * (reference.fock_alpha[(i, j)] + reference.fock_beta[(i, j)])
             });
-            for (c, energies, n) in [
-                (&common.closed, &common.closed_energies, n_closed),
-                (&common.open, &common.open_energies, 2),
-                (&common.empty, &common.empty_energies, system.n_functions() - 5),
+            for (set, n) in [
+                (&common.closed, n_closed),
+                (&common.open, 2),
+                (&common.empty, system.n_functions() - 5),
             ] {
+                let (c, energies) = (&set.coefficients, &set.energies);
                 let expected = Matrix::from_fn(n, n, |i, j| if i == j { energies[i] } else { 0.0 });
                 assert_approx_eq!(abs mat => c.transpose() * &mean * c, expected, 1e-10, "{case}");
             }
             for (common, semicanonical) in common.of_spins().iter().zip(&spins) {
-                assert_eq!(common.occupied_energies.len(), common.occupied.ncols(), "{case}");
-                assert_eq!(common.empty_energies.len(), common.empty.ncols(), "{case}");
+                assert_eq!(common.occupied.len(), common.occupied.coefficients.ncols(), "{case}");
+                assert_eq!(common.empty.len(), common.empty.coefficients.ncols(), "{case}");
                 for (c, other) in [
                     (&common.occupied, &semicanonical.occupied),
                     (&common.empty, &semicanonical.empty),
                 ] {
+                    let (c, other) = (&c.coefficients, &other.coefficients);
                     assert_approx_eq!(abs mat => c * c.transpose(), other * other.transpose(), 1e-11, "{case}");
                 }
             }
 
             // Spin up occupies all orbitals that spin down occupies, so the core is the same.
-            let shared = spins[0].occupied.transpose() * system.overlap() * &spins[1].occupied;
+            let [alpha, beta] = spins.each_ref().map(|orbitals| &orbitals.occupied.coefficients);
+            let shared = alpha.transpose() * system.overlap() * beta;
             assert_approx_eq!(abs mat => shared.transpose() * &shared, Matrix::identity(n_closed), 1e-12, "{case}");
             if core.n_orbitals() == 0 {
                 for (orbitals, density) in spins.iter().zip([result.density.alpha(), result.density.beta()]) {
-                    let c = &orbitals.occupied;
+                    let c = &orbitals.occupied.coefficients;
                     assert_approx_eq!(abs mat => c * c.transpose(), density, 1e-11, "{case}");
                 }
             }
         }
     });
+}
+
+/// Checks that the irreps of `sets` are those of the orbitals, and that each set spans the same
+/// space, with the same energies, as that of `expected`.
+fn check_irreps(sets: &[&OrbitalSet], expected: &[&OrbitalSet], orbitals: &Orbitals, overlap: &Matrix, case: &str) {
+    for (set, expected) in sets.iter().zip(expected) {
+        assert_eq!(set.irreps.len(), set.len(), "{case}");
+        let to_all = set.coefficients.transpose() * overlap * orbitals.coefficients();
+        for (i, irrep) in set.irreps.iter().enumerate() {
+            for (j, label) in orbitals.labels().iter().enumerate() {
+                if label.symmetry.irrep() != *irrep {
+                    assert!(to_all[(i, j)].abs() < 1e-12, "{case}: {i} {label}");
+                }
+            }
+        }
+        assert_approx_eq!(abs iter => &set.energies, &expected.energies, 1e-9, "{case}");
+        let [computed, expected] = [set, expected].map(|set| &set.coefficients * set.coefficients.transpose());
+        assert_approx_eq!(abs mat => computed, expected, 1e-8, "{case}");
+    }
+}
+
+#[test]
+fn test_irreps_of_correlated_orbitals() {
+    // N2 tilted against the coordinate axes. Its π orbitals are degenerate, and the two 1s orbitals
+    // of the core have different irreps.
+    let nitrogen = || molecule(&[("N", [0.0; 3]), ("N", [1.2, 0.9, 1.4])], 0, 1);
+    let occupied: Vec<usize> = (0..7).collect();
+    for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
+        let case = format!("{separation:?}");
+        let correlated = |system: &ScfSystem<'_>| {
+            let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();
+            let core = FrozenCore::new(system, &CoreSelection::Standard, separation, &MemoryBudget::unlimited()).unwrap();
+            let correlated = CorrelatedOrbitals::new(&orbitals, &occupied, &core).unwrap();
+            (correlated, orbitals)
+        };
+        let (expected, _) = with_system(nitrogen(), CC_PVDZ_HCNO, correlated);
+        with_symmetry(nitrogen(), CC_PVDZ_HCNO, Symmetry::detect, |system| {
+            let (CorrelatedOrbitals { occupied, empty }, orbitals) = correlated(system);
+            check_irreps(
+                &[&occupied, &empty],
+                &[&expected.occupied, &expected.empty],
+                &orbitals,
+                system.overlap(),
+                &case,
+            );
+            let distinct = |set: &OrbitalSet| set.irreps.iter().collect::<BTreeSet<_>>().len();
+            // σg, σu, πux and πuy; all products of three signs.
+            assert_eq!((distinct(&occupied), distinct(&empty)), (4, 8), "{case}");
+        });
+    }
+}
+
+#[test]
+fn test_irreps_completely_in_the_core() {
+    // K⁺ with 1s2s2p3s frozen, which leaves only 3p, and with all orbitals frozen. All s orbitals
+    // have the same irrep.
+    let ion = || molecule(&[("K", [0.0; 3])], 1, 1);
+    let budget = MemoryBudget::unlimited();
+    with_symmetry(ion(), X2C_SVPALL_K_FE_YB, Symmetry::detect, |system| {
+        let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();
+        let occupied: Vec<usize> = (0..9).collect();
+        for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
+            for (n_core, n_irreps) in [(6, 3), (9, 0)] {
+                let core = FrozenCore::new(system, &per_element([("K", n_core)]), separation, &budget).unwrap();
+                let correlated = CorrelatedOrbitals::new(&orbitals, &occupied, &core).unwrap().occupied;
+                let irreps: BTreeSet<Irrep> = correlated.irreps.iter().copied().collect();
+                assert_eq!((correlated.len(), irreps.len()), (9 - n_core, n_irreps), "{separation:?}");
+                assert_eq!(correlated.is_empty(), n_core == 9);
+                assert!(!irreps.contains(&Irrep::IDENTITY), "{separation:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn test_irreps_of_semicanonical_orbitals() {
+    // Triplet O2 has a closed and an open pair of degenerate orbitals.
+    let oxygen = || molecule(&[("O", [0.0; 3]), ("O", [1.2, 0.9, 1.7])], 0, 3);
+    let budget = MemoryBudget::unlimited();
+    for (selection, separation) in [
+        (CoreSelection::None, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Rotated),
+    ] {
+        let case = format!("{selection:?}, {separation:?}");
+        let orbitals = |system: &ScfSystem<'_>| {
+            let mut jk = InCoreJk::new(EriTensor::compute(system.basis(), 0.0, &budget).unwrap());
+            let settings = RohfSettings::new(Convergence {
+                energy: 1e-11,
+                commutator: 1e-10,
+                max_iterations: 100,
+            });
+            let result = rohf(system, &mut jk, &settings).unwrap();
+            let core = FrozenCore::new(system, &selection, separation, &budget).unwrap();
+            let reference = result.with_fock_matrices(system, &mut jk);
+            let spins = CorrelatedOrbitals::semicanonical(&reference, &core).unwrap();
+            let common = RestrictedOpenOrbitals::new(&result, &core).unwrap();
+            (spins, common, result.orbitals.clone())
+        };
+        let ([alpha, beta], common, _) = with_system(oxygen(), CC_PVDZ_HCNO, orbitals);
+        let expected = [
+            &alpha.occupied,
+            &alpha.empty,
+            &beta.occupied,
+            &beta.empty,
+            &common.closed,
+            &common.open,
+            &common.empty,
+        ];
+        with_symmetry(oxygen(), CC_PVDZ_HCNO, Symmetry::detect, |system| {
+            let ([alpha, beta], common, all) = orbitals(system);
+            let sets = [
+                &alpha.occupied,
+                &alpha.empty,
+                &beta.occupied,
+                &beta.empty,
+                &common.closed,
+                &common.open,
+                &common.empty,
+            ];
+            check_irreps(&sets, &expected, &all, system.overlap(), &case);
+        });
+    }
+}
+
+#[test]
+fn test_integrals_vanish_by_irrep() {
+    // The largest |(pq|rs)| for each combination of irreps, exactly those whose product is the
+    // identity differ from zero.
+    let water = || molecule(&[("O", [0.0; 3]), ("H", [0.9, 1.1, 1.2]), ("H", [-1.3, 0.8, 1.0])], 0, 1);
+    let nitrogen = || molecule(&[("N", [0.0; 3]), ("N", [1.2, 0.9, 1.4])], 0, 1);
+    let cyanide = || molecule(&[("H", [0.0, 0.0, -2.0]), ("C", [0.0; 3]), ("N", [0.0, 0.0, 2.2])], 0, 1);
+    let budget = MemoryBudget::unlimited();
+    for (molecule, n_irreps) in [(water(), 2), (cyanide(), 4), (nitrogen(), 8)] {
+        with_symmetry(molecule, CC_PVDZ_HCNO, Symmetry::detect, |system| {
+            let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();
+            let all = OrbitalSet::of(&orbitals, &(0..orbitals.len()).collect::<Vec<_>>());
+            let eri = EriTensor::compute(system.basis(), 0.0, &budget).unwrap();
+            let integrals = crate::transform(&eri, [&all.coefficients; 4], &budget).unwrap();
+            let mut largest: BTreeMap<[Irrep; 4], f64> = BTreeMap::new();
+            let n = all.len();
+            for (index, integral) in integrals.as_slice().iter().enumerate() {
+                let orbitals = [index % n, index / n % n, index / n.pow(2) % n, index / n.pow(3)];
+                let entry = largest.entry(orbitals.map(|p| all.irreps[p])).or_default();
+                *entry = entry.max(integral.abs());
+            }
+            assert_eq!(largest.len(), usize::pow(n_irreps, 4));
+            for ([p, q, r, s], largest) in largest {
+                if p * q * r * s == Irrep::IDENTITY {
+                    assert!(largest > 1e-3, "{p:?} {q:?} {r:?} {s:?}: {largest:e}");
+                } else {
+                    assert!(largest < 1e-12, "{p:?} {q:?} {r:?} {s:?}: {largest:e}");
+                }
+            }
+        });
+    }
 }
 
 #[test]

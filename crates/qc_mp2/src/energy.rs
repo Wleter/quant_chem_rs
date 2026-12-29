@@ -287,10 +287,10 @@ pub fn rohf_mp2<'a>(
 /// Returns `Σ_ia |F_ia|² / (ε_i − ε_a)` over `orbitals` of one spin with the Fock matrix `fock`
 /// over the basis functions.
 fn singles_energy(fock: &Matrix, orbitals: &CorrelatedOrbitals) -> f64 {
-    let coupling = orbitals.occupied.transpose() * fock * &orbitals.empty;
+    let coupling = orbitals.occupied.coefficients.transpose() * fock * &orbitals.empty.coefficients;
     let mut sum = 0.0;
-    for (a, energy_a) in orbitals.empty_energies.iter().enumerate() {
-        for (i, energy_i) in orbitals.occupied_energies.iter().enumerate() {
+    for (a, energy_a) in orbitals.empty.energies.iter().enumerate() {
+        for (i, energy_i) in orbitals.occupied.energies.iter().enumerate() {
             sum += coupling[(i, a)].powi(2) / (energy_i - energy_a);
         }
     }
@@ -308,7 +308,7 @@ fn pair_energies(
     let mut same_spin = 0.0;
     for orbitals in [alpha, beta] {
         // A single electron has no partner of the same spin.
-        if orbitals.occupied_energies.len() > 1 {
+        if orbitals.occupied.energies.len() > 1 {
             same_spin += same_spin_energy(&integrals(orbitals, orbitals, eri, budget)?, orbitals);
         }
     }
@@ -324,7 +324,16 @@ fn integrals(
     eri: EriSource<'_>,
     budget: &MemoryBudget,
 ) -> Result<Tensor4, MemoryError> {
-    transform(eri, [&first.occupied, &first.empty, &second.occupied, &second.empty], budget)
+    transform(
+        eri,
+        [
+            &first.occupied.coefficients,
+            &first.empty.coefficients,
+            &second.occupied.coefficients,
+            &second.empty.coefficients,
+        ],
+        budget,
+    )
 }
 
 /// Returns `½ Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D`, given the `integrals` `(ia|jb)` over
@@ -356,12 +365,12 @@ fn sum_over_pairs<I: Iterator<Item = f64>>(
     numerators: impl Fn(usize, usize, usize) -> I,
 ) -> f64 {
     let mut sum = 0.0;
-    for (b, energy_b) in second.empty_energies.iter().enumerate() {
-        for (j, energy_j) in second.occupied_energies.iter().enumerate() {
-            for (a, energy_a) in first.empty_energies.iter().enumerate() {
+    for (b, energy_b) in second.empty.energies.iter().enumerate() {
+        for (j, energy_j) in second.occupied.energies.iter().enumerate() {
+            for (a, energy_a) in first.empty.energies.iter().enumerate() {
                 let others = energy_j - energy_a - energy_b;
                 sum += numerators(a, j, b)
-                    .zip(&first.occupied_energies)
+                    .zip(&first.occupied.energies)
                     .map(|(numerator, energy_i)| numerator / (energy_i + others))
                     .sum::<f64>();
             }
