@@ -59,6 +59,20 @@ impl Amplitudes<'_> {
         self.singles.add_scaled(factor, &other.singles);
         self.doubles.add_scaled(factor, &other.doubles);
     }
+
+    /// Divides by `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b` with the energies of the `orbitals` of
+    /// spin up and spin down, where differences above `largest` are replaced by it.
+    pub(crate) fn divide_by_energies(&mut self, orbitals: [&CorrelatedOrbitals; 2], largest: f64) {
+        let energies = |space: Space, spin: Spin| {
+            let orbitals = orbitals[spin as usize];
+            match space {
+                Space::Occupied => orbitals.occupied_energies.as_slice(),
+                Space::Empty => orbitals.empty_energies.as_slice(),
+            }
+        };
+        self.singles.divide_by_energies(energies, largest);
+        self.doubles.divide_by_energies(energies, largest);
+    }
 }
 
 /// Returns the sum of the squares of all elements of `blocks`, with their weights.
@@ -109,15 +123,12 @@ impl DiisVector for Amplitudes<'_> {
 ///
 /// The Fock matrix has elements `f_ia` between occupied and empty orbitals if these are not the
 /// orbitals of an unrestricted solution. Within the two sets it is diagonal, with the orbital
-/// energies, or given explicitly.
+/// energies.
 #[derive(Debug)]
 pub(crate) struct CcsdEquations<'a> {
     integrals: Integrals,
     /// The elements `f_ia` of the Fock matrix between occupied and empty orbitals.
     coupling: SpinTensor,
-    /// The elements `f_mi` and `f_ae` within the occupied and within the empty orbitals, if the
-    /// Fock matrix is not diagonal there.
-    within: Option<[SpinTensor; 2]>,
     /// The orbitals of spin up and of spin down.
     orbitals: [&'a CorrelatedOrbitals; 2],
     counts: OrbitalCounts,
@@ -151,27 +162,9 @@ impl<'a> CcsdEquations<'a> {
         Ok(equations)
     }
 
-    /// Returns the equations for any orbitals of spin up and spin down, with the Fock matrices
-    /// `focks` of both spins over the basis functions.
-    ///
-    /// They are solved by amplitudes for which the [`numerators`](Self::numerators) vanish.
-    /// [`updated`](Equations::updated) must not be used, because it takes the Fock matrix to be
-    /// diagonal.
-    pub(crate) fn with_full_fock_matrices(
-        alpha: &'a CorrelatedOrbitals,
-        beta: &'a CorrelatedOrbitals,
-        focks: [&Matrix; 2],
-        eri: EriSource<'_>,
-        budget: &'a MemoryBudget,
-    ) -> Result<Self, MemoryError> {
-        let mut equations = Self::with_coupling(alpha, beta, focks, eri, budget)?;
-        equations.within = Some([equations.fock_elements("mi", focks)?, equations.fock_elements("ae", focks)?]);
-        Ok(equations)
-    }
-
     /// Returns the elements of the Fock matrices `focks` of both spins between the orbitals for
     /// which `labels` stand.
-    fn fock_elements(&self, labels: &str, focks: [&Matrix; 2]) -> Result<SpinTensor, MemoryError> {
+    pub(crate) fn fock_elements(&self, labels: &str, focks: [&Matrix; 2]) -> Result<SpinTensor, MemoryError> {
         let mut elements = SpinTensor::zeros(labels, self.counts, self.budget)?;
         let spaces: Vec<Space> = labels.chars().map(Space::of).collect();
         for block in &mut elements.blocks {
@@ -198,7 +191,6 @@ impl<'a> CcsdEquations<'a> {
         Ok(Self {
             integrals: Integrals::new(eri, orbitals, counts, budget)?,
             coupling: SpinTensor::zeros("ia", counts, budget)?,
-            within: None,
             orbitals,
             counts,
             budget,
@@ -216,7 +208,7 @@ impl<'a> Equations for CcsdEquations<'a> {
     /// Returns `f_ia / (ε_i − ε_a)` and `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`.
     fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
         let mut amplitudes = self.first_order_numerators()?;
-        self.divide(&mut amplitudes, f64::INFINITY);
+        amplitudes.divide_by_energies(self.orbitals, f64::INFINITY);
         Ok(amplitudes)
     }
 
@@ -229,16 +221,14 @@ impl<'a> Equations for CcsdEquations<'a> {
     }
 
     fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
-        assert!(self.within.is_none(), "the Fock matrix is not diagonal");
         let mut updated = self.numerators(amplitudes)?;
-        self.divide(&mut updated, f64::INFINITY);
+        updated.divide_by_energies(self.orbitals, f64::INFINITY);
         Ok(updated)
     }
 }
 
 impl<'a> CcsdEquations<'a> {
-    /// Returns the numerators of the first-order amplitudes, `f_ia` and `⟨ij‖ab⟩`. They are those
-    /// of all [`numerators`](Self::numerators) for amplitudes that are zero.
+    /// Returns the numerators of the first-order amplitudes, `f_ia` and `⟨ij‖ab⟩`.
     pub(crate) fn first_order_numerators(&self) -> Result<Amplitudes<'a>, MemoryError> {
         let mut singles = self.sum("ia")?;
         singles.add("", 1.0, &self.coupling, "ia");
@@ -253,9 +243,6 @@ impl<'a> CcsdEquations<'a> {
 
     /// Returns all terms of the equations except those with orbital energies, which are the new
     /// amplitudes multiplied with `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b`.
-    ///
-    /// If the elements of the Fock matrix within the occupied and empty orbitals are given, their
-    /// terms are included. The result is then zero for a solution.
     ///
     /// The equations are those of Stanton, Gauss, Watts and Bartlett
     /// (<https://doi.org/10.1063/1.460620>), with their names of the intermediate quantities. Sums
@@ -304,18 +291,12 @@ impl<'a> CcsdEquations<'a> {
         // t_m^f ⟨ma‖fe⟩ = −X_maem
         f_vv.add_trace(-1.0, &x, "maem");
         f_vv.add_product("", -0.5, (&tau_tilde, "mnfa"), (oovv, "mnfe"))?;
-        if let Some([_, within]) = &self.within {
-            f_vv.add("", 1.0, within, "ae");
-        }
         let f_vv = f_vv.finish();
         // F_mi = ½ t_i^e f_me + t_n^e ⟨mn‖ie⟩ + ½ τ̃_in^ef ⟨mn‖ef⟩
         let mut f_oo = self.sum("mi")?;
         f_oo.add_product("", 0.5, (t1, "ie"), (f_ov, "me"))?;
         f_oo.add_product("", 1.0, (t1, "ne"), (ooov, "mnie"))?;
         f_oo.add_product("", 0.5, (&tau_tilde, "inef"), (oovv, "mnef"))?;
-        if let Some([within, _]) = &self.within {
-            f_oo.add("", 1.0, within, "mi");
-        }
         let f_oo = f_oo.finish();
         drop(tau_tilde);
         // F_me = f_me + t_n^f ⟨mn‖ef⟩
@@ -440,20 +421,6 @@ impl<'a> CcsdEquations<'a> {
     /// Returns an empty sum stored in the order `stored`, see [`SpinSum::in_order`].
     fn sum_in_order(&self, labels: &str, stored: &str) -> Result<SpinSum<'a>, MemoryError> {
         SpinSum::in_order(labels, stored, self.counts, self.budget)
-    }
-
-    /// Divides `amplitudes` by `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b`, where differences above
-    /// `largest` are replaced by it.
-    pub(crate) fn divide(&self, amplitudes: &mut Amplitudes<'_>, largest: f64) {
-        let energies = |space: Space, spin: Spin| {
-            let orbitals = self.orbitals[spin as usize];
-            match space {
-                Space::Occupied => orbitals.occupied_energies.as_slice(),
-                Space::Empty => orbitals.empty_energies.as_slice(),
-            }
-        };
-        amplitudes.singles.divide_by_energies(energies, largest);
-        amplitudes.doubles.divide_by_energies(energies, largest);
     }
 }
 

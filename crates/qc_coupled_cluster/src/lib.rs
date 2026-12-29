@@ -23,10 +23,10 @@
 //!
 //! The letters `i` to `n` are occupied orbitals and `a` to `h` empty ones.
 //!
-//! For a closed shell the equations are written over spatial orbitals with integrals `(pq|rs)` in
-//! chemists' notation, which the other crates use too.
+//! For a closed shell and for [`rohf_rccsd`] the equations are written over spatial orbitals with
+//! integrals `(pq|rs)` in chemists' notation, which the other crates use too.
 //!
-//! For open shells they are written over spin orbitals with antisymmetrised integrals in
+//! For the other open shells they are written over spin orbitals with antisymmetrised integrals in
 //! physicists' notation, `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)`. `P(ij)` antisymmetrises,
 //! `P(ij) X_ij = X_ij − X_ji`. Only the blocks of the tensors with different combinations of spins
 //! are stored.
@@ -37,6 +37,7 @@ mod equations;
 mod integrals;
 mod ladder;
 mod restricted_open_shell;
+mod spatial;
 mod spin_tensor;
 
 pub use ccsd::{

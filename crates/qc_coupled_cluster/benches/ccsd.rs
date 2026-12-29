@@ -1,5 +1,5 @@
-//! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ in aug-cc-pVTZ, which has few
-//! occupied and many empty orbitals.
+//! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ and the doublet H–H₂ in
+//! aug-cc-pVTZ, which have few occupied and many empty orbitals.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -24,6 +24,7 @@ use qc_coupled_cluster::{
     CcsdSettings,
     rhf_ccsd,
     rohf_ccsd,
+    rohf_rccsd,
     uhf_ccsd,
 };
 use qc_hartree_fock::{
@@ -107,6 +108,9 @@ fn bench_water(c: &mut Criterion) {
             group.bench_function(BenchmarkId::new(format!("rohf/{part}"), n_molecules), |b| {
                 b.iter(|| rohf_ccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
             });
+            group.bench_function(BenchmarkId::new(format!("rohf_rccsd/{part}"), n_molecules), |b| {
+                b.iter(|| rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
+            });
             if max_iterations == 0 {
                 group.bench_function(BenchmarkId::new("rhf_cholesky/setup", n_molecules), |b| {
                     b.iter(|| rhf_ccsd(black_box(&restricted), &core, &factors, &settings, &budget).unwrap_err())
@@ -145,5 +149,33 @@ fn bench_he_h2(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_water, bench_he_h2);
+fn bench_h_h2(c: &mut Criterion) {
+    let budget = MemoryBudget::unlimited();
+    // 69 functions, a closed and an open orbital.
+    let h_h2 = molecule(
+        &[("H", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
+        0,
+        2,
+    );
+    let basis = ao_basis(&h_h2, AUG_CC_PVTZ, ShellKind::Spherical);
+    let system = ScfSystem::new(&h_h2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
+    let mut jk = InCoreJk::new(EriTensor::compute(&basis, 1e-12, &budget).unwrap());
+    let solution = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
+    let reference = solution.with_fock_matrices(&system, &mut jk);
+    let core = FrozenCore::none();
+    let mut group = c.benchmark_group("ccsd_h_h2");
+    group.sample_size(10);
+    for (part, max_iterations) in PARTS {
+        let settings = settings(max_iterations);
+        group.bench_function(format!("rohf/{part}"), |b| {
+            b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+        });
+        group.bench_function(format!("rohf_rccsd/{part}"), |b| {
+            b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2);
 criterion_main!(benches);

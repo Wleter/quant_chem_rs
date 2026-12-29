@@ -369,14 +369,22 @@ pub fn rohf_ccsd<'a>(
 ///
 /// # Method
 ///
-/// The equations over spin orbitals are those of [`rohf_ccsd`], but over orbitals common to both
-/// spins, whose Fock matrices are not diagonal. In each iteration, what is left of them is
+/// The equations are written over spatial orbitals common to both spins, whose Fock matrices are
+/// not diagonal, with the integrals of [`rhf_ccsd`]. In each iteration, what is left of them is
 /// projected on the space of the restricted amplitudes. The solution doesn't depend on how the
-/// closed, open and empty orbitals are chosen within each of the three sets. Time and memory are
-/// those of [`rohf_ccsd`], although there are fewer independent amplitudes.
+/// closed, open and empty orbitals are chosen within each of the three sets.
+///
+/// The sums over pairs of empty orbitals take about as long as for a closed shell, the others
+/// nearly as long as in [`rohf_ccsd`].
 ///
 /// The orbitals of `core` are left out of the closed orbitals. `eri` must have the integrals over
 /// the basis functions of `reference`.
+///
+/// # Memory
+///
+/// The integrals are as many as for [`rhf_ccsd`], where the open orbitals count both as occupied
+/// and as empty ones. The largest are `n_empty⁴ / 2` numbers, a third of those of [`rohf_ccsd`].
+/// The DIIS history is that of [`rohf_ccsd`].
 ///
 /// # Errors
 ///
