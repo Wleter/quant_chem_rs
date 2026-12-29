@@ -1,4 +1,4 @@
-<!-- synced: c370d4d -->
+<!-- synced: 995e95a -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -28,7 +28,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   `choice_by_type` keeps the paths of schema violations (text or object).
 - `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
   (columns = adapted functions), sorted blocks; `shell_functions(shell)` and `contributions(function)` give `U` in two steps, combinations within a shell and then the
-  inversion pairs, for `qc_integral`; `Block::new` is public so that `qc_scf` labels its
+  inversion pairs, for `qc_integral`; `inverse_transform()` = `Uᵀ G` with the shell metric `G`, for densities (`U⁻¹ D U⁻ᵀ`); `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.
 - `shell_functions` (private) — `axial_functions(l, kind, frame)`: a shell's functions with definite
   `m` about `e₃` of a frame.

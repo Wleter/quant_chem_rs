@@ -95,6 +95,7 @@ changes are noted as `Deviation: <what and why>`.
 | D51–D56 | Open-shell CCSD | M11 | decided: Stanton's equations kept for UHF/ROHF; RCCSD of Knowles et al., projection first, then own equations; `variant`, default `rohf_uccsd`; one frozen core for both spins in all ROHF methods (2026-12-28) |
 | D57 | Symmetry used for blocks | M14 | decided: parities of real orbitals, prepared for `m` of complex ones, which is wanted later with high priority (2026-12-29) |
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
+| D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -136,10 +137,10 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
    Verification: He2 or Ar2 interaction energies vs. literature.
 
-### M14 Symmetry for speed (F18) — agreed 2026-12-29; D57–D59
+### M14 Symmetry for speed (F18) — agreed 2026-12-29; D57–D63
 Comes before M12.
 - **Goal:** the same energies with less time and memory for linear and planar molecules, with the symmetry the SCF already uses. No new input entry (`symmetry: "none"` gives one block, by the
-  same code). Left out: general groups (todo), MP2, (T).
+  same code). Left out: general groups (todo), (T). MP2 was added on 2026-12-29 (D60).
 - **Idea:** every orbital has an irrep, a number of up to three bits; that of a product is the xor. `(pq|rs)` and `t_ij^ab` vanish unless the four numbers xor to 0. A tensor is stored
   as one matrix per irrep of the pair (row pair × column pair), so a contraction over a pair is one product per irrep; reordered copies run over the blocks of single indices.
 - **Probe** (`quant_chem_rs_testing/m11_17/`, numpy, 1 thread, random numbers, load ~7, ms full → blocked; memory of the ladder integrals):
@@ -165,10 +166,12 @@ Comes before M12.
      The division into rows and columns is free, not only pair × pair, because a sum over one index of a tensor of pairs needs copies (slower than without symmetry for He–H2).
   3. [x] Exact integrals over symmetry-adapted functions, stored in blocks. (done: c370d4d)
      `EriBlocks` in `qc_integral`, computed directly, without a transformation; same time as `EriTensor`, memory 1/2 to 1/8.
-  4. [ ] J/K from these blocks, so that the SCF doesn't need the plain tensor.
+  4. [x] J/K from these blocks, so that the SCF doesn't need the plain tensor. (done: 995e95a)
+     `BlockJk`, for any symmetric density; calculations with correlation keep the plain tensor until 5b–9.
   5. [ ] Transformation to orbitals in blocks.
-  6. [ ] Closed-shell CCSD with its ladder. Store `vvov` also or only as `(d|akc)` for the sums with `t_i^d`.
-  7. [ ] Cholesky and fitted vectors in blocks: transformation and J/K.
+  5b. [ ] MP2 from integrals in blocks (D60): RHF, UHF, ROHF.
+  6. [ ] Closed-shell CCSD with its ladder. `vvov` in three orders (D63); report its share of the memory.
+  7. [ ] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks: transformation and J/K.
   8. [ ] RCCSD.
   9. [ ] UHF and ROHF-UCCSD.
   10. [ ] Only symmetry-unique shell quartets for molecules with g/u.

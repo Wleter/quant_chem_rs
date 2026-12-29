@@ -1,4 +1,4 @@
-<!-- synced: b4fd7f4 -->
+<!-- synced: 995e95a -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -16,6 +16,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
+  Exact integrals: `EriBlocks` with `BlockJk` without correlation, `EriTensor` with `InCoreJk` for MP2 and CCSD until M14.5b–M14.9. HF energies of the two agree only to rounding.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.

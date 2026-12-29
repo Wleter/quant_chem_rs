@@ -412,6 +412,16 @@ Closed shell, RCCSD, then UHF and ROHF-UCCSD, the default for open shells. Rejec
 ### D59 Where the integrals become blocks — decided: everywhere (author, 2026-12-29)
 Integrals over symmetry-adapted functions, transformation in blocks, J/K in blocks and only symmetry-unique shell quartets. Rejected: only the transformation (SCF unchanged, second copy of the
 integrals), or leaving out zero results of the present one (first half gains hardly anything).
+### D60 MP2 and the blocks — decided: MP2 in blocks too (author, 2026-12-29)
+Own increment M14.5b. Rejected: blocked transformation into the dense tensor of today's code, or MP2 from the plain `EriTensor`.
+### D61 `EriTensor` and `InCoreJk` after M14 — decided: keep (author, 2026-12-29)
+Independent reference in tests and for free atoms; calculations from input files don't use them any more. Rejected: remove, then a mistake common to one block and several shows only against PySCF.
+### D62 Cholesky vectors in blocks — decided: decomposition per irrep of the pairs (author, 2026-12-29)
+Each vector has an irrep. Errors of the integrals stay below the threshold, but energies with and without symmetry differ by about the threshold, so tests of Cholesky compare within it, not to 1e-10.
+Rejected: vectors as before M14, which mix irreps, so no gain in memory. Density fitting gives the same result in blocks.
+### D63 Orders of `(bd|kc)` in blocks — decided: three, unless there is a substantial downside (author, 2026-12-29)
+Divided `(d|akc)` for sums with `t_i^d`, by pairs for the sum over `kd` in `F_bc`, and `cdkb` for sums over `cd`: no copies in an iteration, for `o V³` more numbers (divided by the irreps).
+Report memory and time in M14.6. The alternative was without the pair order.
 
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published

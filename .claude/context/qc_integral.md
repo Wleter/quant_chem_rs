@@ -1,4 +1,4 @@
-<!-- synced: c370d4d -->
+<!-- synced: 995e95a -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -32,7 +32,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `two_electron` (cfg(test)) — reference kernel `electron_repulsion_quartet([&Shell; 4])`,
   deliberately simple; tests compare `EriKernel` with it.
 - `eri_tensor` — `EriTensor` (packed, screened, budget-reserved), `DEFAULT_SCREENING_THRESHOLD`.
-- `eri_blocks` — `EriBlocks` (M14.3): integrals over symmetry-adapted functions, a packed triangle per product of irreps. No other crate uses it yet.
+- `eri_blocks` — `EriBlocks` (M14.3): integrals over symmetry-adapted functions, a packed triangle per product of irreps. `irreps()` and `triangles()` (`EriTriangle`, `PairBlock`) give its structure, used by `qc_jk::BlockJk`.
 - `eri_factors` — `EriFactors` (F19): `M` vectors over packed pairs `i ≥ j`, one constructor per method (`eri_factors/cholesky`, `eri_factors/density_fitting`;
   the generated auxiliary basis of increment 3 only has to make an `AoBasis`).
 - `screened_pairs` (private) — `ScreenedPairs`: all pairs of groups with Schwarz bounds, negligible primitives dropped, and the kernel; shared by
