@@ -55,14 +55,18 @@ pub(crate) struct ScreenedPairs {
 }
 
 impl ScreenedPairs {
-    /// Prepares the pairs of `basis`.
+    /// Prepares the pairs of `basis`, see [`from_groups`](Self::from_groups).
+    pub(crate) fn new(basis: &AoBasis, primitive_threshold: f64) -> Self {
+        Self::from_groups(&ShellGroup::split(basis.shells()), primitive_threshold)
+    }
+
+    /// Prepares the pairs of `groups`, whose functions are numbered one group after the other.
     ///
     /// The smallest primitive pairs of each are left out, as many as possible with the sum of their
     /// Schwarz bounds staying below `primitive_threshold`. An integral between two pairs with the
     /// bounds `Q` and `Q'` changes by less than `primitive_threshold · (Q + Q')`, up to a
     /// negligible second-order term. A threshold of 0 keeps all primitives.
-    pub(crate) fn new(basis: &AoBasis, primitive_threshold: f64) -> Self {
-        let groups = ShellGroup::split(basis.shells());
+    pub(crate) fn from_groups(groups: &[ShellGroup], primitive_threshold: f64) -> Self {
         let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
         let functions = |g: usize| offsets[g]..offsets[g] + groups[g].n_functions();
 
@@ -85,6 +89,27 @@ impl ScreenedPairs {
     /// Returns the pairs.
     pub(crate) fn pairs(&self) -> &[ScreenedPair] {
         &self.pairs
+    }
+
+    /// Computes the integrals between all pairs of pairs whose product of Schwarz bounds is not
+    /// below `threshold`.
+    ///
+    /// `store` is called once for each unordered pair of them, with the indices of the bra and of
+    /// the ket, in the order that is cheaper to compute, and the [`integrals`](Self::integrals).
+    pub(crate) fn for_each_quartet(&mut self, threshold: f64, mut store: impl FnMut([usize; 2], &[f64])) {
+        for first in 0..self.pairs.len() {
+            for second in 0..=first {
+                if self.pairs[first].bound * self.pairs[second].bound < threshold {
+                    continue;
+                }
+                let (bra, ket) = if self.is_exchange_cheaper(first, second) {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                store([bra, ket], self.integrals(bra, ket));
+            }
+        }
     }
 
     /// Returns whether [`integrals`](Self::integrals) is cheaper for `(second, first)` than for

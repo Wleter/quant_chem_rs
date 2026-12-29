@@ -6,11 +6,14 @@ edition.workspace = true
 [dependencies]
 qc_matrix.workspace = true
 qc_shell.workspace = true
+qc_symmetry.workspace = true
+qc_tensor.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
 thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+qc_basis = { workspace = true, features = ["test-utils"] }
 
 [[bench]]
 name = "boys"
@@ -18,4 +21,8 @@ harness = false
 
 [[bench]]
 name = "eri_tensor"
+harness = false
+
+[[bench]]
+name = "eri_blocks"
 harness = false

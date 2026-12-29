@@ -8,7 +8,8 @@
 //! Helgaker, Jørgensen, Olsen, *Molecular Electronic-Structure Theory* (2000), chapter 9.
 //!
 //! All integrals are over the functions of an [`AoBasis`](qc_shell::AoBasis). [`EriTensor`] holds
-//! all electron-repulsion integrals in memory, [`EriFactors`] a compressed form of them.
+//! all electron-repulsion integrals in memory, [`EriFactors`] a compressed form of them, and
+//! [`EriBlocks`] those over symmetry-adapted functions without the ones that vanish by symmetry.
 //! [`nuclear_attraction`] (for a list of [`PointCharge`]s) and [`gaussian_charge_attraction`] (for
 //! [`GaussianCharge`]s) return the matrices of electrostatic potentials, [`gaussian_potential`]
 //! that of Gaussians, also divided by the distance or its square ([`GaussianPotential`]s). The
@@ -16,6 +17,7 @@
 
 pub mod boys;
 mod dawson;
+mod eri_blocks;
 mod eri_factors;
 mod eri_kernel;
 mod eri_tensor;
@@ -31,6 +33,7 @@ pub(crate) mod test_utils;
 #[cfg(test)]
 mod two_electron;
 
+pub use eri_blocks::EriBlocks;
 pub use eri_factors::{
     DensityFittingError,
     EriFactors,

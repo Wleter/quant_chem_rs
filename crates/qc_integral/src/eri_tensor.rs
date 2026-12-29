@@ -110,20 +110,11 @@ impl<'a> EriTensor<'a> {
         let (mut values, reservation) =
             budget.filled_vec(triangle_len(triangle_len(n_functions)), 0.0, "electron-repulsion tensor")?;
         let mut pairs = ScreenedPairs::new(basis, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
-        for first in 0..pairs.pairs().len() {
-            for second in 0..=first {
-                if pairs.pairs()[first].bound() * pairs.pairs()[second].bound() < screening_threshold {
-                    continue;
-                }
-                let (bra, ket) = if pairs.is_exchange_cheaper(first, second) {
-                    (second, first)
-                } else {
-                    (first, second)
-                };
-                let functions = [bra, ket].map(|index| pairs.pairs()[index].functions().clone());
-                store_block(&mut values, pairs.integrals(bra, ket), functions, bra == ket);
-            }
-        }
+        let functions: Vec<_> = pairs.pairs().iter().map(|pair| pair.functions().clone()).collect();
+        pairs.for_each_quartet(screening_threshold, |[bra, ket], block| {
+            let functions = [bra, ket].map(|pair| functions[pair].clone());
+            store_block(&mut values, block, functions, bra == ket);
+        });
         Ok(Self {
             basis,
             values,

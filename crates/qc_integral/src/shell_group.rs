@@ -1,8 +1,10 @@
 //! Shells built from the same primitives, to be integrated together.
 
+use qc_matrix::Matrix;
 use qc_shell::{
     Shell,
     ShellKind,
+    cartesian_to_spherical,
 };
 
 /// Consecutive shells with the same centre, angular momentum and kind that share primitives.
@@ -19,6 +21,9 @@ pub(crate) struct ShellGroup {
     l: usize,
     kind: ShellKind,
     n_shell_functions: usize,
+    /// The functions of a shell in its Cartesian components, one row each. `None` if they are the
+    /// components.
+    transformation: Option<Matrix>,
     /// The distinct exponents of all shells.
     exponents: Vec<f64>,
     /// For each shell, its coefficients of the primitives in `exponents` (as in
@@ -34,6 +39,8 @@ impl ShellGroup {
             l: shell.l(),
             kind: shell.kind(),
             n_shell_functions: shell.n_functions(),
+            transformation: (shell.kind() == ShellKind::Spherical && shell.l() >= 2)
+                .then(|| cartesian_to_spherical(shell.l())),
             exponents: Vec::new(),
             contractions: Vec::new(),
         };
@@ -51,6 +58,7 @@ impl ShellGroup {
             l: 0,
             kind: ShellKind::Spherical,
             n_shell_functions: 1,
+            transformation: None,
             exponents: vec![0.0],
             contractions: vec![vec![1.0]],
         }
@@ -69,6 +77,19 @@ impl ShellGroup {
             }
         }
         groups
+    }
+
+    /// Returns the group with combinations of the functions of each shell in their place. Each
+    /// column of the square matrix `coefficients` has the coefficients of one combination.
+    pub(crate) fn with_functions(self, coefficients: &Matrix) -> Self {
+        let transformation = match &self.transformation {
+            Some(transformation) => coefficients.transpose() * transformation,
+            None => coefficients.transpose().to_owned(),
+        };
+        Self {
+            transformation: Some(transformation),
+            ..self
+        }
     }
 
     fn shares_primitives(&self, shell: &Shell) -> bool {
@@ -104,9 +125,10 @@ impl ShellGroup {
         self.l
     }
 
-    /// Returns the common kind.
-    pub(crate) fn kind(&self) -> ShellKind {
-        self.kind
+    /// Returns the functions of a shell in its Cartesian components, one row each, or `None` if
+    /// they are the components.
+    pub(crate) fn transformation(&self) -> Option<&Matrix> {
+        self.transformation.as_ref()
     }
 
     /// Returns the distinct exponents of all shells.

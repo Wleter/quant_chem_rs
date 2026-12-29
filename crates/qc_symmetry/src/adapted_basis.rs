@@ -17,7 +17,10 @@ use crate::label::{
     SymmetryLabel,
 };
 use crate::polynomial::IDENTITY_FRAME;
-use crate::shell_functions::axial_functions;
+use crate::shell_functions::{
+    AxialFunction,
+    axial_functions,
+};
 use crate::symmetry::{
     LinearSymmetry,
     PlanarSymmetry,
@@ -47,6 +50,10 @@ pub struct SymmetryAdaptedBasis<'a> {
     basis: &'a AoBasis,
     transform: Matrix,
     blocks: Vec<Block>,
+    /// The coefficients of the shell functions of each shell.
+    shell_functions: Vec<Matrix>,
+    /// For each shell function the symmetry-adapted functions that contain it.
+    contributions: Vec<Vec<(usize, f64)>>,
 }
 
 /// Consecutive symmetry-adapted functions with the same label, such as columns of
@@ -57,7 +64,8 @@ pub struct Block {
     functions: Range<usize>,
 }
 
-/// A symmetry-adapted function as a label and coefficients of some basis functions.
+/// A symmetry-adapted function as a label and its coefficients in some shell functions, see
+/// [`SymmetryAdaptedBasis::shell_functions`].
 type Column = (SymmetryLabel, Vec<(usize, f64)>);
 
 impl<'a> SymmetryAdaptedBasis<'a> {
@@ -72,12 +80,29 @@ impl<'a> SymmetryAdaptedBasis<'a> {
     /// onto no equal shell, or if `symmetry` is planar and a shell is not in the plane, i.e. if
     /// `symmetry` doesn't fit this basis.
     pub fn new(symmetry: &Symmetry, basis: &'a AoBasis) -> Self {
-        let mut columns = Vec::with_capacity(basis.n_functions());
-        match symmetry {
-            Symmetry::None => no_symmetry_columns(basis, &mut columns),
-            Symmetry::Linear(linear) => linear_columns(linear, basis, &mut columns),
-            Symmetry::Planar(planar) => planar_columns(planar, basis, &mut columns),
-        }
+        let axial = |frame| -> Vec<Vec<AxialFunction>> {
+            let shells = basis.shells().iter();
+            shells.map(|shell| axial_functions(shell.l(), shell.kind(), frame)).collect()
+        };
+        let (shell_functions, mut columns) = match symmetry {
+            Symmetry::None => (unlabelled_functions(basis), no_symmetry_columns(basis)),
+            Symmetry::Linear(linear) => {
+                let functions = axial(linear.frame());
+                let columns = linear_columns(linear, basis, &functions);
+                (
+                    functions.iter().map(|functions| coefficient_matrix(functions)).collect(),
+                    columns,
+                )
+            }
+            Symmetry::Planar(planar) => {
+                let functions = axial(planar.frame());
+                let columns = planar_columns(planar, basis, &functions);
+                (
+                    functions.iter().map(|functions| coefficient_matrix(functions)).collect(),
+                    columns,
+                )
+            }
+        };
         assert_eq!(
             columns.len(),
             basis.n_functions(),
@@ -86,11 +111,21 @@ impl<'a> SymmetryAdaptedBasis<'a> {
         columns.sort_by_key(|(label, _)| *label);
 
         let n = basis.n_functions();
+        // The shell of each function.
+        let shells: Vec<usize> = (0..basis.shells().len())
+            .flat_map(|shell| basis.functions(shell).map(move |_| shell))
+            .collect();
         let mut transform = Matrix::zeros(n, n);
         let mut blocks: Vec<Block> = Vec::new();
+        let mut contributions = vec![Vec::new(); n];
         for (column, (label, coefficients)) in columns.into_iter().enumerate() {
-            for (function, coefficient) in coefficients {
-                transform[(function, column)] = coefficient;
+            for (function, factor) in coefficients {
+                contributions[function].push((column, factor));
+                let functions = basis.functions(shells[function]);
+                let shell_functions: &Matrix = &shell_functions[shells[function]];
+                for (row, i) in functions.clone().enumerate() {
+                    transform[(i, column)] = factor * shell_functions[(row, function - functions.start)];
+                }
             }
             match blocks.last_mut() {
                 Some(block) if block.label == label => block.functions.end += 1,
@@ -101,6 +136,8 @@ impl<'a> SymmetryAdaptedBasis<'a> {
             basis,
             transform,
             blocks,
+            shell_functions,
+            contributions,
         }
     }
 
@@ -117,6 +154,35 @@ impl<'a> SymmetryAdaptedBasis<'a> {
     /// Returns the blocks in order. Their function ranges cover `0..N` without gaps.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// Returns combinations of the functions of the shell with index `shell` that are
+    /// symmetry-adapted except for the inversion, which exchanges shells.
+    ///
+    /// The result is square, with a column of coefficients for each combination. Shells of equal
+    /// angular momentum and kind have the same combinations. They are the building blocks of the
+    /// symmetry-adapted functions, see [`contributions`](Self::contributions).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `shell` is not the index of a shell of the basis.
+    pub fn shell_functions(&self, shell: usize) -> &Matrix {
+        &self.shell_functions[shell]
+    }
+
+    /// Returns the symmetry-adapted functions that contain a combination of
+    /// [`shell_functions`](Self::shell_functions), as indices with the factors of the combination
+    /// in them.
+    ///
+    /// `function` counts the combinations of all shells like the basis functions: those of a shell
+    /// have the range [`AoBasis::functions`]. There are two adapted functions if the inversion
+    /// moves the shell, with factors `±1/√2`, and otherwise one with the factor 1.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `function` is not below the number of functions.
+    pub fn contributions(&self, function: usize) -> &[(usize, f64)] {
+        &self.contributions[function]
     }
 }
 
@@ -137,29 +203,33 @@ impl Block {
     }
 }
 
-/// Every function in one block: spherical shells unchanged, Cartesian ones split into
-/// `r^{2k} S_{l−2k,m}`.
-fn no_symmetry_columns(basis: &AoBasis, columns: &mut Vec<Column>) {
-    for (shell_index, shell) in basis.shells().iter().enumerate() {
-        let functions = basis.functions(shell_index);
-        match shell.kind() {
-            ShellKind::Spherical => columns.extend(functions.map(|i| (SymmetryLabel::A, vec![(i, 1.0)]))),
-            ShellKind::Cartesian => {
-                for function in axial_functions(shell.l(), shell.kind(), &IDENTITY_FRAME) {
-                    columns.push((SymmetryLabel::A, scattered(functions.start, &function.coefficients, 1.0)));
-                }
-            }
-        }
-    }
+/// Returns a matrix with the coefficients of a function in each column.
+fn coefficient_matrix(functions: &[AxialFunction]) -> Matrix {
+    Matrix::from_fn(functions.len(), functions.len(), |i, f| functions[f].coefficients[i])
+}
+
+/// Returns the functions of each shell without symmetry: spherical shells unchanged, Cartesian ones
+/// split into `r^{2k} S_{l−2k,m}`.
+fn unlabelled_functions(basis: &AoBasis) -> Vec<Matrix> {
+    let functions = basis.shells().iter().map(|shell| match shell.kind() {
+        ShellKind::Spherical => Matrix::identity(shell.n_functions()),
+        ShellKind::Cartesian => coefficient_matrix(&axial_functions(shell.l(), shell.kind(), &IDENTITY_FRAME)),
+    });
+    functions.collect()
+}
+
+/// Every function in one block.
+fn no_symmetry_columns(basis: &AoBasis) -> Vec<Column> {
+    (0..basis.n_functions()).map(|i| (SymmetryLabel::A, vec![(i, 1.0)])).collect()
 }
 
 /// Functions with definite `m` about the axis, combined into g and u pairs with an inversion
-/// centre.
-fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Column>) {
-    for (shell_index, shell) in basis.shells().iter().enumerate() {
+/// centre. `functions` are those of each shell.
+fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, functions: &[Vec<AxialFunction>]) -> Vec<Column> {
+    let mut columns = Vec::with_capacity(basis.n_functions());
+    for (shell_index, (shell, functions)) in basis.shells().iter().zip(functions).enumerate() {
         assert!(linear.contains(shell.center()), "shell {shell_index} is not on the axis");
-        let own = basis.functions(shell_index).start;
-        let functions = axial_functions(shell.l(), shell.kind(), linear.frame());
+        let own = basis.functions(shell_index);
         let label = |m: i32, parity| {
             SymmetryLabel::Linear(LinearLabel {
                 lambda: m.unsigned_abs(),
@@ -173,8 +243,8 @@ fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Co
         };
 
         let Some(center) = linear.inversion_center() else {
-            for f in functions {
-                columns.push((label(f.m, None), scattered(own, &f.coefficients, 1.0)));
+            for (i, f) in own.zip(functions) {
+                columns.push((label(f.m, None), vec![(i, 1.0)]));
             }
             continue;
         };
@@ -183,8 +253,8 @@ fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Co
         let even_l = shell.l() % 2 == 0;
         if distance(shell.center(), center) <= TOLERANCE {
             let parity = if even_l { Parity::Gerade } else { Parity::Ungerade };
-            for f in functions {
-                columns.push((label(f.m, Some(parity)), scattered(own, &f.coefficients, 1.0)));
+            for (i, f) in own.zip(functions) {
+                columns.push((label(f.m, Some(parity)), vec![(i, 1.0)]));
             }
             continue;
         }
@@ -193,42 +263,35 @@ fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, columns: &mut Vec<Co
         if partner < shell_index {
             continue;
         }
-        let theirs = basis.functions(partner).start;
+        let theirs = basis.functions(partner);
         let sign = if even_l { 1.0 } else { -1.0 };
-        for f in functions {
+        for ((i, j), f) in own.zip(theirs).zip(functions) {
             for (parity, partner_sign) in [(Parity::Gerade, sign), (Parity::Ungerade, -sign)] {
-                let mut coefficients = scattered(own, &f.coefficients, FRAC_1_SQRT_2);
-                coefficients.extend(scattered(theirs, &f.coefficients, partner_sign * FRAC_1_SQRT_2));
+                let coefficients = vec![(i, FRAC_1_SQRT_2), (j, partner_sign * FRAC_1_SQRT_2)];
                 columns.push((label(f.m, Some(parity)), coefficients));
             }
         }
     }
+    columns
 }
 
-/// Functions even or odd under reflection in the plane: those with definite `m` about its normal.
-/// Every shell lies in the plane, so the reflection maps each onto itself.
-fn planar_columns(planar: &PlanarSymmetry, basis: &AoBasis, columns: &mut Vec<Column>) {
-    for (shell_index, shell) in basis.shells().iter().enumerate() {
+/// Functions even or odd under reflection in the plane: those with definite `m` about its normal,
+/// given by `functions` for each shell. Every shell lies in the plane, so the reflection maps each
+/// onto itself.
+fn planar_columns(planar: &PlanarSymmetry, basis: &AoBasis, functions: &[Vec<AxialFunction>]) -> Vec<Column> {
+    let mut columns = Vec::with_capacity(basis.n_functions());
+    for (shell_index, (shell, functions)) in basis.shells().iter().zip(functions).enumerate() {
         assert!(planar.contains(shell.center()), "shell {shell_index} is not in the plane");
-        let own = basis.functions(shell_index).start;
-        for f in axial_functions(shell.l(), shell.kind(), planar.frame()) {
+        for (i, f) in basis.functions(shell_index).zip(functions) {
             let reflection = if f.is_even_in_plane() {
                 Reflection::Even
             } else {
                 Reflection::Odd
             };
-            columns.push((SymmetryLabel::Planar(reflection), scattered(own, &f.coefficients, 1.0)));
+            columns.push((SymmetryLabel::Planar(reflection), vec![(i, 1.0)]));
         }
     }
-}
-
-/// Returns `(start + i, factor · coefficients[i])` for every `i`.
-fn scattered(start: usize, coefficients: &[f64], factor: f64) -> Vec<(usize, f64)> {
-    coefficients
-        .iter()
-        .enumerate()
-        .map(|(i, c)| (start + i, factor * c))
-        .collect()
+    columns
 }
 
 #[cfg(test)]

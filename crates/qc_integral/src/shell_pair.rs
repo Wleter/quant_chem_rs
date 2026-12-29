@@ -1,9 +1,7 @@
 //! Hermite expansions of products of two groups of contracted shells.
 
 use qc_shell::{
-    ShellKind,
     cartesian_components,
-    cartesian_to_spherical,
     n_cartesian,
     transform_axis,
 };
@@ -20,9 +18,9 @@ use crate::shell_group::ShellGroup;
 ///
 /// Every primitive pair has an exponent `p` and a centre `P`, and contributes
 /// `Σ_{tuv} c_{tuv} Λ_{tuv}` to each product (see the `hermite` module). The coefficients include
-/// the contraction coefficients of both shells, and the transformation to spherical functions where
-/// a shell is spherical. Nothing here depends on a second pair, so the data is computed once per
-/// geometry and used for all quartets containing the pair.
+/// the contraction coefficients of both shells, and the transformation from Cartesian components to
+/// the functions of the shells. Nothing here depends on a second pair, so the data is computed once
+/// per geometry and used for all quartets containing the pair.
 ///
 /// Many coefficients vanish (`E_t^{ij} = 0` for `t > i + j`, every second one if both groups have
 /// the same centre, and those of primitives that a shell of the group doesn't contain), so only the
@@ -190,8 +188,8 @@ fn add_expansions(expansions: &mut [f64], a: &ShellGroup, i: usize, b: &ShellGro
     }
     let mut dims = [n_cartesian(a.l()), n_cartesian(b.l()), n_hermite, 1];
     for (axis, group) in [a, b].into_iter().enumerate() {
-        if group.kind() == ShellKind::Spherical && group.l() >= 2 {
-            primitive = transform_axis(&primitive, dims, axis, &cartesian_to_spherical(group.l()));
+        if let Some(transformation) = group.transformation() {
+            primitive = transform_axis(&primitive, dims, axis, transformation);
             dims[axis] = group.n_shell_functions();
         }
     }

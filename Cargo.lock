@@ -1493,8 +1493,11 @@ name = "qc_integral"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "qc_basis",
  "qc_matrix",
  "qc_shell",
+ "qc_symmetry",
+ "qc_tensor",
  "qc_utils",
  "thiserror 2.0.21",
 ]
