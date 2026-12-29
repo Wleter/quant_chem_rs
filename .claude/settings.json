@@ -3,6 +3,8 @@
     "blockReadsOutsideWorkingDirectories": true,
     "blockWritesOutsideWorkingDirectories": true,
     "allow": [
+      "Bash(.claude/scripts/bench_compare.sh:*)",
+      "Bash(.claude/scripts/commit_increment.sh:*)",
       "Bash(.claude/scripts/check.sh:*)",
       "Bash(.claude/scripts/cargo.sh:*)",
       "Bash(.claude/scripts/profile.sh:*)",

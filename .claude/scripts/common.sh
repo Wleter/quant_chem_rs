@@ -2,7 +2,7 @@
 #
 # 1. Takes an optional leading `--repo PATH` from the caller's arguments: the checkout to work
 #    in (e.g. the `quant_chem_rs_testing` worktree). Without it, the checkout containing the
-#    working directory is used, or, if that has no Cargo.toml (the `claude_config` worktree),
+#    working directory is used, or, if that has no Cargo.toml (the context worktree),
 #    the main worktree of the same repository.
 # 2. Re-executes the calling script inside the project's Nix dev shell, unless it already runs in
 #    one, and hides Nix's own start-up warnings. Override the flake with `QC_NIX_SHELL`.

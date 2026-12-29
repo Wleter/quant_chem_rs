@@ -16,8 +16,8 @@ verification honestly. Unreviewed volume is a liability, not progress.
 ## Always first
 
 1. **Load context.** Read `.claude/context/workspace.md`, the "Principles", "Status summary"
-   and current-milestone parts of `roadmap.md` (detailed decision/feature sections when
-   relevant), and the files for the crates the task touches. Each file records the commit it was last synced at. If
+   and current-milestone parts of `roadmap.md` (single sections of `roadmap_decisions.md` and
+   `roadmap_features.md` when relevant), and the files for the crates the task touches. Each file records the commit it was last synced at. If
    `git log --oneline <hash>..HEAD -- crates/<crate>` shows changes since then, treat the file
    as possibly stale and check the code directly. A missing or `none` marker means the repo had
    no commits when the file was written.
@@ -29,7 +29,8 @@ verification honestly. Unreviewed volume is a liability, not progress.
    precise questions are better than a confident wrong implementation. Don't ask about things
    you can learn by reading the code or the context.
 
-Then follow the procedure for the task type.
+Then follow the procedure for the task type. The main session delegates increments to subagents
+and can work through several of them, see `references/orchestration.md`.
 
 ## Decisions belong to the author
 
@@ -136,8 +137,9 @@ increments in `.claude/context/roadmap.md` (format in that file) and mark the mi
    rustdoc with `-D warnings`, pyright on the reference scripts). `-p <crate>` narrows the cargo
    steps while iterating, but run it once without `-p` before reporting. Add `--release` when
    numerical reference checks are slow. For one-off commands (a single test with
-   `--nocapture`, benchmarks) use `.claude/scripts/cargo.sh`. For hot-spot increments, run the
-   benchmark and compare with the recorded baseline. Report failures honestly with the
+   `--nocapture`, benchmarks) use `.claude/scripts/cargo.sh`. Hot code is not ready for review
+   without a benchmark: compare with `bench_compare.sh` or an unchanged path, on small systems too,
+   where overhead shows. Tests don't notice a slow path. Report failures honestly with the
    relevant output, and never claim something passes that you didn't run. If `fmt` reports
    reformatting files outside the increment, revert those and note it in the todo list.
 6. **Self-review.** Read your own `git diff` (and new untracked files) against the
@@ -157,9 +159,9 @@ Output: a short summary for the reviewer, who mainly reads this rather than the 
 - **Open points.** Issues and questions to consider, new todo entries (one line each), and
   what can be done next.
 
-End by asking, as its own final paragraph, whether to commit (name the code commit and the
-context commit). Commit only after the author agrees; they may instead ask for corrections or
-edit the code themselves.
+Commit the increment on `dev` and `dev_context` before the summary, without asking, and give the
+hashes in it (`references/orchestration.md`, "Branches"). The author reviews there, may ask for
+corrections or edit the code themselves, and merges into `main` and `claude_config`.
 
 ## Validation (code review on request)
 
@@ -234,7 +236,8 @@ gaps you covered and anything the tests revealed (new todo entries), not the tes
 
 ## Context, roadmap and todo maintenance
 
-The context lives in `.claude/context/`: `workspace.md`, `roadmap.md`, `todo_list.md` and one
+The context lives in `.claude/context/`: `workspace.md`, `roadmap.md` with its parts
+`roadmap_*.md`, `todo_list.md` and one
 `<crate>.md` per crate. Format and templates are in `references/context-format.md`; read it
 before creating a crate file.
 
@@ -242,8 +245,8 @@ before creating a crate file.
   conversation memory. The author doesn't need to review them. Keep them accurate, current and
   short: record what the code can't tell (reasons, invariants, conventions, measured accuracy
   and performance), not what can be read from it quickly.
-- When a decision is made, condense its roadmap entry and move the option text to
-  `roadmap_archive.md`. When a milestone is finished, condense it (see `context-format.md`).
+- When a decision is made, condense its entry in `roadmap_decisions.md` and move the option text to
+  `roadmap_archive.md`. When a milestone is finished, move it to `roadmap_done.md`, condensed (see `context-format.md`).
 - `workspace.md` also records decided conventions and policies. When the author decides one
   (units, normalisation, error policy, a dependency), write it there in the same turn, so it
   isn't asked again.
@@ -254,14 +257,15 @@ before creating a crate file.
 
 ## Things not to do
 
-- Don't commit, push, switch branches, or bump dependency versions in `Cargo.lock` unless asked
-  (the commit question at the end of a summary is the normal way to ask).
+- Don't touch `main` or `claude_config`; they are the author's. Don't push, switch branches or bump
+  dependency versions in `Cargo.lock` unless asked.
+- Don't commit work that is unfinished or fails a check.
 - Don't make edits that need judgement through Bash; use Edit/Write for those. Mechanical edits
   across files (`sed`, `git mv`, a short script) are fine, followed by `git diff` (see the
   working rules in `CLAUDE.md`).
 - Don't reformat or "tidy" code unrelated to the task, because it pollutes the review diff.
 - Don't add dependencies that weren't agreed in a design or asked for.
-- Don't implement increments beyond the one asked for, even when the next one seems obvious.
+- Don't implement increments beyond those asked for, even when the next one seems obvious.
   Name it as the next step instead.
 - Don't tune a tolerance or a reference value until a test passes. A disagreement with the
   reference is a finding to report.

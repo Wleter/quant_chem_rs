@@ -1,0 +1,217 @@
+# Finished milestones
+
+Moved here from `roadmap.md` when all their increments were done. Read only a section that is needed.
+
+### M0 Workspace infrastructure — done in substance (2026-12-15)
+Done inside M1/M2 when first needed: crate skeletons (D23), `.cargo/config.toml` and the
+`release-lto` profile (D25, 2c6308c), `assert_approx_eq!` in `qc_utils` and the `criterion`
+harness (D22, 7c45e56), constants via `unit_systems` and element data in `qc_molecule` (D6,
+e05aebe), `thiserror` error enums per library crate (D21). Isotope masses came with M7.2. Still open:
+D15, the rest of D23.
+
+### M1 Molecule and basis sets — done (agreed 2026-12-14, done 1f8f9fd)
+Delivered: `qc_molecule` (elements, `Atom`, `Molecule` in bohr, charge/multiplicity
+validation, nuclear repulsion, input types with explicit geometry unit or `.xyz` file) and
+`qc_basis` (strict BSE JSON parser, inline shells in BSE or symbol/number style, shells for a
+molecule in PySCF AO order, `function_type` override). Conventions are in `workspace.md` and the
+crate files. Deviations worth remembering:
+- Input validation via `jsonschema` (author's request) in `qc_utils::input`, with dotted error
+  paths; geometry fields kept flat to avoid `anyOf` schemas that hide inner errors.
+- `sto`/ECP data rejected per element, not per file (author, 2026-12-15).
+- Inline shells replace an element's file shells entirely (author, 2026-12-15).
+- PySCF uses CODATA 2010 `BOHR`, we use CODATA 2022, so PySCF reference geometries are in bohr.
+
+### Design of `qc_integral` (agreed 2026-12-14, covers M2 and M3)
+- Scope: S, T, V, ERIs over contracted Gaussian shells, arbitrary `l` (tested up to g). Not yet:
+  derivatives, ECPs, 3-index DF integrals, multipoles (F5).
+- Method: McMurchie–Davidson (doi 10.1016/0021-9991(78)90092-X; Helgaker–Jørgensen–Olsen
+  ch. 9). Hermite coefficients `E_t^{ij}` → S, T; Hermite Coulomb integrals `R_{tuv}` from the
+  Boys function → V and `(ab|cd) = Σ E^{ab}_{tuv} (−1)^{τ+ν+φ} R_{t+τ,u+ν,v+φ} E^{cd}_{τνφ}`.
+- `qc_integral` depends on no molecule crate; pure atomic units at its interface.
+- Performance plan for the fast ERI path (M3.3): per-geometry shell-pair data (p, P, K_ab, all E
+  coefficients, SoA); per quartet Boys → `R_{tuv}` in preallocated scratch → ket contraction into
+  a `[tuv] × (cd)` intermediate → bra contraction as a small matrix product; no allocation in
+  kernels; `criterion` benchmarks. Threading per D15.
+
+### M2 One-electron integrals — done (agreed 2026-12-14, done 98c1df3)
+Delivered: Boys function (reference path and tabulated Taylor fast path), `Shell` with
+`ShellKind` (required per shell, author 2026-12-15), S, T, V, Cartesian→spherical transform.
+Deviations: PySCF's Cartesian normalisation differs from D4 for `l ≥ 2`, so references are
+rescaled in the scripts; multipoles moved to F5; `qc_utils` created here instead of M0.
+
+### M3 Two-electron integrals — done (agreed 2026-12-14/15, closed by the author 2026-12-16, 7102457)
+Delivered: packed `EriTensor` with Schwarz screening and `MemoryBudget`, fast kernel with shell pairs, general contractions,
+primitive cutoff and batches, tested against a simple reference kernel; matrices moved to `qc_matrix` (D26); J/K trait and
+in-core J/K. (H2O)3 cc-pVDZ with default τ 76 ms (PySCF 126). Numbers and pitfalls in `qc_integral.md`, `qc_jk.md`.
+- Accuracy check (ea645e5): deviations from PySCF were PySCF's. V and single ERI elements are tested against mpmath values with
+  a method independent of our recurrences (author, 2026-12-16); PySCF stays the reference elsewhere.
+- Screening is tested on a distant water dimer, because H2O cc-pVDZ has no quartet below 1e-3.
+
+### M4 Minimal RHF — done (agreed 2026-12-16, done a309e41)
+`Orthogonalization` (D10), `Density`, `ScfSystem`, RHF iterations. `Convergence` has no `Default` in Rust (author).
+Finding: the BSE file's STO-3G has more digits than the copy behind Crawford's published water energy, which
+shifts it by 2.6e-8 Eₕ; PySCF on the same data agrees with us.
+
+### M5 Robust SCF — done (agreed 2026-12-16, done 36f0f5d, closed by the author 2026-12-23)
+DIIS, SAP guess, orbital symmetry (`qc_symmetry`, linear and planar), occupations per symmetry, damping and level
+shift. Refactoring R1–R5 in between gave the crates `qc_shell`, `qc_operator`, `qc_jk`, `qc_iteration`,
+`qc_hartree_fock`. Kept for later: `Diis` stays matrix-only until CCSD needs more; two-electron integrals in the
+style of R2: F34, F35; MOM: F36.
+- N2 at 4.0 bohr from the core guess ends in another state than from SAP; damping and level shift don't help there.
+
+### M6 Input, output, CLI — done (agreed 2026-12-21, done afc5c44, closed by the author 2026-12-23)
+`qc_calculation` and `qc_cli` with `run`, `check`, `schema`; decisions in D18–D20 and `workspace.md`, structure in the
+crate files. Not included: coefficients/Molden (F25).
+
+### M7 PES scans — done (agreed 2026-12-23, done ad0396c, closed by the author 2026-12-23), decisions in D24
+`qc_scan` (grids, diatomic, Jacobi, formulas, geometry lists), density continuation, scan directories shared by
+processes and restartable, `qc_cli collect`. On request also `symmetry: { plane: "xz" }`.
+- Reason for a directory per scan: array jobs with one point per process.
+- Total energies only; interaction energies are M13. Possible later: a smoothness check for points in another state,
+  trying two starts and keeping the lower energy.
+
+### Integration tests and examples — done 2b45082 (layout from the author, 2026-12-23)
+- `basis_files/`: basis sets of the input files with the BSE licence, written by `bse_data.py`.
+- `test_inputs/` with `reference_output/` (PySCF, `reference_scripts/test_inputs.py`): 3 points of Li2, 6 of He–H2, run and
+  collected by `qc_cli/tests/input_files.rs`, which also runs `check` on every example input.
+- `example_inputs/` (`li2`, `li2_scan`, `he_h2`), `example_analysis/` (`README.md`, `common.py`, `li2.py`, `he_h2.py`; data in
+  the ignored `outputs/`). The plots don't show PySCF (author). Both scans take about 25 s in release.
+- Results: Li2 minimum 5.2602 bohr, −14.87169690 Eₕ (spline); He–H2 lowest −0.333 cm⁻¹ at R = 9 bohr, θ = 14.9°.
+- Open-shell inputs (author, 2026-12-24; without OH), two increments: 1. [x] tests (done: 267dbaa) `li2_uhf` (follows to the broken-symmetry
+  solution), `li2_triplet_rohf`, `he2_cation_uhf` (charge localises), `h_h2_rohf`, with `⟨S²⟩`. 2. [x] examples (done: 9c3be1a) `li2_scan_uhf`,
+  `li2_triplet_scan` (ROHF), `he2_cation_scan` (UHF), `h_h2` (ROHF), with plots and README.
+  Pitfalls: triplet Li2 needs a fixed occupation (else a half-filled πu, or with a plane a jump between states); UHF Li2 followed
+  from 3.5 bohr changes solution between 5.25 and 5.5 (a real crossing: the inner one also breaks the axial symmetry; outward scans end at the
+  lower one, an inward scan stays on the upper one at 5.25); ROHF He2⁺ needed closed orbitals by overlap (see `qc_hartree_fock.md`).
+  Results: UHF Li2 deepest point −0.203 eV against two atoms, RHF +1.95 eV at 15 bohr; He2⁺ minimum 2.0345 bohr, −4.93286805 Eₕ, 1.978 eV
+  deep, charge localises from 3.3 bohr; H–H2 `V_2` has a bump at 2–2.5 bohr that is real (same stable solution from both directions).
+- The author's local, ignored `inputs/` and `analysis/` are the originals of these files; left untouched.
+
+### Charges and dipole moment (F5, F12) — agreed 2026-12-23 (moved from M5)
+Mulliken `q_A = Z_A − Σ_{μ∈A} (PS)_μμ`, Löwdin `q_A = Z_A − Σ_{μ∈A} (S^½ P S^½)_μμ` (Cartesian shells in normalised
+`r^{2k}Y` functions), dipole `Σ Z_A (R_A − O) − tr(P (r − O))`; Szabo–Ostlund 3.4.6–3.4.7. New crate `qc_properties`.
+1. [x] `qc_operator::position` and `dipole_moment`. (done: 43079c3) Deviation: `origin` is an argument, for a later centre-of-mass frame.
+2. [x] `mulliken_charges`, `lowdin_charges`. (done: 330898d) Checks: PySCF, sum = molecular charge, N2 zero, ghosts, Cartesian d,
+   linearly dependent basis.
+3. [x] Output switches `charges` and `dipole` (default on), schemas (done: 45c5fc7); `collect` adds the dipole components to the scan
+   tables, charges stay in the files of the points. Dipole about the origin of the input coordinates.
+   `surface.csv` keeps energies only; dipoles are in `surface.json` and `points.csv`.
+- Possible later (author): dipole about the centre of mass (`qc_molecule` has isotope masses since M7.2).
+
+### M8 UHF / ROHF, stability analysis — done (agreed 2026-12-23/24, done 061687c)
+Conventions are in `workspace.md`, pitfalls and accuracy in `qc_hartree_fock.md`, reference energies in the
+`reference_values.rs` files written by `uhf.py`, `rohf.py` and `stability.py`. Reasons and rejected alternatives (author):
+- **UHF:** Pople–Nesbet (Szabo–Ostlund 3.8), DIIS with common coefficients for both spins. Atomic spin populations left out.
+- **Π states of linear molecules** use only a plane as symmetry: the density of a half-filled `Λ > 0` pair couples σ and δ, which
+  the blocks ignore (CH 2.1 mEₕ too high, OH and NO not converged). Rejected: convergence only within blocks, averaging over the pair.
+- **Broken-symmetry singlets** come from the stability analysis, not from a mixing option.
+- **Stability (F11):** complex and GHF solutions left out. Default `"none"`, since the check may cost as much as the SCF. Every
+  symmetry class is searched: PySCF 2.15.1 `stability()` calls stretched H2 stable, although its full Hessian has a negative
+  eigenvalue. Rejected: lowering the symmetry automatically (labels would change within a scan), a failed SCF after a rotation
+  counting as `failed` (gap in a scan).
+- **ROHF (F8):** high spin only, open-shell singlets left out. Effective Fock matrix of Roothaan (Rev. Mod. Phys. 32, 179 (1960)) with
+  `F^c = (F^α + F^β)/2` in the diagonal blocks (Guest–Saunders, as PySCF); energies of open orbitals are then no ionisation energies
+  (todo). Rejected: `F^α` for open and virtual (Davidson; OH and CN didn't converge), Roothaan's original coefficients.
+- **ROHF stability** only against ROHF determinants, for singlets too. Following ends in a minimum, not necessarily the lowest:
+  O2 at 4.0 bohr reaches −149.3997 Eₕ, a solution at −149.4639 exists. Scanning outwards with the previous density stays on the
+  unstable solution (−149.2150).
+- `⟨S²⟩` and stability in the tables of `collect`: todo, possible.
+
+### F19 Compressed electron-repulsion integrals — done 07c8800 (closed by the author 2026-12-26); D28, D29, D30
+- `qc_integral::EriFactors` (one type, a constructor per method: Cholesky 16afd93, density fitting c8f3907), `BasisSet::autoaux` (4b604b8),
+  `qc_jk::FactorizedJk` (1cd1005), input entries `integrals` (7503a62), He–H2 comparison `example_analysis/he_h2_integrals.py` (07c8800).
+- Deviations: commutator within symmetry blocks, so that Cholesky converges with symmetry (option A, fallback B in `qc_hartree_fock.md`);
+  matrix operations on one thread (f2b7646).
+- Result (`qc_jk.md`): AutoAux and Cholesky are accurate enough for the He–H2 tail, def2-universal-JKFIT is not.
+- Left out: direct SCF, parallelism (D15), use of the vectors in MP2/CC (from M10). Not tested: stability analysis with Cholesky integrals.
+
+### F20 Effective core potentials — done 2026-12-27; D31, D32, D33, D34
+Started before M9 and M10 (author, 2026-12-26). An ECP replaces the core electrons of a heavy atom by
+`U(r) = U_L(r) + Σ_{l<L} Σ_m |lm⟩ (U_l(r) − U_L(r)) ⟨lm|`, a local part and semi-local ones that act on one `l` around the atom, each a sum
+of `c r^{n−2} exp(−ζ r²)` (BSE: `r_exponents` = `n`, the entry with the largest `l` is the local part, the others already hold the difference).
+- **Scope:** scalar ECPs in RHF/UHF/ROHF, scans and properties. Left out: spin-orbit parts (the BSE JSON has none; F32), core-polarisation
+  potentials (wanted with large cores, e.g. one-electron Rb; would be a feature of their own), gradients.
+- **Data facts (BSE 0.12, surveyed 2026-12-26):** only `scalar_ecp`; semi-local up to `l = 4`. Nine families checked further: core counts even. def2: `n = 2`. dhf, cc-pVnZ-PP:
+  `n = 2, 4`, zero local part. Stuttgart RSC/RLC: `n = 2`, zero local part. LANL2DZ, SBKJC, CRENBL: also `n = 0, 1`, in the local part too.
+- **Placement:** new crate `qc_core_potential` (type `CorePotential` and its integrals; needs `qc_shell`, `qc_matrix`, `qc_integral`), read by
+  `qc_basis` (`BasisSet::core_potential(element)`), an `Operator` in `qc_operator`, a further argument of `ScfSystem::new`. Output: energy component
+  `core_potential` beside `nuclear_attraction`.
+- **Verification:** matrices vs. PySCF `ECPscalar` (local and semi-local parts separately: `type1_by_shell`, `type2_by_shell`), sampled elements vs. mpmath,
+  because PySCF is itself a quadrature; rotation and translation invariance. RHF def2-SVP, PySCF 2.15.1, bohr: HI (3.04) −297.2315333600 Eₕ, Sr
+  −30.3387820937, RbHe⁺ (6.0) −26.5183174802, Rb2 (8.0) −47.5981245170; UHF Rb −23.8023740174.
+- **Performance:** not a hot spot (once per geometry; PySCF 57 ms for Rb2, N = 48), but it is repeated at each scan point. Benchmark: Rb2 def2-SVP.
+- **Increments:**
+  1. [x] Data: `CorePotential`, read from BSE files and inline elements; core electrons in `Molecule` (D32). (done: e682dfa) 
+  2. [x] Semi-local integrals (D31): `CorePotential::semilocal_matrix`. (done: 1aa4f0a)
+  3. [x] Local part with `n = 2`: `CorePotential::local_matrix`, overlaps of three Gaussians. Other `n` are the error `UnsupportedLocalPower` until increment 6. (done: ae2d040)
+  4. [x] SCF with ECPs (`qc_operator::CorePotentials`, argument of `ScfSystem::new`) and the SAP guess (D34): energies vs. PySCF. (done: f3ca31b)
+  5. [x] Input, output, scans, dipole and charges (D33); RbHe⁺ example with counterpoise correction by ghost scans. (done: e922d0a)
+  6. [x] Local part with `n = 0, 1` (LANL2DZ, SBKJC, CRENBL): analytical, Boys and Dawson-type functions. RHF RbH LANL2DZ (4.5) −24.0930402750, HI SBKJC-VDZ (3.04)
+     −11.7777618606. (done: 725869f)
+
+### M10 AO→MO transformation and MP2 — done 7f00da5 (agreed and closed 2026-12-27); D17, D35–D38
+RHF-, UHF- and ROHF-MP2 energies for single points and scans, optional frozen core, all integral storages. Left out: gradients, MP2 densities, threads.
+Same-spin and opposite-spin energies are reported separately. Comparison of speed with PySCF waits for an idle computer, as M9.
+1. **Done 43b7286:** `qc_tensor::Tensor4`, `qc_orbital_integrals::transform` from the exact tensor; `qc_matrix::unpack_symmetric` shared with `FactorizedJk`.
+2. **Done 992eba5:** `qc_mp2::rhf_mp2` and `uhf_mp2` from `RhfResult`, `UhfResult` and the exact tensor; ROHF is excluded by the types (D37). Verified as planned.
+3. **Done b85c9bf:** Transformation from `EriFactors`; `transform`, `rhf_mp2`, `uhf_mp2` take `impl Into<EriSource>` (enum `Exact`, `Factorized`). Verified as planned.
+4. **Done 550b03b:** Frozen core: `qc_orbital_integrals::FrozenCore`, both ways of D35, `"standard"` (D17), errors for a partly frozen shell and an unclear core.
+   The SAP atom of this step was replaced in 4b.
+4b. **Done 8c0cf80:** Core orbitals from atomic HF instead of SAP (author, 2026-12-27): `qc_hartree_fock::free_atom`, spherically averaged, configurations of Lehtola 2020.
+5. **Done d636dc6:** `correlation` section (D36), output, tables of `collect`, log, `he_h2_mp2` test and example (well −9.5 cm⁻¹ at 6.5 bohr, no counterpoise
+   correction). SCF convergence: the default commutator 1e-7 Eₕ gives MP2 to 1e-8 Eₕ, so it stays.
+6. **Done e8457e5:** ROHF-MP2 (D37) in the libraries: `RohfResult::semicanonical`, `qc_mp2::rohf_mp2`, `Mp2Energy::singles`.
+7. **Done 7f00da5:** ROHF-MP2 in the input, `correlation.singles` in the output, scan `h_h2_rohf_mp2` against PySCF, example `h_h2_mp2` (well −9.5 cm⁻¹ at 7 bohr, θ = 21.5°, no counterpoise correction; Cholesky 1e-6 vs. exact: 0.02 cm⁻¹).
+
+### M11 CCSD — agreed 2026-12-27; D16, D39–D43
+CCSD energies for RHF, UHF and ROHF references, single points and scans, frozen core, all integral storages. Left out: (T) (M12), gradients, densities,
+threads, restart from the amplitudes of the previous scan point.
+- **Method:** equations of Stanton, Gauss, Watts, Bartlett (<https://doi.org/10.1063/1.460620>) with the `F_ia` terms, iterated from the MP2 amplitudes with DIIS.
+  Written term by term as in the paper; sums over spin run over the spin blocks of the tensors (αα, αβ, ββ; D40).
+- **Placement:** new crate `qc_coupled_cluster`: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd` as in `qc_mp2`, with `CcsdSettings`. `Diis` is generalised from `Matrix` to a
+  small vector trait, so that the history of amplitudes counts against the memory budget.
+- **Verification:** PySCF correlation energies, all electrons (probe 2026-12-27, tests to 1e-9): RHF H2O STO-3G −0.070680088372, cc-pVDZ −0.223910012387; UHF / ROHF
+  cc-pVDZ OH −0.165512407396 / −0.169317572022, CH2 −0.114827671150 / −0.120015934360, O2 −0.351813271488 / −0.370344831243. Amplitude equations against a plain
+  spin-orbital sum in the tests, for arbitrary amplitudes. H2 = full CI, first iteration = MP2, UHF = RHF for closed shells, two distant He = 2 He.
+  Crawford project 5 (H2O STO-3G, −0.070680088376, `Project#05/output/h2o/STO-3G/output.txt`) is reproduced by PySCF in `ccsd.py`.
+- **Increments** (Deviation: re-split because of D40, spin blocks from the start):
+  1. [x] Contractions of labelled tensors as matrix products: `qc_tensor::add_contraction`, `add_permuted`. (done: 5f52ecd)
+  2. [x] Crate, spin-blocked tensors, `⟨pq‖rs⟩`, amplitude equations for RHF and UHF, plain iteration. Deviation: `W_abef` is not stored, its terms are contracted one by
+     one (same sums, one `V⁴` tensor per spin block less). Thresholds in `CcsdSettings` and `NotConverged` came here, because the iteration needs them. (done: 9a0e3d1)
+  3. [x] Solver: DIIS for amplitudes and its history in `CcsdSettings` (D42), T₁ diagnostic (D43). For open shells `√(Σ t²/(2N))` over spin orbitals, equal to
+     Lee and Taylor's for closed shells (author, 2026-12-28; ROHF: D44). (done: 25e80a0)
+  4. [x] ROHF (D44), frozen core, Cholesky and fitted integrals (D45); benchmark and profile. (done: 8c0b7fc)
+  5. [x] Input (`convergence`, `diis_history`, only with `"ccsd"`), output, scans, `collect`; He–H2 and H–H2 test scans against PySCF. (done: 3faf0a6)
+  6. [x] Design of closed-shell spin-adapted CCSD: "Design of M11.7–M11.9" below. Agreed (D46–D50).
+  7. [x] Closed-shell equations over spatial orbitals (D46), with all `(ac|bd)` stored plainly; compared with the spin-orbital code. Iterations 2.2–2.6 times faster. (done: 0547436)
+  8. [x] Ladder with symmetric and antisymmetric pairs (D47); the closed-shell path of the spin-orbital code is gone (D49). Ladder 2.1–4 times faster, 0.7 instead of 2 `V⁴` numbers needed. (done: 9f31987)
+  9. [x] Setup: all classes with an occupied orbital from one pass, the ladder from its own passes; stored in the order the contractions need. Buffers aren't reused, that would save
+      at most 4 %. Setup 1.7–1.9 and iterations 1.4–2.1 times faster. (done: 5e64482)
+  10. [x] Design of open-shell CCSD (author, 2026-12-28, instead of the ladder without `V⁴` numbers, now F38 for later). Agreed: D51–D56, numbers there.
+  11. [x] One frozen core for both spins in RMP2 and ROHF-UCCSD, from the closed ROHF orbitals, both separations (D56). Reference values regenerated, projection for T₁ exact. (done: 67e5410)
+      Deviation: `rohf_mp2` and `rohf_ccsd` take `RohfReference` (solution and Fock matrices), because the semi-canonical rotation comes after the core is known; 14 needs the common orbitals too.
+  12. [x] Ladder over pairs for UHF and ROHF: αα and ββ antisymmetric, `(ac|bd)` for αβ stored once (D51); 1.5 instead of 3 `V⁴` numbers. Compared with the plain contraction. (done: 7d71946)
+      The αβ and ββ integrals already share one `HalfTransformed`, so 13 concerns the other classes. He–H2 aug-cc-pVTZ UHF: setup 1.8, iterations 1.6 times faster; two waters 1.2 and 1.1.
+  13. [x] Setup of UHF and ROHF: one `HalfTransformed` per spin for all classes except the ladder; ring terms stored as matrices over pairs. Setup 1.4–2.0, iterations 1.2–1.4 times faster. (done: 905016d)
+  14. [x] RCCSD by projection on `S₊ T|0⟩ = 0` in the spin-orbital code (D52, D53), over orbitals common to both spins; the probe as reference script (D55), checked with the published energies. (done: 29b7b57)
+      As `rohf_rccsd` beside `rohf_ccsd`. The projection has a closed form, the reference script (`rccsd.py`) solves it iteratively. RCCSD − ROHF-UCCSD, cc-pVDZ, all electrons: OH 0.058, CH2 0.151, O2 0.580 mEₕ.
+  15. [x] `variant` in the input (D54), output, scans. (done: b4fd7f4)
+      H–H2 aug-cc-pVTZ, RCCSD − ROHF-UCCSD: 0.051–0.074 mEₕ at R = 2 bohr, 0.005–0.009 at 4 (1.2–1.9 cm⁻¹).
+  16. [x] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers. (done: 4bca9e8)
+      Integrals and ladder of the closed shell reused, the spin-orbital path of 14 only as reference in the tests. Setup 2.4 times faster, iterations 1.2–1.3 (2 waters), as the ring terms are not reduced.
+  Symmetry blocks (D50) are the own milestone M14 (author, 2026-12-29).
+
+#### Design of M11.7–M11.9: closed-shell spin-adapted CCSD — agreed 2026-12-28
+- **Goal:** the same energies and T₁ as now for RHF, faster and with a quarter of the memory. No new input entry, no change of the output or of `rhf_ccsd`'s signature.
+  Left out: UHF and ROHF (stay with the spin-orbital code), threads, (T).
+- **Idea:** in a closed shell the amplitudes `t_ij^ab` of the αβ block determine all others, `αα = t_ij^ab − t_ij^ba`. Summing over spin by hand leaves one tensor over
+  spatial orbitals with `t_ij^ab = t_ji^ba`. The αα block and the terms of αβ that are transposes of each other are no longer computed.
+- **Where the time goes** (one thread, this machine, other load, 2026-12-28): He–H2 aug-cc-pVTZ (o = 2, V = 67), 2.0–2.3 s: 1.4 s setup with the first iteration, 0.06–0.09 s for
+  each further one. PySCF: setup 0.49 s, iteration 0.10 s. So for few electrons in large basis sets the setup matters most, and there `add_permuted` (16 %) and
+  products (about 35 %) of the whole program. For two waters (o = 10, V = 38) the iterations dominate (`qc_coupled_cluster.md`).
+- **Prototype** (numpy, thrown away): the T₁-dressed equations of D46 A, with the terms A–E of Helgaker, Jørgensen, Olsen, section 13.7, from memory, not compared with
+  the book: H2O cc-pVDZ and He–H2 cc-pVTZ agree with PySCF to 7e-13 and 7e-12 Eₕ. The ladders below agree with the plain product to 1e-13.
+- **Placement:** module `closed_shell` in `qc_coupled_cluster` beside `equations`, with own integrals and amplitudes over `Tensor4`; `ccsd::solve` (iteration, DIIS, thresholds)
+  becomes generic over a private trait of the two kinds of equations (`first_order_amplitudes`, `energy`, `updated`).
+- **Verification:** new amplitudes for irregular ones against the spin-orbital code (1e-13), energies vs. PySCF (1e-9) as now, frozen core and vectors, H2 = full CI, memory
+  budget. Benchmarks `ccsd_water` and a new one for He–H2 aug-cc-pVTZ before and after each increment.

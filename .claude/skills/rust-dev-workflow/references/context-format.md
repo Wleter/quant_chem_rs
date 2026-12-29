@@ -3,7 +3,10 @@
 ```
 .claude/context/
 ├── workspace.md          # crates, dependency layers, decided conventions and policies
-├── roadmap.md            # principles, decisions (D…), features (F…), milestones with status
+├── roadmap.md            # principles, status of decisions and milestones, unfinished milestones
+├── roadmap_decisions.md  # details of the decisions (D…); read single sections
+├── roadmap_features.md   # feature catalogue (F…)
+├── roadmap_done.md       # finished milestones, condensed
 ├── roadmap_archive.md    # full option texts of decided items; read only when revisiting one
 ├── todo_list.md          # known bugs/unsoundness/style issues (format defined in the file)
 ├── qc_integral.md        # one file per crate, named exactly like the crate directory
@@ -15,16 +18,15 @@ invariants, conventions, measured accuracy and performance. Anything that can be
 code in a minute (private helpers, function signatures, buffer layouts, test names) does not
 belong here, because it goes stale and costs reading time every session.
 
-Every file except `roadmap.md`, `roadmap_archive.md` and `todo_list.md` starts with a sync
+Every file except the `roadmap*.md` and `todo_list.md` starts with a sync
 marker, so staleness can be detected with `git log --oneline <hash>..HEAD -- <crate path>`:
 
 ```
 <!-- synced: <short commit hash> -->
 ```
 
-The hash is a commit of the code repo (`quant_chem_rs`), not of the `claude_config` branch
-these files are tracked on. Update it to the commit that contains the change, i.e. after the
-author agreed to commit; never write "uncommitted" markers.
+The hash is a commit of the code repo (`quant_chem_rs`), not of the history these
+files are tracked in. `commit_increment.sh` sets it to the commit that contains the change; never write "uncommitted" markers.
 
 ## workspace.md
 
@@ -36,12 +38,13 @@ is listed under "Open decisions" so it gets asked about, not guessed.
 ## roadmap.md
 
 - Decisions table: one row per decision, with status and the decided choice.
-- Decision details: an `open` decision keeps its full explanation (options, pros and cons) so
+- Decision details (`roadmap_decisions.md`): an `open` decision keeps its full explanation (options, pros and cons) so
   the author can decide. Once decided, shrink it to the choice, the date and one or two lines
   of reasoning or consequences, and move the full option text to `roadmap_archive.md` under
   the same id.
-- Milestones: the current milestone in full (design, increments with status). Finished
-  milestones shrink to a few lines (what was delivered, final commit, notable deviations).
+- Milestones: the current milestone in full (design, increments with status), `(done: pending)` for a
+  finished increment until `commit_increment.sh` writes the hash. Finished milestones move to
+  `roadmap_done.md` and shrink to a few lines (what was delivered, final commit, notable deviations).
 
 ## <crate>.md template
 

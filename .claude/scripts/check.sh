@@ -10,10 +10,11 @@
 #   py      uvx pyright on reference_scripts/ and example_analysis/ (needs `uv sync --group analysis`)
 #   clean   deletes builds in target/debug that no cargo command has used for 2 days
 #
-# Usage: .claude/scripts/check.sh [--repo PATH] [-p CRATE]... [--release] [--skip STEP]... [--only STEP]...
+# Usage: .claude/scripts/check.sh [--repo PATH] [-p CRATE]... [--release] [--parallel] [--skip STEP]... [--only STEP]...
 #   --repo PATH  checkout to check (must come first; default: see common.sh)
 #   -p CRATE     restrict the cargo steps to CRATE (repeatable; default: whole workspace)
 #   --release    run the tests in release mode
+#   --parallel   run test, clippy, doc and py at the same time, after fmt
 #   --skip STEP  leave out STEP (repeatable)
 #   --only STEP  run only the given steps (repeatable)
 #
@@ -25,6 +26,7 @@ source "$(dirname "$(readlink -f "$0")")/common.sh"
 all_steps=(fmt test clippy doc py clean)
 packages=()
 release=()
+parallel=
 skip=()
 only=()
 
@@ -41,6 +43,7 @@ while (($#)); do
     case "$1" in
         -p) [[ $# -ge 2 ]] || usage; packages+=(-p "$2"); shift 2 ;;
         --release) release=(--release); shift ;;
+        --parallel) parallel=1; shift ;;
         --skip) [[ $# -ge 2 ]] || usage; valid_step "$2"; skip+=("$2"); shift 2 ;;
         --only) [[ $# -ge 2 ]] || usage; valid_step "$2"; only+=("$2"); shift 2 ;;
         -h | --help) usage ;;
@@ -76,6 +79,31 @@ clip() {
 without_progress() {
     grep -vE '^ *(Compiling|Checking|Documenting|Finished|Running|Doc-tests|Blocking|Generated|Fresh) '
 }
+
+# Runs this script once for each step. The steps wait for each other only while cargo builds in the
+# same directory; their output is printed in the usual order.
+if [[ -n "$parallel" ]]; then
+    self="$(readlink -f "$0")"
+    outputs="$(mktemp -d)"
+    trap 'rm -f "$log" "$outputs"/*; rmdir "$outputs"' EXIT
+    status=0
+    run_step() { "$self" "${packages[@]}" "${release[@]}" --only "$1"; }
+    if wanted fmt; then run_step fmt || status=1; fi
+    declare -A pids=()
+    for step in test clippy doc py; do
+        if wanted "$step"; then
+            run_step "$step" >"$outputs/$step" 2>&1 &
+            pids[$step]=$!
+        fi
+    done
+    for step in test clippy doc py; do
+        [[ -n "${pids[$step]:-}" ]] || continue
+        wait "${pids[$step]}" || status=1
+        cat "$outputs/$step"
+    done
+    if wanted clean; then run_step clean || status=1; fi
+    exit "$status"
+fi
 
 if wanted fmt; then
     changed="$(cargo +nightly fmt --all -- --check -l 2>&1)"

@@ -13,22 +13,26 @@ development task.
 ## Repository layout
 
 - Code lives in `quant_chem_rs`. `CLAUDE.md` and `.claude/` are not part of that repo. They
-  are symlinks to the worktree `../quant_chem_rs_claude`, which has the orphan branch
-  `claude_config` checked out, and they are gitignored in the code repo.
+  are symlinks to the worktree `../quant_chem_rs_claude`, which holds a separate history without
+  code, and they are gitignored in the code repo.
+- Claude works on the branch `dev` in `quant_chem_rs` and on `dev_context` in
+  `quant_chem_rs_claude`. `main` and `claude_config` are the reviewed state and belong to the
+  author, who merges into them.
 - Keep the two histories separate. Commit code changes in `quant_chem_rs`, and changes to
   context, skills, scripts or this file in `quant_chem_rs_claude`. Never mix them in one commit.
 - Commit hashes recorded in `.claude/context/` (sync markers, todo entries) always refer to the
   code repo (`git -C <path to quant_chem_rs> rev-parse --short HEAD`), never to
-  `claude_config`.
+  the context history.
 - The toolchain comes from a Nix dev shell. Run cargo through `.claude/scripts/`:
   `check.sh` formats and runs tests, clippy, rustdoc and pyright with condensed output
-  (`--help` for options); `cargo.sh <args>` runs any other cargo command;
-  `profile.sh <crate> <bench> <filter>` profiles a benchmark with a flamegraph. Python reference
-  scripts run with `uv run reference_scripts/<name>.py`.
+  (`--parallel` for whole runs, `--help` for options); `cargo.sh <args>` runs any other cargo
+  command; `profile.sh <crate> <bench> <filter>` profiles a benchmark with a flamegraph;
+  `bench_compare.sh` compares a benchmark with an earlier commit; `commit_increment.sh` commits
+  code and context together. Python reference scripts run with `uv run reference_scripts/<name>.py`.
 - `../quant_chem_rs_testing` is a detached-HEAD worktree of the code repo for Claude's
-  experiments (prototypes, trying alternatives) without touching `main`. Edit freely there and
+  experiments (prototypes, trying alternatives) without touching `dev`. Edit freely there and
   move it with `git -C <absolute path> checkout`; run the scripts on it with a leading
-  `--repo ../quant_chem_rs_testing`. Never commit from it; changes meant to stay go to `main`
+  `--repo ../quant_chem_rs_testing`. Never commit from it; changes meant to stay go to `dev`
   in `quant_chem_rs`.
 
 ## Principles
@@ -64,5 +68,7 @@ development task.
   Noisier tool output is acceptable if it saves tokens overall.
 - Don't write outside the project's directories, including `/tmp`. Temporary scripts, dumps and
   logs go into `../quant_chem_rs_testing`; delete them when done.
-- Don't commit, push or switch branches unasked. At the end of an increment's summary, ask
-  whether to commit; commit only after the author agrees.
+- Commit finished, checked work on `dev` and `dev_context` without asking. Never commit to, merge
+  into or otherwise move `main` and `claude_config`, and don't push, switch branches or rewrite
+  existing commits unasked. If another branch is checked out, ask instead of committing.
+  Details: `references/orchestration.md` in the skill, "Branches".
