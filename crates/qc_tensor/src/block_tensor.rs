@@ -44,7 +44,8 @@ use crate::layout::Layout;
 /// # Memory
 ///
 /// The elements are reserved from a [`MemoryBudget`] and held for the lifetime of the tensor. The
-/// type is deliberately not `Clone`: a copy would double the memory outside the budget.
+/// type is deliberately not `Clone`: a copy has to be reserved too, see
+/// [`try_clone`](Self::try_clone).
 ///
 /// # Examples
 ///
@@ -101,6 +102,21 @@ impl BlockTensor {
         let (values, reservation) = budget.filled_vec(layout.len(), 0.0, purpose)?;
         Ok(Self {
             layout,
+            values,
+            _reservation: reservation,
+        })
+    }
+
+    /// Returns a copy, whose memory is reserved from `budget`. `purpose` describes it for errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryError`] if the copy doesn't fit in the budget or the allocation fails.
+    pub fn try_clone(&self, budget: &MemoryBudget, purpose: &str) -> Result<Self, MemoryError> {
+        let (mut values, reservation) = budget.filled_vec(self.values.len(), 0.0, purpose)?;
+        values.copy_from_slice(&self.values);
+        Ok(Self {
+            layout: self.layout.clone(),
             values,
             _reservation: reservation,
         })
@@ -163,8 +179,26 @@ impl BlockTensor {
         let start = self.layout.locate(irreps, &mut strides);
         SubBlock {
             irreps: irreps.to_vec(),
+            dims: self.layout.dims(irreps),
             values: &self.values[start..],
             strides,
+        }
+    }
+
+    /// Calls `f` with each of the parts of [`sub_blocks`](Self::sub_blocks), for modification.
+    ///
+    /// They are given one by one, because the elements of different parts can lie between each
+    /// other.
+    pub fn for_each_sub_block_mut(&mut self, mut f: impl FnMut(SubBlockMut<'_>)) {
+        for irreps in self.layout.sub_blocks() {
+            let mut strides = Vec::with_capacity(irreps.len());
+            let start = self.layout.locate(&irreps, &mut strides);
+            f(SubBlockMut {
+                dims: self.layout.dims(&irreps),
+                irreps,
+                values: &mut self.values[start..],
+                strides,
+            });
         }
     }
 
@@ -203,12 +237,29 @@ pub struct SubBlock<'a> {
     /// The irrep of each index as the position in [`IndexSpace::blocks`], for the indices of the
     /// rows first.
     pub irreps: Vec<usize>,
+    /// The number of values of each index with its irrep.
+    pub dims: Vec<usize>,
     /// The elements, from the first one of the sub-block on. The index with the number `n` within
     /// its irrep is at `n` times its stride, added up for all indices. Elements of other sub-blocks
     /// lie between and behind them.
     pub values: &'a [f64],
     /// The distance between neighbours for each index. It is 1 for the first index if there are
     /// rows.
+    pub strides: Vec<usize>,
+}
+
+/// The elements of a [`BlockTensor`] for one irrep of each index, for modification. It is made by
+/// [`BlockTensor::for_each_sub_block_mut`].
+#[derive(Debug)]
+pub struct SubBlockMut<'a> {
+    /// The irrep of each index, as in [`SubBlock::irreps`].
+    pub irreps: Vec<usize>,
+    /// The number of values of each index, as in [`SubBlock::dims`].
+    pub dims: Vec<usize>,
+    /// The elements, in the order of [`SubBlock::values`]. Those of other sub-blocks between and
+    /// behind them must not be changed.
+    pub values: &'a mut [f64],
+    /// The distance between neighbours for each index, as in [`SubBlock::strides`].
     pub strides: Vec<usize>,
 }
 
@@ -371,6 +422,7 @@ pub(crate) mod tests {
                     (before.sum::<usize>(), space.blocks()[irrep].1)
                 })
                 .unzip();
+            assert_eq!(block.dims, dims);
             for number in 0..dims.iter().product() {
                 let (mut rest, mut position, mut indices) = (number, 0, Vec::new());
                 for ((&start, &dim), &stride) in starts.iter().zip(&dims).zip(&block.strides) {
@@ -382,6 +434,17 @@ pub(crate) mod tests {
             }
         }
         assert!(expected.is_empty());
+
+        let sub_block = |block: SubBlock<'_>| (block.irreps, block.dims, block.values.to_vec(), block.strides);
+        let mut blocks: Vec<_> = tensor.sub_blocks().map(sub_block).collect();
+        blocks.reverse();
+        tensor.for_each_sub_block_mut(|block| {
+            assert_eq!(
+                (block.irreps, block.dims, block.values.to_vec(), block.strides),
+                blocks.pop().unwrap()
+            );
+        });
+        assert!(blocks.is_empty());
     }
 
     #[test]
@@ -413,6 +476,10 @@ pub(crate) mod tests {
             matches!(&error, MemoryError::ExceedsBudget { purpose, requested: 40, .. } if purpose == "second tensor"),
             "{error:?}"
         );
+        assert!(tensor.try_clone(&budget, "copy").is_err());
+        let enough = MemoryBudget::new(5 * 8);
+        let copy = tensor.try_clone(&enough, "copy").unwrap();
+        assert_eq!((copy.as_slice(), enough.used()), (tensor.as_slice(), 5 * 8));
         drop(tensor);
         assert_eq!(budget.used(), 0);
     }

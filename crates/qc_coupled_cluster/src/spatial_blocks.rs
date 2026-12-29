@@ -1,0 +1,435 @@
+//! Integrals and sums of products over spatial orbitals, in symmetry blocks.
+//!
+//! Integrals are in chemists' notation, `(pq|rs)`. The orbitals are real, so every index has the
+//! same irreps in all tensors.
+
+use std::ops::Range;
+
+use qc_matrix::Matrix;
+use qc_orbital_integrals::{
+    BlockHalfTransformed,
+    BlockSource,
+    HalfTransformed,
+    OrbitalIntegrals,
+    OrbitalSet,
+};
+use qc_tensor::{
+    BlockTensor,
+    IndexSpace,
+    add_block_contraction,
+    add_block_permuted,
+};
+use qc_utils::memory::{
+    MemoryBudget,
+    MemoryError,
+};
+
+use crate::block_ladder::BlockLadder;
+use crate::spatial::PURPOSE;
+use crate::spin_tensor::Space;
+
+/// The occupied and the empty orbitals as spaces of tensor indices, and the memory for tensors over
+/// them.
+#[derive(Debug)]
+pub(crate) struct OrbitalSpaces<'a> {
+    pub(crate) occupied: IndexSpace,
+    pub(crate) empty: IndexSpace,
+    pub(crate) budget: &'a MemoryBudget,
+}
+
+impl<'a> OrbitalSpaces<'a> {
+    pub(crate) fn new(occupied: &OrbitalSet, empty: &OrbitalSet, budget: &'a MemoryBudget) -> Self {
+        let [occupied, empty] = [occupied, empty].map(|set| IndexSpace::from_irreps(&set.irreps));
+        Self { occupied, empty, budget }
+    }
+
+    /// Returns a tensor of zeros over the orbitals for which `labels` stand (see [`Space::of`]). A
+    /// bar separates the indices of the rows from those of the columns, as in `"ij|ab"`.
+    pub(crate) fn tensor(&self, labels: &str) -> Result<BlockTensor, MemoryError> {
+        let (rows, columns) = labels.split_once('|').expect("the labels have a bar");
+        let [rows, columns] = [rows, columns].map(|labels| -> Vec<IndexSpace> {
+            let spaces = labels.chars().map(|label| match Space::of(label) {
+                Space::Occupied => self.occupied.clone(),
+                Space::Empty => self.empty.clone(),
+            });
+            spaces.collect()
+        });
+        BlockTensor::zeros(&rows, &columns, self.budget, PURPOSE)
+    }
+
+    /// Adds `factor · Σ a · b` to `target`, summed over the indices that `a` and `b` share. Each
+    /// tensor is given with the names of its indices.
+    pub(crate) fn add(
+        &self,
+        (target, labels): (&mut BlockTensor, &str),
+        factor: f64,
+        (a, a_labels): (&BlockTensor, &str),
+        (b, b_labels): (&BlockTensor, &str),
+    ) -> Result<(), MemoryError> {
+        add_block_contraction(
+            target.labelled_mut(labels),
+            factor,
+            a.labelled(a_labels),
+            b.labelled(b_labels),
+            self.budget,
+        )
+    }
+
+    /// Subtracts `Σ_k Y_kbkc` from the element `bc` of `target`, for `y` in the order `iakc`.
+    pub(crate) fn subtract_trace(&self, target: &mut BlockTensor, y: &BlockTensor) {
+        target.for_each_sub_block_mut(|target| {
+            let (&[b_irrep, c_irrep], &[n_b, n_c]) = (&target.irreps[..], &target.dims[..]) else {
+                panic!("the target has two indices")
+            };
+            for k_irrep in 0..self.occupied.blocks().len() {
+                let y = y.sub_block(&[k_irrep, b_irrep, k_irrep, c_irrep]);
+                for c in 0..n_c {
+                    for k in 0..y.dims[0] {
+                        for b in 0..n_b {
+                            let position = k * (y.strides[0] + y.strides[2]) + b * y.strides[1] + c * y.strides[3];
+                            target.values[b * target.strides[0] + c * target.strides[1]] -= y.values[position];
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The integrals `(pq|rs)` over spatial orbitals, named by the kinds of `p`, `q`, `r` and `s`: `o`
+/// for occupied, `v` for empty (virtual) ones.
+///
+/// A bar in the order of the indices separates rows and columns. The largest integrals are stored
+/// in several orders, because a reordered copy in every iteration would need the same memory.
+#[derive(Debug)]
+pub(crate) struct BlockIntegrals {
+    /// `(kc|ij)` in the order `kc|ij`.
+    pub(crate) ovoo: BlockTensor,
+    /// `(ki|lj)` in the order `ki|lj`.
+    pub(crate) oooo: BlockTensor,
+    /// `(ac|ki)` in the order `ac|ki`.
+    pub(crate) vvoo: BlockTensor,
+    /// `(kc|ld)` in the order `kc|ld`.
+    pub(crate) ovov: BlockTensor,
+    /// `(kd|lc)` in the order `kc|ld`.
+    pub(crate) ovov_exchanged: BlockTensor,
+    /// `(bd|kc)` in the order `bd|kc`, for sums over `kc`.
+    pub(crate) vvov: BlockTensor,
+    /// `(bd|kc)` in the order `d|bkc`, `None` if that is the order of the elements of `vvov`.
+    vvov_divided: Option<BlockTensor>,
+    /// `(bd|kc)` in the order `cd|kb`, for sums over `cd`.
+    pub(crate) vvov_exchanged: BlockTensor,
+    /// `(ac|bd)`
+    pub(crate) vvvv: BlockLadder,
+}
+
+impl BlockIntegrals {
+    /// Computes the integrals over the orbitals `o` and `v` of `spaces`, which have to be
+    /// [arranged](BlockSource::arranged), from the integrals `eri`. Integrals given by vectors are
+    /// assembled completely.
+    pub(crate) fn new(
+        eri: BlockSource<'_>,
+        o: &OrbitalSet,
+        v: &OrbitalSet,
+        spaces: &OrbitalSpaces<'_>,
+    ) -> Result<Self, MemoryError> {
+        // The largest first, because the transformation needs scratch space beside them.
+        let vvvv = BlockLadder::new(eri, v, spaces.budget)?;
+        let ByPairs {
+            vvov,
+            ovov,
+            ovoo,
+            vvoo,
+            oooo,
+        } = ByPairs::new(eri, o, v, spaces)?;
+        // With a single irrep of the empty orbitals the elements have the same order for every
+        // division into rows and columns, and (bd|kc) = (db|kc).
+        let vvov_divided = if spaces.empty.blocks().len() > 1 {
+            let mut divided = spaces.tensor("d|bkc")?;
+            add_block_permuted(divided.labelled_mut("dbkc"), 1.0, vvov.labelled("bdkc"));
+            Some(divided)
+        } else {
+            None
+        };
+        let mut vvov_exchanged = spaces.tensor("cd|kb")?;
+        add_block_permuted(vvov_exchanged.labelled_mut("cdkb"), 1.0, vvov.labelled("bdkc"));
+        let mut ovov_exchanged = spaces.tensor("kc|ld")?;
+        add_block_permuted(ovov_exchanged.labelled_mut("kcld"), 1.0, ovov.labelled("kdlc"));
+        Ok(Self {
+            ovoo,
+            oooo,
+            vvoo,
+            ovov,
+            ovov_exchanged,
+            vvov,
+            vvov_divided,
+            vvov_exchanged,
+            vvvv,
+        })
+    }
+
+    /// Returns `(bd|kc)` in the order `dbkc`, for sums over `d`.
+    pub(crate) fn vvov_divided(&self) -> &BlockTensor {
+        self.vvov_divided.as_ref().unwrap_or(&self.vvov)
+    }
+}
+
+/// All integrals with at least one occupied orbital in each pair or in the second one, with pairs
+/// as rows and columns.
+#[derive(Debug)]
+struct ByPairs {
+    vvov: BlockTensor,
+    ovov: BlockTensor,
+    ovoo: BlockTensor,
+    vvoo: BlockTensor,
+    oooo: BlockTensor,
+}
+
+impl ByPairs {
+    fn new(eri: BlockSource<'_>, o: &OrbitalSet, v: &OrbitalSet, spaces: &OrbitalSpaces<'_>) -> Result<Self, MemoryError> {
+        let budget = spaces.budget;
+        match eri {
+            BlockSource::Blocks(eri) => {
+                let half = BlockHalfTransformed::new(eri, [o, v], budget)?;
+                let vvov = half.transform([v, v], budget)?;
+                let ovov = half.transform([o, v], budget)?;
+                drop(half);
+                let half = BlockHalfTransformed::new(eri, [o, o], budget)?;
+                Ok(Self {
+                    vvov,
+                    ovov,
+                    ovoo: half.transform([o, v], budget)?,
+                    vvoo: half.transform([v, v], budget)?,
+                    oooo: half.transform([o, o], budget)?,
+                })
+            }
+            BlockSource::Plain(eri) => {
+                // Without symmetry all come from one half-transformed quantity, with the pair of an
+                // occupied orbital and any other one.
+                let (n_occupied, n_empty) = (o.len(), v.len());
+                let [o, v] = [&o.coefficients, &v.coefficients];
+                let all = Matrix::from_column_major(o.nrows(), n_occupied + n_empty, [o.as_slice(), v.as_slice()].concat());
+                let half = HalfTransformed::new(eri, [o, &all], budget)?;
+                let oo = 0..n_occupied * n_occupied;
+                let ov = oo.end..n_occupied * (n_occupied + n_empty);
+                let compute = |labels: &str, bra: &OrbitalIntegrals<'_>, ket: &Range<usize>| {
+                    let mut tensor = spaces.tensor(labels)?;
+                    bra.compute(ket.clone(), tensor.as_mut_slice());
+                    Ok::<_, MemoryError>(tensor)
+                };
+                let bra = half.with_bra([v, v], budget)?;
+                let vvov = compute("bd|kc", &bra, &ov)?;
+                let vvoo = compute("ac|ki", &bra, &oo)?;
+                let bra = half.with_bra([o, v], budget)?;
+                Ok(Self {
+                    vvov,
+                    ovov: compute("kc|ld", &bra, &ov)?,
+                    ovoo: compute("kc|ij", &bra, &oo)?,
+                    vvoo,
+                    oooo: compute("ki|lj", &half.with_bra([o, o], budget)?, &oo)?,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use qc_basis::test_utils::molecule;
+    use qc_integral::{
+        EriBlocks,
+        EriTensor,
+    };
+    use qc_orbital_integrals::CorrelatedOrbitals;
+    use qc_shell::{
+        AoBasis,
+        Shell,
+        ShellKind,
+    };
+    use qc_symmetry::{
+        Irrep,
+        Symmetry,
+        SymmetryAdaptedBasis,
+    };
+    use qc_utils::assert_approx_eq;
+
+    use super::*;
+
+    /// Calls `test` for molecules with 2, 4 and 8 irreps, with the integrals in symmetry blocks,
+    /// the same ones over the basis functions, and irregular orbitals sorted by irrep. They need
+    /// not be orthogonal. Some irreps have no occupied or no empty orbitals.
+    pub(crate) fn for_each_symmetry(mut test: impl FnMut(&str, [BlockSource<'_>; 2], &CorrelatedOrbitals)) {
+        // The atoms, the angular momenta of the shells on each, and for each irrep, in ascending
+        // order, the numbers of occupied and empty orbitals.
+        type Case<'a> = (&'a str, &'a [(&'a str, [f64; 3])], usize, &'a [&'a [(usize, usize)]]);
+        let cases: [Case<'_>; 3] = [
+            (
+                "plane",
+                &[("O", [0.0, 0.0, 0.2]), ("H", [0.0, 1.4, -0.9]), ("N", [0.0, -1.7, -0.6])],
+                1,
+                &[&[(3, 5), (1, 2)], &[(2, 3), (0, 3)], &[(2, 4), (3, 0)]],
+            ),
+            (
+                "linear",
+                &[("C", [0.0, 0.0, -1.2]), ("O", [0.0, 0.0, 0.9])],
+                2,
+                &[&[(3, 4), (1, 2), (1, 2), (0, 2)], &[(1, 0), (0, 3), (2, 2), (1, 1)]],
+            ),
+            (
+                "linear with inversion",
+                &[("N", [0.0, 0.0, -1.0]), ("N", [0.0, 0.0, 1.0])],
+                2,
+                &[&[(2, 2), (1, 1), (1, 1), (0, 1), (1, 3), (0, 2), (0, 2), (1, 0)]],
+            ),
+        ];
+        let budget = MemoryBudget::unlimited();
+        for (name, atoms, max_l, all_counts) in cases {
+            let molecule = molecule(atoms, 0, 1);
+            let shells = atoms.iter().flat_map(|&(symbol, center)| {
+                let exponent = 0.4 + 0.1 * f64::from(symbol.as_bytes()[0] - b'A');
+                let shell = move |l| Shell::new(center, l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
+                (0..=max_l).map(shell)
+            });
+            let basis = AoBasis::new(shells.collect());
+            let symmetry = Symmetry::detect(&molecule, &basis);
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+            let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+            for counts in all_counts {
+                assert_eq!(blocks.irreps().len(), counts.len(), "{name}");
+                let orbitals = |select: fn(&(usize, usize)) -> usize, seed: f64| {
+                    let irreps = blocks.irreps().iter().zip(*counts);
+                    let irreps: Vec<(Irrep, &[usize])> = irreps
+                        .flat_map(|((irrep, functions), n)| std::iter::repeat_n((*irrep, functions.as_slice()), select(n)))
+                        .collect();
+                    let n = basis.n_functions();
+                    let combinations = Matrix::from_fn(n, irreps.len(), |f, p| {
+                        let value = (seed + 1.3 * f as f64 + 2.9 * p as f64).sin();
+                        if irreps[p].1.contains(&f) { value } else { 0.0 }
+                    });
+                    let set = OrbitalSet {
+                        coefficients: adapted.transform() * &combinations,
+                        energies: (0..irreps.len()).map(|p| seed + 0.37 * p as f64).collect(),
+                        irreps: irreps.iter().map(|&(irrep, _)| irrep).collect(),
+                    };
+                    set.sorted_by_irrep()
+                };
+                let orbitals = CorrelatedOrbitals {
+                    occupied: orbitals(|n| n.0, -4.1),
+                    empty: orbitals(|n| n.1, 0.6),
+                };
+                test(
+                    &format!("{name}, {counts:?}"),
+                    [(&blocks).into(), (&tensor).into()],
+                    &orbitals,
+                );
+            }
+        }
+    }
+
+    /// Calls `f` for each index in the orbitals of the irreps `irreps`, with the position of the
+    /// element in a sub-block with the given `strides`, and the indices counted through all irreps.
+    fn for_each_index(spaces: &[&IndexSpace], irreps: &[usize], strides: &[usize], mut f: impl FnMut(usize, &[usize])) {
+        let dims: Vec<usize> = spaces
+            .iter()
+            .zip(irreps)
+            .map(|(space, &irrep)| space.blocks()[irrep].1)
+            .collect();
+        let starts = spaces
+            .iter()
+            .zip(irreps)
+            .map(|(space, &irrep)| space.blocks()[..irrep].iter().map(|&(_, dim)| dim).sum::<usize>());
+        let starts: Vec<usize> = starts.collect();
+        for number in 0..dims.iter().product() {
+            let (mut rest, mut position, mut indices) = (number, 0, starts.clone());
+            for ((index, dim), stride) in indices.iter_mut().zip(&dims).zip(strides) {
+                *index += rest % dim;
+                position += rest % dim * stride;
+                rest /= dim;
+            }
+            f(position, &indices);
+        }
+    }
+
+    impl OrbitalSpaces<'_> {
+        fn of_labels(&self, labels: &str) -> Vec<&IndexSpace> {
+            let labels = labels.chars().filter(|&label| label != '|');
+            let spaces = labels.map(|label| match Space::of(label) {
+                Space::Occupied => &self.occupied,
+                Space::Empty => &self.empty,
+            });
+            spaces.collect()
+        }
+
+        /// Returns the tensor whose elements are given by `value` for the indices counted through
+        /// all irreps.
+        pub(crate) fn tensor_from_fn(&self, labels: &str, value: impl Fn(&[usize]) -> f64) -> BlockTensor {
+            let mut tensor = self.tensor(labels).unwrap();
+            let spaces = self.of_labels(labels);
+            tensor.for_each_sub_block_mut(|block| {
+                for_each_index(&spaces, &block.irreps, &block.strides, |position, indices| {
+                    block.values[position] = value(indices);
+                });
+            });
+            tensor
+        }
+
+        /// Returns all elements of `tensor` with the zeros, the first index running fastest.
+        pub(crate) fn all_elements(&self, tensor: &BlockTensor, labels: &str) -> Vec<f64> {
+            let spaces = self.of_labels(labels);
+            let mut elements = vec![0.0; spaces.iter().map(|space| space.dim()).product()];
+            for block in tensor.sub_blocks() {
+                for_each_index(&spaces, &block.irreps, &block.strides, |position, indices| {
+                    let pairs = indices.iter().zip(&spaces).rev();
+                    let number = pairs.fold(0, |number, (index, space)| number * space.dim() + index);
+                    elements[number] = block.values[position];
+                });
+            }
+            elements
+        }
+    }
+
+    /// Irregular amplitudes `t_ij^ab = t_ji^ba` in the order `ij|ab`, zero if they are not totally
+    /// symmetric for the irreps of `orbitals`. They are for the orbitals in the same order, but
+    /// `spaces` can be without irreps.
+    pub(crate) fn irregular_doubles(spaces: &OrbitalSpaces<'_>, orbitals: &CorrelatedOrbitals) -> BlockTensor {
+        let value =
+            |i: usize, j: usize, a: usize, b: usize| (1.8 + (i + 3 * a) as f64 * 1.7 + (j + 3 * b) as f64 * 0.6).sin();
+        let (occupied, empty) = (&orbitals.occupied.irreps, &orbitals.empty.irreps);
+        spaces.tensor_from_fn("ij|ab", |indices| {
+            let [i, j, a, b] = indices[..] else { unreachable!() };
+            if occupied[i] * occupied[j] * empty[a] * empty[b] == Irrep::IDENTITY {
+                0.5 * (value(i, j, a, b) + value(j, i, b, a))
+            } else {
+                0.0
+            }
+        })
+    }
+
+    #[test]
+    fn test_integrals_vs_one_block() {
+        let budget = MemoryBudget::unlimited();
+        for_each_symmetry(|name, sources, CorrelatedOrbitals { occupied, empty }| {
+            let [computed, expected] = sources.map(|eri| {
+                let [o, v] = [occupied, empty].map(|set| eri.arranged(set));
+                let spaces = OrbitalSpaces::new(&o, &v, &budget);
+                let integrals = BlockIntegrals::new(eri, &o, &v, &spaces).unwrap();
+                [
+                    (&integrals.ovoo, "kcij"),
+                    (&integrals.oooo, "kilj"),
+                    (&integrals.vvoo, "acki"),
+                    (&integrals.ovov, "kcld"),
+                    (&integrals.ovov_exchanged, "kcld"),
+                    (&integrals.vvov, "bdkc"),
+                    (integrals.vvov_divided(), "dbkc"),
+                    (&integrals.vvov_exchanged, "cdkb"),
+                ]
+                .map(|(tensor, labels)| spaces.all_elements(tensor, labels))
+            });
+            for (number, (computed, expected)) in computed.iter().zip(&expected).enumerate() {
+                assert!(expected.iter().any(|x| x.abs() > 1e-3), "{name}, {number}");
+                assert_approx_eq!(abs iter => computed, expected, 1e-12, "{name}, {number}");
+            }
+        });
+    }
+}

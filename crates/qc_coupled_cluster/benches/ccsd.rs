@@ -1,5 +1,6 @@
 //! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ and the doublet H–H₂ in
-//! aug-cc-pVTZ, which have few occupied and many empty orbitals.
+//! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
+//! in symmetry blocks with the same ones in one block, for molecules with 2 and 8 irreps.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -16,6 +17,7 @@ use criterion::{
 };
 use qc_basis::test_utils::{
     CC_PVDZ,
+    CC_PVDZ_HCNO,
     ao_basis,
     molecule,
 };
@@ -35,10 +37,14 @@ use qc_hartree_fock::{
     uhf,
 };
 use qc_integral::{
+    EriBlocks,
     EriFactors,
     EriTensor,
 };
-use qc_jk::InCoreJk;
+use qc_jk::{
+    BlockJk,
+    InCoreJk,
+};
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::FrozenCore;
 use qc_scf::{
@@ -47,7 +53,10 @@ use qc_scf::{
     ScfSystem,
 };
 use qc_shell::ShellKind;
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    Symmetry,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::memory::MemoryBudget;
 
 /// The aug-cc-pVTZ basis set of H and He in Basis Set Exchange JSON.
@@ -177,5 +186,36 @@ fn bench_h_h2(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2);
+fn bench_symmetry(c: &mut Criterion) {
+    let budget = MemoryBudget::unlimited();
+    let core = FrozenCore::none();
+    let mut group = c.benchmark_group("ccsd_symmetry");
+    group.sample_size(10);
+    let he_h2 = [("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];
+    let he2 = [("He", [0.0, 0.0, 2.8]), ("He", [0.0, 0.0, -2.8])];
+    let n2 = [("N", [0.0, 0.0, 1.037]), ("N", [0.0, 0.0, -1.037])];
+    for (name, atoms, basis_set) in [
+        ("he_h2", he_h2.as_slice(), AUG_CC_PVTZ),
+        ("he2", &he2, AUG_CC_PVTZ),
+        ("n2", &n2, CC_PVDZ_HCNO),
+    ] {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
+        for (form, symmetry) in [("one_block", Symmetry::None), ("blocks", Symmetry::detect(&molecule, &basis))] {
+            let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
+            let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+            for (part, max_iterations) in PARTS {
+                let settings = settings(max_iterations);
+                group.bench_function(format!("{name}/{part}/{form}"), |b| {
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2, bench_symmetry);
 criterion_main!(benches);

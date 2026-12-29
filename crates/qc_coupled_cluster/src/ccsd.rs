@@ -21,6 +21,7 @@ use qc_operator::{
     overlap,
 };
 use qc_orbital_integrals::{
+    BlockSource,
     CorrelatedOrbitals,
     EriSource,
     FrozenCore,
@@ -155,7 +156,8 @@ pub enum CcsdError {
 ///
 /// The orbitals of `core` are left out of the occupied orbitals, [`FrozenCore::none`] correlates
 /// all electrons. `eri` must have the integrals over the basis functions of `reference`, normally
-/// those of its Hartree–Fock calculation.
+/// those of its Hartree–Fock calculation. If they are in symmetry blocks, it has to be the same
+/// symmetry as that of `reference`.
 ///
 /// # Method
 ///
@@ -167,6 +169,10 @@ pub enum CcsdError {
 /// the earlier amplitudes for which the same combination of their changes is smallest (DIIS,
 /// Scuseria, Lee and Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is
 /// logged at debug level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
+///
+/// With integrals in symmetry blocks, no quantity has elements that vanish by symmetry. `n` irreps
+/// with similar numbers of orbitals divide the operations by up to `n²` and the memory by up to
+/// `n`. Other forms of the integrals are used without symmetry, and the energy is the same.
 ///
 /// Only the amplitudes of pairs of electrons with different spins are computed, because those of
 /// pairs with the same spin follow from them.
@@ -190,6 +196,11 @@ pub enum CcsdError {
 /// fit, but then it takes longer. With many electrons, the integrals over three empty orbitals,
 /// `2 n_occ n_empty³` numbers, and the DIIS history, up to `2 n_occ² n_empty²` numbers per
 /// iteration kept, are as large.
+///
+/// With integrals in symmetry blocks, all of these are divided by about the number of irreps. The
+/// integrals over three empty orbitals are then `3 n_occ n_empty³` numbers before the division, and
+/// computing those over four empty ones takes up to about as many more as they have themselves, or
+/// fewer if these don't fit.
 ///
 /// Vectors as `eri` don't reduce the memory, because all integrals over orbitals are assembled from
 /// them.
@@ -273,7 +284,7 @@ pub enum CcsdError {
 pub fn rhf_ccsd<'a>(
     reference: &RhfResult,
     core: &FrozenCore,
-    eri: impl Into<EriSource<'a>>,
+    eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {

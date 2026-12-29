@@ -27,10 +27,12 @@ use qc_hartree_fock::{
     uhf,
 };
 use qc_integral::{
+    EriBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
+    BlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -54,7 +56,10 @@ use qc_shell::{
     Shell,
     ShellKind,
 };
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    Symmetry,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::assert_approx_eq;
 use qc_utils::memory::{
     MemoryBudget,
@@ -69,6 +74,7 @@ mod restricted_reference_values;
 
 use reference_values::{
     CH2_CC_PVDZ,
+    CO_CC_PVDZ,
     FROZEN_H2O_CANONICAL,
     FROZEN_H2O_ROTATED,
     FROZEN_OH_CANONICAL,
@@ -81,6 +87,7 @@ use reference_values::{
     H2O_CC_PVDZ,
     H2O_FITTED,
     H2O_STO_3G,
+    N2_CC_PVDZ,
     O2_CC_PVDZ,
     OH_CC_PVDZ,
     OH_FITTED,
@@ -339,6 +346,78 @@ fn test_frozen_core_vs_pyscf() {
     }
 }
 
+/// The RHF energy and the CCSD solution with integrals in the symmetry blocks of `symmetry`, for
+/// every electron correlated and for the standard core separated in both ways. All are tightly
+/// converged.
+fn in_blocks(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) -> [(f64, CcsdResult); 3] {
+    let budget = MemoryBudget::unlimited();
+    let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
+    let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+    let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget).unwrap());
+    assert_eq!(jk.eri().irreps().len(), n_irreps);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    [
+        (CoreSelection::None, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Rotated),
+    ]
+    .map(|(selection, separation)| {
+        let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
+        let ccsd = rhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
+        (reference.energy, ccsd)
+    })
+}
+
+/// Compares the energies with symmetry and in one block, and the numbers of iterations. Returns
+/// those with symmetry.
+fn check_blocks(name: &str, molecule: &Molecule, basis: &AoBasis, n_irreps: usize) -> [(f64, CcsdResult); 3] {
+    let blocks = in_blocks(molecule, basis, &Symmetry::detect(molecule, basis), n_irreps);
+    let one_block = in_blocks(molecule, basis, &Symmetry::None, 1);
+    for ((_, computed), (_, expected)) in blocks.iter().zip(&one_block) {
+        assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-10, "{name}");
+        assert_approx_eq!(abs => computed.t1_diagnostic, expected.t1_diagnostic, 1e-9, "{name}");
+        assert_eq!(computed.n_iterations, expected.n_iterations, "{name}");
+    }
+    blocks
+}
+
+#[test]
+fn test_symmetry_blocks_vs_pyscf() {
+    let (molecule, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let [all, canonical, rotated] = check_blocks("H2O", &molecule, &basis, 2);
+    H2O_CC_PVDZ.check("H2O", all);
+    FROZEN_H2O_CANONICAL.check("H2O, canonical core", canonical);
+    FROZEN_H2O_ROTATED.check("H2O, rotated core", rotated);
+    for (name, reference, n_irreps) in [("N2", &N2_CC_PVDZ, 8), ("CO", &CO_CC_PVDZ, 4)] {
+        let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+        let [all, ..] = check_blocks(name, &molecule, &basis, n_irreps);
+        reference.check(name, all);
+    }
+}
+
+#[test]
+fn test_symmetry_blocks_of_tilted_molecules() {
+    // A rotation, whose rows are orthonormal, so no axis or plane is along x, y or z.
+    let rows = [[2.0, -1.0, 2.0], [2.0, 2.0, -1.0], [-1.0, 2.0, 2.0]].map(|row| row.map(|x: f64| x / 3.0));
+    for (name, reference, n_irreps) in [("H2O", &H2O_CC_PVDZ, 2), ("N2", &N2_CC_PVDZ, 8), ("CO", &CO_CC_PVDZ, 4)] {
+        let tilted = reference.atoms.iter().map(|&(symbol, r)| {
+            let rotated = rows.map(|row| 0.4 + row.iter().zip(r).map(|(x, y)| x * y).sum::<f64>());
+            (symbol, rotated)
+        });
+        let (molecule, basis) = system(&tilted.collect::<Vec<_>>(), 1, CC_PVDZ_HCNO);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        reference.check(name, in_blocks(&molecule, &basis, &symmetry, n_irreps)[0]);
+    }
+}
+
+#[test]
+fn test_symmetry_blocks_of_a_weak_complex() {
+    // Both molecules lie in a plane, and no 1s orbital is a core.
+    let atoms = [("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];
+    let (molecule, basis) = system(&atoms, 1, CC_PVDZ_H_HE);
+    check_blocks("He–H2", &molecule, &basis, 2);
+}
+
 #[test]
 fn test_everything_frozen() {
     let (helium, basis) = system(&[("He", [0.0; 3])], 1, CC_PVDZ_H_HE);
@@ -508,8 +587,8 @@ fn test_history_is_reserved_from_the_budget() {
         matches!(error, CcsdError::Memory(MemoryError::ExceedsBudget { .. })),
         "{error:?}"
     );
-    // Two sets of 100 doubles for each of the 8 iterations.
-    let history = 8 * 2 * 8 * 100;
+    // Two sets of 10 singles and 100 doubles for each of the 8 iterations.
+    let history = 8 * 2 * 8 * 110;
     run(8, enough_without + history).unwrap();
 }
 

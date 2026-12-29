@@ -1,5 +1,7 @@
 //! Contractions and reordered copies of tensors with symmetry blocks.
 
+use std::borrow::Cow;
+
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
@@ -66,11 +68,11 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
     let dims: Vec<&[(Irrep, usize)]> = target.layout.spaces().map(IndexSpace::blocks).collect();
     let (mut target_strides, mut source_strides) = (Vec::new(), Vec::new());
     let (mut target_irreps, mut loops) = (Vec::new(), Vec::new());
-    for source_irreps in source.layout.sub_blocks() {
+    source.layout.for_each_sub_block(|source_irreps| {
         target_irreps.clear();
         target_irreps.extend(positions.iter().map(|&position| source_irreps[position]));
         let target_start = target.layout.locate(&target_irreps, &mut target_strides);
-        let source_start = source.layout.locate(&source_irreps, &mut source_strides);
+        let source_start = source.layout.locate(source_irreps, &mut source_strides);
         loops.clear();
         for (axis, &position) in positions.iter().enumerate() {
             let dim = dims[axis][target_irreps[axis]].1;
@@ -88,7 +90,7 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
             &source.values[source_start..],
             &loops,
         );
-    }
+    });
 }
 
 /// Adds `factor · Σ a · b` to `target`, summed over the indices that `a` and `b` share, like
@@ -238,9 +240,14 @@ fn space<'a>(layout: &'a Layout, axes: &[Axis], axis: &Axis) -> &'a IndexSpace {
 
 /// Returns the layout with the given rows and columns, for the spaces of a tensor with the layout
 /// `layout` and the indices `axes`.
-fn divided(layout: &Layout, axes: &[Axis], rows: &[Axis], columns: &[Axis]) -> Layout {
+///
+/// It is `layout` itself if it has these rows and columns already.
+fn divided<'a>(layout: &'a Layout, axes: &[Axis], rows: &[Axis], columns: &[Axis]) -> Cow<'a, Layout> {
+    if axes.iter().eq(rows.iter().chain(columns)) && layout.n_row_indices() == rows.len() {
+        return Cow::Borrowed(layout);
+    }
     let [rows, columns] = [rows, columns].map(|group| group.iter().map(|axis| space(layout, axes, axis).clone()).collect());
-    Layout::new(rows, columns)
+    Cow::Owned(Layout::new(rows, columns))
 }
 
 /// Returns whether the elements of a tensor with the layout `layout` and the indices `axes` are in
@@ -253,7 +260,7 @@ fn is_divided(layout: &Layout, axes: &[Axis], rows: &[Axis], columns: &[Axis]) -
 #[derive(Debug)]
 struct Operand<'a> {
     values: Values<'a>,
-    layout: Layout,
+    layout: Cow<'a, Layout>,
     /// Whether the rows of the factor are the columns of `layout`.
     transposed: bool,
 }

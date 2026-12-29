@@ -69,16 +69,14 @@ pub(crate) fn add_strided(target: &mut [f64], factor: f64, source: &[f64], loops
         .min_by_key(|&position| others[position].source_stride)
         .filter(|&position| others[position].source_stride < first.source_stride);
     let tiled = fastest.map(|position| others[position]);
-    let outer: Vec<Loop> = others
-        .iter()
-        .enumerate()
-        .filter(|&(position, _)| Some(position) != fastest)
-        .map(|(_, &l)| l)
-        .collect();
+    let outer = || {
+        let others = others.iter().enumerate();
+        others.filter(|&(position, _)| Some(position) != fastest).map(|(_, l)| l)
+    };
 
-    for combination in 0..outer.iter().map(|l| l.dim).product() {
+    for combination in 0..outer().map(|l| l.dim).product() {
         let (mut target_start, mut source_start, mut rest) = (0, 0, combination);
-        for l in &outer {
+        for l in outer() {
             target_start += rest % l.dim * l.target_stride;
             source_start += rest % l.dim * l.source_stride;
             rest /= l.dim;

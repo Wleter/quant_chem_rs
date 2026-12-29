@@ -5,19 +5,20 @@
 //! both pairs are exchanged, `t_ij^ab = t_ji^ba`, and those of two electrons with the same spin are
 //! `t_ij^ab − t_ij^ba`. After the sums over spin only the spatial orbitals are left.
 //!
-//! Integrals are in chemists' notation, `(pq|rs)`.
+//! Integrals are in chemists' notation, `(pq|rs)`. All quantities are totally symmetric, and only
+//! their elements that don't vanish by symmetry are stored. The order of the indices of a tensor is
+//! given by their names, with a bar between those of the rows and those of the columns (see
+//! [`BlockTensor`]).
 
 use qc_iteration::DiisVector;
-use qc_matrix::Matrix;
 use qc_orbital_integrals::{
+    BlockSource,
     CorrelatedOrbitals,
-    EriSource,
+    OrbitalSet,
 };
 use qc_tensor::{
-    LabelledMut,
-    Tensor4,
-    add_contraction,
-    add_permuted,
+    BlockTensor,
+    add_block_permuted,
 };
 use qc_utils::memory::{
     MemoryBudget,
@@ -25,24 +26,24 @@ use qc_utils::memory::{
 };
 
 use crate::CcsdError;
+use crate::block_ladder::four;
 use crate::ccsd::{
     CcsdAmplitudes,
     Equations,
 };
-use crate::spatial::{
-    PURPOSE,
-    SpatialEquations,
-    SpatialIntegrals,
-    subtract_trace,
+use crate::spatial::PURPOSE;
+use crate::spatial_blocks::{
+    BlockIntegrals,
+    OrbitalSpaces,
 };
 
 /// The amplitudes of the excitations of one and two electrons of a closed shell.
 #[derive(Debug)]
 pub(crate) struct ClosedShellAmplitudes<'a> {
-    /// `t_i^a`, with a row for each occupied orbital.
-    singles: Matrix,
-    /// `t_ij^ab`, with the indices in the order `ijab`.
-    doubles: Tensor4,
+    /// `t_i^a` in the order `i|a`.
+    singles: BlockTensor,
+    /// `t_ij^ab` in the order `ij|ab`.
+    doubles: BlockTensor,
     /// The budget from which copies are reserved.
     budget: &'a MemoryBudget,
 }
@@ -59,13 +60,19 @@ impl CcsdAmplitudes for ClosedShellAmplitudes<'_> {
     fn norm(&self) -> f64 {
         // The pairs of equal spins, Σ_{i<j, a<b} (t_ij^ab − t_ij^ba)² for each spin, and those of
         // different spins, Σ_ijab (t_ij^ab)², are together Σ_ijab t_ij^ab (2 t_ij^ab − t_ij^ba).
-        let [n_occupied, _, n_empty, _] = self.doubles.dims();
-        let pairs = n_occupied * n_occupied;
         let mut doubles = 0.0;
-        if pairs > 0 {
-            for (ab, block) in self.doubles.as_slice().chunks_exact(pairs).enumerate() {
-                let exchanged = self.doubles.as_slice()[pairs * (ab / n_empty + n_empty * (ab % n_empty))..].iter();
-                doubles += block.iter().zip(exchanged).map(|(x, y)| x * (2.0 * x - y)).sum::<f64>();
+        for direct in self.doubles.sub_blocks() {
+            let [i, j, a, b] = four(&direct.irreps);
+            let exchanged = self.doubles.sub_block(&[i, j, b, a]);
+            let [n_i, n_j, n_a, n_b] = four(&direct.dims);
+            // The pairs ij of these irreps are the same consecutive rows for ab and ba.
+            for b in 0..n_b {
+                for a in 0..n_a {
+                    let direct = &direct.values[a * direct.strides[2] + b * direct.strides[3]..];
+                    let exchanged = &exchanged.values[b * exchanged.strides[2] + a * exchanged.strides[3]..];
+                    let terms = direct.iter().zip(exchanged).map(|(x, y)| x * (2.0 * x - y));
+                    doubles += terms.take(n_i * n_j).sum::<f64>();
+                }
             }
         }
         (self.singles_norm().powi(2) + doubles).sqrt()
@@ -73,7 +80,8 @@ impl CcsdAmplitudes for ClosedShellAmplitudes<'_> {
 
     /// Returns `√(2 Σ_ia (t_i^a)²)`.
     fn singles_norm(&self) -> f64 {
-        (2.0 * self.singles.elementwise_dot(&self.singles)).sqrt()
+        let singles = self.singles.as_slice();
+        (2.0 * singles.iter().map(|x| x * x).sum::<f64>()).sqrt()
     }
 }
 
@@ -84,11 +92,9 @@ impl DiisVector for ClosedShellAmplitudes<'_> {
 
     fn try_clone(&self) -> Result<Self, CcsdError> {
         let purpose = "DIIS history of the coupled-cluster amplitudes";
-        let mut doubles = Tensor4::zeros(self.doubles.dims(), self.budget, purpose)?;
-        doubles.as_mut_slice().copy_from_slice(self.doubles.as_slice());
         Ok(Self {
-            singles: self.singles.clone(),
-            doubles,
+            singles: self.singles.try_clone(self.budget, purpose)?,
+            doubles: self.doubles.try_clone(self.budget, purpose)?,
             budget: self.budget,
         })
     }
@@ -106,81 +112,76 @@ impl DiisVector for ClosedShellAmplitudes<'_> {
 /// the Fock matrix.
 #[derive(Debug)]
 pub(crate) struct ClosedShellEquations<'a> {
-    integrals: SpatialIntegrals,
-    /// `2 (kc|ld) − (kd|lc)` in the order `kcld`.
-    ovov_combined: Tensor4,
-    orbitals: &'a CorrelatedOrbitals,
-    budget: &'a MemoryBudget,
-}
-
-impl SpatialEquations for ClosedShellEquations<'_> {
-    fn n_orbitals(&self) -> [usize; 2] {
-        [self.orbitals.occupied.energies.len(), self.orbitals.empty.energies.len()]
-    }
-
-    fn budget(&self) -> &MemoryBudget {
-        self.budget
-    }
+    integrals: BlockIntegrals,
+    /// `2 (kc|ld) − (kd|lc)` in the order `kc|ld`.
+    ovov_combined: BlockTensor,
+    occupied: OrbitalSet,
+    empty: OrbitalSet,
+    spaces: OrbitalSpaces<'a>,
 }
 
 impl<'a> ClosedShellEquations<'a> {
-    /// Computes the integrals over `orbitals` from the integrals `eri` over the basis functions.
-    /// Integrals given by vectors are assembled completely.
+    /// Computes the integrals over `orbitals` from the integrals `eri` over the basis functions or
+    /// over symmetry-adapted ones. Integrals given by vectors are assembled completely.
     pub(crate) fn new(
-        orbitals: &'a CorrelatedOrbitals,
-        eri: EriSource<'_>,
+        orbitals: &CorrelatedOrbitals,
+        eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        let integrals = SpatialIntegrals::new(eri, &orbitals.occupied.coefficients, &orbitals.empty.coefficients, budget)?;
-        let mut ovov_combined = Tensor4::zeros(integrals.ovov.dims(), budget, PURPOSE)?;
-        add_permuted(ovov_combined.labelled_mut("kcld"), 2.0, integrals.ovov.labelled("kcld"));
-        add_permuted(
-            ovov_combined.labelled_mut("kcld"),
-            -1.0,
-            integrals.ovov_exchanged.labelled("kcld"),
-        );
+        let [occupied, empty] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set));
+        let spaces = OrbitalSpaces::new(&occupied, &empty, budget);
+        let integrals = BlockIntegrals::new(eri, &occupied, &empty, &spaces)?;
+        let mut ovov_combined = spaces.tensor("kc|ld")?;
+        for (factor, source) in [(2.0, &integrals.ovov), (-1.0, &integrals.ovov_exchanged)] {
+            add_block_permuted(ovov_combined.labelled_mut("kcld"), factor, source.labelled("kcld"));
+        }
         Ok(Self {
             integrals,
             ovov_combined,
-            orbitals,
-            budget,
+            occupied,
+            empty,
+            spaces,
         })
     }
 
     /// Returns `t_ij^ab + t_i^a t_j^b`.
-    fn pair_amplitudes(&self, amplitudes: &ClosedShellAmplitudes<'_>) -> Result<Tensor4, MemoryError> {
+    fn pair_amplitudes(&self, amplitudes: &ClosedShellAmplitudes<'_>) -> Result<BlockTensor, MemoryError> {
+        let spaces = &self.spaces;
         let ClosedShellAmplitudes { singles, doubles, .. } = amplitudes;
-        let mut tau = self.tensor("ijab")?;
-        tau.as_mut_slice().copy_from_slice(doubles.as_slice());
-        self.add((&mut tau, "ijab"), 1.0, (singles, "ia"), (singles, "jb"))?;
+        let mut tau = doubles.try_clone(spaces.budget, PURPOSE)?;
+        spaces.add((&mut tau, "ijab"), 1.0, (singles, "ia"), (singles, "jb"))?;
         Ok(tau)
     }
 
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital
     /// energies.
-    fn divided(&self, mut singles: Matrix, mut doubles: Tensor4) -> ClosedShellAmplitudes<'a> {
-        let [occupied, empty] = [&self.orbitals.occupied, &self.orbitals.empty].map(|set| &set.energies);
-        let n = occupied.len();
-        if n > 0 {
-            for (column, e_a) in singles.as_mut_slice().chunks_exact_mut(n).zip(empty) {
-                divide(column, occupied, -e_a);
+    fn divided(&self, mut singles: BlockTensor, mut doubles: BlockTensor) -> ClosedShellAmplitudes<'a> {
+        let (occupied, empty) = (self.occupied.energies_by_irrep(), self.empty.energies_by_irrep());
+        singles.for_each_sub_block_mut(|block| {
+            for (a, e_a) in empty[block.irreps[1]].iter().enumerate() {
+                divide(&mut block.values[a * block.strides[1]..], occupied[block.irreps[0]], -e_a);
             }
-            let pairs = empty.iter().flat_map(|e_b| empty.iter().map(move |e_a| e_a + e_b));
-            for (block, e_ab) in doubles.as_mut_slice().chunks_exact_mut(n * n).zip(pairs) {
-                for (column, e_j) in block.chunks_exact_mut(n).zip(occupied) {
-                    divide(column, occupied, e_j - e_ab);
+        });
+        doubles.for_each_sub_block_mut(|block| {
+            let ([i, j, a, b], strides) = (four(&block.irreps), block.strides);
+            for (b, e_b) in empty[b].iter().enumerate() {
+                for (a, e_a) in empty[a].iter().enumerate() {
+                    for (j, e_j) in occupied[j].iter().enumerate() {
+                        let first = j * strides[1] + a * strides[2] + b * strides[3];
+                        divide(&mut block.values[first..], occupied[i], e_j - e_a - e_b);
+                    }
                 }
             }
-        }
+        });
         ClosedShellAmplitudes {
             singles,
             doubles,
-            budget: self.budget,
+            budget: self.spaces.budget,
         }
     }
 }
 
-/// Divides each value by its energy plus `shift`.
+/// Divides the first values, one for each of the `energies`, by the energy plus `shift`.
 fn divide(values: &mut [f64], energies: &[f64], shift: f64) {
     for (value, energy) in values.iter_mut().zip(energies) {
         *value /= energy + shift;
@@ -191,28 +192,24 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     type Amplitudes = ClosedShellAmplitudes<'a>;
 
     fn n_electrons(&self) -> usize {
-        2 * self.orbitals.occupied.energies.len()
+        2 * self.occupied.len()
     }
 
     /// Returns `t_i^a = 0` and `t_ij^ab = (ia|jb) / (ε_i + ε_j − ε_a − ε_b)`.
     fn first_order_amplitudes(&self) -> Result<Self::Amplitudes, MemoryError> {
-        let mut doubles = self.tensor("ijab")?;
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, self.integrals.ovov.labelled("iajb"));
-        Ok(self.divided(self.matrix("ia"), doubles))
+        let spaces = &self.spaces;
+        let mut doubles = spaces.tensor("ij|ab")?;
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, self.integrals.ovov.labelled("iajb"));
+        Ok(self.divided(spaces.tensor("i|a")?, doubles))
     }
 
     /// Returns `Σ_ijab (t_ij^ab + t_i^a t_j^b) (2 (ia|jb) − (ib|ja))`.
     fn energy(&self, amplitudes: &Self::Amplitudes) -> Result<f64, MemoryError> {
+        let spaces = &self.spaces;
         let tau = self.pair_amplitudes(amplitudes)?;
-        let mut energy = [0.0];
-        add_contraction(
-            LabelledMut::new(&mut energy, &[], ""),
-            1.0,
-            tau.labelled("ijab"),
-            self.ovov_combined.labelled("iajb"),
-            self.budget,
-        )?;
-        Ok(energy[0])
+        let mut energy = spaces.tensor("|")?;
+        spaces.add((&mut energy, ""), 1.0, (&tau, "ijab"), (&self.ovov_combined, "iajb"))?;
+        Ok(energy.as_slice()[0])
     }
 
     /// The equations have the form without singles, in which these only change the orbitals of the
@@ -236,12 +233,13 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     /// `jb` as far as possible, because most sums over them are then products without reordered
     /// copies.
     fn updated(&self, amplitudes: &Self::Amplitudes) -> Result<Self::Amplitudes, MemoryError> {
+        let spaces = &self.spaces;
         let ClosedShellAmplitudes {
             singles: t1,
             doubles: t2,
             ..
         } = amplitudes;
-        let SpatialIntegrals {
+        let BlockIntegrals {
             ovoo,
             oooo,
             vvoo,
@@ -251,58 +249,58 @@ impl<'a> Equations for ClosedShellEquations<'a> {
             vvvv,
             ..
         } = &self.integrals;
-        let pairs = PairAmplitudes::new(self, t2)?;
+        let pairs = PairAmplitudes::new(spaces, t2)?;
         let u = &pairs.combined;
 
         // Y_iakc = t_i^d (ad|kc)
-        let mut y = self.tensor("iakc")?;
-        self.add((&mut y, "iakc"), 1.0, (t1, "id"), (vvov, "dakc"))?;
+        let mut y = spaces.tensor("ia|kc")?;
+        spaces.add((&mut y, "iakc"), 1.0, (t1, "id"), (self.integrals.vvov_divided(), "dakc"))?;
 
         // F_kc = t_l^d (2 (kc|ld) − (kd|lc))
-        let mut f_ov = self.matrix("kc");
-        self.add((&mut f_ov, "kc"), 1.0, (t1, "ld"), (&self.ovov_combined, "kcld"))?;
+        let mut f_ov = spaces.tensor("k|c")?;
+        spaces.add((&mut f_ov, "kc"), 1.0, (t1, "ld"), (&self.ovov_combined, "kcld"))?;
         // F_kj = t_l^c (2 (kj|lc) − (kc|lj)) + t_j^c F_kc + u_lj^cd (kd|lc)
-        let mut f_oo = self.matrix("kj");
-        self.add((&mut f_oo, "kj"), 2.0, (t1, "lc"), (ovoo, "lckj"))?;
-        self.add((&mut f_oo, "kj"), -1.0, (t1, "lc"), (ovoo, "kclj"))?;
-        self.add((&mut f_oo, "kj"), 1.0, (&f_ov, "kc"), (t1, "jc"))?;
-        self.add((&mut f_oo, "kj"), 1.0, (u, "jdlc"), (ovov, "kdlc"))?;
+        let mut f_oo = spaces.tensor("k|j")?;
+        spaces.add((&mut f_oo, "kj"), 2.0, (t1, "lc"), (ovoo, "lckj"))?;
+        spaces.add((&mut f_oo, "kj"), -1.0, (t1, "lc"), (ovoo, "kclj"))?;
+        spaces.add((&mut f_oo, "kj"), 1.0, (&f_ov, "kc"), (t1, "jc"))?;
+        spaces.add((&mut f_oo, "kj"), 1.0, (u, "jdlc"), (ovov, "kdlc"))?;
         // F_bc = t_k^d (2 (bc|kd) − (bd|kc)) − u_kl^bd (ld|kc), without −t_k^b F_kc
-        let mut f_vv = self.matrix("bc");
-        self.add((&mut f_vv, "bc"), 2.0, (t1, "kd"), (vvov, "bckd"))?;
-        subtract_trace(&mut f_vv, &y);
-        self.add((&mut f_vv, "bc"), -1.0, (u, "ldkb"), (ovov, "ldkc"))?;
+        let mut f_vv = spaces.tensor("b|c")?;
+        spaces.add((&mut f_vv, "bc"), 2.0, (t1, "kd"), (vvov, "bckd"))?;
+        spaces.subtract_trace(&mut f_vv, &y);
+        spaces.add((&mut f_vv, "bc"), -1.0, (u, "ldkb"), (ovov, "ldkc"))?;
 
         // t_k^c (2 (ia|kc) − (ac|ki)) + t_i^c F_ac − t_k^a F_ki + u_ik^ac F_kc
-        let mut singles = self.matrix("ia");
-        self.add((&mut singles, "ia"), 2.0, (t1, "kc"), (ovov, "kcia"))?;
-        self.add((&mut singles, "ia"), -1.0, (t1, "kc"), (vvoo, "acki"))?;
-        self.add((&mut singles, "ia"), 1.0, (t1, "ic"), (&f_vv, "ac"))?;
-        self.add((&mut singles, "ia"), -1.0, (&f_oo, "ki"), (t1, "ka"))?;
-        self.add((&mut singles, "ia"), 1.0, (u, "iakc"), (&f_ov, "kc"))?;
+        let mut singles = spaces.tensor("i|a")?;
+        spaces.add((&mut singles, "ia"), 2.0, (t1, "kc"), (ovov, "kcia"))?;
+        spaces.add((&mut singles, "ia"), -1.0, (t1, "kc"), (vvoo, "acki"))?;
+        spaces.add((&mut singles, "ia"), 1.0, (t1, "ic"), (&f_vv, "ac"))?;
+        spaces.add((&mut singles, "ia"), -1.0, (&f_oo, "ki"), (t1, "ka"))?;
+        spaces.add((&mut singles, "ia"), 1.0, (u, "iakc"), (&f_ov, "kc"))?;
         // + u_ki^cd (ad|kc) − u_kl^ac (ki|lc). The parts of (ad|kc)~ and (ki|lc)~ with t_l^a and
         // t_i^d are the terms of F_ki and F_ac with u.
-        self.add((&mut singles, "ia"), 1.0, (u, "kcid"), (vvov_exchanged, "cdka"))?;
-        self.add((&mut singles, "ia"), -1.0, (u, "lcka"), (ovoo, "lcki"))?;
+        spaces.add((&mut singles, "ia"), 1.0, (u, "kcid"), (vvov_exchanged, "cdka"))?;
+        spaces.add((&mut singles, "ia"), -1.0, (u, "lcka"), (ovoo, "lcki"))?;
 
         let tau = self.pair_amplitudes(amplitudes)?;
-        let mut doubles = self.tensor("ijab")?;
+        let mut doubles = spaces.tensor("ij|ab")?;
         // (ia|jb) + τ_ij^cd (ac|bd)
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
-        vvvv.add_to(&mut doubles, &tau, self.budget)?;
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
+        vvvv.add_to(&mut doubles, &tau, &spaces.occupied, spaces.budget)?;
         // τ_kl^ab B_klij with B_klij = (ki|lj)~ + t_ij^cd (kc|ld)
-        let mut b = self.tensor("klij")?;
-        add_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"));
-        self.add((&mut b, "klij"), 1.0, (t1, "ic"), (ovoo, "kclj"))?;
-        self.add((&mut b, "klij"), 1.0, (t1, "jc"), (ovoo, "lcki"))?;
-        self.add((&mut b, "klij"), 1.0, (&tau, "ijcd"), (ovov, "kcld"))?;
-        self.add((&mut doubles, "ijab"), 1.0, (&b, "klij"), (&tau, "klab"))?;
+        let mut b = spaces.tensor("kl|ij")?;
+        add_block_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"));
+        spaces.add((&mut b, "klij"), 1.0, (t1, "ic"), (ovoo, "kclj"))?;
+        spaces.add((&mut b, "klij"), 1.0, (t1, "jc"), (ovoo, "lcki"))?;
+        spaces.add((&mut b, "klij"), 1.0, (&tau, "ijcd"), (ovov, "kcld"))?;
+        spaces.add((&mut doubles, "ijab"), 1.0, (&b, "klij"), (&tau, "klab"))?;
         drop(b);
 
         // The other terms are added with both pairs in either order, X_ij^ab + X_ji^ba.
         let half = self.half_of_doubles(t1, &pairs, &tau, y, [&f_ov, &f_oo, &f_vv])?;
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"));
-        add_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"));
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"));
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"));
         drop(half);
         Ok(self.divided(singles, doubles))
     }
@@ -310,16 +308,17 @@ impl<'a> Equations for ClosedShellEquations<'a> {
 
 impl ClosedShellEquations<'_> {
     /// Returns the terms `X_ij^ab` that enter the equations of the doubles as `X_ij^ab + X_ji^ba`,
-    /// in the order `iajb`. The arguments are named as in [`updated`](Self::updated).
+    /// in the order `ia|jb`. The arguments are named as in [`updated`](Self::updated).
     fn half_of_doubles(
         &self,
-        t1: &Matrix,
+        t1: &BlockTensor,
         pairs: &PairAmplitudes,
-        tau: &Tensor4,
-        y: Tensor4,
-        [f_ov, f_oo, f_vv]: [&Matrix; 3],
-    ) -> Result<Tensor4, MemoryError> {
-        let SpatialIntegrals {
+        tau: &BlockTensor,
+        y: BlockTensor,
+        [f_ov, f_oo, f_vv]: [&BlockTensor; 3],
+    ) -> Result<BlockTensor, MemoryError> {
+        let spaces = &self.spaces;
+        let BlockIntegrals {
             ovoo,
             vvoo,
             ovov,
@@ -335,81 +334,79 @@ impl ClosedShellEquations<'_> {
         } = pairs;
 
         // (ki|lc)~ = (ki|lc) + t_i^d (kd|lc)
-        let mut ooov = self.tensor("lcki")?;
-        ooov.as_mut_slice().copy_from_slice(ovoo.as_slice());
-        self.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
+        let mut ooov = ovoo.try_clone(spaces.budget, PURPOSE)?;
+        spaces.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
         // W_kiac = (ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~
-        let mut vvoo_changed = self.tensor("acki")?;
-        vvoo_changed.as_mut_slice().copy_from_slice(vvoo.as_slice());
-        self.add((&mut vvoo_changed, "acki"), 1.0, (t1, "id"), (vvov, "ackd"))?;
-        self.add((&mut vvoo_changed, "acki"), -1.0, (t1, "la"), (&ooov, "lcki"))?;
-        let mut w = self.tensor("iakc")?;
-        add_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"));
+        let mut vvoo_changed = vvoo.try_clone(spaces.budget, PURPOSE)?;
+        spaces.add((&mut vvoo_changed, "acki"), 1.0, (t1, "id"), (vvov, "ackd"))?;
+        spaces.add((&mut vvoo_changed, "acki"), -1.0, (t1, "la"), (&ooov, "lcki"))?;
+        let mut w = spaces.tensor("ia|kc")?;
+        add_block_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"));
         drop(vvoo_changed);
         // D_aikc = 2 (ai|kc)~ − (ki|ac)~ + ½ u_il^ad (2 (ld|kc) − (lc|kd))
         // with (ai|kc)~ = (ai|kc) + Y_iakc − t_l^a (li|kc)~
-        let mut d = self.tensor("iakc")?;
-        add_permuted(d.labelled_mut("iakc"), 2.0, ovov.labelled("iakc"));
-        add_permuted(d.labelled_mut("iakc"), 2.0, y.labelled("iakc"));
-        self.add((&mut d, "iakc"), -2.0, (t1, "la"), (&ooov, "kcli"))?;
-        add_permuted(d.labelled_mut("iakc"), -1.0, w.labelled("iakc"));
-        self.add((&mut d, "iakc"), 0.5, (u, "iald"), (&self.ovov_combined, "ldkc"))?;
+        let mut d = spaces.tensor("ia|kc")?;
+        add_block_permuted(d.labelled_mut("iakc"), 2.0, ovov.labelled("iakc"));
+        add_block_permuted(d.labelled_mut("iakc"), 2.0, y.labelled("iakc"));
+        spaces.add((&mut d, "iakc"), -2.0, (t1, "la"), (&ooov, "kcli"))?;
+        add_block_permuted(d.labelled_mut("iakc"), -1.0, w.labelled("iakc"));
+        spaces.add((&mut d, "iakc"), 0.5, (u, "iald"), (&self.ovov_combined, "ldkc"))?;
         drop(ooov);
 
         // t_i^c (ac|jb) = Y_iajb
         let mut half = y;
         // ½ u_jk^bc D_aikc
-        self.add((&mut half, "iajb"), 0.5, (&d, "iakc"), (u, "kcjb"))?;
+        spaces.add((&mut half, "iajb"), 0.5, (&d, "iakc"), (u, "kcjb"))?;
         drop(d);
         // −(½ C_ij^ab + C_ji^ab) with C_ij^ab = t_kj^bc (W_kiac − ½ t_li^ad (kd|lc))
-        self.add((&mut w, "iakc"), -0.5, (exchanged, "iald"), (ovov_exchanged, "ldkc"))?;
-        let mut c = self.tensor("iajb")?;
-        self.add((&mut c, "iajb"), 1.0, (&w, "iakc"), (exchanged, "kcjb"))?;
+        spaces.add((&mut w, "iakc"), -0.5, (exchanged, "iald"), (ovov_exchanged, "ldkc"))?;
+        let mut c = spaces.tensor("ia|jb")?;
+        spaces.add((&mut c, "iajb"), 1.0, (&w, "iakc"), (exchanged, "kcjb"))?;
         drop(w);
-        add_permuted(half.labelled_mut("iajb"), -0.5, c.labelled("iajb"));
-        add_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"));
+        add_block_permuted(half.labelled_mut("iajb"), -0.5, c.labelled("iajb"));
+        add_block_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"));
         drop(c);
 
         // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
-        let mut z = self.tensor("ijkb")?;
-        add_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
-        self.add((&mut z, "ijkb"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
-        self.add((&mut z, "ijkb"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
-        self.add((&mut z, "ijkb"), 1.0, (tau, "ijcd"), (vvov_exchanged, "cdkb"))?;
-        self.add((&mut half, "iajb"), -1.0, (t1, "ka"), (&z, "ijkb"))?;
+        let mut z = spaces.tensor("ij|kb")?;
+        add_block_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
+        spaces.add((&mut z, "ijkb"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
+        spaces.add((&mut z, "ijkb"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
+        spaces.add((&mut z, "ijkb"), 1.0, (tau, "ijcd"), (vvov_exchanged, "cdkb"))?;
+        spaces.add((&mut half, "iajb"), -1.0, (t1, "ka"), (&z, "ijkb"))?;
         drop(z);
 
         // t_ij^ac (F_bc − t_k^b F_kc) − t_kj^ab F_ki
-        let mut dressed = f_vv.clone();
-        self.add((&mut dressed, "bc"), -1.0, (t1, "kb"), (f_ov, "kc"))?;
-        self.add((&mut half, "iajb"), 1.0, (direct, "iajc"), (&dressed, "bc"))?;
-        self.add((&mut half, "iajb"), -1.0, (f_oo, "ki"), (direct, "kajb"))?;
+        let mut dressed = f_vv.try_clone(spaces.budget, PURPOSE)?;
+        spaces.add((&mut dressed, "bc"), -1.0, (t1, "kb"), (f_ov, "kc"))?;
+        spaces.add((&mut half, "iajb"), 1.0, (direct, "iajc"), (&dressed, "bc"))?;
+        spaces.add((&mut half, "iajb"), -1.0, (f_oo, "ki"), (direct, "kajb"))?;
         Ok(half)
     }
 }
 
 /// The amplitudes of the double excitations as symmetric matrices over pairs of an occupied and an
-/// empty orbital, in the order `iajb`.
+/// empty orbital, in the order `ia|jb`.
 #[derive(Debug)]
 struct PairAmplitudes {
     /// `t_ij^ab`
-    direct: Tensor4,
+    direct: BlockTensor,
     /// `t_ij^ba = t_ji^ab`
-    exchanged: Tensor4,
+    exchanged: BlockTensor,
     /// `u_ij^ab = 2 t_ij^ab − t_ij^ba`
-    combined: Tensor4,
+    combined: BlockTensor,
 }
 
 impl PairAmplitudes {
-    /// Returns the matrices of `doubles`, the `t_ij^ab` in the order `ijab`.
-    fn new(equations: &ClosedShellEquations<'_>, doubles: &Tensor4) -> Result<Self, MemoryError> {
-        let mut direct = equations.tensor("iajb")?;
-        add_permuted(direct.labelled_mut("iajb"), 1.0, doubles.labelled("ijab"));
-        let mut exchanged = equations.tensor("iajb")?;
-        add_permuted(exchanged.labelled_mut("iajb"), 1.0, doubles.labelled("ijba"));
-        let mut combined = equations.tensor("iajb")?;
-        add_permuted(combined.labelled_mut("iajb"), 2.0, direct.labelled("iajb"));
-        add_permuted(combined.labelled_mut("iajb"), -1.0, exchanged.labelled("iajb"));
+    /// Returns the matrices of `doubles`, the `t_ij^ab` in the order `ij|ab`.
+    fn new(spaces: &OrbitalSpaces<'_>, doubles: &BlockTensor) -> Result<Self, MemoryError> {
+        let mut direct = spaces.tensor("ia|jb")?;
+        add_block_permuted(direct.labelled_mut("iajb"), 1.0, doubles.labelled("ijab"));
+        let mut exchanged = spaces.tensor("ia|jb")?;
+        add_block_permuted(exchanged.labelled_mut("iajb"), 1.0, doubles.labelled("ijba"));
+        let mut combined = spaces.tensor("ia|jb")?;
+        add_block_permuted(combined.labelled_mut("iajb"), 2.0, direct.labelled("iajb"));
+        add_block_permuted(combined.labelled_mut("iajb"), -1.0, exchanged.labelled("iajb"));
         Ok(Self {
             direct,
             exchanged,
@@ -421,6 +418,12 @@ impl PairAmplitudes {
 #[cfg(test)]
 mod tests {
     use qc_integral::EriTensor;
+    use qc_symmetry::Irrep;
+    use qc_tensor::{
+        Labelled,
+        LabelledMut,
+        add_permuted,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -432,39 +435,47 @@ mod tests {
         Amplitudes,
         CcsdEquations,
     };
+    use crate::spatial_blocks::tests::{
+        for_each_symmetry,
+        irregular_doubles,
+    };
     use crate::spin_tensor::Spin;
 
-    /// Irregular amplitudes with `t_ij^ab = t_ji^ba`.
-    fn irregular<'a>(equations: &ClosedShellEquations<'a>) -> ClosedShellAmplitudes<'a> {
-        let [n_occupied, n_empty] = equations.dims("ia");
-        let mut doubles = equations.tensor("ijab").unwrap();
-        let value =
-            |i: usize, j: usize, a: usize, b: usize| (1.8 + (i + 3 * a) as f64 * 1.7 + (j + 3 * b) as f64 * 0.6).sin();
-        for (position, x) in doubles.as_mut_slice().iter_mut().enumerate() {
-            let (ij, ab) = (position % (n_occupied * n_occupied), position / (n_occupied * n_occupied));
-            let (i, j, a, b) = (ij % n_occupied, ij / n_occupied, ab % n_empty, ab / n_empty);
-            *x = 0.5 * (value(i, j, a, b) + value(j, i, b, a));
-        }
+    /// Irregular amplitudes with `t_ij^ab = t_ji^ba`, zero where they are not totally symmetric for
+    /// the irreps of `orbitals`. These have the order in which `equations` has them.
+    fn irregular<'a>(equations: &ClosedShellEquations<'a>, orbitals: &CorrelatedOrbitals) -> ClosedShellAmplitudes<'a> {
+        let (occupied, empty) = (&orbitals.occupied.irreps, &orbitals.empty.irreps);
         ClosedShellAmplitudes {
-            singles: Matrix::from_fn(n_occupied, n_empty, |i, a| (0.9 + 2.1 * i as f64 + 1.3 * a as f64).cos()),
-            doubles,
-            budget: equations.budget,
+            singles: equations.spaces.tensor_from_fn("i|a", |indices| {
+                let [i, a] = indices[..] else { unreachable!() };
+                let is_symmetric = occupied[i] * empty[a] == Irrep::IDENTITY;
+                if is_symmetric {
+                    (0.9 + 2.1 * i as f64 + 1.3 * a as f64).cos()
+                } else {
+                    0.0
+                }
+            }),
+            doubles: irregular_doubles(&equations.spaces, orbitals),
+            budget: equations.spaces.budget,
         }
     }
 
     /// The same amplitudes over spin orbitals.
     fn over_spin_orbitals<'a>(amplitudes: &ClosedShellAmplitudes<'a>, equations: &CcsdEquations<'a>) -> Amplitudes<'a> {
         let mut result = equations.first_order_amplitudes().unwrap();
+        // Without symmetry the only block has the order of a dense tensor.
         for block in &mut result.singles.blocks {
             block.values.copy_from_slice(amplitudes.singles.as_slice());
         }
+        let dims = four(&amplitudes.doubles.sub_blocks().next().unwrap().dims);
         for block in &mut result.doubles.blocks {
             block.values.fill(0.0);
+            let source = |labels| Labelled::new(amplitudes.doubles.as_slice(), &dims, labels);
             let target = LabelledMut::new(&mut block.values, &block.dims, "ijab");
-            add_permuted(target, 1.0, amplitudes.doubles.labelled("ijab"));
+            add_permuted(target, 1.0, source("ijab"));
             if block.spins[0] == block.spins[1] {
                 let target = LabelledMut::new(&mut block.values, &block.dims, "ijab");
-                add_permuted(target, -1.0, amplitudes.doubles.labelled("ijba"));
+                add_permuted(target, -1.0, source("ijba"));
             }
         }
         result
@@ -482,7 +493,7 @@ mod tests {
             assert_eq!(equations.n_electrons(), reference.n_electrons());
 
             let first = equations.first_order_amplitudes().unwrap();
-            let irregular = irregular(&equations);
+            let irregular = irregular(&equations, &orbitals);
             for (name, amplitudes) in [("first order", first), ("irregular", irregular)] {
                 let expected = over_spin_orbitals(&amplitudes, &reference);
                 assert_approx_eq!(amplitudes.norm(), expected.norm(), 1e-14, "{n_occupied}, {name}");
@@ -505,5 +516,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_blocks_vs_one_block() {
+        let budget = MemoryBudget::unlimited();
+        for_each_symmetry(|name, sources, orbitals| {
+            let equations = sources.map(|eri| ClosedShellEquations::new(orbitals, eri, &budget).unwrap());
+            for is_first_order in [true, false] {
+                let [computed, expected] = equations.each_ref().map(|equations| {
+                    let amplitudes = if is_first_order {
+                        equations.first_order_amplitudes().unwrap()
+                    } else {
+                        irregular(equations, orbitals)
+                    };
+                    let updated = equations.updated(&amplitudes).unwrap();
+                    let numbers = [
+                        equations.energy(&amplitudes).unwrap(),
+                        amplitudes.norm(),
+                        amplitudes.singles_norm(),
+                        updated.norm(),
+                    ];
+                    let elements = [(&updated.singles, "ia"), (&updated.doubles, "ijab")]
+                        .map(|(tensor, labels)| equations.spaces.all_elements(tensor, labels));
+                    (numbers, elements)
+                });
+                let case = format!("{name}, first order: {is_first_order}");
+                assert_approx_eq!(iter => &computed.0, &expected.0, 1e-12, "{case}");
+                for (computed, expected) in computed.1.iter().zip(&expected.1) {
+                    assert!(expected.iter().any(|x| x.abs() > 1e-3), "{case}");
+                    assert_approx_eq!(abs iter => computed, expected, 1e-12, "{case}");
+                }
+            }
+        });
     }
 }

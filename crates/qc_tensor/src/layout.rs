@@ -173,20 +173,48 @@ impl Layout {
         self.rows.spaces.iter().chain(&self.columns.spaces)
     }
 
+    /// Returns the number of values of each index in a sub-block.
+    pub(crate) fn dims(&self, irreps: &[usize]) -> Vec<usize> {
+        let irreps = self.spaces().zip(irreps);
+        irreps.map(|(space, &irrep)| space.blocks()[irrep].1).collect()
+    }
+
     /// Returns all sub-blocks that are stored.
     pub(crate) fn sub_blocks(&self) -> impl Iterator<Item = Vec<usize>> {
+        self.combinations().map(|combination| {
+            let mut irreps = Vec::with_capacity(self.rows.spaces.len() + self.columns.spaces.len());
+            self.decompose(combination, &mut irreps);
+            irreps
+        })
+    }
+
+    /// Calls `f` with each sub-block of [`sub_blocks`](Self::sub_blocks), without allocating memory
+    /// for each.
+    pub(crate) fn for_each_sub_block(&self, mut f: impl FnMut(&[usize])) {
+        let mut irreps = Vec::with_capacity(self.rows.spaces.len() + self.columns.spaces.len());
+        for combination in self.combinations() {
+            irreps.clear();
+            self.decompose(combination, &mut irreps);
+            f(&irreps);
+        }
+    }
+
+    /// Returns the positions of the irreps of the rows and of the columns of all sub-blocks in
+    /// [`Group::combinations`].
+    fn combinations(&self) -> impl Iterator<Item = [usize; 2]> {
         self.matrices.iter().flat_map(move |matrix| {
             let [rows, columns] = matrix.groups;
             let rows = &self.rows.irreps[rows].combinations;
-            self.columns.irreps[columns].combinations.iter().flat_map(move |&column| {
-                rows.iter().map(move |&row| {
-                    let mut irreps = Vec::with_capacity(self.rows.spaces.len() + self.columns.spaces.len());
-                    self.rows.decompose(row, &mut irreps);
-                    self.columns.decompose(column, &mut irreps);
-                    irreps
-                })
-            })
+            let columns = &self.columns.irreps[columns].combinations;
+            columns
+                .iter()
+                .flat_map(move |&column| rows.iter().map(move |&row| [row, column]))
         })
+    }
+
+    fn decompose(&self, [row, column]: [usize; 2], irreps: &mut Vec<usize>) {
+        self.rows.decompose(row, irreps);
+        self.columns.decompose(column, irreps);
     }
 
     /// Returns the position of the first element of a sub-block, and writes the distances between

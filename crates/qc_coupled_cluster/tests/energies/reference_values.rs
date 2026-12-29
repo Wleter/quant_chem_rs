@@ -31,6 +31,30 @@ pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
     t1_diagnostic: 0.007872082998874774,
 };
 
+/// N2 in cc-pVDZ, RHF.
+pub(super) const N2_CC_PVDZ: CcsdReference = CcsdReference {
+    atoms: &[
+        ("N", [0.0, 0.0, -1.037]),
+        ("N", [0.0, 0.0, 1.037]),
+    ],
+    multiplicity: 1,
+    hartree_fock: -108.95415346689663,
+    correlation: -0.3130408053266419,
+    t1_diagnostic: 0.009889936880308215,
+};
+
+/// CO in cc-pVDZ, RHF.
+pub(super) const CO_CC_PVDZ: CcsdReference = CcsdReference {
+    atoms: &[
+        ("C", [0.0, 0.0, 0.0]),
+        ("O", [0.0, 0.0, 2.132]),
+    ],
+    multiplicity: 1,
+    hartree_fock: -112.74929226284164,
+    correlation: -0.29806734427997517,
+    t1_diagnostic: 0.01631317187241806,
+};
+
 /// OH (²Π) in cc-pVDZ, UHF.
 pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
     atoms: &[

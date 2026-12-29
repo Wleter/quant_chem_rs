@@ -4,6 +4,7 @@ Geometries in bohr, spherical functions:
 
 - `H2O_STO_3G`, `H2O_CC_PVDZ`: RHF-CCSD of water at the geometry of `rhf.py`, with the basis data of
   the `qc_basis` test fixtures.
+- `N2_CC_PVDZ`, `CO_CC_PVDZ`: RHF-CCSD of N2 and CO, along z.
 - `OH_CC_PVDZ`, `CH2_CC_PVDZ`, `O2_CC_PVDZ`: UHF-CCSD of the systems of `uhf.py`.
 - `H2_CC_PVDZ`: H2 at R = 1.4 in cc-pVDZ. For two electrons CCSD is exact, so the energy comes from
   full configuration interaction, another method and another program of PySCF.
@@ -37,7 +38,7 @@ from mp2 import closed_without_core, core_orbitals, with_fitted_integrals, witho
 from pyscf import cc, fci, gto, scf
 from pyscf.cc import ccsd
 from pyscf.scf import hf
-from rhf import CC_PVDZ_HCNO, H2, H2O, STO_3G, Atoms
+from rhf import CC_PVDZ_HCNO, CO, H2, H2O, N2, STO_3G, Atoms
 from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
 
 CRAWFORD_H2O_STO_3G_CCSD = -0.070680088376
@@ -202,6 +203,11 @@ def main() -> None:
         ("H2O_CC_PVDZ", "Water in cc-pVDZ, RHF.", CC_PVDZ),
     ]:
         print_system(name, description, scf.RHF(build_molecule(name, H2O, read_basis(path), 1)), H2O)
+    for name, description, atoms in [
+        ("N2_CC_PVDZ", "N2 in cc-pVDZ, RHF.", N2),
+        ("CO_CC_PVDZ", "CO in cc-pVDZ, RHF.", CO),
+    ]:
+        print_system(name, description, scf.RHF(build_molecule(name, atoms, read_basis(CC_PVDZ_HCNO), 1)), atoms)
     for name, description, atoms, multiplicity in [
         ("OH_CC_PVDZ", "OH (²Π) in cc-pVDZ, UHF.", OH, 2),
         ("CH2_CC_PVDZ", "Triplet CH2 in cc-pVDZ, UHF.", CH2, 3),

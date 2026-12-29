@@ -401,16 +401,7 @@ enum Spins {
 /// opposite ones, given the `integrals` `(ia|jb)` over the `sets` of orbitals `i`, `a`, `j`, `b`.
 fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins) -> f64 {
     // The orbital energies of each irrep.
-    let energies = sets.map(|set| -> Vec<&[f64]> {
-        let mut rest = set.energies.as_slice();
-        let space = IndexSpace::from_irreps(&set.irreps);
-        let blocks = space.blocks().iter().map(|&(_, dim)| {
-            let (energies, others) = rest.split_at(dim);
-            rest = others;
-            energies
-        });
-        blocks.collect()
-    });
+    let energies = sets.map(OrbitalSet::energies_by_irrep);
     let mut sum = 0.0;
     for direct in integrals.sub_blocks() {
         let irreps = <[usize; 4]>::try_from(direct.irreps.as_slice()).expect("the integrals have four indices");

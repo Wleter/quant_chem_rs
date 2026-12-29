@@ -273,11 +273,12 @@ impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
     /// Exact integrals are held in the symmetry blocks of `adapted`, unless a coupled-cluster
-    /// calculation is to follow (`for_coupled_cluster`), which takes them over the basis functions.
+    /// calculation for an open shell is to follow (`for_open_shell_coupled_cluster`), which takes
+    /// them over the basis functions.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        for_coupled_cluster: bool,
+        for_open_shell_coupled_cluster: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary), Box<dyn Error>> {
         let basis = adapted.basis();
@@ -298,7 +299,7 @@ impl Integrals<AoBasis> {
             (ComputedIntegrals::Factorized(FactorizedJk::new(factors)), summary)
         };
         Ok(match self {
-            &Self::Exact { schwarz_threshold } if for_coupled_cluster => {
+            &Self::Exact { schwarz_threshold } if for_open_shell_coupled_cluster => {
                 let eri = EriTensor::compute(basis, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
                 (ComputedIntegrals::Exact(InCoreJk::new(eri)), summary)
@@ -340,7 +341,7 @@ impl<'a> ComputedIntegrals<'a> {
         }
     }
 
-    /// Returns the integrals for MP2.
+    /// Returns the integrals for MP2 and for coupled cluster of a closed shell.
     pub(crate) fn blocks(&self) -> BlockSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
@@ -349,7 +350,7 @@ impl<'a> ComputedIntegrals<'a> {
         }
     }
 
-    /// Returns the integrals for coupled cluster.
+    /// Returns the integrals for coupled cluster of an open shell.
     ///
     /// # Panics
     ///
@@ -357,7 +358,7 @@ impl<'a> ComputedIntegrals<'a> {
     pub(crate) fn eri(&self) -> EriSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
-            Self::Blocks(_) => panic!("the integrals were not computed for coupled cluster"),
+            Self::Blocks(_) => panic!("the integrals were not computed for coupled cluster of an open shell"),
             Self::Factorized(jk) => jk.factors().into(),
         }
     }

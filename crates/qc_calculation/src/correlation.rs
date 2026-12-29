@@ -434,7 +434,7 @@ impl Correlation {
                     t1_diagnostic,
                     n_iterations,
                 } = match reference {
-                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.eri(), settings, budget)?,
+                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.blocks(), settings, budget)?,
                     Reference::Uhf(result) => uhf_ccsd(result, core, integrals.eri(), settings, budget)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());

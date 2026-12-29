@@ -30,21 +30,21 @@ use crate::spin_tensor::{
 /// A part has pairs of orbitals `d ≤ b`, and is computed for a rectangle that contains them. More
 /// parts have less superfluous pairs in memory, but each goes through the integrals over basis
 /// functions once.
-const MIN_PARTS: usize = 3;
+pub(crate) const MIN_PARTS: usize = 3;
 
 /// What the memory is used for, in error messages.
-const PURPOSE: &str = "integrals over four empty orbitals";
-const SUM_PURPOSE: &str = "sum over pairs of empty orbitals";
+pub(crate) const PURPOSE: &str = "integrals over four empty orbitals";
+pub(crate) const SUM_PURPOSE: &str = "sum over pairs of empty orbitals";
 
 /// How a quantity changes if the two orbitals of a pair are exchanged.
 #[derive(Clone, Copy, Debug)]
-enum Exchange {
+pub(crate) enum Exchange {
     Symmetric,
     Antisymmetric,
 }
 
 impl Exchange {
-    fn sign(self) -> f64 {
+    pub(crate) fn sign(self) -> f64 {
         match self {
             Self::Symmetric => 1.0,
             Self::Antisymmetric => -1.0,
@@ -53,7 +53,7 @@ impl Exchange {
 
     /// Returns the first orbital `p` of the pairs `pq` that are stored: those with `p ≥ q`, or `p >
     /// q` if exchanging the two changes the sign.
-    fn first(self, q: usize) -> usize {
+    pub(crate) fn first(self, q: usize) -> usize {
         match self {
             Self::Symmetric => q,
             Self::Antisymmetric => q + 1,
@@ -61,7 +61,7 @@ impl Exchange {
     }
 
     /// Returns the number of stored pairs of `n` orbitals.
-    fn n_pairs(self, n: usize) -> usize {
+    pub(crate) fn n_pairs(self, n: usize) -> usize {
         match self {
             Self::Symmetric => n * (n + 1) / 2,
             Self::Antisymmetric => n * n.saturating_sub(1) / 2,
@@ -70,7 +70,7 @@ impl Exchange {
 
     /// Returns the positions of the pairs `pq` of `n` orbitals with the given `q`. They are one
     /// after the other in the order of `p`.
-    fn positions(self, n: usize, q: usize) -> Range<usize> {
+    pub(crate) fn positions(self, n: usize, q: usize) -> Range<usize> {
         self.n_before(n, q)..self.n_before(n, q + 1)
     }
 
@@ -82,7 +82,7 @@ impl Exchange {
     }
 
     /// Returns the stored pairs `pq` of `n` orbitals in their order.
-    fn pairs(self, n: usize) -> impl Iterator<Item = (usize, usize)> {
+    pub(crate) fn pairs(self, n: usize) -> impl Iterator<Item = (usize, usize)> {
         (0..n).flat_map(move |q| (self.first(q)..n).map(move |p| (p, q)))
     }
 }
@@ -231,7 +231,7 @@ struct PairSum {
 }
 
 /// Returns a pair in both orders, or once if both orbitals are the same.
-fn both_orders(p: usize, q: usize) -> impl Iterator<Item = (usize, usize)> {
+pub(crate) fn both_orders<T: Copy + PartialEq>(p: T, q: T) -> impl Iterator<Item = (T, T)> {
     [(p, q), (q, p)].into_iter().take(if p == q { 1 } else { 2 })
 }
 
@@ -244,7 +244,7 @@ fn both_orders(p: usize, q: usize) -> impl Iterator<Item = (usize, usize)> {
 /// Exact integrals are computed for a third of the orbitals `d` at a time, those from vectors for
 /// all of them. If the half-transformed integrals don't fit in `budget`, it is done for fewer
 /// orbitals at a time.
-fn for_each_pair(
+pub(crate) fn for_each_pair(
     eri: EriSource<'_>,
     ket: &Matrix,
     bras: &[&Matrix],
@@ -291,7 +291,7 @@ fn for_each_pair(
     Ok(())
 }
 
-/// The integrals `(ac|bd)` over four empty orbitals of a closed shell, for the sum
+/// The integrals `(ac|bd)` over four empty orbitals common to both spins, for the sum
 /// `Σ_cd τ_ij^cd (ac|bd)`.
 ///
 /// Instead of `(ac|bd)`, the combinations `(ac|bd) ± (ad|bc)` are stored. They are symmetric (`+`)
@@ -320,34 +320,6 @@ impl Ladder {
             }
         })?;
         Ok(Self { integrals })
-    }
-
-    /// Adds `Σ_cd τ_ij^cd (ac|bd)` to `target`. Both tensors have the indices in the order `ijab`,
-    /// and `tau` must be unchanged if both pairs are exchanged, `τ_ij^ab = τ_ji^ba`.
-    pub(crate) fn add_to(&self, target: &mut Tensor4, tau: &Tensor4, budget: &MemoryBudget) -> Result<(), MemoryError> {
-        let [n_occupied, _, n_empty, _] = tau.dims();
-        for integrals in &self.integrals {
-            // The sums X_ij^ab for i ≥ j are enough, because X_ji^ba = X_ij^ab. For i = j the
-            // antisymmetric part is zero.
-            let exchange = integrals.exchange;
-            let rows: Vec<PairSum> = exchange
-                .pairs(n_occupied)
-                .map(|(i, j)| {
-                    let (ij, ji) = (i + n_occupied * j, j + n_occupied * i);
-                    let mut targets = vec![(0, ij, 0.5)];
-                    if i != j {
-                        targets.push((0, ji, 0.5 * exchange.sign()));
-                    }
-                    PairSum {
-                        sources: vec![(0, ij, 1.0)],
-                        targets,
-                    }
-                })
-                .collect();
-            let all = 0..n_empty;
-            integrals.add_sums(&rows, all, std::slice::from_mut(target), std::slice::from_ref(tau), budget)?;
-        }
-        Ok(())
     }
 
     /// Adds sums over pairs of empty orbitals for restricted open-shell orbitals to `targets`,
@@ -588,11 +560,7 @@ mod tests {
         EriFactors,
         EriTensor,
     };
-    use qc_orbital_integrals::{
-        CorrelatedOrbitals,
-        transform,
-    };
-    use qc_tensor::add_contraction;
+    use qc_orbital_integrals::CorrelatedOrbitals;
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -606,52 +574,6 @@ mod tests {
     /// Irregular orbitals over the functions of [`basis`].
     fn orbitals(n: usize, seed: f64) -> Matrix {
         Matrix::from_fn(5, n, |i, p| (seed + 1.3 * i as f64 + 2.9 * p as f64).sin())
-    }
-
-    /// Irregular amplitudes with `τ_ij^ab = τ_ji^ba`.
-    fn amplitudes(n_occupied: usize, n_empty: usize) -> Tensor4 {
-        let dims = [n_occupied, n_occupied, n_empty, n_empty];
-        let mut tau = Tensor4::zeros(dims, &MemoryBudget::unlimited(), "test").unwrap();
-        let value =
-            |i: usize, j: usize, a: usize, b: usize| (1.8 + (i + 3 * a) as f64 * 1.7 + (j + 3 * b) as f64 * 0.6).sin();
-        let mut values = tau.as_mut_slice().iter_mut();
-        for b in 0..n_empty {
-            for a in 0..n_empty {
-                for j in 0..n_occupied {
-                    for i in 0..n_occupied {
-                        *values.next().unwrap() = value(i, j, a, b) + value(j, i, b, a);
-                    }
-                }
-            }
-        }
-        tau
-    }
-
-    #[test]
-    fn test_sum_vs_plain_contraction() {
-        let basis = basis();
-        let budget = MemoryBudget::unlimited();
-        let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
-        for (n_occupied, n_empty) in [(1, 1), (1, 3), (2, 1), (2, 4), (3, 2), (3, 5), (2, 0), (0, 2)] {
-            let empty = orbitals(n_empty, 0.8);
-            let tau = amplitudes(n_occupied, n_empty);
-            // Added to something that is not zero.
-            let mut computed = amplitudes(n_occupied, n_empty);
-            let mut expected = amplitudes(n_occupied, n_empty);
-            let ladder = Ladder::new((&eri).into(), &empty, &budget).unwrap();
-            ladder.add_to(&mut computed, &tau, &budget).unwrap();
-            let integrals = transform(&eri, [&empty; 4], &budget).unwrap();
-            add_contraction(
-                expected.labelled_mut("ijab"),
-                1.0,
-                tau.labelled("ijcd"),
-                integrals.labelled("acbd"),
-                &budget,
-            )
-            .unwrap();
-            let case = format!("{n_occupied} occupied, {n_empty} empty");
-            assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-12, "{case}");
-        }
     }
 
     #[test]

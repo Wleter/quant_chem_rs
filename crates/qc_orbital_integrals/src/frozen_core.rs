@@ -289,6 +289,23 @@ impl OrbitalSet {
         self.select(&indices)
     }
 
+    /// Returns the energies of the orbitals of each irrep, in the order of the blocks of an
+    /// [`IndexSpace`](qc_tensor::IndexSpace).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the orbitals are not [sorted by irrep](Self::sorted_by_irrep).
+    pub fn energies_by_irrep(&self) -> Vec<&[f64]> {
+        assert!(self.irreps.is_sorted(), "the orbitals must be sorted by irrep");
+        let mut rest = self.energies.as_slice();
+        let blocks = self.irreps.chunk_by(|irrep, next| irrep == next).map(|irreps| {
+            let (energies, others) = rest.split_at(irreps.len());
+            rest = others;
+            energies
+        });
+        blocks.collect()
+    }
+
     /// Returns the orbitals with the given `indices`, in this order.
     ///
     /// # Panics

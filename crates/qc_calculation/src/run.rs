@@ -282,12 +282,11 @@ impl ResolvedInput {
         };
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
+        let is_closed_shell = matches!(self.method(), Method::Rhf { .. });
+        let is_coupled_cluster = self.correlation().is_some_and(|correlation| correlation.is_coupled_cluster());
         let (mut eri, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals().compute(
-                &adapted,
-                self.correlation().is_some_and(|correlation| correlation.is_coupled_cluster()),
-                self.memory(),
-            )
+            self.integrals()
+                .compute(&adapted, is_coupled_cluster && !is_closed_shell, self.memory())
         })?;
         output.warnings.extend(integrals.warning());
         output.integrals = Some(integrals);
@@ -1292,24 +1291,33 @@ pub(crate) mod tests {
         assert_eq!(integrals.memory_bytes, 8 * 406 * integrals.n_vectors.unwrap());
 
         // 18 functions are a′ and 6 are a″, which gives 192 even and 108 odd pairs. Without
-        // symmetry there are 300 pairs, and so there are for coupled cluster.
+        // symmetry there are 300 pairs.
         for (extra, n_elements) in [
             ("", 192 * 193 / 2 + 108 * 109 / 2),
             ("symmetry: 'none'", 300 * 301 / 2),
             ("correlation: { method: 'mp2' }", 192 * 193 / 2 + 108 * 109 / 2),
-            ("correlation: { method: 'ccsd' }", 300 * 301 / 2),
+            ("correlation: { method: 'ccsd' }", 192 * 193 / 2 + 108 * 109 / 2),
         ] {
             let exact = run(&input(H2O, "cc-pvdz_h_o", extra)).integrals.unwrap();
             assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None), "{extra}");
             assert_eq!(exact.memory_bytes, 8 * n_elements, "{extra}");
         }
+        // Coupled cluster of open shells is without symmetry: 190 pairs of 19 functions.
+        let ccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd' }";
+        let exact = run(&uhf_input(OH, 2, ccsd)).integrals.unwrap();
+        assert_eq!(exact.memory_bytes, 8 * 190 * 191 / 2);
     }
 
     #[test]
     fn test_exact_integrals_memory_error() {
-        for extra in ["", "correlation: { method: 'ccsd' }"] {
-            let output = run(&input(H2O, "cc-pvdz_h_o", &format!("memory: [1, 'KiB'], {extra}")));
-            assert_eq!((output.status, &output.integrals), (Status::Failed, &None), "{extra}");
+        let memory = "memory: [1, 'KiB']";
+        // The second one has its integrals without symmetry.
+        for input in [
+            input(H2O, "cc-pvdz_h_o", memory),
+            uhf_input(OH, 2, &format!("{memory}, correlation: {{ method: 'ccsd' }}")),
+        ] {
+            let output = run(&input);
+            assert_eq!((output.status, &output.integrals), (Status::Failed, &None));
             let error = output.error.unwrap();
             assert!(error.contains("electron-repulsion tensor"), "{error}");
         }
