@@ -79,9 +79,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_hartree_fock** (ROHF, roadmap M8) — possible (author, 2026-12-23): orbital energies with a physical meaning. The energies of
   open orbitals are those of `(F^α + F^β)/2`, no ionisation energies (OH: −0.229, with `F^α` −0.630 Eₕ). Possible: also give the
   expectation values of `F^α` and `F^β` for each orbital (PySCF's `mo_ea`, `mo_eb`). (added: 86e36bd)
-- [ ] **qc_coupled_cluster** `src/equations.rs`, `src/integrals.rs` — UHF and ROHF CCSD only (closed shell: done in M11.9): reordering tensors takes a fifth of the time (profile,
-  two waters cc-pVDZ), also of integrals that never change, and each class of integrals goes through all integrals over basis functions again. Possible: store the integrals
-  in the order the contractions need, and use `HalfTransformed` for the classes with the same pair. (found: 25e80a0)
 - [ ] **qc_orbital_integrals** `src/frozen_core.rs` (`FrozenCore::new`) — reuse the free atom for atoms of the same element (author, 2026-12-27). Now
   `qc_hartree_fock::free_atom` runs once per atom, also for equal ones, and again at every scan point: 0.17 s for Rb in def2-QZVPPD, 1.5 s for Yb in x2c-SVPall
   (all-electron). The orbitals depend only on the element, its ECP and its shells, not on the position, so one calculation per distinct atom is enough,

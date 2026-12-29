@@ -1,4 +1,4 @@
-<!-- synced: 7d71946 -->
+<!-- synced: 905016d -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
@@ -9,7 +9,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Modules
 
 - `spin_tensor` — `SpinTensor` (blocks of equal spins, D40) and `SpinSum`, which adds terms written as over spin orbitals and does the sums over spin.
-- `integrals` — `⟨pq‖rs⟩` from `transform`; each distinct chemists' integral block is transformed once.
+- `integrals` — `⟨pq‖rs⟩` for open shells: the ladder on its own, all other classes from one `HalfTransformed` per spin with the pair (occupied, any); each distinct chemists' integral block is computed once.
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
 - `closed_shell` — the equations over spatial orbitals for RHF (D46), with own integrals and amplitudes over `Tensor4`; nothing of `spin_tensor` except `Space::of`.
 - `ladder` — sums over pairs of empty orbitals: `Ladder` for the closed shell (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
@@ -23,6 +23,10 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   Same-spin blocks are antisymmetrised once in `finish`, so terms without a permutation get 1/2 per pair internally.
 - Spin assignments that give the same matrix product are merged by comparing the stored blocks and labels.
 - `OpenShellLadder` adds directly to `SpinSum::blocks_mut`: for equal spins only the elements `i > j`, `a > b`, `finish` makes the others. The αβ block needs no copies. β integrals (`αβ` and `ββ`) share the transformed pair `bf`.
+- `SpinTensor::in_order`: other storage order, then all 6 spin blocks and no antisymmetry used (no permutations in such a `SpinSum`). Ring terms are products over pairs: `t` as `iame`, `⟨mn‖ef⟩` as `menf` (stored twice),
+  `W_mbej`, `⟨mb‖ej⟩` as `mejb`, `Y_mnej` as `mejn`; the result `iajb` is permuted once by `P(ij) P(ab)`. The names of exchanged indices in `equations` (`femb`, `mnfa`, `mjab`, `mnea`) are chosen so that same-spin blocks need no copy.
+- `X_mbej = t_j^f ⟨mb‖ef⟩` is used in `W_mbej` and, as a trace, in `F_ae`. Copies that remain: `⟨ef‖mb⟩` for `f` of spin down; a second order of it would take `6 o V³` more numbers, so it was not done.
+- The half-transformed integrals of a spin (`o N³/2` numbers) are not computed in parts if the budget is tight, as for the closed shell.
 - `W_abef` is never formed: `¼ τ τ ⟨mn‖ef⟩` is in `W_mnij` with 1/2, the `t_m^b` part in `Z_mbij`.
 - `closed_shell`: integrals dressed with T₁, `a → a − Σ_k t_k^a k` in the first and `i → i + Σ_c t_i^c c` in the second index of a pair. Dressed `vvov` and `vvvv` are
   never formed, their parts are in `τ` and `Z_kbij`. Terms `X_ij^ab + X_ji^ba` are computed once (`half_of_doubles`). The equations were derived here; Koch et al. is
@@ -46,6 +50,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Verification
 
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
+- `integrals` vs. every term transformed on its own by `transform` (1e-13), exact and Cholesky, also without occupied or empty orbitals of a spin.
 - `ladder` vs. the plain contraction (1e-12), closed and open shell (there against `SpinSum::add_product` with all `⟨ef‖ab⟩`), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
 - `closed_shell` vs. `CcsdEquations::unrestricted`: energy, norms and new amplitudes (1e-13) for first-order and irregular amplitudes, 1–3 occupied orbitals.
 - PySCF 2.15.1 (1e-9): H2O STO-3G and cc-pVDZ, OH, CH2, O2 (D∞h) cc-pVDZ, each UHF and ROHF. Frozen 1s, both ways: H2O RHF, OH UHF and ROHF, CH2 ROHF. Fitted integrals: H2O RHF, OH UHF and
@@ -54,6 +59,17 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - T₁ diagnostic vs. PySCF amplitudes (1e-8), ROHF with common orbitals of both spins (no projection) and with a frozen core. Energy errors at 1e-7 / 1e-9 with DIIS: at most 4e-10 Eₕ (H2O, OH, CH2, O2).
 
 ## Performance
+
+M11.13, criterion, 1 thread, 2026-12-29, both builds run alternately (load ~4), before (7d71946) → after:
+
+| System | Setup | Setup + 5 iterations | One iteration |
+|---|---|---|---|
+| 1 water, cc-pVDZ, UHF | 15.1 → 8.4 ms | 71 → 49 ms | 11.2 → 8.2 ms |
+| 2 waters, cc-pVDZ, UHF | 402 → 222 ms | 1742 → 1384 ms | 268 → 232 ms |
+| 2 waters, cc-pVDZ, ROHF | 439 → 224 ms | 1855 → 1352 ms | 283 → 226 ms |
+| He–H2, aug-cc-pVTZ, UHF | 1267 → 888 ms | 1689 → 1208 ms | 84 → 64 ms |
+
+Before, reordered copies were 363 of 1089 ms of the contractions of 2 waters (5 iterations). Not profiled again after the change.
 
 M11.12, criterion, 1 thread, 2026-12-29, both builds run alternately (load ~4), before (97486dd) → after, UHF. RHF unchanged:
 
