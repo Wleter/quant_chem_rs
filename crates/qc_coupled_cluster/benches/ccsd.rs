@@ -128,13 +128,18 @@ fn bench_he_h2(c: &mut Criterion) {
     let basis = ao_basis(&he_h2, AUG_CC_PVTZ, ShellKind::Spherical);
     let system = ScfSystem::new(&he_h2, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
     let mut jk = InCoreJk::new(EriTensor::compute(&basis, 1e-12, &budget).unwrap());
-    let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+    let restricted = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+    let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
+    let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_he_h2");
     group.sample_size(10);
     for (part, max_iterations) in PARTS {
         let settings = settings(max_iterations);
         group.bench_function(format!("rhf/{part}"), |b| {
-            b.iter(|| rhf_ccsd(black_box(&reference), &FrozenCore::none(), jk.eri(), &settings, &budget).unwrap_err())
+            b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+        });
+        group.bench_function(format!("uhf/{part}"), |b| {
+            b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
         });
     }
     group.finish();

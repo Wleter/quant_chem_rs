@@ -393,6 +393,15 @@ impl<'a> SpinSum<'a> {
         Ok(())
     }
 
+    /// Returns the stored blocks, to add terms that are computed elsewhere.
+    ///
+    /// [`finish`](Self::finish) replaces `X_pq` by `X_pq − X_qp` for antisymmetric pairs of indices
+    /// with the same spin. A term that is antisymmetric by itself is therefore added for one order
+    /// of `p` and `q` only.
+    pub(crate) fn blocks_mut(&mut self) -> &mut [SpinBlock] {
+        &mut self.tensor.blocks
+    }
+
     /// Returns the orders of the names of the indices in which a term has to be added to the stored
     /// block with the index `block`, each with its factor.
     ///

@@ -289,9 +289,9 @@ pub fn rhf_ccsd<'a>(
 ///
 /// # Memory
 ///
-/// As for [`rhf_ccsd`], but the integrals over four empty orbitals are `3 n_empty⁴` numbers, and a
-/// third as many more while they are computed. The DIIS history has up to three blocks of `t_ij^ab`
-/// for each of the two sets of amplitudes per iteration.
+/// As for [`rhf_ccsd`], but the integrals over four empty orbitals are `1.5 n_empty⁴` numbers, and
+/// about a ninth as many more while they are computed. The DIIS history has up to three blocks of
+/// `t_ij^ab` for each of the two sets of amplitudes per iteration.
 ///
 /// # Errors
 ///

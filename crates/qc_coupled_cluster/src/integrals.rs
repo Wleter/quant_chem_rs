@@ -16,6 +16,7 @@ use qc_utils::memory::{
     MemoryError,
 };
 
+use crate::ladder::OpenShellLadder;
 use crate::spin_tensor::{
     OrbitalCounts,
     Space,
@@ -42,8 +43,8 @@ pub(crate) struct Integrals {
     pub(crate) ovvo: SpinTensor,
     /// `⟨ef‖mb⟩`
     pub(crate) vvov: SpinTensor,
-    /// `⟨ef‖ab⟩`
-    pub(crate) vvvv: SpinTensor,
+    /// `⟨ab‖ef⟩`
+    pub(crate) vvvv: OpenShellLadder,
 }
 
 impl Integrals {
@@ -58,7 +59,7 @@ impl Integrals {
     ) -> Result<Self, MemoryError> {
         let integrals = |labels| antisymmetrized(labels, eri, orbitals, counts, budget);
         // The largest first, because the transformation needs scratch space beside them.
-        let vvvv = integrals("efab")?;
+        let vvvv = OpenShellLadder::new(eri, orbitals.map(|orbitals| &orbitals.empty), budget)?;
         let vvov = integrals("efmb")?;
         Ok(Self {
             oooo: integrals("mnij")?,
@@ -86,7 +87,7 @@ struct Use {
 ///
 /// Integrals in chemists' notation that occur several times, in different blocks of spins or as
 /// both terms of the same block, are transformed once.
-fn antisymmetrized(
+pub(crate) fn antisymmetrized(
     labels: &str,
     eri: EriSource<'_>,
     orbitals: [&CorrelatedOrbitals; 2],

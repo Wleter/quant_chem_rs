@@ -258,7 +258,7 @@ impl<'a> Equations for CcsdEquations<'a> {
         w_oooo.add_product("", 0.5, (&tau, "ijef"), (oovv, "mnef"))?;
         doubles.add_product("", 0.5, (&tau, "mnab"), (&w_oooo.finish(), "mnij"))?;
         // ½ τ_ij^ef ⟨ab‖ef⟩
-        doubles.add_product("", 0.5, (&tau, "ijef"), (vvvv, "efab"))?;
+        vvvv.add_to(&mut doubles, &tau, self.budget)?;
         // P(ij) P(ab) t_im^ae W_mbej
         doubles.add_product("ijab", 1.0, (t2, "imae"), (&self.ring_intermediate(amplitudes)?, "mbej"))?;
         // P(ij) t_i^e ⟨ab‖ej⟩, with ⟨ab‖ej⟩ = −⟨ab‖je⟩
