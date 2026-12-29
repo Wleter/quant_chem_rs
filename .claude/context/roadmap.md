@@ -170,7 +170,8 @@ Comes before M12.
      `BlockJk`, for any symmetric density; calculations with correlation keep the plain tensor until 5b–9.
   5. [x] Transformation to orbitals in blocks. (done: dc3a310)
      `BlockHalfTransformed`, both halves 1.9 times (2 irreps) to 9 times (8 irreps) faster than plain; not used yet.
-  5b. [ ] MP2 from integrals in blocks (D60): RHF, UHF, ROHF.
+  5b. [x] MP2 from integrals in blocks (D60): RHF, UHF, ROHF. (done: 0f72195)
+     Vectors go through the same energy code as one block until 7.
   6. [ ] Closed-shell CCSD with its ladder. `vvov` in three orders (D63); report its share of the memory.
   7. [ ] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks: transformation and J/K.
   8. [ ] RCCSD.

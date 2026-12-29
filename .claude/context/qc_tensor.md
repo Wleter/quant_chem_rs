@@ -1,9 +1,9 @@
-<!-- synced: c370d4d -->
+<!-- synced: 0f72195 -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
 `add_contraction` and `add_permuted` on the views `Labelled`, `LabelledMut`, which name indices by letters (any rank, also of a `Matrix`).
-With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contraction`, `add_block_permuted`. No other crate uses them yet.
+With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contraction`, `add_block_permuted`, `sub_blocks` / `sub_block` (elements with one irrep per index, as slice and strides). Used by `qc_orbital_integrals`, `qc_mp2`.
 
 **Depends on (internal):** `qc_matrix`, `qc_symmetry` (`Irrep` only), `qc_utils` (`memory`) · **Used by:** `qc_integral` (`IndexSpace`), `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
 

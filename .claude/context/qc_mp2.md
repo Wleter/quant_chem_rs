@@ -1,4 +1,4 @@
-<!-- synced: 2361886 -->
+<!-- synced: 0f72195 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -9,7 +9,7 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 
 ## Modules
 
-- `energy` — everything. Both functions take a `FrozenCore` (`FrozenCore::none()` for all electrons); `Mp2Error` is a `FrozenCoreError` or `MemoryError`.
+- `energy` — everything, over `BlockTensor`s from a `BlockSource` (M14.5b); plain integrals and vectors are one block. All functions take a `FrozenCore` (`FrozenCore::none()` for all electrons); `Mp2Error` is a `FrozenCoreError` or `MemoryError`.
 - `tests/energies` — all tests; `reference_values.rs` from `uv run reference_scripts/mp2.py`.
 - `benches/mp2.rs` — criterion, water and three waters in cc-pVDZ.
 
@@ -20,6 +20,9 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
   converge the commutator to 1e-11. Error of the MP2 energy, measured in M10.5 (H2O, N2, Li2, He–H2, OH, O2): at most
   0.4 of the final commutator; thresholds 1e-6 / 1e-7 (default) / 1e-8 give up to 8e-8 / 1e-8 / 1e-9 Eₕ, HF below 1e-11. The default is enough for weak interactions
   (0.002 cm⁻¹); tests to 1e-9 need 1e-9 or tighter.
+- With `EriBlocks` and a tight budget the occupied orbitals `j` of `(ia|jb)` are taken in parts (`(ib|ja)` has the same `j`); the least is one `j` with all `b`, more than the plain transformation needs. If all fit, pass
+  the orbital sets themselves, not copies: `transform` of vectors recognises equal pairs by address (a copy made Cholesky MP2 1.8 times slower, only the benchmark shows it).
+- Possible: for UHF the half-transformed integrals of `jβ bβ` are computed twice (ββ and αβ).
 - No check for a small gap: near-degenerate orbitals give a huge energy, exactly degenerate ones a non-finite one (documented).
 - Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
 
@@ -32,9 +35,12 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
   is computed in `mp2.py` with numpy from PySCF's atomic HF.
 - ROHF: Li cc-pVTZ, CH2, O2 (also D∞h), OH cc-pVDZ vs. PySCF `ROMP2`, all three parts (1e-9), all electrons and 1s frozen both ways; OH fitted; closed shell = RHF.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
+- Blocks vs. plain from the same orbitals (1e-12): H2O, OH, O2 (8 irreps), one block; UHF, ROHF, RHF; cores none, canonical, rotated. Parts by the budget (1e-14), down to one `j`.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
+
+M14.5b, MP2 step of the CLI (2026-12-29, median of 7), aug-cc-pVTZ, before → after, ms: He–H2 RHF 25 → 14, UHF 67 → 37; He2 5.0 → 0.5, 13.6 → 1.4; without symmetry and for water clusters unchanged.
 
 RHF / UHF: H2O (N = 24) 0.62 / 1.8 ms, (H2O)3 (N = 72, 15 occupied) 87 / 255 ms; 1 thread, i7-9750H, 2026-12-27 with other load (~8), so only the ratios
 count. Second run with Cholesky 1e-6, exact / vectors: RHF 0.60 / 0.31, 77 / 33 ms, UHF 1.7 / 1.1, 208 / 117 ms (173 and 565 vectors). Not profiled, not compared with PySCF.

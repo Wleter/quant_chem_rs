@@ -1,4 +1,4 @@
-<!-- synced: dc3a310 -->
+<!-- synced: 0f72195 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` (symmetry blocks, M14.5), and the frozen core (D17, D35):
@@ -13,7 +13,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - `half_transform` — `HalfTransformed` keeps `(ij|rs)` (vectors: `B_rs,P`); `with_bra([p, q])` gives `OrbitalIntegrals`, which computes `(pq|rs)` for any range of pairs `rs`.
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
 - `block_half_transform` — `BlockHalfTransformed::new(&EriBlocks, [r, s], budget)`, then `transform([p, q], budget)` gives a `BlockTensor` with rows `pq`, columns `rs`. Takes `OrbitalSet`s
-  sorted by irrep (`OrbitalSet::sorted_by_irrep`), any part of the orbitals. No other crate uses it yet; exact integrals only.
+  sorted by irrep (`OrbitalSet::sorted_by_irrep`), any part of the orbitals (`select`). `size` tells the memory beforehand. Exact integrals only.
+- `block_source` — `BlockSource::{Blocks(&EriBlocks), Plain(EriSource)}`, what methods over blocks take: `arranged(set)` sorts by irrep or drops the irreps (`Plain`), `transform` gives a `BlockTensor`, one block for `Plain`.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
   ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin and irrep.
   `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.
