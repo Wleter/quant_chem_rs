@@ -11,6 +11,7 @@ use qc_coupled_cluster::{
     CcsdSettings,
     rhf_ccsd,
     rohf_ccsd,
+    rohf_rccsd,
     uhf_ccsd,
 };
 use qc_hartree_fock::{
@@ -50,6 +51,7 @@ use unit_systems::{
     units_converter,
 };
 
+use crate::input::MethodInput;
 use crate::integrals::ComputedIntegrals;
 
 /// The `correlation` section of an input file: how the correlation energy is computed from the
@@ -67,6 +69,7 @@ use crate::integrals::ComputedIntegrals;
 ///     max_iterations: 100,
 ///   },
 ///   diis_history: 8,
+///   variant: "rohf_uccsd",         // or "rohf_rccsd"; only for the Hartree–Fock method "rohf"
 /// }
 /// ```
 ///
@@ -100,6 +103,11 @@ pub struct CorrelationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "usize")]
     pub diis_history: Option<usize>,
+    /// Only with `method: "ccsd"` for the Hartree–Fock method `"rohf"`: which of the two variants
+    /// of CCSD is used, by default `"rohf_uccsd"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CcsdVariant")]
+    pub variant: Option<CcsdVariant>,
 }
 
 /// The convergence criteria of coupled cluster in the `correlation` section, see
@@ -144,10 +152,8 @@ pub enum CorrelationMethod {
     /// Coupled cluster with single and double excitations. It is iterative, takes much more time
     /// and memory than `"mp2"`, and is exact for two electrons in the given basis set.
     ///
-    /// For solutions of `"uhf"` and `"rohf"`, the amplitudes of both spins are independent. With
-    /// `"rohf"` this is often called ROHF-UCCSD. The partially spin-restricted RCCSD (Knowles et
-    /// al., J. Chem. Phys. 99, 5219 (1993)), the default of some programs, gives slightly different
-    /// energies.
+    /// For solutions of `"uhf"`, the amplitudes of both spins are independent. For those of
+    /// `"rohf"` there are two variants with slightly different energies, see `variant`.
     Ccsd,
 }
 
@@ -160,6 +166,9 @@ pub enum CorrelationInputError {
         /// The name of the entry.
         entry: &'static str,
     },
+    /// A variant of CCSD is given for a Hartree–Fock method that has only one.
+    #[error("`variant` has no effect with the Hartree–Fock `method` of this input, only with \"rohf\"")]
+    VariantWithoutRohf,
     /// The unit of `convergence.energy` is not an energy unit. The schema rules this out, values
     /// built in code may not.
     #[error("`convergence.energy`: {0}")]
@@ -226,13 +235,17 @@ pub struct CorrelationSummary {
     pub n_iterations: Option<usize>,
 }
 
-/// The variant of CCSD, where several are in use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// The variants of CCSD for a solution of `"rohf"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CcsdVariant {
-    /// For a solution of `"rohf"`, independent amplitudes of both spins, which don't keep the total
-    /// spin exactly.
+    /// Independent amplitudes of both spins, which don't keep the total spin exactly.
+    #[default]
     RohfUccsd,
+    /// The partially spin-restricted RCCSD of Knowles et al. (J. Chem. Phys. 99, 5219 (1993)), the
+    /// default of some programs. The amplitudes of both spins are related such that the part of
+    /// the wavefunction linear in them has the total spin of the solution of `"rohf"`.
+    RohfRccsd,
 }
 
 /// A Hartree–Fock solution from which a correlation energy can be computed.
@@ -255,7 +268,11 @@ pub(crate) struct Correlation {
 #[derive(Clone, Copy, Debug)]
 enum MethodSettings {
     Mp2,
-    Ccsd(CcsdSettings),
+    Ccsd {
+        settings: CcsdSettings,
+        /// Present for a solution of restricted open-shell Hartree–Fock.
+        variant: Option<CcsdVariant>,
+    },
 }
 
 impl FrozenCoreInput {
@@ -270,17 +287,18 @@ impl FrozenCoreInput {
 }
 
 impl CorrelationInput {
-    /// Fills in the default of every entry the method uses.
+    /// Fills in the default of every entry that is used with the Hartree–Fock method `reference`.
     ///
     /// # Errors
     ///
-    /// Returns a [`CorrelationInputError`] if there is an entry the method doesn't use.
-    pub(crate) fn fill_defaults(&mut self) -> Result<(), CorrelationInputError> {
+    /// Returns a [`CorrelationInputError`] if there is an entry that is not used.
+    pub(crate) fn fill_defaults(&mut self, reference: &MethodInput) -> Result<(), CorrelationInputError> {
         match self.method {
             CorrelationMethod::Mp2 => {
                 let entries = [
                     ("convergence", self.convergence.is_some()),
                     ("diis_history", self.diis_history.is_some()),
+                    ("variant", self.variant.is_some()),
                 ];
                 if let Some((entry, _)) = entries.into_iter().find(|(_, is_given)| *is_given) {
                     return Err(CorrelationInputError::UnusedEntry { entry });
@@ -289,6 +307,11 @@ impl CorrelationInput {
             CorrelationMethod::Ccsd => {
                 self.convergence.get_or_insert_default();
                 self.diis_history.get_or_insert(8);
+                if matches!(reference, MethodInput::Rohf { .. }) {
+                    self.variant.get_or_insert_default();
+                } else if self.variant.is_some() {
+                    return Err(CorrelationInputError::VariantWithoutRohf);
+                }
             }
         }
         Ok(())
@@ -304,14 +327,17 @@ impl CorrelationInput {
             CorrelationMethod::Mp2 => MethodSettings::Mp2,
             CorrelationMethod::Ccsd => {
                 let convergence = self.convergence.as_ref().expect("the defaults are filled in");
-                MethodSettings::Ccsd(CcsdSettings {
-                    convergence: CcsdConvergence {
-                        amplitudes: convergence.amplitudes,
-                        energy: units_converter().try_scalar_value(&convergence.energy)?,
-                        max_iterations: convergence.max_iterations,
+                MethodSettings::Ccsd {
+                    settings: CcsdSettings {
+                        convergence: CcsdConvergence {
+                            amplitudes: convergence.amplitudes,
+                            energy: units_converter().try_scalar_value(&convergence.energy)?,
+                            max_iterations: convergence.max_iterations,
+                        },
+                        diis_history: self.diis_history.expect("the defaults are filled in"),
                     },
-                    diis_history: self.diis_history.expect("the defaults are filled in"),
-                })
+                    variant: self.variant,
+                }
             }
         };
         Ok(Correlation {
@@ -322,10 +348,14 @@ impl CorrelationInput {
     }
 
     /// Returns whether both sections give the same energy up to its convergence: they may differ
-    /// in the DIIS history and the largest number of iterations.
+    /// in the DIIS history and the largest number of iterations. A missing `variant` stands for the
+    /// default, the only one there was when inputs were recorded without it.
     pub(crate) fn has_same_result(&self, other: &Self) -> bool {
         let mut aligned = other.clone();
         aligned.diis_history = self.diis_history;
+        if self.variant.unwrap_or_default() == other.variant.unwrap_or_default() {
+            aligned.variant = self.variant;
+        }
         if let (Some(convergence), Some(aligned)) = (&self.convergence, &mut aligned.convergence) {
             aligned.max_iterations = convergence.max_iterations;
         }
@@ -338,7 +368,15 @@ impl Correlation {
     pub(crate) fn description(&self) -> &'static str {
         match self.method {
             MethodSettings::Mp2 => "MP2 correlation energy",
-            MethodSettings::Ccsd(_) => "CCSD correlation energy",
+            MethodSettings::Ccsd { variant: None, .. } => "CCSD correlation energy",
+            MethodSettings::Ccsd {
+                variant: Some(CcsdVariant::RohfUccsd),
+                ..
+            } => "ROHF-UCCSD correlation energy",
+            MethodSettings::Ccsd {
+                variant: Some(CcsdVariant::RohfRccsd),
+                ..
+            } => "ROHF-RCCSD correlation energy",
         }
     }
 
@@ -385,7 +423,7 @@ impl Correlation {
                 };
                 Ok((energy.total(), summary))
             }
-            MethodSettings::Ccsd(settings) => {
+            MethodSettings::Ccsd { settings, variant } => {
                 let CcsdResult {
                     correlation_energy,
                     t1_diagnostic,
@@ -395,12 +433,15 @@ impl Correlation {
                     Reference::Uhf(result) => uhf_ccsd(result, core, integrals.eri(), settings, budget)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
-                        rohf_ccsd(&reference, core, integrals.eri(), settings, budget)?
+                        match variant.expect("the defaults are filled in") {
+                            CcsdVariant::RohfUccsd => rohf_ccsd(&reference, core, integrals.eri(), settings, budget)?,
+                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.eri(), settings, budget)?,
+                        }
                     }
                 };
                 info!("CCSD converged in {n_iterations} iterations, T₁ diagnostic {t1_diagnostic:.4}");
                 let summary = CorrelationSummary {
-                    variant: is_restricted_open.then_some(CcsdVariant::RohfUccsd),
+                    variant: *variant,
                     t1_diagnostic: Some(t1_diagnostic),
                     n_iterations: Some(n_iterations),
                     ..CorrelationSummary::empty(CorrelationMethod::Ccsd, n_frozen_orbitals)
@@ -438,6 +479,7 @@ impl CorrelationSummary {
 
 #[cfg(test)]
 mod tests {
+    use qc_scf::input::ScfInput;
     use qc_utils::input::deserialize_validated;
     use serde_json::json;
 
@@ -463,24 +505,39 @@ mod tests {
 
     #[test]
     fn test_defaults() {
-        let resolve = |value| {
+        let rhf = MethodInput::Rhf {
+            scf: ScfInput::default(),
+        };
+        let uhf = MethodInput::Uhf {
+            scf: ScfInput::default(),
+        };
+        let rohf = MethodInput::Rohf {
+            scf: ScfInput::default(),
+        };
+        let resolve = |value, reference: &MethodInput| {
             let mut input: CorrelationInput = deserialize_validated(value).unwrap();
-            input.fill_defaults().unwrap();
+            input.fill_defaults(reference).unwrap();
             serde_json::to_value(input).unwrap()
         };
-        assert_eq!(
-            resolve(json!({ "method": "ccsd", "convergence": { "amplitudes": 1e-6 } })),
-            json!({
-                "method": "ccsd",
-                "frozen_core": "none",
-                "core_separation": "canonical",
-                "convergence": { "amplitudes": 1e-6, "energy": [1e-9, "Hartree"], "max_iterations": 100 },
-                "diis_history": 8,
-            })
-        );
+        let mut ccsd = json!({
+            "method": "ccsd",
+            "frozen_core": "none",
+            "core_separation": "canonical",
+            "convergence": { "amplitudes": 1e-6, "energy": [1e-9, "Hartree"], "max_iterations": 100 },
+            "diis_history": 8,
+        });
+        let entries = json!({ "method": "ccsd", "convergence": { "amplitudes": 1e-6 } });
+        assert_eq!(resolve(entries.clone(), &rhf), ccsd);
+        assert_eq!(resolve(entries.clone(), &uhf), ccsd);
+        ccsd["variant"] = json!("rohf_uccsd");
+        assert_eq!(resolve(entries, &rohf), ccsd);
+        ccsd["variant"] = json!("rohf_rccsd");
+        assert_eq!(resolve(ccsd.clone(), &rohf), ccsd);
         // As recorded before there were methods with iterations.
         let mp2 = json!({ "method": "mp2", "frozen_core": "none", "core_separation": "canonical" });
-        assert_eq!(resolve(mp2.clone()), mp2);
+        for reference in [&rhf, &uhf, &rohf] {
+            assert_eq!(resolve(mp2.clone(), reference), mp2);
+        }
     }
 
     #[test]

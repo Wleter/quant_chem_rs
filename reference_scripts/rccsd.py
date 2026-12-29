@@ -2,8 +2,9 @@
 
 RCCSD of Knowles, Hampel and Werner (<https://doi.org/10.1063/1.465990>) for ROHF orbitals keeps only amplitudes with
 `S₊ T|0⟩ = 0`, where `S₊` raises the spin of one electron and `|0⟩` is the ROHF determinant. PySCF doesn't have it. Here
-the equations are those of PySCF's CCSD over spin orbitals (`GCCSD`), and both the amplitudes and what is left of the
-equations are projected on the space with this property. The projection solves a linear system with conjugate gradients.
+the equations are those of PySCF's CCSD with independent amplitudes of both spins (`UCCSD`), and both the amplitudes and
+what is left of the equations are projected, over spin orbitals, on the space with this property. The projection solves a
+linear system with conjugate gradients.
 
 The energies published in table III of <https://arxiv.org/abs/2412.11029> for five molecules in cc-pVDZ with a frozen 1s
 orbital are reproduced to all five digits.
@@ -28,6 +29,7 @@ import pyscf
 from ao_basis import read_basis
 from ccsd import print_reference, restricted_open_orbitals, restricted_open_t1_diagnostic
 from pyscf import cc, gto, lib, scf
+from pyscf.cc.addons import spatial2spin, spin2spatial
 from rhf import CC_PVDZ_HCNO, Atoms
 from scipy.sparse.linalg import LinearOperator, cg
 from uhf import CH2, O2, OH, build_molecule, converge
@@ -140,32 +142,38 @@ def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bo
     The columns of `orbitals` are the frozen, the other closed, the open and the empty orbitals.
     """
     n_alpha, n_beta = mf.mol.nelec
-    n_functions, n_orbitals = orbitals.shape
+    n_orbitals = orbitals.shape[1]
     occupied = [(i, spin) for i in range(n_alpha) for spin in range(2) if i < (n_alpha, n_beta)[spin]]
     empty = [(i, spin) for i in range(n_orbitals) for spin in range(2) if i >= (n_alpha, n_beta)[spin]]
     spatial, spins = np.array(occupied + empty).T
-    coefficients = np.zeros((2 * n_functions, 2 * n_orbitals))
-    for p, (i, spin) in enumerate(zip(spatial, spins, strict=True)):
-        coefficients[spin * n_functions : (spin + 1) * n_functions, p] = orbitals[:, i]
-    occupations = np.arange(2 * n_orbitals) < len(occupied)
-    solver = cc.GCCSD(
-        mf.to_ghf(),
-        frozen=2 * n_frozen or None,
-        mo_coeff=lib.tag_array(coefficients, orbspin=spins),
-        mo_occ=occupations.astype(float),
+    spatial, spins = spatial[2 * n_frozen :], spins[2 * n_frozen :]
+    solver = cc.UCCSD(
+        mf.to_uhf(),
+        frozen=n_frozen or None,
+        mo_coeff=np.array([orbitals, orbitals]),
+        mo_occ=np.array([np.arange(n_orbitals) < n_spin for n_spin in (n_alpha, n_beta)], dtype=float),
     )
     integrals = solver.ao2mo(solver.mo_coeff)
     n = len(occupied) - 2 * n_frozen
-    raising = SpinRaising(spins[2 * n_frozen :], spatial[2 * n_frozen :], n)
+    raising = SpinRaising(spins, spatial, n)
 
-    energies = np.asarray(integrals.mo_energy)
+    def spin_blocks(amplitudes: np.ndarray) -> tuple[tuple[np.ndarray, ...], tuple[np.ndarray, ...]]:
+        """Returns the singles and the doubles as PySCF has them, one array for each combination of spins."""
+        singles, doubles = raising.split(amplitudes)
+        return spin2spatial(singles, spins), spin2spatial(doubles, spins)
+
+    energies = np.zeros(len(spins))
+    for spin in range(2):
+        energies[spins == spin] = integrals.mo_energy[spin]
     singles_gaps = energies[:n, None] - energies[None, n:]
     gaps = raising.joined(singles_gaps, 2 * (singles_gaps[:, None, :, None] + singles_gaps[None, :, None, :]))
     amplitudes = np.zeros_like(gaps)
     diis = lib.diis.DIIS()
     diis.space = 8
     for _ in range(200):
-        updated = raising.joined(*solver.update_amps(*raising.split(amplitudes), integrals))
+        singles, doubles = spin_blocks(amplitudes)
+        singles, doubles = solver.update_amps(singles, doubles, integrals)
+        updated = raising.joined(spatial2spin(singles, spins), spatial2spin(doubles, spins))
         step = updated - amplitudes
         if restricted:
             # The energy differences must be negative for the solution to be that of the projected equations.
@@ -178,9 +186,8 @@ def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bo
     else:
         raise RuntimeError("the CCSD equations did not converge")
     assert not restricted or np.linalg.norm(raising.apply(amplitudes)) < 1e-10
-    singles, doubles = raising.split(amplitudes)
-    up_occupied, up_empty = spins[2 * n_frozen :][:n] == 0, spins[2 * n_frozen :][n:] == 0
-    alpha, beta = singles[np.ix_(up_occupied, up_empty)], singles[np.ix_(~up_occupied, ~up_empty)]
+    singles, doubles = spin_blocks(amplitudes)
+    alpha, beta = singles
     return Solution(float(solver.energy(singles, doubles, integrals)), alpha, beta)
 
 

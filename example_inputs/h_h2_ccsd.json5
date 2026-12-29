@@ -2,7 +2,7 @@
 // Hartree–Fock in aug-cc-pVTZ, with H2 fixed at r = 1.4 bohr.
 //
 // The grid of `h_h2_mp2.json5`, to compare the van der Waals wells. The amplitudes of both spins are
-// independent (ROHF-UCCSD, the `variant` in the output). The energies are not corrected for the basis set
+// independent (`variant: "rohf_uccsd"`, the default; the other is "rohf_rccsd"). The energies are not corrected for the basis set
 // superposition error.
 //
 // How to run it and plot the surface: example_analysis/README.md.

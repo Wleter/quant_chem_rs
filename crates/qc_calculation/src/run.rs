@@ -884,7 +884,8 @@ pub(crate) mod tests {
 
     #[test]
     fn test_ccsd_vs_pyscf() {
-        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`.
+        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`, those of
+        // RCCSD as in `restricted_reference_values.rs` there.
         let water = |entries: &str| input(H2O, "cc-pvdz_h_o", &ccsd(entries));
         let plane = "symmetry: { plane: 'xz' }";
         let uhf_hydroxyl = |entries: &str| uhf_input(OH, 2, &format!("{plane}, {}", ccsd(entries)));
@@ -912,6 +913,20 @@ pub(crate) mod tests {
             ),
             ("OH, ROHF, rotated", rohf_hydroxyl(&ccsd(rotated)), -0.167472328385, None, 1),
             ("OH, ROHF, fitted", rohf_hydroxyl(&fitted), -0.169359803949, None, 0),
+            (
+                "OH, ROHF, RCCSD",
+                rohf_hydroxyl(&ccsd("variant: 'rohf_rccsd'")),
+                -0.169259340825,
+                Some(0.004391738916),
+                0,
+            ),
+            (
+                "OH, ROHF, RCCSD, rotated",
+                rohf_hydroxyl(&ccsd(&format!("variant: 'rohf_rccsd', {rotated}"))),
+                -0.167415080968,
+                None,
+                1,
+            ),
         ] {
             let output = run(&input);
             assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
@@ -931,11 +946,8 @@ pub(crate) mod tests {
             // The variant is named only where there are several.
             let json = serde_json::to_value(&summary).unwrap();
             let is_rohf = name.contains("ROHF");
-            assert_eq!(
-                json.get("variant"),
-                is_rohf.then(|| Value::from("rohf_uccsd")).as_ref(),
-                "{name}"
-            );
+            let variant = if name.contains("RCCSD") { "rohf_rccsd" } else { "rohf_uccsd" };
+            assert_eq!(json.get("variant"), is_rohf.then(|| Value::from(variant)).as_ref(), "{name}");
             let mut expected = vec!["method", "n_frozen_orbitals", "n_iterations", "t1_diagnostic"];
             expected.extend(is_rohf.then_some("variant"));
             let mut entries: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();

@@ -474,9 +474,10 @@ impl CalculationInput {
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
-    /// iterations, invalid SCF settings or memory size, or, without `memory`, an unknown
-    /// physical memory size. In a scan, what is wrong with a geometry is an error only if no point
-    /// can be computed; otherwise the output of that point says it.
+    /// iterations, a variant of CCSD for a method that has only one, invalid SCF settings or memory
+    /// size, or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
+    /// geometry is an error only if no point can be computed; otherwise the output of that point
+    /// says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -489,7 +490,7 @@ impl CalculationInput {
         }
         self.integrals.fill_defaults(base_dir)?;
         if let Some(correlation) = &mut self.correlation {
-            correlation.fill_defaults()?;
+            correlation.fill_defaults(&self.method)?;
         }
         let scan = match &mut self.scan {
             None => None,
@@ -902,6 +903,7 @@ pub(crate) mod tests {
             ("method: 'mp2', frozen_core: { O: -1 }", "correlation.frozen_core.O"),
             ("method: 'mp2', core_separation: 'none'", "correlation.core_separation"),
             ("method: 'ccsd', diis_history: -1", "correlation.diis_history"),
+            ("method: 'ccsd', variant: 'rccsd'", "correlation.variant"),
             (
                 "method: 'ccsd', convergence: { amplitudes: 0 }",
                 "correlation.convergence.amplitudes",
@@ -1011,14 +1013,26 @@ pub(crate) mod tests {
             "`correlation.frozen_core`: frozen orbitals are given for N, which is not in the molecule"
         );
 
-        for entry in ["convergence: {}", "diis_history: 8"] {
+        for entry in ["convergence: {}", "diis_history: 8", "variant: 'rohf_rccsd'"] {
             let error = resolve(&correlated(entry)).unwrap_err();
             let name = entry.split(':').next().unwrap();
             assert_eq!(
                 error.to_string(),
                 format!("`correlation`: `{name}` has no effect with `method: \"mp2\"`, only with \"ccsd\"")
             );
-            assert!(resolve(&correlated(entry).replace("'mp2'", "'ccsd'")).is_ok());
+            let ccsd = correlated(entry).replace("'mp2'", "'ccsd'");
+            assert!(resolve(&ccsd.replace("'rhf'", "'rohf'")).is_ok());
+            for method in ["'rhf'", "'uhf'"] {
+                let result = resolve(&ccsd.replace("'rhf'", method));
+                if name != "variant" {
+                    assert!(result.is_ok(), "{entry}, {method}");
+                    continue;
+                }
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "`correlation`: `variant` has no effect with the Hartree–Fock `method` of this input, only with \"rohf\""
+                );
+            }
         }
 
         let follow = water_input("scf: { stability: 'follow' }");
@@ -1087,6 +1101,20 @@ pub(crate) mod tests {
             assert_eq!(other.difference(&rohf), Some("method"));
         }
         assert_eq!(rohf.difference(&restricted_open("scf: { guess: 'core' }")), None);
+        let open_shell_ccsd = |variant: &str| restricted_open(&format!("correlation: {{ method: 'ccsd', {variant} }}"));
+        let (unnamed, uccsd, rccsd) = (
+            // As recorded before there were several variants.
+            open_shell_ccsd(""),
+            open_shell_ccsd("variant: 'rohf_uccsd'"),
+            open_shell_ccsd("variant: 'rohf_rccsd'"),
+        );
+        assert_eq!(unnamed.difference(&uccsd), None);
+        assert_eq!(uccsd.difference(&unnamed), None);
+        for other in [&unnamed, &uccsd] {
+            assert_eq!(rccsd.difference(other), Some("correlation"));
+            assert_eq!(other.difference(&rccsd), Some("correlation"));
+        }
+        assert_eq!(rccsd.difference(&rccsd), None);
         assert_eq!(rohf.difference(&restricted_open("scf: { stability: 'check' }")), None);
         let follow = restricted_open("scf: { stability: 'follow' }");
         assert_eq!(rohf.difference(&follow), Some("scf"));
