@@ -54,6 +54,8 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   only symmetry-unique shell quartets, symmetry-blocked J/K, integral transformation and CC
   amplitudes. M5 uses symmetry for orbital labels and occupations only. Consider it when designing
   M9–M11, above all the tensor storage (D14). (added: a309e41)
+- [ ] **HIGH PRIORITY, workspace** — symmetry blocks by `m` of complex orbitals `e^{imφ}` for linear molecules (author, 2026-12-29; roadmap D57 B), after M14. About half the
+  ladder operations and memory of the parities, exact `Λ` in correlated states, needed for `Ω`. (added: 4bca9e8)
 - [ ] **workspace** — general point groups (D2h subgroups) for molecules beyond diatomics and
   atom + diatom (author, 2026-12-16; roadmap D13). (added: a309e41)
 

@@ -90,6 +90,8 @@ changes are noted as `Deviation: <what and why>`.
 | D49 | The closed-shell path of the spin-orbital code | M11 | decided: removed, tests compare with `uhf_ccsd` (2026-12-28) |
 | D50 | When symmetry blocks come | M11 | decided: after M11.9, as an own design (2026-12-28) |
 | D51–D56 | Open-shell CCSD | M11 | decided: Stanton's equations kept for UHF/ROHF; RCCSD of Knowles et al., projection first, then own equations; `variant`, default `rohf_uccsd`; one frozen core for both spins in all ROHF methods (2026-12-28) |
+| D57 | Symmetry used for blocks | M14 | decided: parities of real orbitals, prepared for `m` of complex ones, which is wanted later with high priority (2026-12-29) |
+| D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -106,9 +108,10 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–16 done; then symmetry blocks (D50, own design) |
+| M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
+| M14 Symmetry for speed | agreed (2026-12-29), in progress, before M12 |
 
 ---
 
@@ -318,7 +321,7 @@ threads, restart from the amplitudes of the previous scan point.
       H–H2 aug-cc-pVTZ, RCCSD − ROHF-UCCSD: 0.051–0.074 mEₕ at R = 2 bohr, 0.005–0.009 at 4 (1.2–1.9 cm⁻¹).
   16. [x] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers. (done: 4bca9e8)
       Integrals and ladder of the closed shell reused, the spin-orbital path of 14 only as reference in the tests. Setup 2.4 times faster, iterations 1.2–1.3 (2 waters), as the ring terms are not reduced.
-  Then symmetry blocks (D50, own design), after 16 (author, 2026-12-29).
+  Symmetry blocks (D50) are the own milestone M14 (author, 2026-12-29).
 
 #### Design of M11.7–M11.9: closed-shell spin-adapted CCSD — agreed 2026-12-28
 - **Goal:** the same energies and T₁ as now for RHF, faster and with a quarter of the memory. No new input entry, no change of the output or of `rhf_ccsd`'s signature.
@@ -343,6 +346,41 @@ threads, restart from the amplitudes of the previous scan point.
 1. Counterpoise-corrected interaction energies from a dimer definition (ghost atoms).
 2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
    Verification: He2 or Ar2 interaction energies vs. literature.
+
+### M14 Symmetry for speed (F18) — agreed 2026-12-29; D57–D59
+Comes before M12.
+- **Goal:** the same energies with less time and memory for linear and planar molecules, with the symmetry the SCF already uses. No new input entry (`symmetry: "none"` gives one block, by the
+  same code). Left out: general groups (todo), MP2, (T).
+- **Idea:** every orbital has an irrep, a number of up to three bits; that of a product is the xor. `(pq|rs)` and `t_ij^ab` vanish unless the four numbers xor to 0. A tensor is stored
+  as one matrix per irrep of the pair (row pair × column pair), so a contraction over a pair is one product per irrep; reordered copies run over the blocks of single indices.
+- **Now** (no symmetry in CC): `CorrelatedOrbitals` drops the labels; `semicanonical` and the rotated core diagonalise over all orbitals, so they may mix degenerate orbitals of different irreps.
+- **Probe** (`quant_chem_rs_testing/m11_17/`, numpy, 1 thread, random numbers, load ~7, ms full → blocked; memory of the ladder integrals):
+
+  | aug-cc-pVTZ | irreps | ladder | ring product | half transformation (1/8) | memory |
+  |---|---|---|---|---|---|
+  | He–H2 | 2 | 9.6 → 3.0 | 0.25 → 0.10 | 12.6 → 4.9 | 81 → 41 MB |
+  | H2O | 2 | 55 → 27 | 4.5 → 1.8 | 89 → 34 | 229 → 120 MB |
+  | heavy atom + He, C∞v | 4 | 12.1 → 0.9 | 0.39 → 0.06 | 12.3 → 2.4 | 76 → 19 MB |
+  | He2 | 8 | 1.48 → 0.04 | 0.041 → 0.014 | 1.8 → 0.3 | 15 → 2 MB |
+  | N2 | 8 | 57 → 3.8 | 11.5 → 0.34 | 53 → 3.5 | 209 → 26 MB |
+
+  Products only, without reordered copies; the half transformation assumes integrals over adapted functions. Rule with xor irreps: N2 cc-pVTZ with PySCF integrals, largest element in a zero block 1.2e-12.
+- **Whole point now**, CLI, He–H2 aug-cc-pVTZ, exact, load ~8: ERI 0.10, SCF 0.07, CCSD 0.76 s (11 iterations). By the M11.9 benchmark about 70 % of CCSD is setup, so the transformation matters most.
+- **Verification:** detected symmetry = none (1e-10) and PySCF (1e-9) for RHF, UHF, ROHF, both variants, frozen core both ways; block tensors against `Tensor4` for irregular numbers, also empty
+  irreps; tilted molecules. Benchmarks He–H2, H–H2 with a plane, N2; water without symmetry must not get slower.
+- **Unique shell quartets:** every operation of a plane or an axis leaves all atoms in place, only inversion moves them. So quartets are saved only for molecules with g/u (at most half); for
+  He–H2 the ERI time stays, and J/K in blocks is the gain in the SCF.
+- **Increments** (400-line guide; the first gain for CCSD comes with 6):
+  1. [ ] Irrep type in `qc_symmetry`, irreps kept in the correlated orbitals, rotations per irrep.
+  2. [ ] Block tensor and its contractions in `qc_tensor`.
+  3. [ ] Exact integrals over symmetry-adapted functions, stored in blocks.
+  4. [ ] J/K from these blocks, so that the SCF doesn't need the plain tensor.
+  5. [ ] Transformation to orbitals in blocks.
+  6. [ ] Closed-shell CCSD with its ladder.
+  7. [ ] Cholesky and fitted vectors in blocks: transformation and J/K.
+  8. [ ] RCCSD.
+  9. [ ] UHF and ROHF-UCCSD.
+  10. [ ] Only symmetry-unique shell quartets for molecules with g/u.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry
@@ -746,10 +784,23 @@ On 15 GB, D47 B reaches V ≈ 220 instead of ≈ 150 now (with scratch). He–H2
 - **B.** Keep it for tests: a second path through `spin_tensor` that no user reaches.
 
 ### D50 When symmetry blocks come — decided: A (author, 2026-12-28)
-Todo of high priority (author). Zero blocks reduce memory and operations. Estimates for the ladder: about 2 for atom + diatom, which has only a plane (H, He in aug-cc-pVTZ: 30 %
-of the functions are A″), much more for diatomics. It concerns transformation, tensors and both CCSD codes. CCSD with symmetry and Cholesky vectors: <https://arxiv.org/abs/2312.03375> (found, not read).
+Todo of high priority (author). Zero blocks reduce memory and operations. For the ladder of atom + diatom, which has only a plane (H, He in aug-cc-pVTZ: 30 %
+of the functions are A″), a factor of 2 in memory and 3 in operations (M14), much more for diatomics. It concerns transformation, tensors and both CCSD codes. CCSD with symmetry and Cholesky vectors: <https://arxiv.org/abs/2312.03375> (found, not read).
 - **A.** (recommended) After M11.7–M11.9, as an own design: the closed-shell code has few contractions, so blocks are easier to add there, and M11.9 decides the storage order first.
 - **B.** Before: everything is written for blocks once, but the first closed-shell energies come later and both concepts are reviewed together.
+
+### D57 Which symmetry the blocks use — decided: A, prepared for B (author, 2026-12-29)
+B is wanted later with high priority (todo list), so nothing outside the irrep type may assume the xor or that an irrep is its own inverse.
+- **A.** Parities of the real orbitals: `m` odd, x or y component, g or u; a′ or a″ for a plane. 8 irreps for D∞h, 4 for C∞v, 2 for Cs. Irreps multiply by xor.
+- **B.** `m` itself, with complex orbitals `e^{imφ}`; `m` adds up. Only for linear molecules, planar ones need A in any case. Integrals stay real.
+  - For: smaller blocks, B against A (`m11_17/axial.py`, aug-cc-pVTZ, products only): ladder operations 1.7 (He2), 2.1 (heavy + He), 2.4 (N2) times fewer, memory 1.4, 1.7, 1.9 times less; blocks `M` and `−M`
+    are related, up to 2 more. Amplitudes and later excited states carry the exact `Λ` (in A σ and one δ component share an irrep), πx = πy exactly; `Ω` with spin-orbit coupling (D27) needs `m`.
+  - Against: `(pq|rs) ≠ (qp|rs)`, only `(pq|rs) = (rs|pq) = (qp|sr)` remain, so every place where the equations and the packed integrals swap one pair has to be redone. The ladder over pairs still works.
+### D58 Which CCSD codes get blocks — decided: all (author, 2026-12-29)
+Closed shell, RCCSD, then UHF and ROHF-UCCSD, the default for open shells. Rejected: a dense spin-orbital code as an independent check.
+### D59 Where the integrals become blocks — decided: everywhere (author, 2026-12-29)
+Integrals over symmetry-adapted functions, transformation in blocks, J/K in blocks and only symmetry-unique shell quartets. Rejected: only the transformation (SCF unchanged, second copy of the
+integrals), or leaving out zero results of the present one (first half gains hardly anything).
 
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
@@ -797,7 +848,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F15 | CCSD | Accurate correlation | core | open |
 | F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | CCSD: M11.11–16, (T): later | CCSD part agreed (author, 2026-12-28) |
-| F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up and general groups later (D13) |
+| F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up M14, general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | done (2026-12-27) |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
