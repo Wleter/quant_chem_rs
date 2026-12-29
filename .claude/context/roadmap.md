@@ -106,7 +106,7 @@ changes are noted as `Deviation: <what and why>`.
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
-| M11 CCSD | agreed (2026-12-27), increments 1–15 done; next 16, RCCSD with own equations |
+| M11 CCSD | agreed (2026-12-27), increments 1–16 done; then symmetry blocks (D50, own design) |
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 
@@ -316,7 +316,8 @@ threads, restart from the amplitudes of the previous scan point.
       As `rohf_rccsd` beside `rohf_ccsd`. The projection has a closed form, the reference script (`rccsd.py`) solves it iteratively. RCCSD − ROHF-UCCSD, cc-pVDZ, all electrons: OH 0.058, CH2 0.151, O2 0.580 mEₕ.
   15. [x] `variant` in the input (D54), output, scans. (done: b4fd7f4)
       H–H2 aug-cc-pVTZ, RCCSD − ROHF-UCCSD: 0.051–0.074 mEₕ at R = 2 bohr, 0.005–0.009 at 4 (1.2–1.9 cm⁻¹).
-  16. [ ] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers.
+  16. [x] RCCSD with own equations over one set of spatial orbitals (D53), compared with 14; 0.5 `V⁴` numbers. (done: 4bca9e8)
+      Integrals and ladder of the closed shell reused, the spin-orbital path of 14 only as reference in the tests. Setup 2.4 times faster, iterations 1.2–1.3 (2 waters), as the ring terms are not reduced.
   Then symmetry blocks (D50, own design), after 16 (author, 2026-12-29).
 
 #### Design of M11.7–M11.9: closed-shell spin-adapted CCSD — agreed 2026-12-28

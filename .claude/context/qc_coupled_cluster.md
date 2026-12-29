@@ -1,7 +1,7 @@
-<!-- synced: b4fd7f4 -->
+<!-- synced: 4bca9e8 -->
 # qc_coupled_cluster
 
-CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` (not in the input yet, M11.15), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
+CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_iteration`, `qc_matrix` (`EigenError`), `qc_operator` (overlap), `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_integral`, `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
@@ -11,10 +11,11 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `spin_tensor` — `SpinTensor` (blocks of equal spins, D40) and `SpinSum`, which adds terms written as over spin orbitals and does the sums over spin.
 - `integrals` — `⟨pq‖rs⟩` for open shells: the ladder on its own, all other classes from one `HalfTransformed` per spin with the pair (occupied, any); each distinct chemists' integral block is computed once.
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
-- `closed_shell` — the equations over spatial orbitals for RHF (D46), with own integrals and amplitudes over `Tensor4`; nothing of `spin_tensor` except `Space::of`.
+- `closed_shell` — the equations over spatial orbitals for RHF (D46), amplitudes over `Tensor4`.
+- `spatial` — shared by `closed_shell` and `restricted_open_shell`: `SpatialIntegrals`, contractions by letters (`SpatialEquations::add`).
 - `ladder` — sums over pairs of empty orbitals: `Ladder` for the closed shell (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
   half of it, αβ as a plain matrix. Both use `PairIntegrals` and compute integrals in parts with `for_each_pair`.
-- `restricted_open_shell` — RCCSD of Knowles et al. (D52) by projection: `CcsdEquations` with full Fock matrices over orbitals common to both spins (`RestrictedOpenOrbitals`), `project` on `S₊ T|0⟩ = 0`.
+- `restricted_open_shell` — RCCSD of Knowles et al. (D52, D53): own equations over one set of spatial orbitals; `projection`: `project` on `S₊ T|0⟩ = 0`. Amplitudes, DIIS and T₁ diagnostic are those of `equations` (3 spin blocks).
 - `ccsd` — public functions and the iteration, generic over the private traits `Equations` and `CcsdAmplitudes`.
 
 ## Conventions and invariants
@@ -30,14 +31,17 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - The half-transformed integrals of a spin (`o N³/2` numbers) are not computed in parts if the budget is tight, as for the closed shell.
 - `rohf_rccsd`: the projector is orthogonal in the metric that counts each distinct amplitude once, in closed form for each group of related amplitudes (formulas in `project`, derived here). It needs the order closed, open, empty.
   Update `t + P(r)/D` with `D` from the mean orbital energies of both spins: equal for all related amplitudes, so dividing keeps the restriction. `D` is limited to ≤ −0.3 Eₕ, the solution doesn't depend on it.
-  `CcsdEquations::numerators` with the full Fock matrices is the residual `r`; `within` holds `f_mi`, `f_ae`.
+  One occupied set (closed, open) and one empty set (open, empty); excitations a spin lacks are zeros in the working tensors (`with_zeros`). Every internal line ends at an amplitude, so sums are right and only external indices need dropping (`without_zeros`).
+  The equations don't use the restriction of `T`, so they are tested with arbitrary amplitudes. T₁ dressing as in `closed_shell`, separately for each spin. `r` is right only after `project`: `Ladder::add_to_projected` adds the amplitudes of the spins before the sums over `cd`,
+  as many rows as in a closed shell; pairs `ab` with an open orbital come first in the pair order and are done for all spins.
+  17 ring products `o³V³` per iteration (closed shell: 4). They could be fewer: amplitudes of both spins differ only for pairs `ia` with an open orbital, so the rest separates as in a closed shell. Not done.
 - `W_abef` is never formed: `¼ τ τ ⟨mn‖ef⟩` is in `W_mnij` with 1/2, the `t_m^b` part in `Z_mbij`.
 - `closed_shell`: integrals dressed with T₁, `a → a − Σ_k t_k^a k` in the first and `i → i + Σ_c t_i^c c` in the second index of a pair. Dressed `vvov` and `vvvv` are
   never formed, their parts are in `τ` and `Z_kbij`. Terms `X_ij^ab + X_ji^ba` are computed once (`half_of_doubles`). The equations were derived here; Koch et al. is
   cited for the dressed integrals (the author checked the definition in the paper, 2026-12-28); the grouping of terms is ours, checked against `equations` and PySCF.
 - `ladder`: built from `HalfTransformed` `(ij|db)` for a third of the orbitals `d` at a time (vectors: all; fewer if the budget is tight) and pairs `b ≥ d`. `d` is transformed
   first, so parts repeat only the reading of the integrals. Pairs `ab` are stored with `a` running fastest for each `b`, so that `(ac|bd)` is added in contiguous runs.
-- `closed_shell::Integrals`: all other classes share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
+- `SpatialIntegrals`: all other classes share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
   need no reordered copies. Quantities with two occupied and two empty orbitals are in the order `iajb` as matrices over pairs (`PairAmplitudes`).
 - `Y_iakc = t_i^d (ad|kc)` is used three times: in F_bc (trace), in D and as the term `t_i^c (ac|jb)`.
 - Buffers of the contractions are not reused: allocating and zeroing them is about 4 % of the time (M11.9 profile).
@@ -60,6 +64,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `integrals` vs. every term transformed on its own by `transform` (1e-13), exact and Cholesky, also without occupied or empty orbitals of a spin.
 - `ladder` vs. the plain contraction (1e-12), closed and open shell (there against `SpinSum::add_product` with all `⟨ef‖ab⟩`), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
 - `closed_shell` vs. `CcsdEquations::unrestricted`: energy, norms and new amplitudes (1e-13) for first-order and irregular amplitudes, 1–3 occupied orbitals.
+- `restricted_open_shell` vs. `CcsdEquations::with_coupling` plus the terms of `f_mi`, `f_ae`, both projected (1e-12): energy, first order, all terms, irregular amplitudes, orbitals and Fock matrices, 8 cases with 0–3 closed, 0–2 open, 0–3 empty.
 - PySCF 2.15.1 (1e-9): H2O STO-3G and cc-pVDZ, OH, CH2, O2 (D∞h) cc-pVDZ, each UHF and ROHF. Frozen 1s, both ways: H2O RHF, OH UHF and ROHF, CH2 ROHF. Fitted integrals: H2O RHF, OH UHF and
   ROHF. Cholesky vs. exact within the threshold for 1e-4, 1e-6, 1e-8. H2 cc-pVDZ = full CI, RHF and UHF. `reference_scripts/ccsd.py` also checks Crawford project 5.
 - First amplitudes = MP2 (1e-13), UHF = ROHF = RHF for closed shells, two distant He, one electron, no empty orbitals, thresholds, memory budget at every size and for the DIIS history.
@@ -132,3 +137,6 @@ Iterations at 1e-7 / 1e-9, plain / DIIS (PySCF with the same history): H2O 25 / 
 `benches/ccsd.rs` (setup, five iterations), 2026-12-28, more other load than above, RHF / UHF / ROHF: 1 molecule setup 11 / 30 / 28 ms, 5 iterations with setup 61 / 118 / 112 ms;
 2 molecules 0.24 / 0.68 / 0.65 s and 1.4 / 2.7 / 2.1 s. RHF setup with Cholesky vectors 9.5 ms and 0.21 s.
 Profile of 2 molecules (SCF of the benchmark included): matrix products about 45 %, reordering of tensors (`add_permuted`) 25 % (RHF) and 22 % (ROHF), new zeroed buffers 4 %, DIIS 1 % (todo).
+
+RCCSD, M11.14 → M11.16 (2026-12-29, busy desktop, passes with a steady RHF control only): setup 2 waters 253 → 105 ms, H–H2 aug-cc-pVTZ 0.95–1.06 → 0.43–0.54 s; one iteration 2 waters about 245 → 200 ms, 1 water 9.6 → 7.5 ms,
+H–H2 about 45–50 → 35–60 ms (too noisy to tell). RHF unchanged. Not profiled.

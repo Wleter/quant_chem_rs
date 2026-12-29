@@ -1,4 +1,4 @@
-<!-- synced: b4fd7f4 -->
+<!-- synced: 4bca9e8 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -32,7 +32,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis, spherical free atoms (`free_atom`) |
 | `qc_mp2` | MP2 correlation energies of RHF and UHF solutions: `rhf_mp2`, `uhf_mp2` |
-| `qc_coupled_cluster` | CCSD correlation energies: RHF over spatial orbitals, UHF and ROHF with spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` |
+| `qc_coupled_cluster` | CCSD correlation energies: RHF and ROHF-RCCSD over spatial orbitals, UHF and ROHF-UCCSD with spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
 | `qc_cli` | The command line program: `run`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
