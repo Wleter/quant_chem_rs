@@ -168,7 +168,8 @@ Comes before M12.
      `EriBlocks` in `qc_integral`, computed directly, without a transformation; same time as `EriTensor`, memory 1/2 to 1/8.
   4. [x] J/K from these blocks, so that the SCF doesn't need the plain tensor. (done: 995e95a)
      `BlockJk`, for any symmetric density; calculations with correlation keep the plain tensor until 5b–9.
-  5. [ ] Transformation to orbitals in blocks.
+  5. [x] Transformation to orbitals in blocks. (done: dc3a310)
+     `BlockHalfTransformed`, both halves 1.9 times (2 irreps) to 9 times (8 irreps) faster than plain; not used yet.
   5b. [ ] MP2 from integrals in blocks (D60): RHF, UHF, ROHF.
   6. [ ] Closed-shell CCSD with its ladder. `vvov` in three orders (D63); report its share of the memory.
   7. [ ] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks: transformation and J/K.

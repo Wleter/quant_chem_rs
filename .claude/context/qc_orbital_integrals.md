@@ -1,10 +1,10 @@
-<!-- synced: 2361886 -->
+<!-- synced: dc3a310 -->
 # qc_orbital_integrals
 
-Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
+Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` (symmetry blocks, M14.5), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`, each made of `OrbitalSet`s (coefficients, energies, irreps).
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 
@@ -12,10 +12,12 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   `uv run reference_scripts/orbital_integrals.py`.
 - `half_transform` — `HalfTransformed` keeps `(ij|rs)` (vectors: `B_rs,P`); `with_bra([p, q])` gives `OrbitalIntegrals`, which computes `(pq|rs)` for any range of pairs `rs`.
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
+- `block_half_transform` — `BlockHalfTransformed::new(&EriBlocks, [r, s], budget)`, then `transform([p, q], budget)` gives a `BlockTensor` with rows `pq`, columns `rs`. Takes `OrbitalSet`s
+  sorted by irrep (`OrbitalSet::sorted_by_irrep`), any part of the orbitals. No other crate uses it yet; exact integrals only.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
   ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin and irrep.
   `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.
-- `benches/transform.rs` — criterion, `(ia|jb)`.
+- `benches/transform.rs` — criterion, `(ia|jb)`; for molecules also `(ab|ip)`, plain / one block / blocks.
 
 ## Conventions and invariants
 
@@ -25,6 +27,9 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - Vectors: `B_pq,P` for as many `P` as the budget has room for, then one product per part; no repeated work. If `pq` and `rs` are the same matrices (pointer comparison),
   `B` is computed once and `add_gram` does half the product; copies of the same orbitals only cost time.
 - Cheapest with the smaller set of each pair first; the caller orders the sets.
+- Blocks: `C̃ = U⁻¹ C`, only rows of the orbital's own irrep. Others must be below 1e-10 of its largest coefficient (panic, also for unsorted sets). Per triangle of `EriBlocks` and batch, each rectangle
+  `K × L` of `kl` is unpacked once as `(l, batch, k)`, from which either index can be transformed first (the cheaper one), and gives both `(R, S) = (K, L)` and `(L, K)`; triangles give one.
+  `gather_columns` and `BATCH_SIZE` are shared with `transform`. Neither half splits by the budget; scratch of a batch is not reserved, as in `transform`.
 
 - Frozen core: `"standard"` is a table of shells per `l`, minus the shells an ECP replaces (`qc_core_potential::replaced_shells`), so filled 4f is never taken for 5p. Numbers per element take the lowest levels by energy.
   With ECP60 the Xe shells 5s5p stay in the standard core (Au: 4 orbitals). ECPs with other electron counts than in the table are an error.
@@ -44,9 +49,22 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - H2O cc-pVDZ vs. PySCF 2.15.1 `ao2mo`, element by element with coefficients given by a formula (no arbitrary signs): below 5e-13 for elements up to 70 (tested 1e-12).
 - Direct `N⁴` sums (1e-13), permutational symmetry, identity coefficients (exact), split by the memory budget.
 - `HalfTransformed` vs. `transform` (1e-13), exact and vectors, ranges of pairs, empty sets.
+- Blocks vs. `transform` from `EriTensor`, all elements, zeros included (1e-12): H2O (plane, none; spherical, Cartesian), tilted HNO, CO, tilted N2 (both kinds), α/β sets of tilted triplet O2, sets lacking irreps, empty
+  sets; PySCF elements through `Symmetry::None` (1e-12); exact reservations. For `(vv|vv)` of tilted N2 the two differ by 1.2e-12 (not tested): `transform` breaks `(pq|rs) = (rs|pq)` by 1.1e-12, the blocks by 9e-14.
 - Vectors: definition with a coarse threshold (1e-13), Cholesky 1e-12 vs. the PySCF elements (1e-10), same-pair path = general path, split by the budget.
 
 ## Performance
 
 `(ia|jb)`, N/5 occupied, 1 thread, i7-9750H, 2026-12-27 with other load (~8), so only the ratios count: 0.44, 12, 340 ms at N = 24, 50, 100.
 Batches of 8, 16 and 32 pairs are equal within the noise; 64 and 256 are up to 1.7 and 2.6 times slower than 16. Not profiled, not compared with PySCF.
+
+`BlockHalfTransformed`, both halves (2026-12-29, i7-9750H, 1 thread, load 6–9, fastest of 4 interleaved runs), ms, plain / one block / blocks:
+
+| | `(ia\|jb)` | `(ab\|ip)`, all `p` |
+|---|---|---|
+| He–H2 plane, aug-cc-pVTZ | 21.2 / 18.8 / 11.2 | 25.5 / 25.7 / 12.5 |
+| He2, aug-cc-pVTZ | 4.0 / 3.9 / 0.42 | 4.8 / 4.9 / 0.53 |
+| N2, cc-pVDZ | 1.09 / 1.08 / 0.18 | 1.33 / 1.25 / 0.24 |
+| H2O plane, cc-pVDZ | 0.48 / 0.45 / 0.25 | 0.64 / 0.62 / 0.34 |
+
+He–H2: gathering, unpacking and copying take more time than the matrix products, and their data only halve with 2 irreps.
