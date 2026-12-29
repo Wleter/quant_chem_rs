@@ -17,6 +17,17 @@ pub(crate) fn n_elements(axes: &[Axis]) -> usize {
 /// Returns the axes with the names `labels` and the dimensions `dims`, after checking them against
 /// the length of the data.
 fn checked_axes(len: usize, dims: &[usize], labels: &str) -> Vec<Axis> {
+    let axes = named_axes(dims, labels);
+    assert_eq!(len, n_elements(&axes), "the data does not match the dimensions {dims:?}");
+    axes
+}
+
+/// Returns the axes with the names `labels` and the dimensions `dims`.
+///
+/// # Panics
+///
+/// Panics if the numbers of labels and dimensions differ, or if a label is repeated.
+pub(crate) fn named_axes(dims: &[usize], labels: &str) -> Vec<Axis> {
     assert_eq!(
         labels.chars().count(),
         dims.len(),
@@ -30,7 +41,6 @@ fn checked_axes(len: usize, dims: &[usize], labels: &str) -> Vec<Axis> {
             axis.label
         );
     }
-    assert_eq!(len, n_elements(&axes), "the data does not match the dimensions {dims:?}");
     axes
 }
 

@@ -88,7 +88,14 @@ pub fn add_contraction(
     b: Labelled<'_>,
     budget: &MemoryBudget,
 ) -> Result<(), MemoryError> {
-    let product = MatrixProduct::cheapest(&target.axes, &a.axes, &b.axes);
+    let product = MatrixProduct::cheapest(&target.axes, &a.axes, &b.axes, |product| {
+        let (left, right) = if product.swapped { (&b, &a) } else { (&a, &b) };
+        let copied = |values: &[f64], usable: bool| if usable { 0 } else { values.len() };
+        copied(left.values, is_matrix(&left.axes, &product.rows, &product.summed))
+            + copied(right.values, is_matrix(&right.axes, &product.summed, &product.columns))
+            // The transpose of the target is covered by swapping the operands.
+            + copied(target.values, target.axes == [product.rows.as_slice(), &product.columns].concat())
+    });
     if target.values.is_empty() || a.values.is_empty() || b.values.is_empty() {
         return Ok(());
     }
@@ -119,43 +126,43 @@ pub fn add_contraction(
 }
 
 /// What the memory of copies is used for, in errors.
-const COPY: &str = "reordered tensor of a contraction";
+pub(crate) const COPY: &str = "reordered tensor of a contraction";
 
 /// A contraction written as the matrix product `target[rows, columns] = Σ left[rows, summed]
 /// right[summed, columns]`.
 #[derive(Debug)]
-struct MatrixProduct {
+pub(crate) struct MatrixProduct {
     /// Whether `left` is the second operand of the contraction, and `right` the first one.
-    swapped: bool,
-    rows: Vec<Axis>,
-    summed: Vec<Axis>,
-    columns: Vec<Axis>,
+    pub(crate) swapped: bool,
+    pub(crate) rows: Vec<Axis>,
+    pub(crate) summed: Vec<Axis>,
+    pub(crate) columns: Vec<Axis>,
 }
 
 impl MatrixProduct {
-    /// Returns the product that copies the fewest elements.
+    /// Returns the product that copies the fewest elements, whose number is given by `n_copied`.
     ///
     /// Within each group of indices, only the orders in the two tensors that have them can save a
     /// copy.
-    fn cheapest(target: &[Axis], a: &[Axis], b: &[Axis]) -> Self {
+    ///
+    /// # Panics
+    ///
+    /// Panics unless every index is in exactly two of the tensors, with the same dimension.
+    pub(crate) fn cheapest(target: &[Axis], a: &[Axis], b: &[Axis], n_copied: impl Fn(&Self) -> usize) -> Self {
         check_labels(target, a, b);
         let mut cheapest: Option<(usize, Self)> = None;
         for (swapped, left, right) in [(false, a, b), (true, b, a)] {
-            for rows in [common(left, target), common(target, left)] {
-                for summed in [common(left, right), common(right, left)] {
-                    for columns in [common(right, target), common(target, right)] {
-                        let copied = |axes: &[Axis], usable: bool| if usable { 0 } else { n_elements(axes) };
-                        let cost = copied(left, is_matrix(left, &rows, &summed))
-                            + copied(right, is_matrix(right, &summed, &columns))
-                            // The transpose of the target is covered by swapping the operands.
-                            + copied(target, *target == [rows.as_slice(), &columns].concat());
+            for rows in common_orders(left, target) {
+                for summed in common_orders(left, right) {
+                    for columns in common_orders(right, target) {
+                        let product = Self {
+                            swapped,
+                            rows: rows.clone(),
+                            summed: summed.clone(),
+                            columns,
+                        };
+                        let cost = n_copied(&product);
                         if cheapest.as_ref().is_none_or(|&(lowest, _)| cost < lowest) {
-                            let product = Self {
-                                swapped,
-                                rows: rows.clone(),
-                                summed: summed.clone(),
-                                columns,
-                            };
                             cheapest = Some((cost, product));
                         }
                     }
@@ -188,9 +195,15 @@ fn check_labels(target: &[Axis], a: &[Axis], b: &[Axis]) {
     }
 }
 
-/// Returns the axes of `first` that `second` also has, in the order of `first`.
-fn common(first: &[Axis], second: &[Axis]) -> Vec<Axis> {
-    first.iter().filter(|axis| second.contains(axis)).copied().collect()
+/// Returns the axes that both tensors have, in the order of `first` and, if it is another one, in
+/// that of `second`.
+fn common_orders(first: &[Axis], second: &[Axis]) -> Vec<Vec<Axis>> {
+    let common = |axes: &[Axis], others: &[Axis]| -> Vec<Axis> {
+        axes.iter().filter(|axis| others.contains(axis)).copied().collect()
+    };
+    let mut orders = vec![common(first, second), common(second, first)];
+    orders.dedup();
+    orders
 }
 
 /// Returns whether a tensor with the indices `axes` is a matrix with the given `rows` and
@@ -209,14 +222,24 @@ struct Operand<'a> {
     transposed: bool,
 }
 
+/// The elements of a factor, copied if they were in another order.
 #[derive(Debug)]
-enum Values<'a> {
+pub(crate) enum Values<'a> {
     Borrowed(&'a [f64]),
     Copied {
         values: Vec<f64>,
         /// The share of the budget held by `values`.
         _reservation: MemoryReservation,
     },
+}
+
+impl Values<'_> {
+    pub(crate) fn as_slice(&self) -> &[f64] {
+        match self {
+            Self::Borrowed(values) => values,
+            Self::Copied { values, .. } => values,
+        }
+    }
 }
 
 impl<'a> Operand<'a> {
@@ -249,10 +272,7 @@ impl<'a> Operand<'a> {
     }
 
     fn matrix(&self) -> MatrixRef<'_> {
-        let values = match &self.values {
-            Values::Borrowed(values) => values,
-            Values::Copied { values, .. } => values.as_slice(),
-        };
+        let values = self.values.as_slice();
         if self.transposed {
             MatrixRef::from_row_major_slice(values, self.n_rows, self.n_columns)
         } else {

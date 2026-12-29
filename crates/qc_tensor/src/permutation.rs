@@ -51,14 +51,23 @@ pub fn add_permuted(target: LabelledMut<'_>, factor: f64, source: Labelled<'_>) 
     if target.values.is_empty() {
         return;
     }
-    // Without a loop left, both tensors have one element.
+    add_strided(target.values, factor, source.values, &loops);
+}
+
+/// Adds `factor` times elements of `source` to elements of `target`, starting from the first one of
+/// both, for all combinations of values of the given loops.
+///
+/// The loops have to be in the order of their distances in `target`, the smallest first.
+pub(crate) fn add_strided(target: &mut [f64], factor: f64, source: &[f64], loops: &[Loop]) {
+    // Without a loop, both tensors have one element.
     let Some((&first, others)) = loops.split_first() else {
-        target.values[0] += factor * source.values[0];
+        target[0] += factor * source[0];
         return;
     };
-    // The index that runs fastest in `source`: its stride is the product of the dimensions before
-    // it, and those equal to 1 have no loop.
-    let fastest = others.iter().position(|l| l.source_stride == 1);
+    // The index that runs fastest in `source`, unless it is the first one.
+    let fastest = (0..others.len())
+        .min_by_key(|&position| others[position].source_stride)
+        .filter(|&position| others[position].source_stride < first.source_stride);
     let tiled = fastest.map(|position| others[position]);
     let outer: Vec<Loop> = others
         .iter()
@@ -74,18 +83,22 @@ pub fn add_permuted(target: LabelledMut<'_>, factor: f64, source: Labelled<'_>) 
             source_start += rest % l.dim * l.source_stride;
             rest /= l.dim;
         }
-        let target = &mut target.values[target_start..];
-        let source = &source.values[source_start..];
+        let target = &mut target[target_start..];
+        let source = &source[source_start..];
         match tiled {
             // The same index runs fastest in both tensors.
-            None => add_run(&mut target[..first.dim], factor, source, 1),
+            None => add_run(target, factor, source, first),
             Some(second) => {
                 for column in (0..second.dim).step_by(TILE) {
                     for row in (0..first.dim).step_by(TILE) {
-                        let n_rows = TILE.min(first.dim - row);
+                        let run = Loop {
+                            dim: TILE.min(first.dim - row),
+                            ..first
+                        };
                         for j in column..second.dim.min(column + TILE) {
-                            let target = &mut target[row + j * second.target_stride..][..n_rows];
-                            add_run(target, factor, &source[j + row * first.source_stride..], first.source_stride);
+                            let target = &mut target[row * first.target_stride + j * second.target_stride..];
+                            let source = &source[row * first.source_stride + j * second.source_stride..];
+                            add_run(target, factor, source, run);
                         }
                     }
                 }
@@ -94,25 +107,40 @@ pub fn add_permuted(target: LabelledMut<'_>, factor: f64, source: Labelled<'_>) 
     }
 }
 
-/// Adds `factor` times every `stride`-th element of `source` to the elements of `target`.
-fn add_run(target: &mut [f64], factor: f64, source: &[f64], stride: usize) {
-    if stride == 1 {
-        for (t, s) in target.iter_mut().zip(source) {
-            *t += factor * s;
+/// Adds `factor` times elements of `source` to elements of `target` for a single loop.
+fn add_run(target: &mut [f64], factor: f64, source: &[f64], run: Loop) {
+    let Loop {
+        dim,
+        target_stride,
+        source_stride,
+    } = run;
+    // Neighbouring elements have loops of their own, which are faster.
+    match (target_stride, source_stride) {
+        (1, 1) => {
+            for (t, s) in target[..dim].iter_mut().zip(source) {
+                *t += factor * s;
+            }
         }
-    } else {
-        for (t, s) in target.iter_mut().zip(source.iter().step_by(stride)) {
-            *t += factor * s;
+        (1, _) => {
+            for (t, s) in target[..dim].iter_mut().zip(source.iter().step_by(source_stride)) {
+                *t += factor * s;
+            }
+        }
+        _ => {
+            let source = source.iter().step_by(source_stride);
+            for (t, s) in target.iter_mut().step_by(target_stride).zip(source).take(dim) {
+                *t += factor * s;
+            }
         }
     }
 }
 
 /// An index with more than one value, and the distances between elements that are neighbours in it.
 #[derive(Clone, Copy, Debug)]
-struct Loop {
-    dim: usize,
-    target_stride: usize,
-    source_stride: usize,
+pub(crate) struct Loop {
+    pub(crate) dim: usize,
+    pub(crate) target_stride: usize,
+    pub(crate) source_stride: usize,
 }
 
 /// Returns the loops over the indices of `target` with more than one value, the fastest first.

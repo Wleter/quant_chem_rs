@@ -1685,6 +1685,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "qc_matrix",
+ "qc_symmetry",
  "qc_utils",
 ]
 
