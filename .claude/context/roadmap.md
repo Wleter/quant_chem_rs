@@ -372,11 +372,12 @@ Comes before M12.
 - **Increments** (400-line guide; the first gain for CCSD comes with 6):
   1. [x] Irrep type in `qc_symmetry`, irreps kept in the correlated orbitals, rotations per irrep. (done: 2361886)
      Coefficients, energies and irreps of a kind of orbitals are now one `OrbitalSet`.
-  2. [ ] Block tensor and its contractions in `qc_tensor`.
+  2. [x] Block tensor and its contractions in `qc_tensor`. (done: cf52852)
+     The division into rows and columns is free, not only pair × pair, because a sum over one index of a tensor of pairs needs copies (slower than without symmetry for He–H2).
   3. [ ] Exact integrals over symmetry-adapted functions, stored in blocks.
   4. [ ] J/K from these blocks, so that the SCF doesn't need the plain tensor.
   5. [ ] Transformation to orbitals in blocks.
-  6. [ ] Closed-shell CCSD with its ladder.
+  6. [ ] Closed-shell CCSD with its ladder. Store `vvov` also or only as `(d|akc)` for the sums with `t_i^d`.
   7. [ ] Cholesky and fitted vectors in blocks: transformation and J/K.
   8. [ ] RCCSD.
   9. [ ] UHF and ROHF-UCCSD.

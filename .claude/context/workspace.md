@@ -1,4 +1,4 @@
-<!-- synced: 2361886 -->
+<!-- synced: cf52852 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -18,7 +18,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 |-------|---------|
 | `qc_utils` | `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
-| `qc_tensor` | Dense tensors for correlated methods (`Tensor4`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
+| `qc_tensor` | Tensors for correlated methods, dense (`Tensor4`) or without zeros by symmetry (`BlockTensor`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
 | `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriFactors` |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
@@ -44,8 +44,8 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 
 From the bottom, each crate depends only on earlier ones (exact lists in the crate files):
 1. `qc_utils`, `qc_matrix`
-2. `qc_molecule`, `qc_shell`, `qc_iteration`, `qc_tensor`
-3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis`
+2. `qc_molecule`, `qc_shell`, `qc_iteration`
+3. `qc_integral`, `qc_core_potential`, `qc_symmetry`, then `qc_basis` and `qc_tensor`
 4. `qc_operator`, `qc_jk`, `qc_scan`
 5. `qc_scf`, then `qc_hartree_fock` and `qc_properties`, then `qc_orbital_integrals`, then `qc_mp2` and `qc_coupled_cluster`
 6. `qc_calculation`, then `qc_cli`
@@ -156,7 +156,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).
-- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, not implemented): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
+- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, so far only the tensors): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
 - Open-shell CCSD (author, 2026-12-28, D51–D56): spin-orbital equations stay for UHF and ROHF; RCCSD of Knowles et al. as `variant: "rohf_rccsd"`, default `rohf_uccsd`;
   one frozen core for both spins, from the closed ROHF orbitals, in all ROHF methods (MP2 too).
 - Frozen core (D17, 2026-12-27): nothing frozen by default; `frozen_core` as `"none"`, `"standard"` (small core) or orbitals per element, picked by atom, not by energy.
