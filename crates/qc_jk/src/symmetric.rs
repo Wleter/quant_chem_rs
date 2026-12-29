@@ -1,6 +1,6 @@
 //! Symmetric matrices as the integrals see them: checked, and packed over function pairs.
 //!
-//! The pair of the functions `i ≥ j` is at `i(i + 1)/2 + j`, as in
+//! Without another order of the pairs, that of the functions `i ≥ j` is at `i(i + 1)/2 + j`, as in
 //! [`EriTensor`](qc_integral::EriTensor) and [`EriFactors`](qc_integral::EriFactors).
 
 use qc_matrix::{
@@ -41,8 +41,20 @@ pub(crate) fn symmetrised(density: MatrixRef<'_>, n: usize) -> Matrix {
 /// Returns `D_kl + D_lk` for the pairs `k > l` and `D_kk` for `k = l`, so that a sum over the pairs
 /// covers all `k, l`.
 pub(crate) fn packed_density(density: &Matrix) -> Vec<f64> {
-    (0..density.nrows())
-        .flat_map(|k| (0..=k).map(move |l| if k == l { density[(k, k)] } else { 2.0 * density[(k, l)] }))
+    packed_over(density, (0..density.nrows()).flat_map(|k| (0..=k).map(move |l| (k, l))))
+}
+
+/// As [`packed_density`], for the given `pairs` in their order.
+pub(crate) fn packed_over(density: &Matrix, pairs: impl Iterator<Item = (usize, usize)>) -> Vec<f64> {
+    let (n, elements) = (density.nrows(), density.as_slice());
+    pairs
+        .map(|(k, l)| {
+            if k == l {
+                elements[k + k * n]
+            } else {
+                2.0 * elements[k + l * n]
+            }
+        })
         .collect()
 }
 

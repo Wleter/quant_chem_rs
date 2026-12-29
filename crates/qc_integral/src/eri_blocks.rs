@@ -133,7 +133,7 @@ impl<'a> EriBlocks<'a> {
         let pairs = FunctionPairs::new(adapted);
         let starts = function_offsets(pairs.n_pairs.iter().map(|&n| triangle_len(n)));
         let len = pairs.n_pairs.iter().map(|&n| triangle_len(n)).sum();
-        let (mut values, reservation) = budget.filled_vec(len, 0.0, "electron-repulsion integrals")?;
+        let (mut values, reservation) = budget.filled_vec(len, 0.0, "electron-repulsion tensor")?;
 
         let mut screened =
             ScreenedPairs::from_groups(&adapted_groups(adapted), PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
@@ -179,6 +179,47 @@ impl<'a> EriBlocks<'a> {
     pub fn as_slice(&self) -> &[f64] {
         &self.values
     }
+
+    /// Returns the irreps of the functions in the order of the storage, each with the indices of
+    /// its adapted functions in this order.
+    pub fn irreps(&self) -> &[(Irrep, Vec<usize>)] {
+        &self.pairs.irreps
+    }
+
+    /// Returns the triangles of integrals between the pairs with the same product of irreps, in the
+    /// order of the storage.
+    pub fn triangles(&self) -> impl Iterator<Item = EriTriangle<'_>> {
+        let pairs = self.pairs.blocks.iter().zip(&self.pairs.n_pairs);
+        pairs.zip(&self.starts).map(|((blocks, &n_pairs), &start)| EriTriangle {
+            pair_blocks: blocks,
+            values: &self.values[start..][..triangle_len(n_pairs)],
+        })
+    }
+}
+
+/// The integrals `(pq|rs)` of an [`EriBlocks`] between all pairs whose irreps have the same
+/// product, see [`EriBlocks::triangles`].
+#[derive(Clone, Copy, Debug)]
+pub struct EriTriangle<'a> {
+    /// The pairs, grouped by the irreps of their functions, in ascending [`start`](PairBlock::start)
+    /// without gaps.
+    pub pair_blocks: &'a [PairBlock],
+    /// The elements with `pq ≥ rs`: row `pq` has `pq + 1` of them and begins at `pq(pq + 1)/2`.
+    pub values: &'a [f64],
+}
+
+/// The pairs `pq` of functions with given irreps, consecutive in an [`EriTriangle`].
+///
+/// `q` runs fastest, over all functions of its irrep, or only up to `p` if both irreps are the
+/// same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PairBlock {
+    /// The index of the irrep of `p` in [`EriBlocks::irreps`].
+    pub p: usize,
+    /// The index of the irrep of `q`, at most that of `p`.
+    pub q: usize,
+    /// The index of the first pair within the triangle.
+    pub start: usize,
 }
 
 /// Returns the groups of shells with the functions that [`SymmetryAdaptedBasis::shell_functions`]
@@ -203,10 +244,12 @@ struct FunctionPairs {
     /// The position of each adapted function: the index of its irrep in the space of all functions,
     /// and its index within the irrep.
     functions: Vec<[usize; 2]>,
+    /// The irreps with the indices of their adapted functions.
+    irreps: Vec<(Irrep, Vec<usize>)>,
     /// For the irreps of `p` and `q`, `p`'s being the later one, the position of the first pair.
     starts: Vec<Vec<PairPosition>>,
-    /// The number of functions of each irrep.
-    dims: Vec<usize>,
+    /// The pairs of irreps for each product of irreps.
+    blocks: Vec<Vec<PairBlock>>,
     /// The number of pairs for each product of irreps.
     n_pairs: Vec<usize>,
 }
@@ -227,14 +270,20 @@ impl FunctionPairs {
             .flat_map(|block| block.functions().map(|_| block.label().irrep()))
             .collect();
         let space = IndexSpace::from_irreps(&irreps);
-        let mut counts = vec![0; space.blocks().len()];
+        let mut members: Vec<(Irrep, Vec<usize>)> = space
+            .blocks()
+            .iter()
+            .map(|&(irrep, dim)| (irrep, Vec::with_capacity(dim)))
+            .collect();
         let functions = irreps
             .iter()
-            .map(|irrep| {
-                let block = space.blocks().iter().position(|(other, _)| other == irrep);
+            .enumerate()
+            .map(|(function, irrep)| {
+                let block = members.iter().position(|(other, _)| other == irrep);
                 let block = block.expect("the space has all irreps");
-                counts[block] += 1;
-                [block, counts[block] - 1]
+                let functions = &mut members[block].1;
+                functions.push(function);
+                [block, functions.len() - 1]
             })
             .collect();
 
@@ -246,11 +295,13 @@ impl FunctionPairs {
         products.dedup();
         let product_index = |irrep: Irrep| products.binary_search(&irrep).expect("a product of two irreps");
         let mut n_pairs = vec![0; products.len()];
+        let mut blocks = vec![Vec::new(); products.len()];
         let mut starts = Vec::new();
         for (p, &(irrep_p, n_p)) in space.blocks().iter().enumerate() {
             let row = space.blocks()[..=p].iter().enumerate().map(|(q, &(irrep_q, n_q))| {
                 let product = product_index(irrep_p * irrep_q);
                 let index = n_pairs[product];
+                blocks[product].push(PairBlock { p, q, start: index });
                 n_pairs[product] += if p == q { triangle_len(n_p) } else { n_p * n_q };
                 PairPosition { product, index }
             });
@@ -258,8 +309,9 @@ impl FunctionPairs {
         }
         Self {
             functions,
+            irreps: members,
             starts,
-            dims: space.blocks().iter().map(|&(_, dim)| dim).collect(),
+            blocks,
             n_pairs,
         }
     }
@@ -272,7 +324,7 @@ impl FunctionPairs {
         let index = if block_p == block_q {
             symmetric_index(p, q)
         } else {
-            p * self.dims[block_q] + q
+            p * self.irreps[block_q].1.len() + q
         };
         PairPosition {
             product: start.product,
@@ -432,7 +484,7 @@ mod tests {
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         let budget = MemoryBudget::unlimited();
         let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-        assert_eq!(blocks.pairs.dims.len(), n_irreps);
+        assert_eq!(blocks.irreps().len(), n_irreps);
 
         let reference = transformed(&EriTensor::compute(&basis, 0.0, &budget).unwrap(), adapted.transform());
         let n = basis.n_functions();
@@ -516,6 +568,42 @@ mod tests {
             }
         }
         assert_eq!(stored.next(), None);
+    }
+
+    #[test]
+    fn test_triangles() {
+        // The pairs of functions of the blocks, in their documented order, give the elements in the
+        // order of the storage.
+        let molecule = molecule(&N2, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+        for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let blocks = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let irreps = blocks.irreps();
+            assert!(irreps.is_sorted_by_key(|(irrep, _)| *irrep));
+            let mut stored = blocks.as_slice().iter();
+            for triangle in blocks.triangles() {
+                let mut pairs = Vec::new();
+                for block in triangle.pair_blocks {
+                    assert_eq!(block.start, pairs.len());
+                    let [p_functions, q_functions] = [block.p, block.q].map(|irrep| &irreps[irrep].1);
+                    for (n, &p) in p_functions.iter().enumerate() {
+                        let n_q = if block.p == block.q { n + 1 } else { q_functions.len() };
+                        pairs.extend(q_functions[..n_q].iter().map(|&q| (p, q)));
+                    }
+                }
+                let mut values = triangle.values.iter();
+                for (pq, &(p, q)) in pairs.iter().enumerate() {
+                    for &(r, s) in &pairs[..=pq] {
+                        let element = values.next();
+                        assert_eq!(element, Some(&blocks.get(p, q, r, s)));
+                        assert_eq!(element, stored.next());
+                    }
+                }
+                assert_eq!(values.next(), None);
+            }
+            assert_eq!(stored.next(), None);
+        }
     }
 
     #[test]

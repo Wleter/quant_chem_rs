@@ -1,4 +1,5 @@
-//! `InCoreJk` and `FactorizedJk` for one density: J only, K only and both together.
+//! `InCoreJk` and `FactorizedJk` for one density: J only, K only and both together. `BlockJk`
+//! beside `InCoreJk` for both matrices of a density with the symmetry of the molecule.
 //!
 //! Run with `cargo bench -p qc_jk --bench jk_builders`. `reference_scripts/jk_timing.py` times
 //! PySCF for the same numbers of functions, vectors and orbitals.
@@ -11,11 +12,18 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
+use qc_basis::test_utils::{
+    CC_PVDZ_HCNO,
+    ao_basis,
+    molecule,
+};
 use qc_integral::{
+    EriBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
+    BlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -27,7 +35,43 @@ use qc_shell::{
     Shell,
     ShellKind,
 };
+use qc_symmetry::{
+    Symmetry,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::memory::MemoryBudget;
+
+const AUG_CC_PVTZ: &str = include_str!("../../../basis_files/aug-cc-pvtz_h_he.json");
+
+/// The name of a molecule, its atoms with positions in bohr, and the basis set.
+type System = (&'static str, &'static [(&'static str, [f64; 3])], &'static str);
+
+const SYSTEMS: [System; 4] = [
+    (
+        "HeH2_plane_aug-cc-pVTZ",
+        &[("H", [0.0, 0.0, -0.7]), ("H", [0.0, 0.0, 0.7]), ("He", [4.0, 0.0, 3.0])],
+        AUG_CC_PVTZ,
+    ),
+    (
+        "He2_aug-cc-pVTZ",
+        &[("He", [0.0, 0.0, -2.8]), ("He", [0.0, 0.0, 2.8])],
+        AUG_CC_PVTZ,
+    ),
+    (
+        "N2_cc-pVDZ",
+        &[("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])],
+        CC_PVDZ_HCNO,
+    ),
+    (
+        "H2O_plane_cc-pVDZ",
+        &[
+            ("O", [0.0, 0.0, 0.2217]),
+            ("H", [0.0, 1.4309, -0.8867]),
+            ("H", [0.0, -1.4309, -0.8867]),
+        ],
+        CC_PVDZ_HCNO,
+    ),
+];
 
 /// Returns s primitives with each of `exponents` at `n` points of a cubic grid. The contraction
 /// time depends only on the numbers of functions, vectors and orbitals, and these are the cheapest
@@ -77,5 +121,54 @@ fn bench_jk_builders(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, bench_jk_builders);
+/// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
+/// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`).
+fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
+    let budget = MemoryBudget::unlimited();
+    let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+    let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+    // Random orbitals, a fifth of those of each irrep.
+    let n = basis.n_functions();
+    let mut density = Matrix::zeros(n, n);
+    for (_, functions) in blocks.irreps() {
+        let coefficients = |i: usize, a: usize| {
+            let position = functions.iter().position(|&function| function == i);
+            position.map_or(0.0, |k| ((k * (a + 1)) as f64 + 0.3 * k as f64).sin())
+        };
+        let orbitals = adapted.transform() * &Matrix::from_fn(n, functions.len().div_ceil(5), coefficients);
+        density.add_product(1.0, orbitals.as_ref(), orbitals.transpose());
+    }
+
+    let without = SymmetryAdaptedBasis::new(&Symmetry::None, basis);
+    let one_block = EriBlocks::compute(&without, 0.0, &budget).unwrap();
+    let tensor = EriTensor::compute(basis, 0.0, &budget).unwrap();
+    let mut builders: Vec<(&str, Box<dyn JkBuilder + '_>)> = vec![
+        ("plain", Box::new(InCoreJk::new(tensor))),
+        ("one_block", Box::new(BlockJk::new(one_block))),
+    ];
+    if *symmetry != Symmetry::None {
+        builders.push(("blocks", Box::new(BlockJk::new(blocks))));
+    }
+    let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
+    group.sample_size(20);
+    for (kind, builder) in &mut builders {
+        group.bench_function(*kind, |b| {
+            b.iter(|| builder.build(black_box(&[density.as_ref()]), JkRequest::JK))
+        });
+    }
+    group.finish();
+}
+
+fn bench_block_jk(c: &mut Criterion) {
+    for (name, atoms, basis_set) in SYSTEMS {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
+        bench_symmetry(c, name, &basis, &Symmetry::detect(&molecule, &basis));
+    }
+    for n in [6, 12, 24, 50, 100] {
+        bench_symmetry(c, &format!("s_functions_{n}"), &s_functions(n, &[0.5]), &Symmetry::None);
+    }
+}
+
+criterion_group!(benches, bench_jk_builders, bench_block_jk);
 criterion_main!(benches);

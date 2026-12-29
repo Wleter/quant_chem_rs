@@ -1520,6 +1520,7 @@ dependencies = [
  "qc_integral",
  "qc_matrix",
  "qc_shell",
+ "qc_symmetry",
  "qc_utils",
 ]
 

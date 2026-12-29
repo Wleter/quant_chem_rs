@@ -33,7 +33,11 @@ pub(crate) mod test_utils;
 #[cfg(test)]
 mod two_electron;
 
-pub use eri_blocks::EriBlocks;
+pub use eri_blocks::{
+    EriBlocks,
+    EriTriangle,
+    PairBlock,
+};
 pub use eri_factors::{
     DensityFittingError,
     EriFactors,

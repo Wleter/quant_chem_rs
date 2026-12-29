@@ -81,7 +81,7 @@ impl JkBuilder for InCoreJk<'_> {
         let densities: Vec<Matrix> = densities.iter().map(|&density| symmetrised(density, n)).collect();
         let mut coulomb: Vec<Option<Coulomb>> = densities
             .iter()
-            .map(|density| request.includes_j().then(|| Coulomb::new(density)))
+            .map(|density| request.includes_j().then(|| Coulomb::new(packed_density(density))))
             .collect();
         let mut exchange: Vec<Option<Exchange>> = densities
             .iter()
@@ -113,19 +113,20 @@ impl JkBuilder for InCoreJk<'_> {
     }
 }
 
-/// Accumulates the Coulomb matrix of one density from the rows of the packed tensor.
+/// Accumulates the Coulomb matrix of one density from the rows of a triangle of integrals.
 ///
-/// Both matrices are packed over the function pairs `kl` with `k ≥ l`.
-struct Coulomb {
-    /// The density as given by [`packed_density`].
+/// Both matrices are packed over the function pairs `kl` with `k ≥ l`, in the order of the
+/// triangle.
+pub(crate) struct Coulomb {
+    /// The density as given by [`packed_density`] or, for another order of the pairs, by
+    /// [`packed_over`](crate::symmetric::packed_over).
     density: Vec<f64>,
     /// `J_kl`.
-    values: Vec<f64>,
+    pub(crate) values: Vec<f64>,
 }
 
 impl Coulomb {
-    fn new(density: &Matrix) -> Self {
-        let density = packed_density(density);
+    pub(crate) fn new(density: Vec<f64>) -> Self {
         Self {
             values: vec![0.0; density.len()],
             density,
@@ -134,27 +135,27 @@ impl Coulomb {
 
     /// Adds the contributions of `row`, the elements `(ij|kl)` with `kl ≤ ij`: each one to
     /// `J_ij`, and those with `kl < ij` also to `J_kl` as `(kl|ij)`.
-    fn add_row(&mut self, ij: usize, row: &[f64]) {
+    pub(crate) fn add_row(&mut self, ij: usize, row: &[f64]) {
         let sum = dot_axpy(&row[..ij], &self.density[..ij], self.density[ij], &mut self.values[..ij]);
         self.values[ij] += sum + row[ij] * self.density[ij];
     }
 }
 
-/// Accumulates the exchange matrix of one density from the rows of the packed tensor.
+/// Accumulates the exchange matrix of one density from the rows of a triangle of integrals.
 ///
 /// A unique element `(ij|kl)` enters `K_μν = Σ (μλ|νσ) D_λσ` once for each of its distinct index
 /// orders. The orders with the pair `ij` first, `(μλ) = (ij)` or `(ji)` and `(νσ) = (kl)` or
 /// `(lk)`, are added to a matrix `H`. Those with `kl` first have `μ` and `ν` exchanged and give
 /// `Hᵀ` because `D` is symmetric, so `K = H + Hᵀ`. For `ij = kl` both groups are the same
 /// orders, and the element is added to `H` with half its value.
-struct Exchange<'a> {
-    density: &'a Matrix,
+pub(crate) struct Exchange<'a> {
+    pub(crate) density: &'a Matrix,
     /// `H` stored with `H_μν` at `(ν, μ)`, so that the inner loop over `ν` is contiguous.
-    half: Matrix,
+    pub(crate) half: Matrix,
 }
 
 impl<'a> Exchange<'a> {
-    fn new(density: &'a Matrix) -> Self {
+    pub(crate) fn new(density: &'a Matrix) -> Self {
         Self {
             density,
             half: Matrix::zeros(density.nrows(), density.ncols()),
@@ -196,11 +197,11 @@ impl<'a> Exchange<'a> {
     }
 
     /// Adds the single element `(μλ|νσ)` of the given `value`, `(μλ|νσ) D_λσ` to `H_μν`.
-    fn add(&mut self, mu: usize, lambda: usize, nu: usize, sigma: usize, value: f64) {
+    pub(crate) fn add(&mut self, mu: usize, lambda: usize, nu: usize, sigma: usize, value: f64) {
         self.half[(nu, mu)] += value * self.density[(sigma, lambda)];
     }
 
-    fn into_matrix(self) -> Matrix {
+    pub(crate) fn into_matrix(self) -> Matrix {
         let n = self.half.nrows();
         Matrix::from_fn(n, n, |i, j| self.half[(i, j)] + self.half[(j, i)])
     }
@@ -210,7 +211,7 @@ impl<'a> Exchange<'a> {
 ///
 /// The slices must have equal lengths. The sum is accumulated in independent lanes, because a
 /// single running sum fixes the order of the additions and prevents vectorisation.
-fn dot_axpy(v: &[f64], x: &[f64], alpha: f64, y: &mut [f64]) -> f64 {
+pub(crate) fn dot_axpy(v: &[f64], x: &[f64], alpha: f64, y: &mut [f64]) -> f64 {
     const LANES: usize = 8;
     debug_assert!(v.len() == x.len() && v.len() == y.len(), "slices of different lengths");
 
@@ -239,7 +240,7 @@ fn dot_axpy(v: &[f64], x: &[f64], alpha: f64, y: &mut [f64]) -> f64 {
 mod reference_values;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qc_shell::{
         AoBasis,
         Shell,
@@ -273,7 +274,7 @@ mod tests {
 
     /// A density with its Coulomb and exchange matrices. All three are symmetric and given by
     /// their rows up to the diagonal.
-    pub(super) struct JkReference {
+    pub(crate) struct JkReference {
         pub(super) n_functions: usize,
         pub(super) density: &'static [f64],
         pub(super) coulomb: &'static [f64],
@@ -300,6 +301,15 @@ mod tests {
         ao_basis(&molecule(H2O_ATOMS, 0, 1), CC_PVDZ, kind)
     }
 
+    /// Water in cc-pVDZ and its matrices, for the tests of other builders.
+    pub(crate) fn h2o_with_reference(kind: ShellKind) -> (AoBasis, &'static JkReference) {
+        let reference = match kind {
+            ShellKind::Spherical => &H2O_SPHERICAL,
+            ShellKind::Cartesian => &H2O_CARTESIAN,
+        };
+        (h2o(kind), reference)
+    }
+
     /// The `HIGH_L` system of `reference_scripts/one_electron_integrals.py`: s, p, d, f, g on one
     /// centre and p, f on another.
     fn high_l(kind: ShellKind) -> AoBasis {
@@ -312,24 +322,28 @@ mod tests {
             .collect()
     }
 
-    fn check_vs_pyscf(name: &str, basis: &AoBasis, reference: &JkReference) {
-        assert_eq!(basis.n_functions(), reference.n_functions, "{name}");
-        let (j, k) = build_jk(&mut builder(basis), &reference.matrix(reference.density));
+    pub(crate) fn check_vs_pyscf(name: &str, builder: &mut dyn JkBuilder, reference: &JkReference) {
+        assert_eq!(builder.basis().n_functions(), reference.n_functions, "{name}");
+        let (j, k) = build_jk(builder, &reference.matrix(reference.density));
         assert_approx_eq!(abs mat => j, reference.matrix(reference.coulomb), PYSCF_TOLERANCE, "{name} J");
         assert_approx_eq!(abs mat => k, reference.matrix(reference.exchange), PYSCF_TOLERANCE, "{name} K");
     }
 
     #[test]
     fn test_h2o_vs_pyscf() {
-        check_vs_pyscf("H2O spherical", &h2o(ShellKind::Spherical), &H2O_SPHERICAL);
+        check_vs_pyscf("H2O spherical", &mut builder(&h2o(ShellKind::Spherical)), &H2O_SPHERICAL);
     }
 
     #[test]
     #[ignore = "slow: integral tensors with g functions"]
     fn test_cartesian_and_high_l_vs_pyscf() {
-        check_vs_pyscf("H2O Cartesian", &h2o(ShellKind::Cartesian), &H2O_CARTESIAN);
-        check_vs_pyscf("high l spherical", &high_l(ShellKind::Spherical), &HIGH_L_SPHERICAL);
-        check_vs_pyscf("high l Cartesian", &high_l(ShellKind::Cartesian), &HIGH_L_CARTESIAN);
+        for (name, basis, reference) in [
+            ("H2O Cartesian", h2o(ShellKind::Cartesian), H2O_CARTESIAN),
+            ("high l spherical", high_l(ShellKind::Spherical), HIGH_L_SPHERICAL),
+            ("high l Cartesian", high_l(ShellKind::Cartesian), HIGH_L_CARTESIAN),
+        ] {
+            check_vs_pyscf(name, &mut builder(&basis), &reference);
+        }
     }
 
     #[test]

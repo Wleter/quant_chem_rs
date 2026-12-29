@@ -67,6 +67,7 @@ use qc_scf::{
     Spin,
     SpinOccupation,
 };
+use qc_symmetry::SymmetryAdaptedBasis;
 
 use self::stability::StabilityReport;
 use crate::correlation::Reference;
@@ -280,8 +281,10 @@ impl ResolvedInput {
             None => None,
         };
 
+        let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals().compute(self.ao_basis(), self.memory())
+            self.integrals()
+                .compute(&adapted, self.correlation().is_some(), self.memory())
         })?;
         output.warnings.extend(integrals.warning());
         output.integrals = Some(integrals);
@@ -985,7 +988,9 @@ pub(crate) mod tests {
 
     #[test]
     fn test_only_energies_include_correlation() {
-        let switches = "output: { energy_components: true }";
+        // Cholesky vectors are the same with and without correlation, so the results are equal bit
+        // for bit. Exact integrals are held in another form for the transformation to orbitals.
+        let switches = "integrals: { storage: 'cholesky' }, output: { energy_components: true }";
         let plain = run(&input(H2O, "cc-pvdz_h_o", switches));
         let correlated = run(&input(
             H2O,
@@ -1285,10 +1290,50 @@ pub(crate) mod tests {
         assert_eq!(integrals.n_auxiliary_functions, None);
         assert_eq!(integrals.memory_bytes, 8 * 406 * integrals.n_vectors.unwrap());
 
-        // 300 · 301 / 2 numbers for the pairs of pairs.
-        let exact = run(&input(H2O, "cc-pvdz_h_o", "")).integrals.unwrap();
-        assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None));
-        assert_eq!(exact.memory_bytes, 8 * 300 * 301 / 2);
+        // 18 functions are a′ and 6 are a″, which gives 192 even and 108 odd pairs. Without
+        // symmetry there are 300 pairs, and so there are for the transformation to orbitals.
+        for (extra, n_elements) in [
+            ("", 192 * 193 / 2 + 108 * 109 / 2),
+            ("symmetry: 'none'", 300 * 301 / 2),
+            ("correlation: { method: 'mp2' }", 300 * 301 / 2),
+        ] {
+            let exact = run(&input(H2O, "cc-pvdz_h_o", extra)).integrals.unwrap();
+            assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None), "{extra}");
+            assert_eq!(exact.memory_bytes, 8 * n_elements, "{extra}");
+        }
+    }
+
+    #[test]
+    fn test_exact_integrals_memory_error() {
+        for extra in ["", "correlation: { method: 'mp2' }"] {
+            let output = run(&input(H2O, "cc-pvdz_h_o", &format!("memory: [1, 'KiB'], {extra}")));
+            assert_eq!((output.status, &output.integrals), (Status::Failed, &None), "{extra}");
+            let error = output.error.unwrap();
+            assert!(error.contains("electron-repulsion tensor"), "{error}");
+        }
+    }
+
+    #[test]
+    fn test_symmetry_changes_no_energy() {
+        let tight = "scf: { convergence: { energy: [1e-12, 'Hartree'], commutator: [1e-9, 'Hartree'] } }";
+        // OH has a hole in one of its π orbitals, so it has only a plane.
+        let plane = "symmetry: { plane: 'xz' }";
+        for (name, input, symmetry) in [
+            ("H2O", input(H2O, "cc-pvdz_h_o", tight), "symmetry: 'detect'"),
+            ("N2", input(N2, "cc-pvdz_h_c_n_o", tight), "symmetry: 'detect'"),
+            ("O2", uhf_input(O2, 3, tight), "symmetry: 'detect'"),
+            ("OH", uhf_input(OH, 2, tight), plane),
+            ("O2, ROHF", rohf_input(O2, 3, tight), "symmetry: 'detect'"),
+            ("OH, ROHF", rohf_input(OH, 2, tight), plane),
+        ] {
+            let [blocks, one_block] = [symmetry, "symmetry: 'none'"].map(|symmetry| {
+                let output = run(&input.replace(tight, &format!("{tight}, {symmetry}")));
+                assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+                (output.energy.unwrap().total, output.integrals.unwrap().memory_bytes)
+            });
+            assert_approx_eq!(abs => blocks.0, one_block.0, 1e-10, "{name}");
+            assert!(blocks.1 < one_block.1, "{name}");
+        }
     }
 
     #[test]

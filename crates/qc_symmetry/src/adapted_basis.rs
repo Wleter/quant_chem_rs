@@ -7,6 +7,7 @@ use qc_matrix::Matrix;
 use qc_shell::{
     AoBasis,
     ShellKind,
+    cartesian_overlaps,
 };
 
 use crate::label::{
@@ -151,6 +152,19 @@ impl<'a> SymmetryAdaptedBasis<'a> {
         &self.transform
     }
 
+    /// Returns the inverse `U⁻¹` of the [`transform`](Self::transform), computed at each call.
+    ///
+    /// A function with the coefficients `c` in the basis functions has the coefficients `U⁻¹ c` in
+    /// the symmetry-adapted ones. So a density matrix `D` over the basis functions becomes
+    /// `U⁻¹ D U⁻ᵀ`, unlike the matrix `M` of an operator, which becomes `Uᵀ M U`. The two only
+    /// agree for spherical shells, where `U` is orthogonal.
+    ///
+    /// The symmetry-adapted functions are orthonormal in the overlaps `G` within the shells
+    /// (`Uᵀ G U = 1`), so the inverse is `Uᵀ G`, without solving linear equations.
+    pub fn inverse_transform(&self) -> Matrix {
+        self.transform.transpose() * &shell_metric(self.basis)
+    }
+
     /// Returns the blocks in order. Their function ranges cover `0..N` without gaps.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
@@ -201,6 +215,23 @@ impl Block {
     pub fn functions(&self) -> Range<usize> {
         self.functions.clone()
     }
+}
+
+/// Returns the overlaps of the functions within each shell of `basis`, zero between shells.
+fn shell_metric(basis: &AoBasis) -> Matrix {
+    let n = basis.n_functions();
+    let mut metric = Matrix::zeros(n, n);
+    for (index, shell) in basis.shells().iter().enumerate() {
+        let functions = basis.functions(index);
+        let overlaps = match shell.kind() {
+            ShellKind::Spherical => Matrix::identity(functions.len()),
+            ShellKind::Cartesian => cartesian_overlaps(shell.l()),
+        };
+        metric
+            .submatrix_mut(functions.start, functions.start, functions.len(), functions.len())
+            .copy_from(overlaps.as_ref());
+    }
+    metric
 }
 
 /// Returns a matrix with the coefficients of a function in each column.
@@ -309,7 +340,6 @@ mod tests {
         kinetic,
         overlap,
     };
-    use qc_shell::cartesian_overlaps;
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -344,34 +374,16 @@ mod tests {
         (molecule, basis)
     }
 
-    /// The overlaps of the functions within each shell, zero between shells.
-    fn shell_metric(basis: &AoBasis) -> Matrix {
-        let n = basis.n_functions();
-        let mut metric = Matrix::zeros(n, n);
-        for (index, shell) in basis.shells().iter().enumerate() {
-            let range = basis.functions(index);
-            let block = match shell.kind() {
-                ShellKind::Spherical => Matrix::identity(range.len()),
-                ShellKind::Cartesian => cartesian_overlaps(shell.l()),
-            };
-            for (a, i) in range.clone().enumerate() {
-                for (b, j) in range.clone().enumerate() {
-                    metric[(i, j)] = block[(a, b)];
-                }
-            }
-        }
-        metric
-    }
-
-    /// Checks that `U` is orthonormal in the shell metric, and that the overlap and the core
-    /// Hamiltonian have no elements between blocks and equal x and y blocks, relative to their
-    /// largest element.
+    /// Checks that `U` is orthonormal in the shell metric, its inverse, and that the overlap and
+    /// the core Hamiltonian have no elements between blocks and equal x and y blocks, relative to
+    /// their largest element.
     fn check(molecule: &Molecule, adapted: &SymmetryAdaptedBasis<'_>) {
         let basis = adapted.basis();
         let u = adapted.transform();
         let n = basis.n_functions();
         let orthonormality = u.transpose() * shell_metric(basis) * u;
         assert_approx_eq!(abs mat => orthonormality, Matrix::identity(n), 1e-13);
+        assert_approx_eq!(abs mat => u * &adapted.inverse_transform(), Matrix::identity(n), 1e-13);
 
         let block_of = |i: usize| adapted.blocks().iter().position(|b| b.functions().contains(&i)).unwrap();
         for matrix in [
