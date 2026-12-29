@@ -454,7 +454,7 @@ mod tests {
 
     use super::*;
     use crate::equations::tests::basis;
-    use crate::integrals::antisymmetrized;
+    use crate::integrals::tests::antisymmetrized;
     use crate::spin_tensor::OrbitalCounts;
     use crate::spin_tensor::tests::irregular;
 
@@ -570,7 +570,7 @@ mod tests {
 
             let mut expected = SpinSum::new("ijab", counts, &budget).unwrap();
             expected.add("", 1.0, &other_term, "ijab");
-            let integrals = antisymmetrized("efab", (&eri).into(), [alpha, beta], counts, &budget).unwrap();
+            let integrals = antisymmetrized("efab", (&eri).into(), [alpha, beta], counts);
             expected.add_product("", 0.5, (&tau, "ijef"), (&integrals, "efab")).unwrap();
 
             for (computed, expected) in computed.finish().blocks.iter().zip(&expected.finish().blocks) {

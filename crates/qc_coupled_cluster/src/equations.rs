@@ -199,7 +199,11 @@ impl<'a> Equations for CcsdEquations<'a> {
     /// - The third one, `⅛ τ_mn^ab τ_ij^ef ⟨mn‖ef⟩`, is equal to a term from `W_mnij` and is added
     ///   there, where the factor is therefore 1/2 and not 1/4.
     /// - All terms with `t_m^a` and integrals are collected in `Z_mbij`, and the part of `W_mbej`
-    ///   with `t_n^b` in `Y_mnej`.
+    ///   with `t_n^b` in `Y_mnej`. Its part `X_mbej = t_j^f ⟨mb‖ef⟩` also gives a term of `F_ae`.
+    ///
+    /// Sums over an occupied and an empty orbital are products of matrices over such pairs, for
+    /// which the tensors are stored in the order of the pairs. Where the names of two indices are
+    /// exchanged compared with the paper, the product needs fewer reordered copies.
     fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
         let Amplitudes {
             singles: t1,
@@ -210,18 +214,27 @@ impl<'a> Equations for CcsdEquations<'a> {
             oooo,
             ooov,
             oovv,
-            ovvo,
+            oovv_pairs,
+            ovvo_pairs,
             vvov,
             vvvv,
         } = &self.integrals;
         let f_ov = &self.coupling;
+        let mut t2_pairs = self.sum_in_order("imae", "iame")?;
+        t2_pairs.add("", 1.0, t2, "imae");
+        let t2_pairs = t2_pairs.finish();
 
+        // X_mbej = t_j^f ⟨mb‖ef⟩, with ⟨mb‖ef⟩ = −⟨fe‖mb⟩
+        let mut x = self.sum_in_order("mbej", "mejb")?;
+        x.add_product("", -1.0, (t1, "jf"), (vvov, "femb"))?;
+        let x = x.finish();
         let tau_tilde = self.pair_amplitudes(0.5, t1, t2)?;
         // F_ae = −½ f_me t_m^a + t_m^f ⟨ma‖fe⟩ − ½ τ̃_mn^af ⟨mn‖ef⟩
         let mut f_vv = self.sum("ae")?;
         f_vv.add_product("", -0.5, (f_ov, "me"), (t1, "ma"))?;
-        f_vv.add_product("", 1.0, (t1, "mf"), (vvov, "fema"))?;
-        f_vv.add_product("", -0.5, (&tau_tilde, "mnaf"), (oovv, "mnef"))?;
+        // t_m^f ⟨ma‖fe⟩ = −X_maem
+        f_vv.add_trace(-1.0, &x, "maem");
+        f_vv.add_product("", -0.5, (&tau_tilde, "mnfa"), (oovv, "mnfe"))?;
         let f_vv = f_vv.finish();
         // F_mi = ½ t_i^e f_me + t_n^e ⟨mn‖ie⟩ + ½ τ̃_in^ef ⟨mn‖ef⟩
         let mut f_oo = self.sum("mi")?;
@@ -233,10 +246,10 @@ impl<'a> Equations for CcsdEquations<'a> {
         // F_me = f_me + t_n^f ⟨mn‖ef⟩
         let mut f_me = self.sum("me")?;
         f_me.add("", 1.0, f_ov, "me");
-        f_me.add_product("", 1.0, (t1, "nf"), (oovv, "mnef"))?;
+        f_me.add_product("", 1.0, (t1, "nf"), (oovv_pairs, "mnef"))?;
         let f_me = f_me.finish();
 
-        let singles = self.singles_numerators(amplitudes, &f_vv, &f_oo, &f_me)?;
+        let singles = self.singles_numerators(amplitudes, &t2_pairs, &f_vv, &f_oo, &f_me)?;
 
         let tau = self.pair_amplitudes(1.0, t1, t2)?;
         let mut doubles = self.sum("ijab")?;
@@ -246,11 +259,11 @@ impl<'a> Equations for CcsdEquations<'a> {
         dressed.add("", 1.0, &f_vv, "be");
         dressed.add_product("", -0.5, (t1, "mb"), (&f_me, "me"))?;
         doubles.add_product("ab", 1.0, (t2, "ijae"), (&dressed.finish(), "be"))?;
-        // −P(ij) t_im^ab (F_mj + ½ t_j^e F_me)
-        let mut dressed = self.sum("mj")?;
-        dressed.add("", 1.0, &f_oo, "mj");
-        dressed.add_product("", 0.5, (t1, "je"), (&f_me, "me"))?;
-        doubles.add_product("ij", -1.0, (t2, "imab"), (&dressed.finish(), "mj"))?;
+        // −P(ij) t_im^ab (F_mj + ½ t_j^e F_me) = −P(ij) t_mj^ab (F_mi + ½ t_i^e F_me)
+        let mut dressed = self.sum("mi")?;
+        dressed.add("", 1.0, &f_oo, "mi");
+        dressed.add_product("", 0.5, (t1, "ie"), (&f_me, "me"))?;
+        doubles.add_product("ij", -1.0, (t2, "mjab"), (&dressed.finish(), "mi"))?;
         // ½ τ_mn^ab W_mnij with W_mnij = ⟨mn‖ij⟩ + P(ij) t_j^e ⟨mn‖ie⟩ + ½ τ_ij^ef ⟨mn‖ef⟩
         let mut w_oooo = self.sum("mnij")?;
         w_oooo.add("", 1.0, oooo, "mnij");
@@ -260,13 +273,17 @@ impl<'a> Equations for CcsdEquations<'a> {
         // ½ τ_ij^ef ⟨ab‖ef⟩
         vvvv.add_to(&mut doubles, &tau, self.budget)?;
         // P(ij) P(ab) t_im^ae W_mbej
-        doubles.add_product("ijab", 1.0, (t2, "imae"), (&self.ring_intermediate(amplitudes)?, "mbej"))?;
+        let w = self.ring_intermediate(t1, &t2_pairs, x)?;
+        let mut rings = self.sum_in_order("ijab", "iajb")?;
+        rings.add_product("", 1.0, (&t2_pairs, "imae"), (&w, "mbej"))?;
+        drop((t2_pairs, w));
+        doubles.add("ijab", 1.0, &rings.finish(), "ijab");
         // P(ij) t_i^e ⟨ab‖ej⟩, with ⟨ab‖ej⟩ = −⟨ab‖je⟩
         doubles.add_product("ij", -1.0, (t1, "ie"), (vvov, "abje"))?;
         // −P(ab) t_m^a Z_mbij with Z_mbij = ⟨mb‖ij⟩ + P(ij) t_i^e ⟨mb‖ej⟩ + ½ τ_ij^ef ⟨mb‖ef⟩
         let mut z = self.sum("mbij")?;
         z.add("", 1.0, ooov, "ijmb");
-        z.add_product("ij", 1.0, (t1, "ie"), (ovvo, "mbej"))?;
+        z.add_product("ij", 1.0, (t1, "ie"), (ovvo_pairs, "mbej"))?;
         z.add_product("", 0.5, (&tau, "ijef"), (vvov, "efmb"))?;
         doubles.add_product("ab", -1.0, (t1, "ma"), (&z.finish(), "mbij"))?;
 
@@ -275,7 +292,8 @@ impl<'a> Equations for CcsdEquations<'a> {
 }
 
 impl<'a> CcsdEquations<'a> {
-    /// Returns `t_i^a (ε_i − ε_a)` from the equation of the singles.
+    /// Returns `t_i^a (ε_i − ε_a)` from the equation of the singles. `t2_pairs` has the amplitudes
+    /// `t_im^ae` in the order `iame`.
     fn singles_numerators(
         &self,
         Amplitudes {
@@ -283,46 +301,49 @@ impl<'a> CcsdEquations<'a> {
             doubles: t2,
             ..
         }: &Amplitudes<'_>,
+        t2_pairs: &SpinTensor,
         f_vv: &SpinTensor,
         f_oo: &SpinTensor,
         f_me: &SpinTensor,
     ) -> Result<SpinSum<'a>, MemoryError> {
-        let Integrals { ooov, ovvo, vvov, .. } = &self.integrals;
+        let Integrals {
+            ooov, ovvo_pairs, vvov, ..
+        } = &self.integrals;
         let mut singles = self.sum("ia")?;
         singles.add("", 1.0, &self.coupling, "ia");
         singles.add_product("", 1.0, (t1, "ie"), (f_vv, "ae"))?;
         singles.add_product("", -1.0, (t1, "ma"), (f_oo, "mi"))?;
-        singles.add_product("", 1.0, (t2, "imae"), (f_me, "me"))?;
+        singles.add_product("", 1.0, (t2_pairs, "imae"), (f_me, "me"))?;
         // −t_n^f ⟨na‖if⟩, with ⟨na‖if⟩ = −⟨na‖fi⟩
-        singles.add_product("", 1.0, (t1, "nf"), (ovvo, "nafi"))?;
+        singles.add_product("", 1.0, (t1, "nf"), (ovvo_pairs, "nafi"))?;
         // −½ t_im^ef ⟨ma‖ef⟩
         singles.add_product("", -0.5, (t2, "imef"), (vvov, "efma"))?;
-        // −½ t_mn^ae ⟨nm‖ei⟩, with ⟨nm‖ei⟩ = −⟨nm‖ie⟩
-        singles.add_product("", 0.5, (t2, "mnae"), (ooov, "nmie"))?;
+        // −½ t_mn^ae ⟨nm‖ei⟩, with ⟨nm‖ei⟩ = ⟨mn‖ie⟩ and t_mn^ae = −t_mn^ea
+        singles.add_product("", 0.5, (t2, "mnea"), (ooov, "mnie"))?;
         Ok(singles)
     }
 
-    /// Returns `W_mbej = ⟨mb‖ej⟩ + t_j^f ⟨mb‖ef⟩ − t_n^b Y_mnej − ½ t_jn^fb ⟨mn‖ef⟩` with
-    /// `Y_mnej = ⟨mn‖ej⟩ + t_j^f ⟨mn‖ef⟩`.
-    fn ring_intermediate(
-        &self,
-        Amplitudes {
-            singles: t1,
-            doubles: t2,
-            ..
-        }: &Amplitudes<'_>,
-    ) -> Result<SpinTensor, MemoryError> {
+    /// Returns `W_mbej = ⟨mb‖ej⟩ + X_mbej − t_n^b Y_mnej + ½ t_jn^bf ⟨mn‖ef⟩` in the order `mejb`,
+    /// with `X_mbej = t_j^f ⟨mb‖ef⟩` and `Y_mnej = ⟨mn‖ej⟩ + t_j^f ⟨mn‖ef⟩`.
+    ///
+    /// `t2_pairs` has the amplitudes `t_im^ae` in the order `iame`, and `x` is `X_mbej` in the
+    /// order `mejb`.
+    fn ring_intermediate(&self, t1: &SpinTensor, t2_pairs: &SpinTensor, x: SpinTensor) -> Result<SpinTensor, MemoryError> {
         let Integrals {
-            ooov, oovv, ovvo, vvov, ..
+            ooov,
+            oovv_pairs,
+            ovvo_pairs,
+            ..
         } = &self.integrals;
-        let mut y = self.sum("mnej")?;
+        let mut w = self.sum_in_order("mbej", "mejb")?;
+        w.add("", 1.0, ovvo_pairs, "mbej");
+        w.add("", 1.0, &x, "mbej");
+        drop(x);
+        let mut y = self.sum_in_order("mnej", "mejn")?;
         y.add("", -1.0, ooov, "mnje");
-        y.add_product("", 1.0, (t1, "jf"), (oovv, "mnef"))?;
-        let mut w = self.sum("mbej")?;
-        w.add("", 1.0, ovvo, "mbej");
-        w.add_product("", 1.0, (t1, "jf"), (vvov, "efmb"))?;
+        y.add_product("", 1.0, (t1, "jf"), (oovv_pairs, "mnef"))?;
         w.add_product("", -1.0, (t1, "nb"), (&y.finish(), "mnej"))?;
-        w.add_product("", -0.5, (t2, "jnfb"), (oovv, "mnef"))?;
+        w.add_product("", 0.5, (t2_pairs, "jnbf"), (oovv_pairs, "mnef"))?;
         Ok(w.finish())
     }
 
@@ -337,6 +358,11 @@ impl<'a> CcsdEquations<'a> {
 
     fn sum(&self, labels: &str) -> Result<SpinSum<'a>, MemoryError> {
         SpinSum::new(labels, self.counts, self.budget)
+    }
+
+    /// Returns an empty sum stored in the order `stored`, see [`SpinSum::in_order`].
+    fn sum_in_order(&self, labels: &str, stored: &str) -> Result<SpinSum<'a>, MemoryError> {
+        SpinSum::in_order(labels, stored, self.counts, self.budget)
     }
 
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital

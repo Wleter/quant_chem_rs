@@ -64,8 +64,9 @@ impl OrbitalCounts {
 #[derive(Debug)]
 pub(crate) struct SpinBlock {
     pub(crate) spins: Vec<Spin>,
+    /// The numbers of orbitals, in the order in which the indices are stored.
     pub(crate) dims: Vec<usize>,
-    /// The elements, with the first index running fastest.
+    /// The elements, with the first stored index running fastest.
     pub(crate) values: Vec<f64>,
     /// The share of the memory budget held by `values`.
     _reservation: MemoryReservation,
@@ -80,9 +81,18 @@ pub(crate) struct SpinBlock {
 /// last two, provided that both run over the same [`Space`]. Only blocks that don't follow from
 /// each other by such exchanges are stored: `αααα`, `αβαβ` and `ββββ` for `t_ij^ab`, but also
 /// `αββα`, `βααβ` and `βαβα` for `⟨mb‖ej⟩`.
+///
+/// The elements can also be stored in another order of the indices (see
+/// [`in_order`](Self::in_order)), so that a contraction is a matrix product without reordered
+/// copies. All blocks are stored then, because two that follow from each other are different
+/// matrices in such an order.
 #[derive(Debug)]
 pub(crate) struct SpinTensor {
     spaces: Vec<Space>,
+    /// The positions of the indices in the order in which they are stored, the fastest first.
+    storage: Vec<usize>,
+    /// Whether only one of the blocks is stored that follow from each other by exchanging indices.
+    is_reduced: bool,
     counts: OrbitalCounts,
     pub(crate) blocks: Vec<SpinBlock>,
 }
@@ -100,10 +110,41 @@ impl SpinTensor {
     /// Returns a tensor of zeros whose indices run over the orbitals for which `labels` stand (see
     /// [`Space::of`]).
     pub(crate) fn zeros(labels: &str, counts: OrbitalCounts, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+        Self::with_storage(labels, labels, true, counts, budget)
+    }
+
+    /// Returns a tensor of zeros with the indices `labels`, whose elements are stored in the order
+    /// `stored` of these indices, the first one running fastest, and for all spins.
+    ///
+    /// For example, `"imae"` stored as `"iame"` is a matrix with the pairs `ia` as rows and `me` as
+    /// columns.
+    pub(crate) fn in_order(
+        labels: &str,
+        stored: &str,
+        counts: OrbitalCounts,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Self::with_storage(labels, stored, false, counts, budget)
+    }
+
+    fn with_storage(
+        labels: &str,
+        stored: &str,
+        is_reduced: bool,
+        counts: OrbitalCounts,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
         let spaces: Vec<Space> = labels.chars().map(Space::of).collect();
         assert!(matches!(spaces.len(), 0 | 2 | 4), "unsupported tensor {labels:?}");
+        let storage: Vec<usize> = stored.chars().filter_map(|label| labels.find(label)).collect();
+        assert!(
+            stored.len() == labels.len() && (0..labels.len()).all(|k| storage.contains(&k)),
+            "{stored:?} is not an order of {labels:?}"
+        );
         let mut tensor = Self {
             spaces,
+            storage,
+            is_reduced,
             counts,
             blocks: Vec::new(),
         };
@@ -118,10 +159,9 @@ impl SpinTensor {
                 continue;
             }
             let dims: Vec<usize> = tensor
-                .spaces
+                .storage
                 .iter()
-                .zip(&spins)
-                .map(|(&space, &spin)| counts.get(space, spin))
+                .map(|&k| counts.get(tensor.spaces[k], spins[k]))
                 .collect();
             let len = if dims.contains(&0) {
                 0
@@ -147,15 +187,23 @@ impl SpinTensor {
             .find_map(|(sign, order)| {
                 let is_stored = |block: &SpinBlock| block.spins.iter().zip(&order).all(|(&stored, &k)| stored == spins[k]);
                 let block = self.blocks.iter().position(is_stored)?;
-                let labels = order.iter().map(|&k| labels[k]).collect();
+                let labels = self.storage.iter().map(|&k| labels[order[k]]).collect();
                 Some((sign, BlockView { block, labels }))
             })
     }
 
     /// Returns whether exchanging the two indices of `pair`, 0 for the first two and 1 for the last
-    /// two, changes the sign.
+    /// two, changes the sign, and only one of both orders is stored if their spins differ.
     fn is_antisymmetric(&self, pair: usize) -> bool {
-        self.spaces.len() == 4 && self.spaces[2 * pair] == self.spaces[2 * pair + 1]
+        self.is_reduced && self.spaces.len() == 4 && self.spaces[2 * pair] == self.spaces[2 * pair + 1]
+    }
+
+    /// Returns the elements of the stored block with the index `block` for adding to them, where
+    /// `labels` are the names of the indices of the tensor.
+    pub(crate) fn block_mut(&mut self, block: usize, labels: &[char]) -> LabelledMut<'_> {
+        let labels: String = self.storage.iter().map(|&k| labels[k]).collect();
+        let SpinBlock { values, dims, .. } = &mut self.blocks[block];
+        LabelledMut::new(values, dims, &labels)
     }
 
     /// Returns the elements to which `view` refers.
@@ -178,6 +226,8 @@ impl SpinTensor {
         };
         Ok(Self {
             spaces: self.spaces.clone(),
+            storage: self.storage.clone(),
+            is_reduced: self.is_reduced,
             counts: self.counts,
             blocks: self.blocks.iter().map(copy).collect::<Result<_, MemoryError>>()?,
         })
@@ -201,8 +251,8 @@ impl SpinTensor {
     /// Subtracts `other`, which must have the same kind of indices.
     pub(crate) fn subtract(&mut self, other: &Self) {
         assert_eq!(
-            (&self.spaces, self.counts),
-            (&other.spaces, other.counts),
+            (&self.spaces, &self.storage, self.is_reduced, self.counts),
+            (&other.spaces, &other.storage, other.is_reduced, other.counts),
             "different tensors"
         );
         for (block, other) in self.blocks.iter_mut().zip(&other.blocks) {
@@ -215,8 +265,10 @@ impl SpinTensor {
     /// Divides each element by the energies of its bra orbitals minus those of its ket orbitals,
     /// `ε_i + ε_j − ε_a − ε_b` for `t_ij^ab`.
     ///
-    /// `energies` returns those of the orbitals of a set with the given spin.
+    /// `energies` returns those of the orbitals of a set with the given spin. The elements must be
+    /// stored in the order of the indices.
     pub(crate) fn divide_by_energies<'a>(&mut self, energies: impl Fn(Space, Spin) -> &'a [f64]) {
+        assert!(self.storage.is_sorted(), "the tensor is stored in another order");
         for block in &mut self.blocks {
             if block.values.is_empty() {
                 continue;
@@ -299,20 +351,88 @@ impl<'a> SpinSum<'a> {
         })
     }
 
+    /// Returns an empty sum with the indices `labels`, whose elements are stored in the order
+    /// `stored` and for all spins (see [`SpinTensor::in_order`]).
+    ///
+    /// Its terms can't be permuted, and need not be antisymmetric.
+    pub(crate) fn in_order(
+        labels: &str,
+        stored: &str,
+        counts: OrbitalCounts,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Ok(Self {
+            labels: labels.chars().collect(),
+            tensor: SpinTensor::in_order(labels, stored, counts, budget)?,
+            budget,
+        })
+    }
+
     /// Adds `factor` times `source`, whose indices have the names `labels`, antisymmetrised over
     /// `permuted`.
     pub(crate) fn add(&mut self, permuted: &str, factor: f64, source: &SpinTensor, labels: &str) {
         let source_labels: Vec<char> = labels.chars().collect();
         for block in 0..self.tensor.blocks.len() {
             for (weight, labels) in self.permutations(block, permuted) {
-                let target = &mut self.tensor.blocks[block];
+                let target = &self.tensor.blocks[block];
                 let spins: Vec<Spin> = source_labels
                     .iter()
                     .map(|label| target.spins[position(&labels, *label).expect("both tensors have the same indices")])
                     .collect();
                 if let Some((sign, view)) = source.find(&source_labels, &spins) {
-                    let target = LabelledMut::new(&mut target.values, &target.dims, &String::from_iter(labels));
+                    let target = self.tensor.block_mut(block, &labels);
                     add_permuted(target, factor * weight * sign, source.labelled(&view));
+                }
+            }
+        }
+    }
+
+    /// Adds `factor · Σ_m source` to a sum with two indices, where `labels` are the names of the
+    /// four indices of `source` and the index `m` that is summed over, for both spins, occurs twice
+    /// among them.
+    pub(crate) fn add_trace(&mut self, factor: f64, source: &SpinTensor, labels: &str) {
+        let source_labels: Vec<char> = labels.chars().collect();
+        let [row, column] = self.labels[..] else {
+            panic!("the sum must have two indices, not {:?}", self.labels);
+        };
+        for target in &mut self.tensor.blocks {
+            let [n_rows, n_columns] = target.dims[..] else {
+                unreachable!("a tensor with two indices has two dimensions");
+            };
+            for spin in Spin::BOTH {
+                let spins: Vec<Spin> = source_labels
+                    .iter()
+                    .map(|label| match *label {
+                        label if label == row => target.spins[0],
+                        label if label == column => target.spins[1],
+                        _ => spin,
+                    })
+                    .collect();
+                let Some((sign, view)) = source.find(&source_labels, &spins) else {
+                    continue;
+                };
+                let block = &source.blocks[view.block];
+                // The distances between elements that are neighbours in each of the three indices.
+                let (mut stride, mut n_summed) = (1, 0);
+                let (mut row_stride, mut column_stride, mut summed_stride) = (0, 0, 0);
+                for (&label, &dim) in view.labels.iter().zip(&block.dims) {
+                    if label == row {
+                        row_stride = stride;
+                    } else if label == column {
+                        column_stride = stride;
+                    } else {
+                        summed_stride += stride;
+                        n_summed = dim;
+                    }
+                    stride *= dim;
+                }
+                for m in 0..n_summed {
+                    for c in 0..n_columns {
+                        let start = summed_stride * m + column_stride * c;
+                        for r in 0..n_rows {
+                            target.values[r + n_rows * c] += factor * sign * block.values[start + row_stride * r];
+                        }
+                    }
                 }
             }
         }
@@ -379,10 +499,9 @@ impl<'a> SpinSum<'a> {
                     }
                 }
             }
-            let target = &mut self.tensor.blocks[block];
             for product in products {
                 add_contraction(
-                    LabelledMut::new(&mut target.values, &target.dims, &String::from_iter(product.labels)),
+                    self.tensor.block_mut(block, &product.labels),
                     product.factor,
                     a.labelled(&product.a),
                     b.labelled(&product.b),
@@ -498,6 +617,8 @@ fn position(labels: &[char], label: char) -> Option<usize> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
 
     impl SpinTensor {
@@ -523,15 +644,19 @@ pub(crate) mod tests {
     /// Returns a tensor with irregular elements between −0.1 and 0.1, different for each `seed`,
     /// and the symmetry of the tensor type.
     pub(crate) fn irregular(labels: &str, counts: OrbitalCounts, seed: f64) -> SpinTensor {
-        let budget = MemoryBudget::unlimited();
-        let mut sum = SpinSum::new(labels, counts, &budget).unwrap();
+        // Only antisymmetrises, the factors 1/2 don't matter.
+        irregular_sum(labels, counts, seed).finish()
+    }
+
+    fn irregular_sum(labels: &str, counts: OrbitalCounts, seed: f64) -> SpinSum<'static> {
+        static BUDGET: LazyLock<MemoryBudget> = LazyLock::new(MemoryBudget::unlimited);
+        let mut sum = SpinSum::new(labels, counts, &BUDGET).unwrap();
         for (k, block) in sum.tensor.blocks.iter_mut().enumerate() {
             for (position, value) in block.values.iter_mut().enumerate() {
                 *value = 0.1 * (seed + k as f64 + 1.7 * position as f64).sin();
             }
         }
-        // Only antisymmetrises, the factors 1/2 don't matter.
-        sum.finish()
+        sum
     }
 
     const COUNTS: OrbitalCounts = OrbitalCounts {
@@ -609,6 +734,71 @@ pub(crate) mod tests {
                             "{i:?} {j:?} {a:?} {b:?}: {computed} {expected}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_storage_order() {
+        let budget = MemoryBudget::unlimited();
+        let doubles = irregular("ijab", COUNTS, 0.3);
+        let mut pairs = SpinSum::in_order("ijab", "iajb", COUNTS, &budget).unwrap();
+        pairs.add("", 1.0, &doubles, "ijab");
+        let pairs = pairs.finish();
+        assert_eq!(pairs.blocks.len(), 6);
+        assert_eq!(pairs.blocks[1].spins, [Spin::Alpha, Spin::Beta, Spin::Alpha, Spin::Beta]);
+        assert_eq!(pairs.blocks[1].dims, [3, 2, 2, 4]);
+        assert_eq!(pairs.blocks[2].spins, [Spin::Alpha, Spin::Beta, Spin::Beta, Spin::Alpha]);
+        assert_eq!(pairs.blocks[2].dims, [3, 4, 2, 2]);
+        // The second element is that with the next i, the fourth that with the next a.
+        let index = |i, a| [(i, Spin::Alpha), (0, Spin::Beta), (a, Spin::Beta), (0, Spin::Alpha)];
+        assert_eq!(pairs.blocks[2].values[1], doubles.element(&index(1, 0)));
+        assert_eq!(pairs.blocks[2].values[3], doubles.element(&index(0, 1)));
+
+        let (occupied, empty) = (spin_orbitals('i', COUNTS), spin_orbitals('a', COUNTS));
+        for &i in &occupied {
+            for &j in &occupied {
+                for &a in &empty {
+                    for &b in &empty {
+                        let index = [i, j, a, b];
+                        assert_eq!(pairs.element(&index), doubles.element(&index), "{index:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "is not an order of")]
+    fn test_storage_order_of_other_indices_panics() {
+        let _ = SpinTensor::in_order("ijab", "iajc", COUNTS, &MemoryBudget::unlimited());
+    }
+
+    #[test]
+    fn test_trace_vs_direct_sum() {
+        let budget = MemoryBudget::unlimited();
+        for stored in ["mbej", "mejb"] {
+            let mut source = SpinSum::in_order("mbej", stored, COUNTS, &budget).unwrap();
+            source.add("", 1.0, &irregular("mbej", COUNTS, 0.7), "mbej");
+            let source = source.finish();
+            let mut trace = irregular_sum("ae", COUNTS, 1.4);
+            trace.add_trace(-2.0, &source, "maem");
+            let (trace, before) = (trace.finish(), irregular("ae", COUNTS, 1.4));
+            for &a in &spin_orbitals('a', COUNTS) {
+                for &e in &spin_orbitals('e', COUNTS) {
+                    let occupied = spin_orbitals('m', COUNTS);
+                    let sum: f64 = occupied.iter().map(|&m| source.element(&[m, a, e, m])).sum();
+                    let expected = if a.1 == e.1 {
+                        before.element(&[a, e]) - 2.0 * sum
+                    } else {
+                        0.0
+                    };
+                    let computed = trace.element(&[a, e]);
+                    assert!(
+                        (computed - expected).abs() < 1e-15,
+                        "{stored} {a:?} {e:?}: {computed} {expected}"
+                    );
                 }
             }
         }
