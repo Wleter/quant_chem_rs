@@ -1,4 +1,4 @@
-<!-- synced: 67e5410 -->
+<!-- synced: 2361886 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`

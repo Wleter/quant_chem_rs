@@ -1,13 +1,13 @@
-<!-- synced: d636dc6 -->
+<!-- synced: 2361886 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
 Linear molecules (3a) and planar ones, Cs (3c). `qc_scf` orthogonalises and diagonalises per
 block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`,
-`SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`.
+`SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`, `Irrep`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_utils` (`input`) (dev: `qc_basis` with
-`test-utils`, `qc_operator`) · **Used by:** `qc_scf`, `qc_hartree_fock`, `qc_properties`, `qc_scan`, `qc_calculation`
+`test-utils`, `qc_operator`) · **Used by:** `qc_scf`, `qc_hartree_fock`, `qc_orbital_integrals`, `qc_properties`, `qc_scan`, `qc_calculation`
 
 ## Modules
 
@@ -21,6 +21,8 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   of a species (`[πux, πuy]`). `FromStr` inverts `Display` (Greek letters, `a′`/`a″` as U+2032/U+2033, `Λ7` from 7 on) and
   accepts ASCII aliases (`a'`, `a''`, `sigma_g`, `pi_ux`, `lambda7`; name, then `_` and the rest), `ParseSymmetryLabelError`; used for the
   occupation keys of the input.
+- `irrep` — `Irrep`, the sign changes of real functions (`Λ` odd, y component, u; or a″) as bits, `SymmetryLabel::irrep`, product `*` and `inverse` (D57). Fewer than labels: σg and δgx are the same.
+  `inverse` is the identity map now, but use it: with `m` of complex orbitals it won't be. Only this type may know that the product is an xor.
 - `input` — `SymmetryInput::{Detect (default), None, Plane(PlaneInput)}`; `{ plane: "xz" }` is the plane
   through atom 1 parallel to a coordinate plane, an error (`NotInPlane`) if another atom is off it.
   `choice_by_type` keeps the paths of schema violations (text or object).
@@ -55,6 +57,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 
 ## Verification
 
+- `Irrep`: products of `cos mφ`, `sin mφ` against the labels of their sums, `m ≤ 5`, all parities; zero integrals are tested in `qc_orbital_integrals`.
 - Labels: parse ∘ display = id for all label kinds up to Λ = 12; ASCII aliases for every letter;
   rejected forms (`σx`, `Λ1`, `Λ07`, `σ_g`, `sigmag`, `pix`, `Sigma_g`, trailing text). `SymmetryInput`: water STO-3G detect → planar, none; enum error.
 - Polynomial substitution (identity, 45° frame), `r²` product; d split closed form (`r²/√5`).

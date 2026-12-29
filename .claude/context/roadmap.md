@@ -353,7 +353,6 @@ Comes before M12.
   same code). Left out: general groups (todo), MP2, (T).
 - **Idea:** every orbital has an irrep, a number of up to three bits; that of a product is the xor. `(pq|rs)` and `t_ij^ab` vanish unless the four numbers xor to 0. A tensor is stored
   as one matrix per irrep of the pair (row pair × column pair), so a contraction over a pair is one product per irrep; reordered copies run over the blocks of single indices.
-- **Now** (no symmetry in CC): `CorrelatedOrbitals` drops the labels; `semicanonical` and the rotated core diagonalise over all orbitals, so they may mix degenerate orbitals of different irreps.
 - **Probe** (`quant_chem_rs_testing/m11_17/`, numpy, 1 thread, random numbers, load ~7, ms full → blocked; memory of the ladder integrals):
 
   | aug-cc-pVTZ | irreps | ladder | ring product | half transformation (1/8) | memory |
@@ -371,7 +370,8 @@ Comes before M12.
 - **Unique shell quartets:** every operation of a plane or an axis leaves all atoms in place, only inversion moves them. So quartets are saved only for molecules with g/u (at most half); for
   He–H2 the ERI time stays, and J/K in blocks is the gain in the SCF.
 - **Increments** (400-line guide; the first gain for CCSD comes with 6):
-  1. [ ] Irrep type in `qc_symmetry`, irreps kept in the correlated orbitals, rotations per irrep.
+  1. [x] Irrep type in `qc_symmetry`, irreps kept in the correlated orbitals, rotations per irrep. (done: 2361886)
+     Coefficients, energies and irreps of a kind of orbitals are now one `OrbitalSet`.
   2. [ ] Block tensor and its contractions in `qc_tensor`.
   3. [ ] Exact integrals over symmetry-adapted functions, stored in blocks.
   4. [ ] J/K from these blocks, so that the SCF doesn't need the plain tensor.

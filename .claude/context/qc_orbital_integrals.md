@@ -1,10 +1,10 @@
-<!-- synced: 29b7b57 -->
+<!-- synced: 2361886 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
-`FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`.
+`FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`, each made of `OrbitalSet`s (coefficients, energies, irreps).
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 
@@ -13,7 +13,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - `half_transform` — `HalfTransformed` keeps `(ij|rs)` (vectors: `B_rs,P`); `with_bra([p, q])` gives `OrbitalIntegrals`, which computes `(pq|rs)` for any range of pairs `rs`.
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
-  ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin, without regard to symmetry (no labels kept).
+  ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin and irrep.
   `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.
 - `benches/transform.rs` — criterion, `(ia|jb)`.
 
@@ -32,8 +32,13 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   anything, for `resolve`. Only `CoreSeparation` derives serde; the input form of the selection is `qc_calculation::FrozenCoreInput`.
 - The projector on the core has the rank of the core, so the rotated valence orbitals are exactly orthogonal to it. Their coupling to the core in F is neglected.
 
+- Rotations (semi-canonical, rotated core) are done per irrep, so degenerate orbitals of different irreps don't mix; elements of `F` and of the core projector between irreps are not used. Orbitals stay in
+  ascending energy, not grouped by irrep; only irreps are kept, not labels (σ and δ of one irrep may mix if degenerate).
+
 ## Verification
 
+- Irreps: tilted N2 (both separations) and tilted triplet O2 (semi-canonical, common, with and without core) against no symmetry: energies 1e-9, projectors 1e-8, no overlap with SCF orbitals of other irreps (1e-12);
+  K⁺ with irreps that are completely in the core. `(pq|rs)` over all orbitals of H2O, HCN and tilted N2 (2, 4, 8 irreps): below 1e-12 unless the product of irreps is the identity, and then the largest of each combination is above 1e-3.
 - Frozen core: energies in `qc_mp2`; here every error, both sides of every step of the standard table, orthonormality and diagonal Hamiltonian of both ways.
 - `semicanonical` (CH2, both ways): orthonormal, `F^σ` diagonal within both sets, β occupied space inside the α one.
 - H2O cc-pVDZ vs. PySCF 2.15.1 `ao2mo`, element by element with coefficients given by a formula (no arbitrary signs): below 5e-13 for elements up to 70 (tested 1e-12).
