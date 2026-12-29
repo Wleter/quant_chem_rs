@@ -23,7 +23,7 @@ use qc_utils::memory::{
 ///
 /// Larger batches read the packed integrals in longer runs, until their `N² · BATCH_SIZE` elements
 /// no longer fit in the cache.
-const BATCH_SIZE: usize = 16;
+pub(crate) const BATCH_SIZE: usize = 16;
 
 /// The integrals over basis functions that [`transform`] starts from.
 ///
@@ -276,7 +276,7 @@ pub(crate) fn transform_packed(packed: &[f64], p: MatrixRef<'_>, q: MatrixRef<'_
 /// `columns`, one after the other.
 ///
 /// `eri` has the rows of its lower triangle one after the other.
-fn gather_columns(eri: &[f64], n_pairs: usize, batch: Range<usize>, columns: &mut [f64]) {
+pub(crate) fn gather_columns(eri: &[f64], n_pairs: usize, batch: Range<usize>, columns: &mut [f64]) {
     let row = |kl: usize| &eri[kl * (kl + 1) / 2..][..=kl];
     // Up to the diagonal, a column is the row of the same pair.
     for (column, ij) in columns.chunks_exact_mut(n_pairs).zip(batch.clone()) {
@@ -317,10 +317,16 @@ mod tests {
         ao_basis,
         molecule,
     };
+    use qc_integral::EriBlocks;
     use qc_shell::{
         AoBasis,
         Shell,
         ShellKind,
+    };
+    use qc_symmetry::{
+        Irrep,
+        Symmetry,
+        SymmetryAdaptedBasis,
     };
     use qc_utils::assert_approx_eq;
 
@@ -330,6 +336,10 @@ mod tests {
         H2O_INTEGRALS,
     };
     use super::*;
+    use crate::{
+        BlockHalfTransformed,
+        OrbitalSet,
+    };
 
     /// Absolute tolerance against PySCF, in Eₕ. The largest deviation is below 5e-13, for elements
     /// of up to 70.
@@ -405,6 +415,24 @@ mod tests {
         for (position, (&computed, &expected)) in integrals.as_slice().iter().zip(H2O_INTEGRALS).enumerate() {
             assert_approx_eq!(abs => computed, expected, PYSCF_TOLERANCE, "element {position}");
         }
+    }
+
+    #[test]
+    fn test_symmetry_blocks_h2o_vs_pyscf() {
+        // The coefficients have no symmetry, so there is a single block.
+        let basis = h2o();
+        let sets = orbitals(basis.n_functions(), H2O_DIMS).map(|coefficients| OrbitalSet {
+            energies: vec![0.0; coefficients.ncols()],
+            irreps: vec![Irrep::IDENTITY; coefficients.ncols()],
+            coefficients,
+        });
+        let [p, q, r, s] = sets.each_ref();
+        let budget = MemoryBudget::unlimited();
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        let eri = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+        let half = BlockHalfTransformed::new(&eri, [r, s], &budget).unwrap();
+        let integrals = half.transform([p, q], &budget).unwrap();
+        assert_approx_eq!(abs iter => integrals.as_slice(), H2O_INTEGRALS, PYSCF_TOLERANCE);
     }
 
     #[test]

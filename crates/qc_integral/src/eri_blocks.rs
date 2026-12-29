@@ -192,6 +192,7 @@ impl<'a> EriBlocks<'a> {
         let pairs = self.pairs.blocks.iter().zip(&self.pairs.n_pairs);
         pairs.zip(&self.starts).map(|((blocks, &n_pairs), &start)| EriTriangle {
             pair_blocks: blocks,
+            n_pairs,
             values: &self.values[start..][..triangle_len(n_pairs)],
         })
     }
@@ -204,6 +205,8 @@ pub struct EriTriangle<'a> {
     /// The pairs, grouped by the irreps of their functions, in ascending [`start`](PairBlock::start)
     /// without gaps.
     pub pair_blocks: &'a [PairBlock],
+    /// The number of pairs.
+    pub n_pairs: usize,
     /// The elements with `pq ≥ rs`: row `pq` has `pq + 1` of them and begins at `pq(pq + 1)/2`.
     pub values: &'a [f64],
 }
@@ -601,6 +604,7 @@ mod tests {
                     }
                 }
                 assert_eq!(values.next(), None);
+                assert_eq!(triangle.n_pairs, pairs.len());
             }
             assert_eq!(stored.next(), None);
         }

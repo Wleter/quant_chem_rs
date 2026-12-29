@@ -279,6 +279,36 @@ impl OrbitalSet {
         self.energies.is_empty()
     }
 
+    /// Returns the orbitals sorted by their irreps, keeping the order of those with the same irrep.
+    ///
+    /// This is the order of the values of an [`IndexSpace`](qc_tensor::IndexSpace), which
+    /// [`BlockHalfTransformed`](crate::BlockHalfTransformed) requires.
+    #[must_use]
+    pub fn sorted_by_irrep(&self) -> Self {
+        let indices: Vec<usize> = self.by_irrep().into_values().flatten().collect();
+        self.select(&indices)
+    }
+
+    /// Returns the orbitals with the given `indices`, in this order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is not below the number of orbitals.
+    #[must_use]
+    pub fn select(&self, indices: &[usize]) -> Self {
+        Self {
+            coefficients: self.coefficients_of(indices),
+            energies: indices.iter().map(|&i| self.energies[i]).collect(),
+            irreps: indices.iter().map(|&i| self.irreps[i]).collect(),
+        }
+    }
+
+    /// Returns the coefficients of the orbitals with the given `indices`, in this order.
+    fn coefficients_of(&self, indices: &[usize]) -> Matrix {
+        let coefficients = &self.coefficients;
+        Matrix::from_fn(coefficients.nrows(), indices.len(), |mu, i| coefficients[(mu, indices[i])])
+    }
+
     /// Returns these orbitals, followed by those of `other`.
     fn followed_by(&self, other: &Self) -> Self {
         let (left, right) = (&self.coefficients, &other.coefficients);
@@ -311,7 +341,7 @@ impl OrbitalSet {
         let mut combinations = Vec::new();
         for (irrep, indices) in self.by_irrep() {
             let SymmetricEigen { values, vectors } = rotation(irrep, &indices)?;
-            let orbitals = Matrix::from_fn(n_functions, indices.len(), |mu, i| self.coefficients[(mu, indices[i])]);
+            let orbitals = self.coefficients_of(&indices);
             let combined = orbitals * vectors;
             for (column, energy) in values.into_iter().enumerate() {
                 let coefficients = combined.columns(column..column + 1).to_owned();

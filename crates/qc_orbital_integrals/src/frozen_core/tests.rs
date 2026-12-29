@@ -560,3 +560,18 @@ fn test_core_of_another_basis_panics() {
         let _ = CorrelatedOrbitals::new(&orbitals, &[0, 1, 2], &core);
     });
 }
+
+#[test]
+fn test_sorted_by_irrep() {
+    let [even, odd] = ["a′", "a″"].map(|label| label.parse::<qc_symmetry::SymmetryLabel>().unwrap().irrep());
+    let set = OrbitalSet {
+        coefficients: Matrix::from_fn(2, 5, |mu, i| (10 * mu + i) as f64),
+        energies: vec![-5.0, -4.0, -3.0, -2.0, -1.0],
+        irreps: vec![odd, even, odd, even, even],
+    };
+    let sorted = set.sorted_by_irrep();
+    assert_eq!(sorted.irreps, [even, even, even, odd, odd]);
+    assert_eq!(sorted.energies, [-4.0, -2.0, -1.0, -5.0, -3.0]);
+    let expected = Matrix::from_fn(2, 5, |mu, i| (10 * mu + [1, 3, 4, 0, 2][i]) as f64);
+    assert_eq!(sorted.coefficients, expected);
+}

@@ -136,10 +136,25 @@ impl MatrixMut<'_> {
     ///
     /// Panics if the inner dimensions differ or the product has another shape than this view.
     pub fn add_product(self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+        self.assert_shape_of_product("add", a, b);
+        multiply_into(self, faer::Accum::Add, factor, a, b);
+    }
+
+    /// Overwrites the viewed elements with `a · b`, without allocating the product.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner dimensions differ or the product has another shape than this view.
+    pub fn copy_from_product(self, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+        self.assert_shape_of_product("copy", a, b);
+        multiply_into(self, faer::Accum::Replace, 1.0, a, b);
+    }
+
+    fn assert_shape_of_product(&self, operation: &str, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         assert_eq!(
             (a.nrows(), a.ncols(), b.ncols()),
             (self.nrows(), b.nrows(), self.ncols()),
-            "cannot add the product of a {} × {} and a {} × {} matrix to a {} × {} matrix",
+            "cannot {operation} the product of a {} × {} and a {} × {} matrix to a {} × {} matrix",
             a.nrows(),
             a.ncols(),
             b.nrows(),
@@ -147,7 +162,6 @@ impl MatrixMut<'_> {
             self.nrows(),
             self.ncols()
         );
-        multiply_into(self, faer::Accum::Add, factor, a, b);
     }
 
     /// Adds `factor · aᵀ · a` to the viewed symmetric matrix, see [`Matrix::add_gram`].
@@ -312,6 +326,30 @@ mod tests {
         sum.clone_from(&start);
         sum.add_product(1.0, Matrix::zeros(3, 0).as_ref(), Matrix::zeros(0, 2).as_ref());
         assert_eq!(sum, start);
+    }
+
+    #[test]
+    fn test_copy_from_product() {
+        let a = Matrix::from_fn(2, 3, |i, j| (i + 2 * j) as f64);
+        let b = Matrix::from_fn(3, 4, |i, j| (3 * i) as f64 - j as f64);
+        // What was in the view before doesn't matter.
+        let mut product = Matrix::from_fn(2, 4, |_, _| f64::NAN);
+        product.as_mut().copy_from_product(a.as_ref(), b.as_ref());
+        assert_eq!(product, &a * &b);
+        // An empty sum is zero.
+        product
+            .as_mut()
+            .copy_from_product(Matrix::zeros(2, 0).as_ref(), Matrix::zeros(0, 4).as_ref());
+        assert_eq!(product, Matrix::zeros(2, 4));
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot copy the product")]
+    fn test_copy_from_product_shape_mismatch_panics() {
+        let a = Matrix::zeros(2, 3);
+        Matrix::zeros(3, 3)
+            .as_mut()
+            .copy_from_product(a.as_ref(), Matrix::zeros(3, 2).as_ref());
     }
 
     #[test]
