@@ -1,7 +1,7 @@
-<!-- synced: 905016d -->
+<!-- synced: 29b7b57 -->
 # qc_coupled_cluster
 
-CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
+CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` (not in the input yet, M11.15), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore` and any `EriSource`.
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_iteration`, `qc_matrix` (`EigenError`), `qc_operator` (overlap), `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_integral`, `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
@@ -14,6 +14,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `closed_shell` — the equations over spatial orbitals for RHF (D46), with own integrals and amplitudes over `Tensor4`; nothing of `spin_tensor` except `Space::of`.
 - `ladder` — sums over pairs of empty orbitals: `Ladder` for the closed shell (D47 B), `(ac|bd) ± (ad|bc)` over pairs `a ≥ b`, `c ≥ d`, products for `i ≥ j` only; `OpenShellLadder` (D51), αα and ββ as the antisymmetric
   half of it, αβ as a plain matrix. Both use `PairIntegrals` and compute integrals in parts with `for_each_pair`.
+- `restricted_open_shell` — RCCSD of Knowles et al. (D52) by projection: `CcsdEquations` with full Fock matrices over orbitals common to both spins (`RestrictedOpenOrbitals`), `project` on `S₊ T|0⟩ = 0`.
 - `ccsd` — public functions and the iteration, generic over the private traits `Equations` and `CcsdAmplitudes`.
 
 ## Conventions and invariants
@@ -27,6 +28,9 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   `W_mbej`, `⟨mb‖ej⟩` as `mejb`, `Y_mnej` as `mejn`; the result `iajb` is permuted once by `P(ij) P(ab)`. The names of exchanged indices in `equations` (`femb`, `mnfa`, `mjab`, `mnea`) are chosen so that same-spin blocks need no copy.
 - `X_mbej = t_j^f ⟨mb‖ef⟩` is used in `W_mbej` and, as a trace, in `F_ae`. Copies that remain: `⟨ef‖mb⟩` for `f` of spin down; a second order of it would take `6 o V³` more numbers, so it was not done.
 - The half-transformed integrals of a spin (`o N³/2` numbers) are not computed in parts if the budget is tight, as for the closed shell.
+- `rohf_rccsd`: the projector is orthogonal in the metric that counts each distinct amplitude once, in closed form for each group of related amplitudes (formulas in `project`, derived here). It needs the order closed, open, empty.
+  Update `t + P(r)/D` with `D` from the mean orbital energies of both spins: equal for all related amplitudes, so dividing keeps the restriction. `D` is limited to ≤ −0.3 Eₕ, the solution doesn't depend on it.
+  `CcsdEquations::numerators` with the full Fock matrices is the residual `r`; `within` holds `f_mi`, `f_ae`.
 - `W_abef` is never formed: `¼ τ τ ⟨mn‖ef⟩` is in `W_mnij` with 1/2, the `t_m^b` part in `Z_mbij`.
 - `closed_shell`: integrals dressed with T₁, `a → a − Σ_k t_k^a k` in the first and `i → i + Σ_c t_i^c c` in the second index of a pair. Dressed `vvov` and `vvvv` are
   never formed, their parts are in `τ` and `Z_kbij`. Terms `X_ij^ab + X_ji^ba` are computed once (`half_of_doubles`). The equations were derived here; Koch et al. is
@@ -50,6 +54,9 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Verification
 
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
+- `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `GCCSD`, projected with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
+  energies (D55). `project`: no part raised by `S₊` (plain sum), orthogonal, idempotent. Closed shell = RHF, no closed orbitals = `rohf_ccsd`, H2 with a distant H.
+  Iterations at 1e-10 / 1e-11, `rohf_ccsd` / `rohf_rccsd`: OH 19 / 14, at 2.75, 3.66 and 5 bohr 25 / 18, 29 / 30, 35 / 31, CH2 18 / 16, O2 17 / 16, N 12 / 10; same time per iteration.
 - `integrals` vs. every term transformed on its own by `transform` (1e-13), exact and Cholesky, also without occupied or empty orbitals of a spin.
 - `ladder` vs. the plain contraction (1e-12), closed and open shell (there against `SpinSum::add_product` with all `⟨ef‖ab⟩`), also without occupied or empty orbitals; the same integrals for every budget, exact and Cholesky.
 - `closed_shell` vs. `CcsdEquations::unrestricted`: energy, norms and new amplitudes (1e-13) for first-order and irregular amplitudes, 1–3 occupied orbitals.

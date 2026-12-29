@@ -1,8 +1,8 @@
-<!-- synced: 67e5410 -->
+<!-- synced: 29b7b57 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), and the frozen core (D17, D35):
-`FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`.
+`FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`.
 
 **Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_operator`, `qc_symmetry`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
@@ -14,6 +14,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
   ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin, without regard to symmetry (no labels kept).
+  `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.
 - `benches/transform.rs` — criterion, `(ia|jb)`.
 
 ## Conventions and invariants
