@@ -32,6 +32,7 @@ pub use block_tensor::{
     BlockTensor,
     LabelledBlocks,
     LabelledBlocksMut,
+    SubBlock,
 };
 pub use contraction::add_contraction;
 pub use index_space::IndexSpace;

@@ -5,7 +5,8 @@
 //! Each of the four indices has its own set of orbitals, for example occupied and empty ones, so a
 //! method computes only the blocks that it needs. [`HalfTransformed`] does the first half of the
 //! work once for several blocks. [`BlockHalfTransformed`] does both halves without the integrals
-//! that vanish by the symmetry of the molecule, and gives tensors in symmetry blocks.
+//! that vanish by the symmetry of the molecule, and gives tensors in symmetry blocks. A
+//! [`BlockSource`] gives such tensors from any form of the integrals.
 //!
 //! [`CorrelatedOrbitals`] are the occupied and empty orbitals of a Hartree–Fock solution, without
 //! those of a [`FrozenCore`]. The core consists of orbitals of the free atoms, chosen by a
@@ -17,11 +18,13 @@
 //! `(pq|rs) = ∫∫ φ_p(1) φ_q(1) r₁₂⁻¹ φ_r(2) φ_s(2)`.
 
 mod block_half_transform;
+mod block_source;
 mod frozen_core;
 mod half_transform;
 mod transform;
 
 pub use block_half_transform::BlockHalfTransformed;
+pub use block_source::BlockSource;
 pub use frozen_core::{
     CoreSelection,
     CoreSeparation,

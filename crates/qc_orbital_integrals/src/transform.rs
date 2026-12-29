@@ -137,7 +137,18 @@ pub fn transform<'a>(
     orbitals: [&Matrix; 4],
     budget: &MemoryBudget,
 ) -> Result<Tensor4, MemoryError> {
-    let eri = eri.into();
+    let mut integrals = Tensor4::zeros(orbitals.map(Matrix::ncols), budget, "transformed integrals")?;
+    transform_into(eri.into(), orbitals, budget, integrals.as_mut_slice())?;
+    Ok(integrals)
+}
+
+/// Writes the integrals of [`transform`] to `integrals`, zeros in the order of [`Tensor4`].
+pub(crate) fn transform_into(
+    eri: EriSource<'_>,
+    orbitals: [&Matrix; 4],
+    budget: &MemoryBudget,
+    integrals: &mut [f64],
+) -> Result<(), MemoryError> {
     let n = eri.basis().n_functions();
     for (name, coefficients) in ["p", "q", "r", "s"].iter().zip(orbitals) {
         assert_eq!(
@@ -146,14 +157,13 @@ pub fn transform<'a>(
             "the coefficients of the orbitals {name} must have one row for each of the {n} basis functions"
         );
     }
-    let mut integrals = Tensor4::zeros(orbitals.map(Matrix::ncols), budget, "transformed integrals")?;
-    if n > 0 && !integrals.as_slice().is_empty() {
-        match eri {
-            EriSource::Exact(eri) => transform_exact(eri, orbitals, budget, integrals.as_mut_slice())?,
-            EriSource::Factorized(factors) => transform_factorized(factors, orbitals, budget, integrals.as_mut_slice())?,
-        }
+    if n == 0 || integrals.is_empty() {
+        return Ok(());
     }
-    Ok(integrals)
+    match eri {
+        EriSource::Exact(eri) => transform_exact(eri, orbitals, budget, integrals),
+        EriSource::Factorized(factors) => transform_factorized(factors, orbitals, budget, integrals),
+    }
 }
 
 /// Writes the integrals `(pq|rs)` to `integrals`, in the order of [`Tensor4`]. There must be at

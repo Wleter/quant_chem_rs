@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use qc_integral::{
     EriBlocks,
+    EriTriangle,
     PairBlock,
 };
 use qc_matrix::{
@@ -154,9 +155,7 @@ impl<'a> BlockHalfTransformed<'a> {
         let halves: Vec<Half> = eri
             .triangles()
             .map(|triangle| {
-                let first = triangle.pair_blocks.first().expect("a product is that of some pair");
-                let [p, q] = [first.p, first.q].map(|x| eri.irreps()[x].0);
-                let (product, n_pairs) = (p * q, triangle.n_pairs);
+                let (product, n_pairs) = (product(eri, &triangle), triangle.n_pairs);
                 let start = len;
                 len += n_pairs * orbitals.n_pairs(product);
                 Half {
@@ -202,6 +201,22 @@ impl<'a> BlockHalfTransformed<'a> {
         })
     }
 
+    /// Returns how many numbers [`new`](Self::new) stores for the pairs `rs` of the orbitals in
+    /// `ket`.
+    pub fn size(eri: &EriBlocks<'_>, ket: [&OrbitalSet; 2]) -> usize {
+        let [r, s] = ket.map(|set| IndexSpace::from_irreps(&set.irreps));
+        let n_orbital_pairs = |product: Irrep| -> usize {
+            let pairs = r.blocks().iter().flat_map(|r| s.blocks().iter().map(move |s| (r, s)));
+            pairs
+                .filter(|((irrep_r, _), (irrep_s, _))| *irrep_r * *irrep_s == product)
+                .map(|((_, n_r), (_, n_s))| n_r * n_s)
+                .sum()
+        };
+        eri.triangles()
+            .map(|triangle| triangle.n_pairs * n_orbital_pairs(product(eri, &triangle)))
+            .sum()
+    }
+
     /// Returns the integrals `(pq|rs)` with the orbitals `p` and `q` in `bra`.
     ///
     /// The tensor has the pairs `pq` as rows and `rs` as columns. The space of an index is
@@ -239,6 +254,12 @@ impl<'a> BlockHalfTransformed<'a> {
         }
         Ok(integrals)
     }
+}
+
+/// Returns the product of the irreps of the functions in each pair of `triangle`.
+fn product(eri: &EriBlocks<'_>, triangle: &EriTriangle<'_>) -> Irrep {
+    let pair = triangle.pair_blocks.first().expect("a product is that of some pair");
+    eri.irreps()[pair.p].0 * eri.irreps()[pair.q].0
 }
 
 /// Two sets of orbitals and the order of their pairs in the rows or columns of a [`BlockTensor`].

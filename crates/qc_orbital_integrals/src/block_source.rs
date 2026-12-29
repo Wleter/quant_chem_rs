@@ -1,0 +1,115 @@
+//! Integrals over orbitals in symmetry blocks from any form of the integrals over functions.
+
+use qc_integral::{
+    EriBlocks,
+    EriFactors,
+    EriTensor,
+};
+use qc_matrix::Matrix;
+use qc_symmetry::Irrep;
+use qc_tensor::{
+    BlockTensor,
+    IndexSpace,
+};
+use qc_utils::memory::{
+    MemoryBudget,
+    MemoryError,
+};
+
+use crate::transform::transform_into;
+use crate::{
+    BlockHalfTransformed,
+    EriSource,
+    OrbitalSet,
+};
+
+/// The integrals over functions from which methods with symmetry blocks start.
+///
+/// References to [`EriBlocks`], [`EriTensor`] and [`EriFactors`] and an [`EriSource`] convert to
+/// it, so all can be passed directly to functions that take `impl Into<BlockSource>`.
+#[derive(Clone, Copy, Debug)]
+pub enum BlockSource<'a> {
+    /// All integrals that don't vanish by symmetry.
+    Blocks(&'a EriBlocks<'a>),
+    /// Integrals over the basis functions, without use of the symmetry. Tensors over orbitals are
+    /// then a single block.
+    Plain(EriSource<'a>),
+}
+
+impl BlockSource<'_> {
+    /// Returns `orbitals` in the form that [`transform`](Self::transform) needs: sorted by irrep
+    /// for [`Blocks`](Self::Blocks), and in the same order but all with [`Irrep::IDENTITY`] for
+    /// [`Plain`](Self::Plain).
+    ///
+    /// The orbital energies stay with their orbitals. Those of an irrep are consecutive, in the
+    /// order of the blocks of an [`IndexSpace`].
+    #[must_use]
+    pub fn arranged(self, orbitals: &OrbitalSet) -> OrbitalSet {
+        match self {
+            Self::Blocks(_) => orbitals.sorted_by_irrep(),
+            Self::Plain(_) => OrbitalSet {
+                irreps: vec![Irrep::IDENTITY; orbitals.len()],
+                ..orbitals.clone()
+            },
+        }
+    }
+
+    /// Returns the integrals `(pq|rs)` over the given sets of orbitals, with the pairs `pq` as rows
+    /// and `rs` as columns.
+    ///
+    /// The orbitals of each set have to be [`arranged`](Self::arranged), or a part of such a set.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryError`] if the result and the intermediate quantities don't fit in
+    /// `budget`, see [`BlockHalfTransformed::new`] and [`transform`](crate::transform). Only the
+    /// second one splits the work to fit.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the orbitals are not arranged, or if the coefficients of a set don't have one row
+    /// per basis function.
+    pub fn transform(self, orbitals: [&OrbitalSet; 4], budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
+        let [p, q, r, s] = orbitals;
+        match self {
+            Self::Blocks(eri) => BlockHalfTransformed::new(eri, [r, s], budget)?.transform([p, q], budget),
+            Self::Plain(eri) => {
+                assert!(
+                    orbitals
+                        .iter()
+                        .all(|set| set.irreps.iter().all(|&irrep| irrep == Irrep::IDENTITY)),
+                    "integrals over basis functions give a single block, so the orbitals must have no irreps"
+                );
+                let [p, q, r, s] = orbitals.map(|set| IndexSpace::from_irreps(&set.irreps));
+                let mut integrals = BlockTensor::zeros(&[p, q], &[r, s], budget, "transformed integrals")?;
+                let coefficients: [&Matrix; 4] = orbitals.map(|set| &set.coefficients);
+                transform_into(eri, coefficients, budget, integrals.as_mut_slice())?;
+                Ok(integrals)
+            }
+        }
+    }
+}
+
+impl<'a> From<&'a EriBlocks<'a>> for BlockSource<'a> {
+    fn from(eri: &'a EriBlocks<'a>) -> Self {
+        Self::Blocks(eri)
+    }
+}
+
+impl<'a> From<EriSource<'a>> for BlockSource<'a> {
+    fn from(eri: EriSource<'a>) -> Self {
+        Self::Plain(eri)
+    }
+}
+
+impl<'a> From<&'a EriTensor<'a>> for BlockSource<'a> {
+    fn from(eri: &'a EriTensor<'a>) -> Self {
+        Self::Plain(eri.into())
+    }
+}
+
+impl<'a> From<&'a EriFactors<'a>> for BlockSource<'a> {
+    fn from(factors: &'a EriFactors<'a>) -> Self {
+        Self::Plain(factors.into())
+    }
+}

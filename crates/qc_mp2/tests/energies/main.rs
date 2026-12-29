@@ -20,10 +20,12 @@ use qc_hartree_fock::{
     uhf,
 };
 use qc_integral::{
+    EriBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
+    BlockJk,
     FactorizedJk,
     InCoreJk,
 };
@@ -55,7 +57,11 @@ use qc_shell::{
     Shell,
     ShellKind,
 };
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    PlanarSymmetry,
+    Symmetry,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::assert_approx_eq;
 use qc_utils::memory::{
     MemoryBudget,
@@ -430,6 +436,108 @@ fn test_cholesky_converges_to_exact_integrals() {
             }
         }
     }
+}
+
+/// The core of the 1s orbitals of C and O or of none.
+fn cores(system: &ScfSystem<'_>) -> [FrozenCore; 3] {
+    let budget = MemoryBudget::unlimited();
+    [
+        (CoreSelection::None, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Rotated),
+    ]
+    .map(|(selection, separation)| FrozenCore::new(system, &selection, separation, &budget).unwrap())
+}
+
+#[test]
+fn test_blocks_vs_plain_integrals() {
+    let all_parts = |energy: Mp2Energy| [energy.same_spin, energy.opposite_spin, energy.singles];
+    let plane = |normal| Symmetry::Planar(PlanarSymmetry::new([0.0; 3], normal));
+    for (name, reference, basis_json, symmetry, n_irreps) in [
+        ("H2O", &H2O_CC_PVDZ, CC_PVDZ, None, 2),
+        ("H2O without symmetry", &H2O_STO_3G, STO_3G, Some(Symmetry::None), 1),
+        ("OH", &OH_CC_PVDZ, CC_PVDZ_HCNO, Some(plane([1.0, 0.0, 0.0])), 2),
+        ("O2", &O2_CC_PVDZ, CC_PVDZ_HCNO, None, 8),
+    ] {
+        let (molecule, basis) = reference.system(basis_json);
+        let symmetry = symmetry.unwrap_or_else(|| Symmetry::detect(&molecule, &basis));
+        let (system, mut plain) = setup(&molecule, &basis, &symmetry);
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let budget = MemoryBudget::unlimited();
+        let mut blocks = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget).unwrap());
+        assert_eq!(blocks.eri().irreps().len(), n_irreps, "{name}");
+
+        // From the same orbitals, so that only the integrals differ.
+        let unrestricted = uhf(&system, &mut blocks, &UhfSettings::new(TIGHT)).unwrap();
+        let energy = uhf_mp2(&unrestricted, &FrozenCore::none(), blocks.eri(), &budget).unwrap();
+        reference.check(name, unrestricted.energy, energy);
+        let restricted_open = rohf(&system, &mut blocks, &RohfSettings::new(TIGHT)).unwrap();
+        let restricted_open = restricted_open.with_fock_matrices(&system, &mut plain);
+        for core in cores(&system) {
+            let pairs = [
+                (
+                    uhf_mp2(&unrestricted, &core, blocks.eri(), &budget).unwrap(),
+                    uhf_mp2(&unrestricted, &core, plain.eri(), &budget).unwrap(),
+                ),
+                (
+                    rohf_mp2(&restricted_open, &core, blocks.eri(), &budget).unwrap(),
+                    rohf_mp2(&restricted_open, &core, plain.eri(), &budget).unwrap(),
+                ),
+            ];
+            for (blocks, plain) in pairs {
+                check_parts(name, blocks, all_parts(plain), 1e-12);
+            }
+        }
+        if molecule.multiplicity() == 1 {
+            let restricted = rhf(&system, &mut blocks, &ScfSettings::new(TIGHT)).unwrap();
+            for core in cores(&system) {
+                let plain = rhf_mp2(&restricted, &core, plain.eri(), &budget).unwrap();
+                let blocks = rhf_mp2(&restricted, &core, blocks.eri(), &budget).unwrap();
+                check_parts(name, blocks, all_parts(plain), 1e-12);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_blocks_in_parts() {
+    // 4 occupied and 2 empty orbitals are even, one occupied one is odd.
+    let (water, basis) = H2O_STO_3G.system(STO_3G);
+    let symmetry = Symmetry::detect(&water, &basis);
+    let system = ScfSystem::new(&water, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+    let mut jk = BlockJk::new(eri);
+    let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
+    let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+    let none = FrozenCore::none();
+    // 6 even and 1 odd function give 22 even and 6 odd pairs. For the pairs jb of all j these are
+    // 22 · 8 + 6 · 2 half-transformed and 8 · 8 + 2 · 2 integrals, and for a single even orbital j
+    // 22 · 2 and 8 · 2.
+    let (all, one) = (8 * (22 * 8 + 6 * 2 + 8 * 8 + 2 * 2), 8 * (22 * 2 + 8 * 2));
+    let mut expected = None;
+    for limit in [all, all - 1, all / 2, one] {
+        let budget = MemoryBudget::new(limit);
+        let energies = [
+            rhf_mp2(&restricted, &none, jk.eri(), &budget).unwrap(),
+            uhf_mp2(&unrestricted, &none, jk.eri(), &budget).unwrap(),
+        ];
+        assert_eq!(budget.used(), 0);
+        let expected = *expected.get_or_insert(energies);
+        for (energy, expected) in energies.into_iter().zip(expected) {
+            check_parts(
+                &format!("{limit} bytes"),
+                energy,
+                [expected.same_spin, expected.opposite_spin, expected.singles],
+                1e-14,
+            );
+        }
+    }
+    let error = rhf_mp2(&restricted, &none, jk.eri(), &MemoryBudget::new(one - 1)).unwrap_err();
+    assert!(
+        matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),
+        "{error:?}"
+    );
 }
 
 #[test]

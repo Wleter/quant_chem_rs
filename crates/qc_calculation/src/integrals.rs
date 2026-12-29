@@ -25,7 +25,10 @@ use qc_jk::{
     JkBuilder,
 };
 use qc_molecule::Molecule;
-use qc_orbital_integrals::EriSource;
+use qc_orbital_integrals::{
+    BlockSource,
+    EriSource,
+};
 use qc_shell::AoBasis;
 use qc_symmetry::SymmetryAdaptedBasis;
 use qc_utils::file_hash::file_sha256;
@@ -76,8 +79,8 @@ pub struct IntegralsInput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegralStorage {
-    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Hartree–Fock without
-    /// correlation stores only those that don't vanish by symmetry, down to an eighth of them.
+    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Hartree–Fock and
+    /// MP2 store only those that don't vanish by symmetry, down to an eighth of them.
     #[default]
     Exact,
     /// A Cholesky decomposition, which approximates the integrals to a given accuracy with fewer
@@ -269,12 +272,12 @@ impl Integrals<BasisSet> {
 impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
-    /// Exact integrals are held in the symmetry blocks of `adapted`, unless a transformation to
-    /// orbitals is to follow (`with_transformation`), which takes them over the basis functions.
+    /// Exact integrals are held in the symmetry blocks of `adapted`, unless a coupled-cluster
+    /// calculation is to follow (`for_coupled_cluster`), which takes them over the basis functions.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        with_transformation: bool,
+        for_coupled_cluster: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary), Box<dyn Error>> {
         let basis = adapted.basis();
@@ -295,7 +298,7 @@ impl Integrals<AoBasis> {
             (ComputedIntegrals::Factorized(FactorizedJk::new(factors)), summary)
         };
         Ok(match self {
-            &Self::Exact { schwarz_threshold } if with_transformation => {
+            &Self::Exact { schwarz_threshold } if for_coupled_cluster => {
                 let eri = EriTensor::compute(basis, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
                 (ComputedIntegrals::Exact(InCoreJk::new(eri)), summary)
@@ -322,7 +325,7 @@ impl Integrals<AoBasis> {
 pub(crate) enum ComputedIntegrals<'a> {
     /// Over the basis functions.
     Exact(InCoreJk<'a>),
-    /// Over symmetry-adapted functions, which can't be transformed to orbitals.
+    /// Over symmetry-adapted functions, in symmetry blocks.
     Blocks(Box<BlockJk<'a>>),
     Factorized(FactorizedJk<'a>),
 }
@@ -337,7 +340,16 @@ impl<'a> ComputedIntegrals<'a> {
         }
     }
 
-    /// Returns the integrals for the transformation to orbitals.
+    /// Returns the integrals for MP2.
+    pub(crate) fn blocks(&self) -> BlockSource<'_> {
+        match self {
+            Self::Exact(jk) => jk.eri().into(),
+            Self::Blocks(jk) => jk.eri().into(),
+            Self::Factorized(jk) => jk.factors().into(),
+        }
+    }
+
+    /// Returns the integrals for coupled cluster.
     ///
     /// # Panics
     ///
@@ -345,7 +357,7 @@ impl<'a> ComputedIntegrals<'a> {
     pub(crate) fn eri(&self) -> EriSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
-            Self::Blocks(_) => panic!("the integrals were computed without the transformation to orbitals"),
+            Self::Blocks(_) => panic!("the integrals were not computed for coupled cluster"),
             Self::Factorized(jk) => jk.factors().into(),
         }
     }

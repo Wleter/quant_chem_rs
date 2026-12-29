@@ -136,6 +136,38 @@ impl BlockTensor {
         })
     }
 
+    /// Returns the number of elements of a tensor with the given indices, without making it.
+    pub fn size(rows: &[IndexSpace], columns: &[IndexSpace]) -> usize {
+        Layout::new(rows.to_vec(), columns.to_vec()).len()
+    }
+
+    /// Returns the stored elements in parts in which every index has a single irrep.
+    pub fn sub_blocks(&self) -> impl Iterator<Item = SubBlock<'_>> {
+        self.layout.sub_blocks().map(|irreps| self.sub_block(&irreps))
+    }
+
+    /// Returns the elements for one irrep of each index, given by its position in
+    /// [`IndexSpace::blocks`], for the indices of the rows first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the elements vanish by symmetry, or if there is not one existing position for each
+    /// index.
+    pub fn sub_block(&self, irreps: &[usize]) -> SubBlock<'_> {
+        let n_irreps: Vec<usize> = self.layout.spaces().map(|space| space.blocks().len()).collect();
+        assert!(
+            irreps.len() == n_irreps.len() && irreps.iter().zip(&n_irreps).all(|(irrep, n)| irrep < n),
+            "the irreps {irreps:?} don't fit indices with {n_irreps:?} irreps"
+        );
+        let mut strides = Vec::with_capacity(irreps.len());
+        let start = self.layout.locate(irreps, &mut strides);
+        SubBlock {
+            irreps: irreps.to_vec(),
+            values: &self.values[start..],
+            strides,
+        }
+    }
+
     /// Returns a view of the tensor with its indices named by the letters of `labels`, those of the
     /// rows first.
     ///
@@ -162,6 +194,22 @@ impl BlockTensor {
             layout: &self.layout,
         }
     }
+}
+
+/// The elements of a [`BlockTensor`] for one irrep of each index, made by
+/// [`BlockTensor::sub_blocks`] or [`BlockTensor::sub_block`].
+#[derive(Clone, Debug)]
+pub struct SubBlock<'a> {
+    /// The irrep of each index as the position in [`IndexSpace::blocks`], for the indices of the
+    /// rows first.
+    pub irreps: Vec<usize>,
+    /// The elements, from the first one of the sub-block on. The index with the number `n` within
+    /// its irrep is at `n` times its stride, added up for all indices. Elements of other sub-blocks
+    /// lie between and behind them.
+    pub values: &'a [f64],
+    /// The distance between neighbours for each index. It is 1 for the first index if there are
+    /// rows.
+    pub strides: Vec<usize>,
 }
 
 fn axes(layout: &Layout, labels: &str) -> Vec<Axis> {
@@ -296,6 +344,52 @@ pub(crate) mod tests {
             let sizes = tensor.matrices().map(|(_, matrix)| matrix.nrows() * matrix.ncols());
             assert_eq!(sizes.sum::<usize>(), allowed);
         }
+    }
+
+    #[test]
+    fn test_sub_blocks() {
+        // Each element is the number of its position in the documented order.
+        let (rows, columns) = (
+            [space(&[2, 1, 0, 1]), space(&[1, 2])],
+            [space(&[1, 1, 2]), space(&[3, 0, 0, 2])],
+        );
+        let mut tensor = BlockTensor::zeros(&rows, &columns, &MemoryBudget::unlimited(), "test").unwrap();
+        assert_eq!(BlockTensor::size(&rows, &columns), tensor.as_slice().len());
+        let mut expected = std::collections::BTreeMap::new();
+        let mut n = 0.0;
+        for_each_element(&mut tensor, [&rows, &columns], |indices, value| {
+            n += 1.0;
+            *value = n;
+            expected.insert(indices.to_vec(), n);
+        });
+        let spaces: Vec<&IndexSpace> = rows.iter().chain(&columns).collect();
+        for block in tensor.sub_blocks() {
+            let irreps = block.irreps.iter().zip(&spaces);
+            let (starts, dims): (Vec<usize>, Vec<usize>) = irreps
+                .map(|(&irrep, space)| {
+                    let before = space.blocks()[..irrep].iter().map(|&(_, dim)| dim);
+                    (before.sum::<usize>(), space.blocks()[irrep].1)
+                })
+                .unzip();
+            for number in 0..dims.iter().product() {
+                let (mut rest, mut position, mut indices) = (number, 0, Vec::new());
+                for ((&start, &dim), &stride) in starts.iter().zip(&dims).zip(&block.strides) {
+                    indices.push(start + rest % dim);
+                    position += rest % dim * stride;
+                    rest /= dim;
+                }
+                assert_eq!(expected.remove(&indices), Some(block.values[position]), "{indices:?}");
+            }
+        }
+        assert!(expected.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "vanish by symmetry")]
+    fn test_vanishing_sub_block_panics() {
+        let space = [space(&[2, 1])];
+        let tensor = BlockTensor::zeros(&space, &space, &MemoryBudget::unlimited(), "test").unwrap();
+        tensor.sub_block(&[0, 1]);
     }
 
     #[test]

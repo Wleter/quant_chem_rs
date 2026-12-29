@@ -393,6 +393,11 @@ impl Correlation {
         Ok(core)
     }
 
+    /// Returns whether the method is a coupled-cluster one.
+    pub(crate) fn is_coupled_cluster(&self) -> bool {
+        matches!(self.method, MethodSettings::Ccsd { .. })
+    }
+
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
     /// over the basis functions, within the memory `budget`. Returns it in Eₕ with its details.
     pub(crate) fn energy(
@@ -408,11 +413,11 @@ impl Correlation {
         match &self.method {
             MethodSettings::Mp2 => {
                 let energy = finite(match reference {
-                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.eri(), budget)?,
-                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.eri(), budget)?,
+                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.blocks(), budget)?,
+                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.blocks(), budget)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
-                        rohf_mp2(&reference, core, integrals.eri(), budget)?
+                        rohf_mp2(&reference, core, integrals.blocks(), budget)?
                     }
                 })?;
                 let summary = CorrelationSummary {

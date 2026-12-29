@@ -283,8 +283,11 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals()
-                .compute(&adapted, self.correlation().is_some(), self.memory())
+            self.integrals().compute(
+                &adapted,
+                self.correlation().is_some_and(|correlation| correlation.is_coupled_cluster()),
+                self.memory(),
+            )
         })?;
         output.warnings.extend(integrals.warning());
         output.integrals = Some(integrals);
@@ -988,9 +991,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_only_energies_include_correlation() {
-        // Cholesky vectors are the same with and without correlation, so the results are equal bit
-        // for bit. Exact integrals are held in another form for the transformation to orbitals.
-        let switches = "integrals: { storage: 'cholesky' }, output: { energy_components: true }";
+        let switches = "output: { energy_components: true }";
         let plain = run(&input(H2O, "cc-pvdz_h_o", switches));
         let correlated = run(&input(
             H2O,
@@ -1291,11 +1292,12 @@ pub(crate) mod tests {
         assert_eq!(integrals.memory_bytes, 8 * 406 * integrals.n_vectors.unwrap());
 
         // 18 functions are a′ and 6 are a″, which gives 192 even and 108 odd pairs. Without
-        // symmetry there are 300 pairs, and so there are for the transformation to orbitals.
+        // symmetry there are 300 pairs, and so there are for coupled cluster.
         for (extra, n_elements) in [
             ("", 192 * 193 / 2 + 108 * 109 / 2),
             ("symmetry: 'none'", 300 * 301 / 2),
-            ("correlation: { method: 'mp2' }", 300 * 301 / 2),
+            ("correlation: { method: 'mp2' }", 192 * 193 / 2 + 108 * 109 / 2),
+            ("correlation: { method: 'ccsd' }", 300 * 301 / 2),
         ] {
             let exact = run(&input(H2O, "cc-pvdz_h_o", extra)).integrals.unwrap();
             assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None), "{extra}");
@@ -1305,7 +1307,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_exact_integrals_memory_error() {
-        for extra in ["", "correlation: { method: 'mp2' }"] {
+        for extra in ["", "correlation: { method: 'ccsd' }"] {
             let output = run(&input(H2O, "cc-pvdz_h_o", &format!("memory: [1, 'KiB'], {extra}")));
             assert_eq!((output.status, &output.integrals), (Status::Failed, &None), "{extra}");
             let error = output.error.unwrap();
