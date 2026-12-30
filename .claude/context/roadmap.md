@@ -97,7 +97,7 @@ changes are noted as `Deviation: <what and why>`.
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 | D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
 | D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors decided after M15.6 (2026-12-30) |
-| D68 | Π states with `m = ±1`: input entry, default, correlated methods | M15.10 | open |
+| D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); open: input entry and default |
 
 | Milestone | Status |
 |-----------|--------|
@@ -164,6 +164,7 @@ Next milestone (author), before M12. Not started.
   - `BlockJk`, `FactorizedBlockJk`: SCF matrices stay real, the block of `±m` is that of the x functions. Densities without axial symmetry (stability analysis) are split into the parts even and odd under the reflection; each is
     real in the functions `χ`, up to a common `i`.
   - `OrbitalSet`, frozen core: a pair πx, πy becomes `±m`, both columns with the coefficients of the x function (signs of y are arbitrary). Rotations for `m ≥ 0`, copied to `−m`; σ and δ then don't mix.
+  - Open shells: indices are orbitals or conjugates, so that 8 and 9 also hold for D68; consider it already for the interface of 1, 4 and 5.
   - MP2, CCSD: contractions stay as written. To adapt: traces (`subtract_trace`, `add_trace`), order of the pairs `cd` in `block_ladder` (the conjugate of a stored pair can be stored the other way round, a sign for antisymmetric pairs),
     sums over pairs of energies, `projection` of RCCSD (an open orbital as hole and particle). Plain scalar products of amplitudes stay right because of `m → −m`.
 - **Risk:** small blocks. He2 has 46 functions in 10 irreps, overhead may cancel the gain; N2 and CO in large basis sets should gain most.
@@ -177,9 +178,10 @@ Next milestone (author), before M12. Not started.
   5. [ ] MP2: first complete energies.
   6. [ ] Closed-shell CCSD with its ladder. Benchmark, then the author decides whether to continue and D67.
   7. [ ] Cholesky and fitted vectors, their J/K and transformation.
-  8. [ ] UHF and ROHF-UCCSD.
-  9. [ ] RCCSD.
-  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66). Needs D68 first.
+  8. [ ] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
+     Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals.
+  9. [ ] RCCSD, likewise.
+  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry

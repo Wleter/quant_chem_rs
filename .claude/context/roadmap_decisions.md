@@ -429,16 +429,21 @@ Report memory and time in M14.6. The alternative was without the pair order.
 - **D66 Open-shell Π states** — decided: an option, real πx/πy with the plane as now, or `m = ±1`. Claude had recommended only πx/πy for now. Consequences: D68.
 - **D67 `±M` stored once for tensors over orbitals too** — decided: to be decided after the benchmark of M15.6. Up to 1.6 times less memory, but every contraction changes. Integrals over functions and vectors have it from the start.
 
-### D68 Π states with `m = ±1` — open, before M15.10
+### D68 Π states with `m = ±1` — orbitals and correlated methods decided: A, general equations (author, 2026-12-30); input entry open, before M15.10
 A single electron in `χ_+1` has a density with axial symmetry, so the full linear symmetry and `Λ` are kept, unlike with πx. It is another Hartree–Fock solution, whose energy can differ from that with πx.
-- **The problem:** exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m`, and the orbitals `+m` and `−m` get different radial parts. The conjugate of an orbital is then no orbital, and what D64 rests on fails for
-  tensors over orbitals: `[pq|rs]` of orbitals and their conjugates loses the swap of one pair, and `m → −m` is no symmetry. Integrals over functions, J/K and the SCF in blocks of `m` are not affected (J/K needs `D_+m ≠ D_−m`).
-- **Options for the orbitals:**
-  - **A.** Different orbitals for `+m` and `−m`, the true UHF/ROHF solution. MP2 and CCSD then need equations without the swap, a large rework, or are not offered for it.
-  - **B.** The same radial parts, with `F` averaged over `±m`. All of M15 works unchanged, but the energy is not the lowest one of its kind, orbitals don't fulfil the Hartree–Fock equations exactly
-    (singles in MP2 and CCSD as for ROHF).
-  - Not evaluated numerically yet: energies of πx, A and B for OH and NO, with CCSD where possible. Do this before asking.
-- **Also open:** name and place of the input entry, and its default (πx/πy keeps present results).
+Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m` and the orbitals `+m` and `−m` get different radial parts.
+- **Decided:** different orbitals for `+m` and `−m` (the true UHF/ROHF solution), also in MP2 and CCSD. The open-shell codes are written for this general case, and where the radial parts are the same they share data, so that
+  the common case gets neither slower nor larger. Rejected: the same radial parts with `F` averaged over `±m` (not the lowest energy, orbitals don't fulfil the Hartree–Fock equations).
+- **How (sketch, derived by hand, not tested):** an index of a tensor is an orbital or the conjugate of one; a sum always joins the two kinds. With the same radial parts the conjugate of orbital `m` is the orbital `−m`, which is D64, and
+  tensors that then agree are stored once and used under both names. Otherwise `⟨pq|rs⟩ = ⟨qp|sr⟩ = ⟨rs|pq⟩` remain (all numbers are real), and only the swap within one pair, `(pq|rs) = (qp|rs)`, is lost. Then:
+  - Stanton's equations hold as published, they are for general spin orbitals. The antisymmetric pairs of the ladder and its symmetric matrices stay.
+  - `(ov|ov)` and `(ov|vo)` become two different classes, `o²V²` numbers more. `(vv|ov)` and `(oo|ov)` have both orders of the first pair already. Every place that uses one class for another has to be checked.
+  - Closed shells always have the same radial parts, so `closed_shell` is not affected.
+  - `±M` can't be stored once for tensors over such orbitals (D67).
+  - Hartree–Fock: density matrices over basis functions become Hermitian, with an antisymmetric imaginary part that enters `K` but not `J`. This concerns `Orbitals`, `Density`, `JkBuilder`, properties, stability and stored densities of
+    scans, or they work in blocks of `m`, where all is real. To be designed before M15.10; possibly larger than the change in CCSD.
+- **Check first:** energies with πx and `m = 1` for OH and NO, Hartree–Fock and CCSD, by a prototype with complex orbitals (PySCF's GHF/GCCSD if suitable), also as reference values.
+- **Open:** name and place of the input entry, and its default (πx/πy keeps present results).
 
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
