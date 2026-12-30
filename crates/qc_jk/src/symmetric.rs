@@ -58,6 +58,14 @@ pub(crate) fn packed_over(density: &Matrix, pairs: impl Iterator<Item = (usize, 
         .collect()
 }
 
+/// Writes the elements `packed` over the given `pairs` to the symmetric `matrix`.
+pub(crate) fn unpack_over(packed: &[f64], pairs: &[(usize, usize)], matrix: &mut Matrix) {
+    for (&(p, q), &value) in pairs.iter().zip(packed) {
+        matrix[(p, q)] = value;
+        matrix[(q, p)] = value;
+    }
+}
+
 /// Returns the symmetric `n × n` matrix with the elements `packed` over the pairs.
 pub(crate) fn unpacked(packed: &[f64], n: usize) -> Matrix {
     Matrix::from_fn(n, n, |i, j| {

@@ -2,6 +2,7 @@
 
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
@@ -17,6 +18,7 @@ use qc_utils::memory::{
 };
 
 use crate::transform::transform_into;
+use crate::transformed_vectors::transform_factors;
 use crate::{
     BlockHalfTransformed,
     EriSource,
@@ -25,12 +27,15 @@ use crate::{
 
 /// The integrals over functions from which methods with symmetry blocks start.
 ///
-/// References to [`EriBlocks`], [`EriTensor`] and [`EriFactors`] and an [`EriSource`] convert to
-/// it, so all can be passed directly to functions that take `impl Into<BlockSource>`.
+/// References to [`EriBlocks`], [`EriFactorBlocks`], [`EriTensor`] and [`EriFactors`] and an
+/// [`EriSource`] convert to it, so all can be passed directly to functions that take
+/// `impl Into<BlockSource>`.
 #[derive(Clone, Copy, Debug)]
 pub enum BlockSource<'a> {
     /// All integrals that don't vanish by symmetry.
     Blocks(&'a EriBlocks<'a>),
+    /// Integrals approximated by products of vectors, without the elements that vanish by symmetry.
+    FactorBlocks(&'a EriFactorBlocks<'a>),
     /// Integrals over the basis functions, without use of the symmetry. Tensors over orbitals are
     /// then a single block.
     Plain(EriSource<'a>),
@@ -38,15 +43,15 @@ pub enum BlockSource<'a> {
 
 impl BlockSource<'_> {
     /// Returns `orbitals` in the form that [`transform`](Self::transform) needs: sorted by irrep
-    /// for [`Blocks`](Self::Blocks), and in the same order but all with [`Irrep::IDENTITY`] for
-    /// [`Plain`](Self::Plain).
+    /// for [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks), and in the same order
+    /// but all with [`Irrep::IDENTITY`] for [`Plain`](Self::Plain).
     ///
     /// The orbital energies stay with their orbitals. Those of an irrep are consecutive, in the
     /// order of the blocks of an [`IndexSpace`].
     #[must_use]
     pub fn arranged(self, orbitals: &OrbitalSet) -> OrbitalSet {
         match self {
-            Self::Blocks(_) => orbitals.sorted_by_irrep(),
+            Self::Blocks(_) | Self::FactorBlocks(_) => orbitals.sorted_by_irrep(),
             Self::Plain(_) => OrbitalSet {
                 irreps: vec![Irrep::IDENTITY; orbitals.len()],
                 ..orbitals.clone()
@@ -59,11 +64,18 @@ impl BlockSource<'_> {
     ///
     /// The orbitals of each set have to be [`arranged`](Self::arranged), or a part of such a set.
     ///
+    /// Vectors are transformed for both pairs, and multiplied. If the third and the fourth set are
+    /// the same as the first and the second one in memory, that is done only once, and the products
+    /// take half the operations. Copies of the same orbitals only cost time.
+    ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the result and the intermediate quantities don't fit in
-    /// `budget`, see [`BlockHalfTransformed::new`] and [`transform`](crate::transform). Only the
-    /// second one splits the work to fit.
+    /// `budget`. For [`Blocks`](Self::Blocks) the work is not split to fit, see
+    /// [`BlockHalfTransformed::new`]. For [`Plain`](Self::Plain) it is, see
+    /// [`transform`](crate::transform), and for [`FactorBlocks`](Self::FactorBlocks) too: the
+    /// vectors are transformed for one irrep after the other, and if those don't fit, for some
+    /// vectors at a time.
     ///
     /// # Panics
     ///
@@ -73,6 +85,7 @@ impl BlockSource<'_> {
         let [p, q, r, s] = orbitals;
         match self {
             Self::Blocks(eri) => BlockHalfTransformed::new(eri, [r, s], budget)?.transform([p, q], budget),
+            Self::FactorBlocks(factors) => transform_factors(factors, orbitals, budget),
             Self::Plain(eri) => {
                 assert!(
                     orbitals
@@ -93,6 +106,12 @@ impl BlockSource<'_> {
 impl<'a> From<&'a EriBlocks<'a>> for BlockSource<'a> {
     fn from(eri: &'a EriBlocks<'a>) -> Self {
         Self::Blocks(eri)
+    }
+}
+
+impl<'a> From<&'a EriFactorBlocks<'a>> for BlockSource<'a> {
+    fn from(factors: &'a EriFactorBlocks<'a>) -> Self {
+        Self::FactorBlocks(factors)
     }
 }
 

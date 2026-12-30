@@ -94,7 +94,7 @@ pub enum Mp2Error {
 /// The integrals `(ia|jb)`, at most `n_occ² n_empty²` numbers, are reserved from `budget`, and also
 /// the intermediate quantities of [`BlockSource::transform`]. With integrals in symmetry blocks,
 /// those over orbitals that vanish by symmetry are not stored, and if the budget is tight, only
-/// some orbitals `j` are taken at a time, which takes longer.
+/// some orbitals `j` are taken at a time, or some vectors, which takes longer.
 ///
 /// # Errors
 ///
@@ -376,7 +376,7 @@ fn sum_over_parts<const N: usize>(
             (1..=n).rev().find(fits).unwrap_or(1)
         }
         // The transformation splits its own work.
-        BlockSource::Plain(_) => n.max(1),
+        BlockSource::FactorBlocks(_) | BlockSource::Plain(_) => n.max(1),
     };
     let mut sums = [0.0; N];
     for start in (0..n).step_by(len) {

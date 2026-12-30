@@ -49,6 +49,7 @@ use crate::symmetry::{
 #[derive(Clone, Debug)]
 pub struct SymmetryAdaptedBasis<'a> {
     basis: &'a AoBasis,
+    symmetry: Symmetry,
     transform: Matrix,
     blocks: Vec<Block>,
     /// The coefficients of the shell functions of each shell.
@@ -135,6 +136,7 @@ impl<'a> SymmetryAdaptedBasis<'a> {
         }
         Self {
             basis,
+            symmetry: symmetry.clone(),
             transform,
             blocks,
             shell_functions,
@@ -145,6 +147,11 @@ impl<'a> SymmetryAdaptedBasis<'a> {
     /// Returns the basis.
     pub fn basis(&self) -> &'a AoBasis {
         self.basis
+    }
+
+    /// Returns the symmetry that the functions are adapted to.
+    pub fn symmetry(&self) -> &Symmetry {
+        &self.symmetry
     }
 
     /// Returns the `N × N` transform `U`, whose columns are the symmetry-adapted functions.

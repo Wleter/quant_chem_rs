@@ -1,4 +1,4 @@
-//! Symmetric matrices packed by their lower triangles.
+//! Many matrices, some of them packed by their lower triangles, in one block for matrix products.
 
 /// Unpacks symmetric `n × n` matrices, which are given by their lower triangles, into one `block`
 /// for matrix products.
@@ -57,6 +57,66 @@ pub fn unpack_symmetric<'a>(packed: impl ExactSizeIterator<Item = &'a [f64]>, n:
     }
 }
 
+/// Copies matrices with `nrows` rows into one `block` for matrix products, in the order of
+/// [`unpack_symmetric`].
+///
+/// Each item of `matrices` is a matrix `A_b` with its elements column by column. Element `(i, j)`
+/// of `A_b` is written to `block` at `i + nrows (b + B j)`, where `B` is the number of matrices.
+///
+/// # Panics
+///
+/// Panics if the matrices have different sizes, no whole number of columns, or together another
+/// number of elements than `block`.
+///
+/// # Examples
+///
+/// ```
+/// use qc_matrix::interleave_columns;
+///
+/// // [1 3 5]      [7  9 11]
+/// // [2 4 6]  and [8 10 12]
+/// let matrices = [
+///     [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+///     [7.0, 8.0, 9.0, 10.0, 11.0, 12.0],
+/// ];
+/// let mut block = [0.0; 12];
+/// interleave_columns(
+///     matrices.iter().map(|matrix| matrix.as_slice()),
+///     2,
+///     &mut block,
+/// );
+/// // The first columns of both, then the second and the third ones.
+/// assert_eq!(
+///     block,
+///     [
+///         1.0, 2.0, 7.0, 8.0, 3.0, 4.0, 9.0, 10.0, 5.0, 6.0, 11.0, 12.0
+///     ]
+/// );
+/// ```
+pub fn interleave_columns<'a>(matrices: impl ExactSizeIterator<Item = &'a [f64]>, nrows: usize, block: &mut [f64]) {
+    let (n_matrices, n_elements) = (matrices.len(), block.len());
+    if n_elements == 0 {
+        assert!(matrices.into_iter().all(<[f64]>::is_empty), "the block has no elements");
+        return;
+    }
+    let stride = nrows * n_matrices;
+    assert!(
+        stride > 0 && n_elements.is_multiple_of(stride),
+        "a block of {n_elements} elements does not match {n_matrices} matrices of {nrows} rows"
+    );
+    for (position, matrix) in matrices.enumerate() {
+        assert_eq!(
+            matrix.len() * n_matrices,
+            n_elements,
+            "a matrix does not have its share of the block"
+        );
+        let columns = block[nrows * position..].chunks_mut(stride);
+        for (column, elements) in columns.zip(matrix.chunks_exact(nrows)) {
+            column[..nrows].copy_from_slice(elements);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +137,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_interleave_columns() {
+        // Every element of three 2 × 4 matrices, exact.
+        let matrices: Vec<Vec<f64>> = (0..3).map(|b| (0..8).map(|ij| (100 * b + ij) as f64).collect()).collect();
+        let mut block = vec![f64::NAN; 24];
+        interleave_columns(matrices.iter().map(Vec::as_slice), 2, &mut block);
+        for (b, matrix) in matrices.iter().enumerate() {
+            for (i, j) in (0..4).flat_map(|j| [(0, j), (1, j)]) {
+                assert_eq!(block[i + 2 * (b + 3 * j)], matrix[i + 2 * j], "matrix {b}, ({i}, {j})");
+            }
+        }
+        // Without rows, columns or matrices.
+        interleave_columns([[].as_slice(); 2].into_iter(), 0, &mut []);
+        interleave_columns([[].as_slice(); 2].into_iter(), 3, &mut []);
+        interleave_columns(std::iter::empty(), 3, &mut []);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not match 2 matrices of 2 rows")]
+    fn test_interleave_to_wrong_block_panics() {
+        interleave_columns([[0.0; 2].as_slice(); 2].into_iter(), 2, &mut [0.0; 6]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a matrix does not have its share")]
+    fn test_interleave_wrong_lengths_panics() {
+        interleave_columns([[0.0; 2].as_slice(); 2].into_iter(), 2, &mut [0.0; 8]);
     }
 
     #[test]

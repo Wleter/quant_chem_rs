@@ -1,5 +1,5 @@
 //! Hartree–Fock solutions and their stability with integrals in symmetry blocks, against those with
-//! the integrals over the basis functions.
+//! the integrals over the basis functions. The blocks have the integrals themselves or vectors.
 
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
@@ -19,10 +19,12 @@ use qc_hartree_fock::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriTensor,
 };
 use qc_jk::{
     BlockJk,
+    FactorizedBlockJk,
     InCoreJk,
     JkBuilder,
 };
@@ -84,18 +86,22 @@ fn check(method: Method, atoms: &[(&str, [f64; 3])], multiplicity: u32) {
 
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
     let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-    let (energy, stability) = solve(method, &system, &mut BlockJk::new(blocks));
-
-    assert_approx_eq!(abs => energy, expected_energy, 1e-10, "{method:?}, {atoms:?}");
-    assert!(expected.rotations.len() > 1);
-    assert_eq!(stability.rotations.len(), expected.rotations.len());
-    for expected in &expected.rotations {
-        let same = |rotation: &&_| {
-            let rotation: &qc_hartree_fock::LowestRotation = rotation;
-            (rotation.symmetry, rotation.spin) == (expected.symmetry, expected.spin)
-        };
-        let rotation = stability.rotations.iter().find(same).unwrap();
-        assert_approx_eq!(abs => rotation.eigenvalue, expected.eigenvalue, 1e-9, "{method:?}, {expected:?}");
+    // Vectors whose errors are below the tolerances.
+    let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget).unwrap();
+    let builders: [&mut dyn JkBuilder; 2] = [&mut BlockJk::new(blocks), &mut FactorizedBlockJk::new(factors)];
+    for (form, jk) in ["exact", "vectors"].into_iter().zip(builders) {
+        let (energy, stability) = solve(method, &system, jk);
+        assert_approx_eq!(abs => energy, expected_energy, 1e-10, "{method:?}, {atoms:?}, {form}");
+        assert!(expected.rotations.len() > 1);
+        assert_eq!(stability.rotations.len(), expected.rotations.len());
+        for expected in &expected.rotations {
+            let same = |rotation: &&_| {
+                let rotation: &qc_hartree_fock::LowestRotation = rotation;
+                (rotation.symmetry, rotation.spin) == (expected.symmetry, expected.spin)
+            };
+            let rotation = stability.rotations.iter().find(same).unwrap();
+            assert_approx_eq!(abs => rotation.eigenvalue, expected.eigenvalue, 1e-9, "{method:?}, {expected:?}, {form}");
+        }
     }
 }
 

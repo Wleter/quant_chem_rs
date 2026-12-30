@@ -10,9 +10,8 @@
 //!
 //! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons. The integrals
 //! over basis functions are exact or products of vectors, see
-//! [`EriSource`](qc_orbital_integrals::EriSource). For [`rhf_ccsd`], exact ones can also be in
-//! symmetry blocks (see [`BlockSource`](qc_orbital_integrals::BlockSource)), and then all tensors
-//! are.
+//! [`EriSource`](qc_orbital_integrals::EriSource). For [`rhf_ccsd`], both can also be in symmetry
+//! blocks (see [`BlockSource`](qc_orbital_integrals::BlockSource)), and then all tensors are.
 //!
 //! The wave function is `exp(T₁ + T₂)` applied to the Hartree–Fock determinant. `T₁` excites single
 //! electrons with the amplitudes `t_i^a`, and `T₂` pairs of electrons with the amplitudes

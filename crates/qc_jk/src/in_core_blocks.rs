@@ -13,6 +13,10 @@ use qc_matrix::{
 };
 use qc_shell::AoBasis;
 
+use crate::adapted::{
+    AdaptedFunctions,
+    BlockDensity,
+};
 use crate::in_core::{
     Coulomb,
     Exchange,
@@ -20,24 +24,13 @@ use crate::in_core::{
 };
 use crate::symmetric::{
     packed_over,
-    symmetrised,
+    unpack_over,
 };
 use crate::{
     Jk,
     JkBuilder,
     JkRequest,
 };
-
-/// The elements of a density between two irreps count as zero if all are below this times its
-/// largest element.
-///
-/// For a density with the symmetry of the molecule these elements are only rounding errors of the
-/// products it was computed by, up to about 2 `f64::EPSILON` of the largest element in the
-/// iterations and stability analyses of small molecules. If they are larger, the integrals are
-/// contracted with them, which costs only time. Leaving them out changes an element of `J` or `K`
-/// by at most the sum of the absolute integrals times the bound: below 1e-13 of the largest density
-/// element for He–H2 in aug-cc-pVTZ, where these sums are up to 32 Eₕ.
-const NEGLIGIBLE: f64 = 8.0 * f64::EPSILON;
 
 /// A [`JkBuilder`] that contracts the densities with stored [`EriBlocks`], the integrals over
 /// symmetry-adapted functions without those that vanish by symmetry.
@@ -100,54 +93,20 @@ const NEGLIGIBLE: f64 = 8.0 * f64::EPSILON;
 #[derive(Debug)]
 pub struct BlockJk<'a> {
     eri: EriBlocks<'a>,
-    /// For each function in the order of the storage, its row of `U⁻¹`.
-    rows: Vec<SparseVector>,
-    /// The columns of `U⁻¹`, whose elements are in the order of the storage.
-    columns: Vec<SparseVector>,
-    /// The functions of each irrep in the order of the storage.
-    irreps: Vec<Range<usize>>,
+    functions: AdaptedFunctions,
     /// The pairs of functions of each triangle of the integrals.
     pairs: Vec<Vec<(usize, usize)>>,
 }
 
-/// The indices and values of the elements of a vector that are not zero.
-type SparseVector = Vec<(usize, f64)>;
-
 impl<'a> BlockJk<'a> {
     /// Creates a builder that uses the integrals in `eri`.
     pub fn new(eri: EriBlocks<'a>) -> Self {
-        let mut n = 0;
-        let irreps: Vec<Range<usize>> = eri
-            .irreps()
-            .iter()
-            .map(|(_, functions)| {
-                let start = n;
-                n += functions.len();
-                start..n
-            })
+        let functions = AdaptedFunctions::new(eri.adapted_basis(), eri.irreps());
+        let pairs = eri
+            .triangles()
+            .map(|triangle| functions.pairs(triangle.pair_blocks))
             .collect();
-        let inverse = eri.adapted_basis().inverse_transform();
-        let order: Vec<usize> = eri.irreps().iter().flat_map(|(_, functions)| functions).copied().collect();
-        let inverse = Matrix::from_fn(n, n, |p, mu| inverse[(order[p], mu)]);
-        let pairs = eri.triangles().map(|triangle| {
-            let blocks = triangle.pair_blocks.iter();
-            let pairs = blocks.flat_map(|block| {
-                let (p_functions, q_functions) = (irreps[block.p].clone(), irreps[block.q].clone());
-                let same = block.p == block.q;
-                p_functions.flat_map(move |p| {
-                    let q_end = if same { p + 1 } else { q_functions.end };
-                    (q_functions.start..q_end).map(move |q| (p, q))
-                })
-            });
-            pairs.collect()
-        });
-        Self {
-            rows: sparse_columns(inverse.transpose()),
-            columns: sparse_columns(inverse.as_ref()),
-            pairs: pairs.collect(),
-            irreps,
-            eri,
-        }
+        Self { eri, functions, pairs }
     }
 
     /// Returns the integrals.
@@ -163,10 +122,7 @@ impl JkBuilder for BlockJk<'_> {
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
         let n = self.basis().n_functions();
-        let densities: Vec<BlockDensity> = densities
-            .iter()
-            .map(|&density| BlockDensity::new(transformed(&symmetrised(density, n), &self.rows), &self.irreps))
-            .collect();
+        let densities: Vec<BlockDensity> = densities.iter().map(|&density| self.functions.density(density)).collect();
         let mut coulomb: Vec<Option<Matrix>> = densities
             .iter()
             .map(|_| request.includes_j().then(|| Matrix::zeros(n, n)))
@@ -184,8 +140,8 @@ impl JkBuilder for BlockJk<'_> {
             .into_iter()
             .zip(exchange)
             .map(|(coulomb, exchange)| Jk {
-                j: coulomb.map(|coulomb| transformed(&coulomb, &self.columns)),
-                k: exchange.map(|exchange| transformed(&exchange.into_matrix(), &self.columns)),
+                j: coulomb.map(|coulomb| self.functions.matrix(&coulomb)),
+                k: exchange.map(|exchange| self.functions.matrix(&exchange.into_matrix())),
             })
             .collect()
     }
@@ -240,10 +196,7 @@ impl BlockJk<'_> {
 
         for (coulomb, packed) in coulomb.iter_mut().zip(packed) {
             if let (Some(coulomb), Some(packed)) = (coulomb, packed) {
-                for (&(p, q), &value) in pairs.iter().zip(&packed.values) {
-                    coulomb[(p, q)] = value;
-                    coulomb[(q, p)] = value;
-                }
+                unpack_over(&packed.values, pairs, coulomb);
             }
         }
     }
@@ -265,8 +218,8 @@ impl BlockJk<'_> {
             };
             Some(KetBlock {
                 start: ket.start,
-                r: self.irreps[ket.p].clone(),
-                s: self.irreps[ket.q].clone(),
+                r: self.functions.irreps[ket.p].clone(),
+                s: self.functions.irreps[ket.q].clone(),
                 orders,
                 is_bra: ket == bra,
             })
@@ -405,79 +358,8 @@ fn dot_axpy_twice(v: &[f64], x: [&[f64]; 2], alpha: [f64; 2], y0: &mut [f64], y1
     sums
 }
 
-/// A density over the functions of the storage.
-struct BlockDensity {
-    /// The density, with exact zeros between irreps that it doesn't connect.
-    matrix: Matrix,
-    /// Whether the elements between functions of two irreps differ from zero.
-    connects: Vec<Vec<bool>>,
-}
-
-impl BlockDensity {
-    /// Sets the elements of the symmetric `matrix` between two of the `irreps` to zero if they are
-    /// [`NEGLIGIBLE`].
-    fn new(mut matrix: Matrix, irreps: &[Range<usize>]) -> Self {
-        let n = matrix.nrows();
-        let largest = matrix.max_abs();
-        // An infinite element has to reach the result, so then nothing but zeros is negligible.
-        let negligible = if largest.is_finite() { NEGLIGIBLE * largest } else { 0.0 };
-        let connects = irreps.iter().map(|columns| {
-            let connects = irreps.iter().map(|rows| {
-                let is_zero = columns.clone().all(|j| {
-                    let elements = &matrix.as_slice()[j * n..][rows.clone()];
-                    // False for NaN, which has to reach the result.
-                    elements.iter().all(|x| x.abs() <= negligible)
-                });
-                if is_zero {
-                    for j in columns.clone() {
-                        matrix.as_mut_slice()[j * n..][rows.clone()].fill(0.0);
-                    }
-                }
-                !is_zero
-            });
-            connects.collect()
-        });
-        Self {
-            connects: connects.collect(),
-            matrix,
-        }
-    }
-}
-
-/// Returns the elements of each column of `matrix` that are not zero.
-fn sparse_columns(matrix: MatrixRef<'_>) -> Vec<SparseVector> {
-    let columns = (0..matrix.ncols()).map(|j| {
-        let elements = (0..matrix.nrows()).map(|i| (i, matrix[(i, j)]));
-        elements.filter(|&(_, x)| x != 0.0).collect()
-    });
-    columns.collect()
-}
-
-/// Returns `Vᵀ S V` for the symmetric matrix `symmetric` = `S` and the columns of `V`.
-fn transformed(symmetric: &Matrix, columns: &[SparseVector]) -> Matrix {
-    let (n, n_columns) = (symmetric.nrows(), columns.len());
-    let mut result = Matrix::zeros(n_columns, n_columns);
-    let elements = result.as_mut_slice();
-    // The column q of S V.
-    let mut product = vec![0.0; n];
-    for (q, column) in columns.iter().enumerate() {
-        product.fill(0.0);
-        for &(k, factor) in column {
-            for (sum, x) in product.iter_mut().zip(&symmetric.as_slice()[k * n..][..n]) {
-                *sum += factor * x;
-            }
-        }
-        for (p, column) in columns[..=q].iter().enumerate() {
-            let element = column.iter().map(|&(k, factor)| factor * product[k]).sum();
-            elements[p + q * n_columns] = element;
-            elements[q + p * n_columns] = element;
-        }
-    }
-    result
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         STO_3G,
@@ -510,19 +392,19 @@ mod tests {
         symmetric_matrix,
     };
 
-    const H2O: [(&str, [f64; 3]); 3] = [
+    pub(crate) const H2O: [(&str, [f64; 3]); 3] = [
         ("O", [0.0, 0.0, 0.2217]),
         ("H", [0.0, 1.4309, -0.8867]),
         ("H", [0.0, -1.4309, -0.8867]),
     ];
     /// In no coordinate plane.
     const HNO_TILTED: [(&str, [f64; 3]); 3] = [("H", [1.5, 1.2, 0.3]), ("N", [0.0, 0.0, 0.0]), ("O", [-0.6, 0.9, 2.0])];
-    const CO: [(&str, [f64; 3]); 2] = [("C", [0.0, 0.0, -1.2]), ("O", [0.0, 0.0, 0.93])];
-    const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
+    pub(crate) const CO: [(&str, [f64; 3]); 2] = [("C", [0.0, 0.0, -1.2]), ("O", [0.0, 0.0, 0.93])];
+    pub(crate) const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
     /// Off the origin and along (1, 2, 2).
     const N2_TILTED: [(&str, [f64; 3]); 2] = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
-    const O2: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, -1.141]), ("O", [0.0, 0.0, 1.141])];
-    const ATOM: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
+    pub(crate) const O2: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, -1.141]), ("O", [0.0, 0.0, 1.141])];
+    pub(crate) const ATOM: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
 
     /// Calls `check` with the builder of the integrals over `basis` with `symmetry`.
     fn with_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut BlockJk<'_>)) {
@@ -533,9 +415,9 @@ mod tests {
 
     /// Returns the elements of `matrix`, over the adapted functions, between those whose irreps
     /// have the product `irrep`, and zeros for the others.
-    fn part_of_irrep(matrix: &Matrix, eri: &EriBlocks<'_>, irrep: Irrep) -> Matrix {
+    pub(crate) fn part_of_irrep(matrix: &Matrix, all_irreps: &[(Irrep, Vec<usize>)], irrep: Irrep) -> Matrix {
         let mut irreps = vec![Irrep::IDENTITY; matrix.nrows()];
-        for (irrep, functions) in eri.irreps() {
+        for (irrep, functions) in all_irreps {
             for &p in functions {
                 irreps[p] = *irrep;
             }
@@ -545,8 +427,8 @@ mod tests {
     }
 
     /// Returns all products of two irreps of the functions.
-    fn products(eri: &EriBlocks<'_>) -> Vec<Irrep> {
-        let irreps = eri.irreps().iter().map(|(irrep, _)| *irrep);
+    pub(crate) fn products(irreps: &[(Irrep, Vec<usize>)]) -> Vec<Irrep> {
+        let irreps = irreps.iter().map(|(irrep, _)| *irrep);
         let mut products: Vec<Irrep> = irreps.clone().flat_map(|a| irreps.clone().map(move |b| a * b)).collect();
         products.sort_unstable();
         products.dedup();
@@ -555,12 +437,12 @@ mod tests {
 
     /// Returns densities over the basis functions: a random one without symmetry, and a random one
     /// for each product of two irreps.
-    fn densities(eri: &EriBlocks<'_>) -> Vec<Matrix> {
-        let u = eri.adapted_basis().transform();
+    pub(crate) fn densities(adapted: &SymmetryAdaptedBasis<'_>, irreps: &[(Irrep, Vec<usize>)]) -> Vec<Matrix> {
+        let u = adapted.transform();
         let n = u.nrows();
         let mut densities = vec![symmetric_matrix(n, 0)];
-        for (seed, irrep) in products(eri).into_iter().enumerate() {
-            let adapted = part_of_irrep(&symmetric_matrix(n, seed + 1), eri, irrep);
+        for (seed, irrep) in products(irreps).into_iter().enumerate() {
+            let adapted = part_of_irrep(&symmetric_matrix(n, seed + 1), irreps, irrep);
             densities.push(u * &adapted * u.transpose());
         }
         densities
@@ -571,7 +453,7 @@ mod tests {
         let mut reference = InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap());
         with_builder(basis, symmetry, |builder| {
             assert_eq!(builder.eri().irreps().len(), n_irreps, "{name}");
-            let densities = densities(builder.eri());
+            let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
             let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
             let expected = reference.build(&densities, JkRequest::JK);
             for request in [JkRequest::J, JkRequest::K, JkRequest::JK] {
@@ -633,7 +515,9 @@ mod tests {
         let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
         let symmetry = Symmetry::detect(&molecule, &basis);
         check_vs_in_core("O2 STO-3G", &basis, &symmetry, 6);
-        with_builder(&basis, &symmetry, |builder| assert_eq!(products(builder.eri()).len(), 8));
+        with_builder(&basis, &symmetry, |builder| {
+            assert_eq!(products(builder.eri().irreps()).len(), 8)
+        });
     }
 
     /// Shells up to f on two centres in the plane `x = 0`.
@@ -719,36 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn test_negligible_elements() {
-        // Functions 0, 1 and 2, 3 of two irreps.
-        let irreps = [0..2, 2..4];
-        let density = |between: f64| {
-            Matrix::from_fn(4, 4, |i, j| match (i / 2, j / 2) {
-                (0, 0) => -3.0,
-                (1, 1) => 1e-5,
-                _ => between,
-            })
-        };
-        // A rounding error of the largest element is dropped, a slightly larger one is not, and
-        // neither are NaN and small elements of another irrep.
-        let rounding = 3.0 * f64::EPSILON;
-        for (between, connects) in [
-            (rounding, false),
-            (-rounding, false),
-            (20.0 * rounding, true),
-            (f64::NAN, true),
-        ] {
-            let blocks = BlockDensity::new(density(between), &irreps);
-            assert_eq!(blocks.connects, [[true, connects], [connects, true]], "{between:e}");
-            if !connects {
-                assert_eq!(blocks.matrix, density(0.0), "{between:e}");
-            }
-        }
-        let zero = BlockDensity::new(Matrix::zeros(4, 4), &irreps);
-        assert_eq!(zero.connects, [[false; 2]; 2]);
-    }
-
-    #[test]
     fn test_infinite_density_reaches_the_result() {
         let basis = four_s();
         with_builder(&basis, &Symmetry::None, |builder| {
@@ -765,7 +619,7 @@ mod tests {
         let basis = ao_basis(&molecule(&CO, 0, 1), CC_PVDZ_HCNO, ShellKind::Spherical);
         let symmetry = Symmetry::detect(&molecule(&CO, 0, 1), &basis);
         with_builder(&basis, &symmetry, |builder| {
-            let densities = densities(builder.eri());
+            let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
             let [large, small] = [&densities[1], &densities[2]];
             for factor in [1e-6, 1e-12] {
                 let combine = |x: &Matrix, y: &Matrix| {

@@ -284,11 +284,11 @@ impl ResolvedInput {
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let is_closed_shell = matches!(self.method(), Method::Rhf { .. });
         let is_coupled_cluster = self.correlation().is_some_and(|correlation| correlation.is_coupled_cluster());
-        let (mut eri, integrals) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
+        let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
             self.integrals()
                 .compute(&adapted, is_coupled_cluster && !is_closed_shell, self.memory())
         })?;
-        output.warnings.extend(integrals.warning());
+        output.warnings.extend(warning);
         output.integrals = Some(integrals);
 
         let result = solve(&system, eri.jk(), timings);
@@ -1276,9 +1276,19 @@ pub(crate) mod tests {
             let integrals = output.integrals.unwrap();
             assert_eq!(integrals.storage, IntegralStorage::DensityFitting, "{name}");
             assert_eq!(integrals.n_vectors, integrals.n_auxiliary_functions, "{name}");
-            // Numbers of 8 bytes for the pairs of 24 or 28 functions.
+            // Without symmetry, numbers of 8 bytes for the pairs of 24 or 28 functions.
             let n_pairs = if name.starts_with("H2O") { 300 } else { 406 };
-            assert_eq!(integrals.memory_bytes, 8 * n_pairs * integrals.n_vectors.unwrap(), "{name}");
+            let one_block = run(&input.replace("integrals:", "symmetry: 'none', integrals:"));
+            assert_approx_eq!(abs => one_block.energy.unwrap().total, energy, 1e-9, "{name}");
+            let one_block = one_block.integrals.unwrap();
+            assert_eq!(one_block.n_vectors, integrals.n_vectors, "{name}");
+            assert_eq!(one_block.memory_bytes, 8 * n_pairs * integrals.n_vectors.unwrap(), "{name}");
+            // The plane has 192 even and 108 odd pairs, and D∞h eight products of irreps.
+            let largest_part = if name.starts_with("H2O") { 192 } else { 406 / 4 };
+            assert!(
+                integrals.memory_bytes < 8 * largest_part * integrals.n_vectors.unwrap(),
+                "{name}"
+            );
         }
 
         // With all default thresholds and the full symmetry of O2.
@@ -1288,7 +1298,7 @@ pub(crate) mod tests {
         let integrals = output.integrals.unwrap();
         assert_eq!(integrals.storage, IntegralStorage::Cholesky);
         assert_eq!(integrals.n_auxiliary_functions, None);
-        assert_eq!(integrals.memory_bytes, 8 * 406 * integrals.n_vectors.unwrap());
+        assert!(integrals.memory_bytes < 8 * 406 / 4 * integrals.n_vectors.unwrap());
 
         // 18 functions are a′ and 6 are a″, which gives 192 even and 108 odd pairs. Without
         // symmetry there are 300 pairs.
@@ -1306,6 +1316,11 @@ pub(crate) mod tests {
         let ccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd' }";
         let exact = run(&uhf_input(OH, 2, ccsd)).integrals.unwrap();
         assert_eq!(exact.memory_bytes, 8 * 190 * 191 / 2);
+        for storage in ["cholesky", "density_fitting"] {
+            let extra = format!("{ccsd}, integrals: {{ storage: '{storage}' }}");
+            let vectors = run(&uhf_input(OH, 2, &extra)).integrals.unwrap();
+            assert_eq!(vectors.memory_bytes, 8 * 190 * vectors.n_vectors.unwrap(), "{storage}");
+        }
     }
 
     #[test]
@@ -1343,6 +1358,42 @@ pub(crate) mod tests {
             });
             assert_approx_eq!(abs => blocks.0, one_block.0, 1e-10, "{name}");
             assert!(blocks.1 < one_block.1, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_symmetry_and_compressed_integrals() {
+        // Fitted integrals are the same with symmetry. The vectors of a Cholesky decomposition are
+        // not. Each integral differs by up to about the threshold, and the energies of ten and more
+        // electrons by a few times that.
+        let tight = "scf: { convergence: { energy: [1e-12, 'Hartree'], commutator: [1e-9, 'Hartree'] } }";
+        let plane = "symmetry: { plane: 'xz' }";
+        let he_h2 = "{ element: 'He', position: [3, 0, 5] }, { element: 'H', position: [0, 0, 0.7] },
+            { element: 'H', position: [0, 0, -0.7] }";
+        let he2 = "{ element: 'He', position: [0, 0, -2.8] }, { element: 'He', position: [0, 0, 2.8] }";
+        let ccsd = "correlation: { method: 'ccsd', convergence: { amplitudes: 1e-9, energy: [1e-11, 'Hartree'] } }";
+        let mp2 = "correlation: { method: 'mp2' }";
+        for (name, input, symmetry, correlation) in [
+            ("He-H2", input(he_h2, "cc-pvdz_h_he", tight), "symmetry: 'detect'", ccsd),
+            ("He2", input(he2, "cc-pvdz_h_he", tight), "symmetry: 'detect'", ccsd),
+            ("N2", input(N2, "cc-pvdz_h_c_n_o", tight), "symmetry: 'detect'", mp2),
+            ("O2", uhf_input(O2, 3, tight), "symmetry: 'detect'", mp2),
+            ("OH, ROHF", rohf_input(OH, 2, tight), plane, mp2),
+        ] {
+            for (integrals, tolerance) in [
+                ("integrals: { storage: 'density_fitting' }", 1e-10),
+                ("integrals: { storage: 'cholesky', cholesky_threshold: 1e-6 }", 1e-5),
+                ("integrals: { storage: 'exact' }", 1e-10),
+            ] {
+                let [blocks, one_block] = [symmetry, "symmetry: 'none'"].map(|symmetry| {
+                    let entries = [tight, symmetry, correlation, integrals].join(", ");
+                    let output = run(&input.replace(tight, &entries));
+                    assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+                    assert_eq!(output.warnings, [""; 0], "{name}");
+                    output.energy.unwrap()
+                });
+                assert_approx_eq!(abs => blocks.total, one_block.total, tolerance, "{name}, {integrals}");
+            }
         }
     }
 

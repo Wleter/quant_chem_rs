@@ -76,6 +76,24 @@ pub struct EriFactorBlock<'a> {
     /// The vectors as the columns of a matrix with a row for each pair, in atomic units (their
     /// products are in Eₕ). There can be none.
     pub vectors: MatrixRef<'a>,
+    /// The elements of `vectors`.
+    values: &'a [f64],
+}
+
+impl<'a> EriFactorBlock<'a> {
+    /// Returns the elements of the vectors, one vector after the other.
+    pub fn as_slice(&self) -> &'a [f64] {
+        self.values
+    }
+
+    /// Returns the vector with the index `p`, column `p` of [`vectors`](Self::vectors).
+    ///
+    /// # Panics
+    ///
+    /// Panics if there are not more than `p` vectors.
+    pub fn vector(&self, p: usize) -> &'a [f64] {
+        &self.values[p * self.n_pairs..][..self.n_pairs]
+    }
 }
 
 impl<'a> EriFactorBlocks<'a> {
@@ -159,14 +177,17 @@ impl<'a> EriFactorBlocks<'a> {
     /// auxiliary functions that nearly vanish are left out, as are functions with an irrep that no
     /// product has.
     ///
-    /// The integrals are wrong if the two bases are adapted to different symmetries, e.g. to
-    /// planes or axes with different directions. This is not checked.
-    ///
     /// # Errors
     ///
     /// Returns [`DensityFittingError::Memory`] if the vectors don't fit in `budget` or can't be
     /// allocated, before any integral with the functions of `adapted` and `auxiliary` together is
     /// computed, and [`DensityFittingError::Metric`] if the matrix `(P|Q)` can't be diagonalised.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the [symmetries](SymmetryAdaptedBasis::symmetry) of `adapted` and `auxiliary`
+    /// differ, for example in the direction of a plane or an axis. Functions with the same irrep
+    /// would then not belong together.
     ///
     /// # Examples
     ///
@@ -209,6 +230,11 @@ impl<'a> EriFactorBlocks<'a> {
         auxiliary: &SymmetryAdaptedBasis<'_>,
         budget: &MemoryBudget,
     ) -> Result<Self, DensityFittingError> {
+        assert_eq!(
+            adapted.symmetry(),
+            auxiliary.symmetry(),
+            "the basis and the auxiliary basis must be adapted to the same symmetry"
+        );
         let primitive_threshold = PRIMITIVE_THRESHOLD_FACTOR * EriTensor::DEFAULT_SCREENING_THRESHOLD;
         let pairs = FunctionPairs::new(adapted);
         let shell_pairs = ShellPairs::new(adapted, &pairs, primitive_threshold);
@@ -249,6 +275,7 @@ impl<'a> EriFactorBlocks<'a> {
                 n_pairs,
                 // Each product of irreps has at least one pair.
                 vectors: MatrixRef::from_column_major_slice(values, n_pairs, values.len() / n_pairs),
+                values,
             })
     }
 }
@@ -587,6 +614,18 @@ mod tests {
             let factors = EriFactorBlocks::density_fitting(basis, auxiliary, &budget).unwrap();
             assert_eq!((factors.blocks().count(), factors.n_vectors()), (n_blocks, 0));
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "must be adapted to the same symmetry")]
+    fn test_fitting_with_another_plane_panics() {
+        // Both planes contain the only centre, so each fits both bases.
+        let basis = AoBasis::new(vec![shell([0.0; 3], 1, &[0.8], &[1.0])]);
+        let [adapted, auxiliary] = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]].map(|normal| {
+            let plane = qc_symmetry::PlanarSymmetry::new([0.0; 3], normal);
+            SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis)
+        });
+        let _ = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited());
     }
 
     #[test]

@@ -4,6 +4,7 @@ use qc_integral::EriFactors;
 use qc_matrix::{
     Matrix,
     MatrixRef,
+    SymmetricEigen,
     unpack_symmetric,
 };
 use qc_shell::AoBasis;
@@ -23,7 +24,7 @@ use crate::{
 ///
 /// Larger batches make the products more efficient until their `N² · BATCH_SIZE` elements no longer
 /// fit in the cache.
-const BATCH_SIZE: usize = 16;
+pub(crate) const BATCH_SIZE: usize = 16;
 
 /// Eigenvalues of a density below this fraction of the largest one (in absolute value) count as
 /// zero. They are the rounding errors of a density with fewer orbitals than basis functions.
@@ -109,17 +110,22 @@ impl JkBuilder for FactorizedJk<'_> {
         let coulomb = request.includes_j().then(|| coulomb(&self.factors, &densities));
         let exchange = request.includes_k().then(|| exchange(&self.factors, &densities));
 
-        // An iterator over a matrix per density, or over nothing if the matrices are not requested.
-        let mut coulomb = coulomb.into_iter().flatten();
-        let mut exchange = exchange.into_iter().flatten();
-        densities
-            .iter()
-            .map(|_| Jk {
-                j: coulomb.next(),
-                k: exchange.next(),
-            })
-            .collect()
+        by_density(densities.len(), coulomb, exchange)
     }
+}
+
+/// Returns the matrices of each of `n_densities` densities, given those of one kind for all of
+/// them, or `None` if they are not requested.
+pub(crate) fn by_density(n_densities: usize, coulomb: Option<Vec<Matrix>>, exchange: Option<Vec<Matrix>>) -> Vec<Jk> {
+    // An iterator over a matrix per density, or over nothing if the matrices are not requested.
+    let mut coulomb = coulomb.into_iter().flatten();
+    let mut exchange = exchange.into_iter().flatten();
+    (0..n_densities)
+        .map(|_| Jk {
+            j: coulomb.next(),
+            k: exchange.next(),
+        })
+        .collect()
 }
 
 /// Returns the Coulomb matrix of each density.
@@ -138,7 +144,10 @@ fn coulomb(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
 /// Returns the exchange matrix of each density.
 fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
     let n = factors.n_functions();
-    let densities: Vec<[SignedTerms; 2]> = densities.iter().map(signed_terms).collect();
+    let densities: Vec<Vec<SignedTerms>> = densities
+        .iter()
+        .map(|density| signed_terms(std::slice::from_ref(density)).into_iter().flatten().collect())
+        .collect();
     let mut exchange = vec![Matrix::zeros(n, n); densities.len()];
 
     let mut block = Vec::new();
@@ -149,7 +158,7 @@ fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
         unpack_symmetric(batch.clone().map(|p| factors.vector(p)), n, &mut block);
         let block = MatrixRef::from_column_major_slice(&block, n, batch.len() * n);
         for (terms, exchange) in densities.iter().zip(&mut exchange) {
-            for SignedTerms { sign, vectors } in terms.iter().filter(|terms| terms.vectors.ncols() > 0) {
+            for SignedTerms { sign, vectors } in terms {
                 // X_μa,P at (a, P, μ), read as a matrix with the rows aP and the columns μ.
                 let half = vectors.transpose() * block;
                 let half = MatrixRef::from_column_major_slice(half.as_slice(), vectors.ncols() * batch.len(), n);
@@ -161,37 +170,48 @@ fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
 }
 
 /// The terms of one sign in `D = Σ_a ± c_a c_aᵀ`.
-struct SignedTerms {
+pub(crate) struct SignedTerms {
     /// 1 or −1.
-    sign: f64,
-    /// The vectors `c_a` as columns.
-    vectors: Matrix,
+    pub(crate) sign: f64,
+    /// The vectors `c_a` as columns, at least one.
+    pub(crate) vectors: Matrix,
 }
 
-/// Returns the negative and the positive terms of the symmetric matrix `density`, from its
-/// eigenvectors.
+/// Returns the terms of each of the symmetric matrices `blocks`, which are the diagonal blocks of a
+/// density that is zero elsewhere, from their eigenvectors. Each block has terms of at most two
+/// signs.
 ///
 /// # Panics
 ///
-/// Panics if `density` can't be diagonalised, which means infinite or NaN elements.
-fn signed_terms(density: &Matrix) -> [SignedTerms; 2] {
-    let eigen = density
-        .as_ref()
-        .symmetric_eigen()
-        .unwrap_or_else(|error| panic!("exchange needs the eigenvectors of the density: {error}"));
-    let values = &eigen.values;
-    let largest = values.iter().fold(0.0_f64, |largest, value| largest.max(value.abs()));
+/// Panics if a block can't be diagonalised, which means infinite or NaN elements.
+pub(crate) fn signed_terms(blocks: &[Matrix]) -> Vec<Vec<SignedTerms>> {
+    let diagonalise = |block: &Matrix| -> SymmetricEigen {
+        block
+            .as_ref()
+            .symmetric_eigen()
+            .unwrap_or_else(|error| panic!("exchange needs the eigenvectors of the density: {error}"))
+    };
+    let blocks: Vec<SymmetricEigen> = blocks.iter().map(diagonalise).collect();
+    let values = blocks.iter().flat_map(|eigen| &eigen.values);
+    let largest = values.fold(0.0_f64, |largest, value| largest.max(value.abs()));
     let threshold = NEGLIGIBLE_OCCUPATION * largest;
-    // The eigenvalues are ascending.
-    let negative = 0..values.partition_point(|&value| value < -threshold);
-    let positive = values.partition_point(|&value| value <= threshold)..values.len();
-    [(-1.0, negative), (1.0, positive)].map(|(sign, range)| SignedTerms {
-        sign,
-        vectors: Matrix::from_fn(density.nrows(), range.len(), |i, a| {
-            let k = range.start + a;
-            values[k].abs().sqrt() * eigen.vectors[(i, k)]
-        }),
-    })
+    let terms = blocks.iter().map(|SymmetricEigen { values, vectors }| {
+        // The eigenvalues are ascending.
+        let negative = 0..values.partition_point(|&value| value < -threshold);
+        let positive = values.partition_point(|&value| value <= threshold)..values.len();
+        let terms = [(-1.0, negative), (1.0, positive)]
+            .into_iter()
+            .filter(|(_, range)| !range.is_empty());
+        let terms = terms.map(|(sign, range)| SignedTerms {
+            sign,
+            vectors: Matrix::from_fn(vectors.nrows(), range.len(), |i, a| {
+                let k = range.start + a;
+                values[k].abs().sqrt() * vectors[(i, k)]
+            }),
+        });
+        terms.collect()
+    });
+    terms.collect()
 }
 
 #[cfg(test)]
@@ -330,10 +350,20 @@ mod tests {
     fn test_signed_terms() {
         // Only the orbitals of a density are kept, not the rounding errors of its other
         // eigenvalues.
-        let counts = |density: &Matrix| signed_terms(density).map(|terms| terms.vectors.ncols());
-        assert_eq!(counts(&occupied(39, 5)), [0, 5]);
-        assert_eq!(counts(&symmetric_product(39)), [1, 1]);
-        assert_eq!(counts(&Matrix::zeros(3, 3)), [0, 0]);
+        let counts = |blocks: &[Matrix]| -> Vec<Vec<(f64, usize)>> {
+            let count = |terms: &SignedTerms| (terms.sign, terms.vectors.ncols());
+            signed_terms(blocks)
+                .iter()
+                .map(|terms| terms.iter().map(count).collect())
+                .collect()
+        };
+        assert_eq!(counts(&[occupied(39, 5)]), [[(1.0, 5)]]);
+        assert_eq!(counts(&[symmetric_product(39)]), [[(-1.0, 1), (1.0, 1)]]);
+        assert_eq!(counts(&[Matrix::zeros(3, 3)]), [[]]);
+        // What is negligible depends on the largest eigenvalue of all blocks.
+        let mut small = Matrix::zeros(3, 3);
+        small.add_scaled(1e-16, &occupied(3, 1));
+        assert_eq!(counts(&[occupied(39, 5), small]), [vec![(1.0, 5)], vec![]]);
     }
 
     #[test]

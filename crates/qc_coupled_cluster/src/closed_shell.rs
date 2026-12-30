@@ -524,7 +524,7 @@ mod tests {
         for_each_symmetry(|name, sources, orbitals| {
             let equations = sources.map(|eri| ClosedShellEquations::new(orbitals, eri, &budget).unwrap());
             for is_first_order in [true, false] {
-                let [computed, expected] = equations.each_ref().map(|equations| {
+                let [blocks, expected, factors] = equations.each_ref().map(|equations| {
                     let amplitudes = if is_first_order {
                         equations.first_order_amplitudes().unwrap()
                     } else {
@@ -541,11 +541,13 @@ mod tests {
                         .map(|(tensor, labels)| equations.spaces.all_elements(tensor, labels));
                     (numbers, elements)
                 });
-                let case = format!("{name}, first order: {is_first_order}");
-                assert_approx_eq!(iter => &computed.0, &expected.0, 1e-12, "{case}");
-                for (computed, expected) in computed.1.iter().zip(&expected.1) {
-                    assert!(expected.iter().any(|x| x.abs() > 1e-3), "{case}");
-                    assert_approx_eq!(abs iter => computed, expected, 1e-12, "{case}");
+                for (form, computed, tolerance) in [("exact", blocks, 1e-12), ("vectors", factors, 1e-11)] {
+                    let case = format!("{name}, {form}, first order: {is_first_order}");
+                    assert_approx_eq!(iter => &computed.0, &expected.0, tolerance, "{case}");
+                    for (computed, expected) in computed.1.iter().zip(&expected.1) {
+                        assert!(expected.iter().any(|x| x.abs() > 1e-3), "{case}");
+                        assert_approx_eq!(abs iter => computed, expected, tolerance, "{case}");
+                    }
                 }
             }
         });

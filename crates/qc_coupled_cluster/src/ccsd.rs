@@ -203,7 +203,9 @@ pub enum CcsdError {
 /// fewer if these don't fit.
 ///
 /// Vectors as `eri` don't reduce the memory, because all integrals over orbitals are assembled from
-/// them.
+/// them. In symmetry blocks, the vectors for all pairs of orbitals are kept meanwhile. For `M`
+/// vectors they have up to `M (n_occ + n_empty)²` numbers, divided by about the number of irreps,
+/// and the work is not split if these don't fit.
 ///
 /// # Errors
 ///
@@ -216,7 +218,8 @@ pub enum CcsdError {
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 ///
 /// # Examples
 ///

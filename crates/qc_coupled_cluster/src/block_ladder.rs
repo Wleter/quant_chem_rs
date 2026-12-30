@@ -1,5 +1,6 @@
 //! The sum over pairs of empty orbitals in symmetry blocks.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use qc_integral::EriBlocks;
@@ -11,6 +12,7 @@ use qc_orbital_integrals::{
     BlockHalfTransformed,
     BlockSource,
     OrbitalSet,
+    TransformedVectors,
 };
 use qc_symmetry::Irrep;
 use qc_tensor::{
@@ -324,18 +326,18 @@ impl BlockLadder {
     /// [arranged](BlockSource::arranged), from the integrals `eri`.
     ///
     /// If the memory for intermediate quantities doesn't fit in `budget` beside the result, the
-    /// integrals are computed in more parts, which takes longer.
+    /// integrals are computed in more parts, which takes longer. Vectors transformed to all pairs
+    /// of empty orbitals have to fit in any case.
     pub(crate) fn new(eri: BlockSource<'_>, empty: &OrbitalSet, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let space = IndexSpace::from_irreps(&empty.irreps);
-        let zeros = |exchange| BlockPairIntegrals::zeros(exchange, &space, budget);
-        let mut integrals = [zeros(Exchange::Symmetric)?, zeros(Exchange::Antisymmetric)?];
-        let add = |b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]| {
-            for integrals in &mut integrals {
-                integrals.add(b, d, ac, matrix);
-            }
-        };
+        let mut ladder = Self::zeros(&space, budget)?;
+        let add = |b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]| ladder.add(b, d, ac, matrix);
         match eri {
             BlockSource::Blocks(eri) => for_each_block_pair(eri, empty, &space, budget, add)?,
+            BlockSource::FactorBlocks(factors) => {
+                let vectors = TransformedVectors::new(factors, [empty, empty], budget)?;
+                for_each_factor_pair(&vectors, &space, budget, add)?;
+            }
             // All orbitals have the same irrep.
             BlockSource::Plain(eri) => {
                 let (coefficients, mut add) = (&empty.coefficients, add);
@@ -344,7 +346,34 @@ impl BlockLadder {
                 })?;
             }
         }
-        Ok(Self { integrals })
+        Ok(ladder)
+    }
+
+    /// Computes the integrals from `vectors` for all pairs of the empty orbitals, whose irreps are
+    /// those of `space`. See [`new`](Self::new) for the memory.
+    pub(crate) fn from_vectors(
+        vectors: &TransformedVectors,
+        space: &IndexSpace,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let mut ladder = Self::zeros(space, budget)?;
+        for_each_factor_pair(vectors, space, budget, |b, d, ac, matrix| ladder.add(b, d, ac, matrix))?;
+        Ok(ladder)
+    }
+
+    fn zeros(space: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+        let zeros = |exchange| BlockPairIntegrals::zeros(exchange, space, budget);
+        Ok(Self {
+            integrals: [zeros(Exchange::Symmetric)?, zeros(Exchange::Antisymmetric)?],
+        })
+    }
+
+    /// Adds what the integrals `(ac|bd)` for one pair `b ≥ d` give to both combinations, see
+    /// [`BlockPairIntegrals::add`].
+    fn add(&mut self, b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]) {
+        for integrals in &mut self.integrals {
+            integrals.add(b, d, ac, matrix);
+        }
     }
 
     /// Adds `Σ_cd τ_ij^cd (ac|bd)` to `target`, for `i` and `j` in the space `occupied`.
@@ -427,6 +456,81 @@ fn for_each_block_pair(
     Ok(())
 }
 
+/// Pairs of two orbitals whose irreps have the same product.
+#[derive(Default)]
+struct OrderedPairs {
+    /// The number of pairs.
+    len: usize,
+    /// The irreps of both orbitals, as positions in [`IndexSpace::blocks`], with the first pair
+    /// that has them.
+    parts: Vec<([usize; 2], usize)>,
+}
+
+/// Computes `(ac|bd)` for all pairs `b ≥ d` from the `vectors` for all pairs of empty orbitals,
+/// otherwise like [`for_each_block_pair`].
+///
+/// The integrals are computed for one orbital `b` and all `d` of an irrep at a time, or for fewer
+/// `d` if they don't fit in `budget`.
+fn for_each_factor_pair(
+    vectors: &TransformedVectors,
+    space: &IndexSpace,
+    budget: &MemoryBudget,
+    mut add: impl FnMut(Orbital, Orbital, [usize; 2], &[f64]),
+) -> Result<(), MemoryError> {
+    // The pairs ac for each product of their irreps, which are also the pairs db, in the order of
+    // the rows and columns of a `BlockTensor`.
+    let irreps = space.blocks();
+    let mut products: BTreeMap<Irrep, OrderedPairs> = BTreeMap::new();
+    for (c, &(irrep_c, n_c)) in irreps.iter().enumerate() {
+        for (a, &(irrep_a, n_a)) in irreps.iter().enumerate() {
+            let pairs = products.entry(irrep_a * irrep_c).or_default();
+            pairs.parts.push(([a, c], pairs.len));
+            pairs.len += n_a * n_c;
+        }
+    }
+
+    let max_pairs = products.values().map(|pairs| pairs.len).max().unwrap_or(0);
+    let max_len = irreps.iter().map(|&(_, n_d)| n_d).max().unwrap_or(0);
+    if max_pairs == 0 {
+        return Ok(());
+    }
+    let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
+    // If not even a single orbital fits, the reservation returns the error.
+    let max_len = (available / max_pairs).clamp(1, max_len);
+    let (mut values, _reservation) = budget.filled_vec(max_pairs * max_len, 0.0, PURPOSE)?;
+
+    for (b_irrep, &(irrep_b, n_b)) in irreps.iter().enumerate() {
+        for (d_irrep, &(irrep_d, n_d)) in irreps[..=b_irrep].iter().enumerate() {
+            // The product for the pairs db, which is also that for ac because the orbitals are
+            // real.
+            let product = irrep_d * irrep_b;
+            let first_db = products[&product].parts.iter().find(|(pair, _)| *pair == [d_irrep, b_irrep]);
+            let &(_, first_db) = first_db.expect("every pair of irreps is in the list of its product");
+            let OrderedPairs {
+                len: n_ac,
+                parts: ac_parts,
+            } = &products[&product];
+            for b in 0..n_b {
+                let n_d_of_b = if d_irrep == b_irrep { b + 1 } else { n_d };
+                for start in (0..n_d_of_b).step_by(max_len) {
+                    let d_part = start..(start + max_len).min(n_d_of_b);
+                    let values = &mut values[..n_ac * d_part.len()];
+                    let first = first_db + n_d * b;
+                    let columns = first + d_part.start..first + d_part.end;
+                    vectors.write_columns(vectors, product, columns, values);
+                    for (d, values) in d_part.zip(values.chunks_exact(*n_ac)) {
+                        for &([a, c], start) in ac_parts {
+                            let n_elements = irreps[a].1 * irreps[c].1;
+                            add((b_irrep, b), (d_irrep, d), [a, c], &values[start..][..n_elements]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use qc_integral::{
@@ -501,27 +605,29 @@ mod tests {
     #[test]
     fn test_integrals_in_parts() {
         let unlimited = MemoryBudget::unlimited();
-        for_each_symmetry(|name, [blocks, _], CorrelatedOrbitals { empty, .. }| {
-            let expected = BlockLadder::new(blocks, empty, &unlimited).unwrap();
-            let stored: usize = expected.integrals.iter().map(|integrals| integrals.values.len()).sum();
-            // From too little memory to that for the largest parts.
-            let [mut n_failed, mut n_computed] = [0; 2];
-            for numbers in (stored..7 * stored).step_by(stored / 10 + 1) {
-                let budget = MemoryBudget::new(8 * numbers);
-                let Ok(ladder) = BlockLadder::new(blocks, empty, &budget) else {
-                    n_failed += 1;
-                    continue;
-                };
-                assert_eq!(budget.used(), 8 * stored);
-                for (computed, expected) in ladder.integrals.iter().zip(&expected.integrals) {
-                    assert_approx_eq!(abs iter => computed.values, expected.values, 1e-12, "{name}, {numbers} numbers");
+        for_each_symmetry(|name, [blocks, _, factors], CorrelatedOrbitals { empty, .. }| {
+            for blocks in [blocks, factors] {
+                let expected = BlockLadder::new(blocks, empty, &unlimited).unwrap();
+                let stored: usize = expected.integrals.iter().map(|integrals| integrals.values.len()).sum();
+                // From too little memory to that for the largest parts.
+                let [mut n_failed, mut n_computed] = [0; 2];
+                for numbers in (stored..7 * stored).step_by(stored / 10 + 1) {
+                    let budget = MemoryBudget::new(8 * numbers);
+                    let Ok(ladder) = BlockLadder::new(blocks, empty, &budget) else {
+                        n_failed += 1;
+                        continue;
+                    };
+                    assert_eq!(budget.used(), 8 * stored);
+                    for (computed, expected) in ladder.integrals.iter().zip(&expected.integrals) {
+                        assert_approx_eq!(abs iter => computed.values, expected.values, 1e-12, "{name}, {numbers} numbers");
+                    }
+                    n_computed += 1;
                 }
-                n_computed += 1;
+                assert!(
+                    n_failed > 0 && n_computed > 0,
+                    "{name}: {n_failed} failed, {n_computed} computed"
+                );
             }
-            assert!(
-                n_failed > 0 && n_computed > 0,
-                "{name}: {n_failed} failed, {n_computed} computed"
-            );
         });
     }
 

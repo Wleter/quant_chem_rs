@@ -228,7 +228,7 @@ fn transform_factorized(
 
 /// Returns how many of `n_items`, each with `len` numbers, fit in what is left of `budget`, but at
 /// least one.
-fn part_size(budget: &MemoryBudget, len: usize, n_items: usize) -> usize {
+pub(crate) fn part_size(budget: &MemoryBudget, len: usize, n_items: usize) -> usize {
     let bytes = len.saturating_mul(size_of::<f64>());
     (budget.limit().saturating_sub(budget.used()) / bytes).clamp(1, n_items.max(1))
 }

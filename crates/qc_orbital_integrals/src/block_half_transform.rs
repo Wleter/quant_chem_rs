@@ -12,6 +12,7 @@ use qc_matrix::{
     Matrix,
     MatrixMut,
     MatrixRef,
+    interleave_columns,
     unpack_symmetric,
 };
 use qc_symmetry::Irrep;
@@ -43,7 +44,8 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 ///
 /// It is the first half of the transformation from [`EriBlocks`] to a [`BlockTensor`] of integrals
 /// over orbitals. The second half, [`transform`](Self::transform), can be repeated for several sets
-/// of orbitals `p` and `q`.
+/// of orbitals `p` and `q`. For integrals given by vectors there are
+/// [`TransformedVectors`](crate::TransformedVectors).
 ///
 /// # Orbitals
 ///
@@ -150,7 +152,7 @@ impl<'a> BlockHalfTransformed<'a> {
     /// for it, or if the coefficients don't have one row per basis function.
     pub fn new(eri: &'a EriBlocks<'a>, ket: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let inverse = eri.adapted_basis().inverse_transform();
-        let orbitals = OrbitalPairs::new(eri, &inverse, ket);
+        let orbitals = OrbitalPairs::new(eri.irreps(), &inverse, ket);
         let mut len = 0;
         let halves: Vec<Half> = eri
             .triangles()
@@ -179,15 +181,7 @@ impl<'a> BlockHalfTransformed<'a> {
                 columns.resize(n_pairs * batch.len(), 0.0);
                 gather_columns(triangle.values, n_pairs, batch.clone(), &mut columns);
                 orbitals.transform(&columns, n_pairs, triangle.pair_blocks, &mut workspace, |block| {
-                    let [n_r, n_s] = block.dims;
-                    for (r, s) in (0..n_s).flat_map(|s| (0..n_r).map(move |r| (r, s))) {
-                        let rs = block.start + r + n_r * s;
-                        let elements = &block.values[r * block.strides[0] + s * block.strides[1]..];
-                        let elements = elements.chunks(block.matrix_stride);
-                        for (half, elements) in half[rs * n_pairs..][batch.clone()].iter_mut().zip(elements) {
-                            *half = elements[0];
-                        }
-                    }
+                    block.copy_to_rows(half, n_pairs, batch.clone());
                 });
             }
         }
@@ -231,7 +225,7 @@ impl<'a> BlockHalfTransformed<'a> {
     ///
     /// Panics for the same sets of orbitals as [`new`](Self::new).
     pub fn transform(&self, bra: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
-        let orbitals = OrbitalPairs::new(self.eri, &self.inverse, bra);
+        let orbitals = OrbitalPairs::new(self.eri.irreps(), &self.inverse, bra);
         let mut integrals = BlockTensor::zeros(&orbitals.spaces(), &self.ket, budget, "transformed integrals")?;
         let matrices: Vec<(Irrep, usize)> = integrals.matrices().map(|(irrep, matrix)| (irrep, matrix.nrows())).collect();
         let mut remaining = integrals.as_mut_slice();
@@ -263,7 +257,8 @@ fn product(eri: &EriBlocks<'_>, triangle: &EriTriangle<'_>) -> Irrep {
 }
 
 /// Two sets of orbitals and the order of their pairs in the rows or columns of a [`BlockTensor`].
-struct OrbitalPairs {
+#[derive(Debug)]
+pub(crate) struct OrbitalPairs {
     sets: [AdaptedOrbitals; 2],
     /// For irrep `x` of the first and `y` of the second orbital, numbered as in
     /// [`EriBlocks::irreps`], the position of their first pair among those with the same product,
@@ -274,6 +269,7 @@ struct OrbitalPairs {
 }
 
 /// The orbitals of an [`OrbitalSet`] in symmetry-adapted functions.
+#[derive(Debug)]
 struct AdaptedOrbitals {
     space: IndexSpace,
     /// For each irrep of [`EriBlocks::irreps`] the coefficients `C̃`, with a row for each function
@@ -283,14 +279,14 @@ struct AdaptedOrbitals {
 
 /// Memory for the intermediate results of [`OrbitalPairs::transform`], reused by the batches.
 #[derive(Default)]
-struct Workspace {
+pub(crate) struct Workspace {
     unpacked: Vec<f64>,
     partial: Vec<f64>,
     transformed: Vec<f64>,
 }
 
 /// Matrices over orbitals `x` and `y` with one irrep each, from [`OrbitalPairs::transform`].
-struct TransformedBlock<'a> {
+pub(crate) struct TransformedBlock<'a> {
     /// The position of the first pair `xy`, among those with the same product of irreps.
     start: usize,
     /// The numbers of orbitals `x` and `y`.
@@ -303,12 +299,17 @@ struct TransformedBlock<'a> {
 }
 
 impl OrbitalPairs {
-    fn new(eri: &EriBlocks<'_>, inverse: &Matrix, sets: [&OrbitalSet; 2]) -> Self {
-        let sets = sets.map(|set| AdaptedOrbitals::new(eri, inverse, set));
+    /// `irreps` has the functions of each irrep, as [`EriBlocks::irreps`], and `inverse` is `U⁻¹`.
+    ///
+    /// # Panics
+    ///
+    /// Panics for the same sets of orbitals as [`BlockHalfTransformed::new`].
+    pub(crate) fn new(irreps: &[(Irrep, Vec<usize>)], inverse: &Matrix, sets: [&OrbitalSet; 2]) -> Self {
+        let sets = sets.map(|set| AdaptedOrbitals::new(irreps, inverse, set));
         let mut n_pairs = BTreeMap::new();
-        let mut starts = Vec::with_capacity(eri.irreps().len());
-        for ((irrep_y, _), y) in eri.irreps().iter().zip(&sets[1].coefficients) {
-            let row = eri.irreps().iter().zip(&sets[0].coefficients).map(|((irrep_x, _), x)| {
+        let mut starts = Vec::with_capacity(irreps.len());
+        for ((irrep_y, _), y) in irreps.iter().zip(&sets[1].coefficients) {
+            let row = irreps.iter().zip(&sets[0].coefficients).map(|((irrep_x, _), x)| {
                 let n: &mut usize = n_pairs.entry(*irrep_x * *irrep_y).or_default();
                 let start = *n;
                 *n += x.ncols() * y.ncols();
@@ -319,12 +320,12 @@ impl OrbitalPairs {
         Self { sets, starts, n_pairs }
     }
 
-    fn spaces(&self) -> [IndexSpace; 2] {
+    pub(crate) fn spaces(&self) -> [IndexSpace; 2] {
         self.sets.each_ref().map(|set| set.space.clone())
     }
 
     /// Returns the number of pairs whose irreps have the given product.
-    fn n_pairs(&self, product: Irrep) -> usize {
+    pub(crate) fn n_pairs(&self, product: Irrep) -> usize {
         self.n_pairs.get(&product).copied().unwrap_or(0)
     }
 
@@ -333,7 +334,7 @@ impl OrbitalPairs {
     ///
     /// `packed` has the elements of the matrices one after the other, each for the `n_functions`
     /// pairs of functions in `pair_blocks`.
-    fn transform(
+    pub(crate) fn transform(
         &self,
         packed: &[f64],
         n_functions: usize,
@@ -389,17 +390,11 @@ fn unpack<'a>(
     is_triangle: bool,
     unpacked: &mut Vec<f64>,
 ) {
-    let stride = n_l * packed.len();
-    unpacked.resize(stride * n_k, 0.0);
+    unpacked.resize(n_l * packed.len() * n_k, 0.0);
     if is_triangle {
         unpack_symmetric(packed.map(|matrix| &matrix[..n_l * (n_l + 1) / 2]), n_l, unpacked);
-        return;
-    }
-    for (b, matrix) in packed.enumerate() {
-        let columns = unpacked[n_l * b..].chunks_mut(stride);
-        for (column, elements) in columns.zip(matrix.chunks_exact(n_l)) {
-            column[..n_l].copy_from_slice(elements);
-        }
+    } else {
+        interleave_columns(packed.map(|matrix| &matrix[..n_l * n_k]), n_l, unpacked);
     }
 }
 
@@ -436,6 +431,20 @@ impl Workspace {
 }
 
 impl TransformedBlock<'_> {
+    /// Copies the matrices to the `rows` of `columns`, one row for each matrix. There is a column
+    /// with `n_rows` elements for each pair `xy`.
+    pub(crate) fn copy_to_rows(&self, columns: &mut [f64], n_rows: usize, rows: Range<usize>) {
+        let [n_x, n_y] = self.dims;
+        for (x, y) in (0..n_y).flat_map(|y| (0..n_x).map(move |x| (x, y))) {
+            let xy = self.start + x + n_x * y;
+            let elements = &self.values[x * self.strides[0] + y * self.strides[1]..];
+            let elements = elements.chunks(self.matrix_stride);
+            for (target, elements) in columns[xy * n_rows..][rows.clone()].iter_mut().zip(elements) {
+                *target = elements[0];
+            }
+        }
+    }
+
     /// Copies every matrix to the rows of its pairs `xy` in one of the `columns`, which have
     /// `n_rows` elements each.
     fn copy_to_columns(&self, columns: &mut [f64], n_rows: usize) {
@@ -458,13 +467,13 @@ impl TransformedBlock<'_> {
 }
 
 impl AdaptedOrbitals {
-    /// `inverse` is `U⁻¹` of the functions of `eri`.
+    /// `functions` and `inverse` are the arguments of [`OrbitalPairs::new`].
     ///
     /// # Panics
     ///
     /// Panics if the orbitals are not sorted by irrep, if one doesn't have its irrep, or if the
     /// coefficients don't have one row per basis function.
-    fn new(eri: &EriBlocks<'_>, inverse: &Matrix, orbitals: &OrbitalSet) -> Self {
+    fn new(functions: &[(Irrep, Vec<usize>)], inverse: &Matrix, orbitals: &OrbitalSet) -> Self {
         let OrbitalSet {
             coefficients, irreps, ..
         } = orbitals;
@@ -480,16 +489,16 @@ impl AdaptedOrbitals {
         for (orbital, irrep) in irreps.iter().enumerate() {
             let column = adapted.columns(orbital..orbital + 1);
             let largest = (0..n).fold(0.0, |largest: f64, i| largest.max(column[(i, 0)].abs()));
-            let mut others = eri.irreps().iter().filter(|(other, _)| other != irrep);
+            let mut others = functions.iter().filter(|(other, _)| other != irrep);
             assert!(
-                eri.irreps().iter().any(|(other, _)| other == irrep)
+                functions.iter().any(|(other, _)| other == irrep)
                     && others.all(|(_, functions)| {
                         functions.iter().all(|&i| column[(i, 0)].abs() <= IRREP_TOLERANCE * largest)
                     }),
                 "orbital {orbital} of a set doesn't have the irrep given for it"
             );
         }
-        let coefficients = eri.irreps().iter().map(|(irrep, functions)| {
+        let coefficients = functions.iter().map(|(irrep, functions)| {
             let first = irreps.partition_point(|other| other < irrep);
             let end = irreps.partition_point(|other| other <= irrep);
             Matrix::from_fn(functions.len(), end - first, |i, orbital| {

@@ -51,7 +51,10 @@ pub use eigen::{
     SymmetricEigen,
 };
 pub use matrix::Matrix;
-pub use packed::unpack_symmetric;
+pub use packed::{
+    interleave_columns,
+    unpack_symmetric,
+};
 pub use view::{
     MatrixMut,
     MatrixRef,

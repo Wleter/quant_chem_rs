@@ -16,10 +16,12 @@ use qc_hartree_fock::{
     uhf,
 };
 use qc_integral::{
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
+    FactorizedBlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -35,7 +37,10 @@ use qc_shell::{
     AoBasis,
     ShellKind,
 };
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    Symmetry,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::assert_approx_eq;
 use qc_utils::memory::MemoryBudget;
 
@@ -104,9 +109,16 @@ fn test_density_fitting_vs_pyscf() {
         let autoaux = generated.ao_basis(&molecule).unwrap();
         for (name, auxiliary, expected) in [("JKFIT", jkfit, reference.jkfit), ("AutoAux", autoaux, reference.autoaux)] {
             let factors = EriFactors::density_fitting(&basis, &auxiliary, &MemoryBudget::unlimited()).unwrap();
-            let symmetry = Symmetry::detect(&molecule, &basis);
-            let energy = energy(method, &molecule, &basis, &symmetry, &mut FactorizedJk::new(factors));
-            assert_approx_eq!(abs => energy, expected, 1e-9, "{method:?}, {name}");
+            let detected = Symmetry::detect(&molecule, &basis);
+            let plain = energy(method, &molecule, &basis, &detected, &mut FactorizedJk::new(factors));
+            assert_approx_eq!(abs => plain, expected, 1e-9, "{method:?}, {name}");
+            // The symmetry doesn't change the fitted integrals.
+            for symmetry in [&detected, &Symmetry::None] {
+                let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
+                let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+                let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
+                assert_approx_eq!(abs => energy, plain, 1e-10, "{method:?}, {name}, {symmetry:?}");
+            }
         }
     }
 }
@@ -127,6 +139,13 @@ fn test_cholesky_converges_to_exact_integrals() {
             for symmetry in [&detected, &Symmetry::None] {
                 let energy = energy(method, &molecule, &basis, symmetry, &mut jk);
                 assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "{method:?}, {threshold:e}, {symmetry:?}");
+            }
+            // These have the symmetry of the molecule exactly.
+            for symmetry in [&detected, &Symmetry::None] {
+                let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
+                let factors = EriFactorBlocks::cholesky(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+                let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
+                assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "blocks, {method:?}, {threshold:e}, {symmetry:?}");
             }
         }
     }

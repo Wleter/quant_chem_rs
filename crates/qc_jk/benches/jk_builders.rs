@@ -1,5 +1,6 @@
 //! `InCoreJk` and `FactorizedJk` for one density: J only, K only and both together. `BlockJk`
-//! beside `InCoreJk` for both matrices of a density with the symmetry of the molecule.
+//! beside `InCoreJk` and `FactorizedBlockJk` beside `FactorizedJk` for both matrices of a density
+//! with the symmetry of the molecule.
 //!
 //! Run with `cargo bench -p qc_jk --bench jk_builders`. `reference_scripts/jk_timing.py` times
 //! PySCF for the same numbers of functions, vectors and orbitals.
@@ -19,11 +20,13 @@ use qc_basis::test_utils::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
     BlockJk,
+    FactorizedBlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -122,7 +125,8 @@ fn bench_jk_builders(c: &mut Criterion) {
 }
 
 /// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
-/// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`).
+/// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`), each also
+/// with the vectors of a Cholesky decomposition.
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -142,12 +146,19 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     let without = SymmetryAdaptedBasis::new(&Symmetry::None, basis);
     let one_block = EriBlocks::compute(&without, 0.0, &budget).unwrap();
     let tensor = EriTensor::compute(basis, 0.0, &budget).unwrap();
+    let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
+    let factors = EriFactors::cholesky(basis, threshold, &budget).unwrap();
+    println!("{name}: {n} functions, {} vectors", factors.n_vectors());
+    let factor_blocks = |adapted| FactorizedBlockJk::new(EriFactorBlocks::cholesky(adapted, threshold, &budget).unwrap());
     let mut builders: Vec<(&str, Box<dyn JkBuilder + '_>)> = vec![
         ("plain", Box::new(InCoreJk::new(tensor))),
         ("one_block", Box::new(BlockJk::new(one_block))),
+        ("vectors/plain", Box::new(FactorizedJk::new(factors))),
+        ("vectors/one_block", Box::new(factor_blocks(&without))),
     ];
     if *symmetry != Symmetry::None {
         builders.push(("blocks", Box::new(BlockJk::new(blocks))));
+        builders.push(("vectors/blocks", Box::new(factor_blocks(&adapted))));
     }
     let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
     group.sample_size(20);

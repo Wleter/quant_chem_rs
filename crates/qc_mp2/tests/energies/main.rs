@@ -21,11 +21,13 @@ use qc_hartree_fock::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
     BlockJk,
+    FactorizedBlockJk,
     FactorizedJk,
     InCoreJk,
 };
@@ -382,6 +384,18 @@ fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
     let solution = result.with_fock_matrices(&system, &mut jk);
     let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap();
     check_parts("OH fitted", energy, reference.all_electrons, PYSCF_TOLERANCE);
+
+    // The same in symmetry blocks, from their own Hartree–Fock solution.
+    let plane = Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]));
+    let system = ScfSystem::new(&hydroxyl, &basis, &CorePotentials::default(), &plane, 1e-8).unwrap();
+    let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&plane, basis));
+    let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+    let mut jk = FactorizedBlockJk::new(factors);
+    let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
+    assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
+    let solution = result.with_fock_matrices(&system, &mut jk);
+    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap();
+    check_parts("OH fitted, blocks", energy, reference.all_electrons, PYSCF_TOLERANCE);
 }
 
 #[test]
@@ -467,6 +481,16 @@ fn test_blocks_vs_plain_integrals() {
         let mut blocks = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget).unwrap());
         assert_eq!(blocks.eri().irreps().len(), n_irreps, "{name}");
 
+        // The energies with fitted integrals don't depend on the symmetry either.
+        let auxiliary = BasisSet::from_bse_json(basis_json)
+            .unwrap()
+            .autoaux()
+            .ao_basis(&molecule)
+            .unwrap();
+        let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap();
+        let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
+        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+
         // From the same orbitals, so that only the integrals differ.
         let unrestricted = uhf(&system, &mut blocks, &UhfSettings::new(TIGHT)).unwrap();
         let energy = uhf_mp2(&unrestricted, &FrozenCore::none(), blocks.eri(), &budget).unwrap();
@@ -487,6 +511,19 @@ fn test_blocks_vs_plain_integrals() {
             for (blocks, plain) in pairs {
                 check_parts(name, blocks, all_parts(plain), 1e-12);
             }
+            let pairs = [
+                (
+                    uhf_mp2(&unrestricted, &core, &factors, &budget).unwrap(),
+                    uhf_mp2(&unrestricted, &core, &plain_factors, &budget).unwrap(),
+                ),
+                (
+                    rohf_mp2(&restricted_open, &core, &factors, &budget).unwrap(),
+                    rohf_mp2(&restricted_open, &core, &plain_factors, &budget).unwrap(),
+                ),
+            ];
+            for (blocks, plain) in pairs {
+                check_parts(&format!("{name}, fitted"), blocks, all_parts(plain), 1e-10);
+            }
         }
         if molecule.multiplicity() == 1 {
             let restricted = rhf(&system, &mut blocks, &ScfSettings::new(TIGHT)).unwrap();
@@ -494,6 +531,38 @@ fn test_blocks_vs_plain_integrals() {
                 let plain = rhf_mp2(&restricted, &core, plain.eri(), &budget).unwrap();
                 let blocks = rhf_mp2(&restricted, &core, blocks.eri(), &budget).unwrap();
                 check_parts(name, blocks, all_parts(plain), 1e-12);
+                let plain = rhf_mp2(&restricted, &core, &plain_factors, &budget).unwrap();
+                let blocks = rhf_mp2(&restricted, &core, &factors, &budget).unwrap();
+                check_parts(&format!("{name}, fitted"), blocks, all_parts(plain), 1e-10);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_vectors_in_blocks_vs_exact_integrals() {
+    // Each with its own Hartree–Fock solution. O2 has 8 irreps and water has 2.
+    for (name, reference, basis_json) in [("H2O", &H2O_CC_PVDZ, CC_PVDZ), ("O2", &O2_CC_PVDZ, CC_PVDZ_HCNO)] {
+        let (molecule, basis) = reference.system(basis_json);
+        let budget = MemoryBudget::unlimited();
+        for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
+            let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            for threshold in [1e-4, 1e-6, 1e-8] {
+                let mut jk = FactorizedBlockJk::new(EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap());
+                let correlation = if molecule.multiplicity() == 1 {
+                    let solution = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
+                    rhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
+                } else {
+                    let solution = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
+                    uhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
+                };
+                for (part, computed, expected) in [
+                    ("same spin", correlation.same_spin, reference.same_spin),
+                    ("opposite spin", correlation.opposite_spin, reference.opposite_spin),
+                ] {
+                    assert_approx_eq!(abs => computed, expected, threshold, "{name}, {part}, {threshold:e}, {symmetry:?}");
+                }
             }
         }
     }
@@ -511,6 +580,24 @@ fn test_blocks_in_parts() {
     let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
     let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
     let none = FrozenCore::none();
+
+    // Vectors need the integrals and the transformed vectors of one irrep, or of some vectors.
+    let factors = EriFactorBlocks::cholesky(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap();
+    let solve = |bytes: usize| {
+        let budget = MemoryBudget::new(bytes);
+        let energy = rhf_mp2(&restricted, &none, &factors, &budget);
+        assert_eq!(budget.used(), 0);
+        energy
+    };
+    let integrals = 8 * (8 * 8 + 2 * 2);
+    let expected = solve(1 << 20).unwrap();
+    for n_vectors in [1, 5] {
+        let energy = solve(integrals + 8 * 8 * n_vectors).unwrap();
+        let expected = [expected.same_spin, expected.opposite_spin, expected.singles];
+        check_parts(&format!("{n_vectors} vectors"), energy, expected, 1e-14);
+    }
+    assert!(solve(integrals + 8 * 8 - 1).is_err());
+
     // 6 even and 1 odd function give 22 even and 6 odd pairs. For the pairs jb of all j these are
     // 22 · 8 + 6 · 2 half-transformed and 8 · 8 + 2 · 2 integrals, and for a single even orbital j
     // 22 · 2 and 8 · 2.

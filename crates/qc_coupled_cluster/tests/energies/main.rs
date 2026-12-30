@@ -1,6 +1,7 @@
 //! CCSD correlation energies against PySCF, and the relations between them that hold for every
 //! molecule.
 
+use qc_basis::BasisSet;
 use qc_basis::test_utils::{
     CC_PVDZ,
     CC_PVDZ_HCNO,
@@ -28,11 +29,13 @@ use qc_hartree_fock::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
     BlockJk,
+    FactorizedBlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -474,6 +477,80 @@ fn test_cholesky_converges_to_exact_integrals() {
             let mut jk = FactorizedJk::new(EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap());
             let (_, ccsd) = solve(method, &system, &mut jk, |jk| jk.factors().into(), &FrozenCore::none());
             assert_approx_eq!(abs => ccsd.correlation_energy, reference.correlation, threshold, "{method:?}, {threshold:e}");
+        }
+    }
+}
+
+/// The Hartree–Fock energy and the CCSD solution with the vectors `factors` in symmetry blocks in
+/// both.
+fn with_vectors_in_blocks(molecule: &Molecule, factors: EriFactorBlocks<'_>) -> (f64, CcsdResult) {
+    let adapted = factors.adapted_basis();
+    let system = ScfSystem::new(
+        molecule,
+        adapted.basis(),
+        &CorePotentials::default(),
+        adapted.symmetry(),
+        1e-8,
+    )
+    .unwrap();
+    let mut jk = FactorizedBlockJk::new(factors);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let budget = MemoryBudget::unlimited();
+    let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.factors(), &TIGHT, &budget).unwrap();
+    (reference.energy, ccsd)
+}
+
+#[test]
+fn test_fitted_vectors_in_blocks() {
+    let budget = MemoryBudget::unlimited();
+    let fitted = |molecule: &Molecule, basis: &AoBasis, auxiliary: &AoBasis, symmetry: &Symmetry| {
+        let [adapted, auxiliary] = [basis, auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
+        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+        with_vectors_in_blocks(molecule, factors)
+    };
+    let (water, basis) = H2O_FITTED.system(CC_PVDZ);
+    let jkfit = ao_basis(&water, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+    for symmetry in [Symmetry::detect(&water, &basis), Symmetry::None] {
+        H2O_FITTED.check(&format!("{symmetry:?}"), fitted(&water, &basis, &jkfit, &symmetry));
+    }
+
+    // The symmetry doesn't change the fitted integrals, so neither the energies.
+    for (name, atoms, basis_json) in [
+        (
+            "N2",
+            [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])].as_slice(),
+            CC_PVDZ_HCNO,
+        ),
+        (
+            "He-H2",
+            &[("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
+            CC_PVDZ_H_HE,
+        ),
+    ] {
+        let (molecule, basis) = system(atoms, 1, basis_json);
+        let auxiliary = BasisSet::from_bse_json(basis_json)
+            .unwrap()
+            .autoaux()
+            .ao_basis(&molecule)
+            .unwrap();
+        let [blocks, one_block] = [Symmetry::detect(&molecule, &basis), Symmetry::None]
+            .map(|symmetry| fitted(&molecule, &basis, &auxiliary, &symmetry));
+        assert_approx_eq!(abs => blocks.0, one_block.0, 1e-10, "{name}");
+        assert_approx_eq!(abs => blocks.1.correlation_energy, one_block.1.correlation_energy, 1e-10, "{name}");
+        assert_eq!(blocks.1.n_iterations, one_block.1.n_iterations, "{name}");
+    }
+}
+
+#[test]
+fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    for symmetry in [Symmetry::detect(&water, &basis), Symmetry::None] {
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        for threshold in [1e-4, 1e-6, 1e-8] {
+            let factors = EriFactorBlocks::cholesky(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+            let (_, ccsd) = with_vectors_in_blocks(&water, factors);
+            let expected = H2O_CC_PVDZ.correlation;
+            assert_approx_eq!(abs => ccsd.correlation_energy, expected, threshold, "{threshold:e}, {symmetry:?}");
         }
     }
 }

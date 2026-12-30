@@ -145,7 +145,7 @@ impl<'a> MatrixMut<'a> {
 
     /// Returns a view of the same elements that borrows this one, so that this one can be used
     /// again after it.
-    pub(crate) fn reborrow(&mut self) -> MatrixMut<'_> {
+    pub fn reborrow(&mut self) -> MatrixMut<'_> {
         MatrixMut {
             data: &mut *self.data,
             nrows: self.nrows,

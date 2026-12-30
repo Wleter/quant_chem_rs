@@ -15,11 +15,13 @@ use qc_basis::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
 use qc_jk::{
     BlockJk,
+    FactorizedBlockJk,
     FactorizedJk,
     InCoreJk,
     JkBuilder,
@@ -30,7 +32,10 @@ use qc_orbital_integrals::{
     EriSource,
 };
 use qc_shell::AoBasis;
-use qc_symmetry::SymmetryAdaptedBasis;
+use qc_symmetry::{
+    Block,
+    SymmetryAdaptedBasis,
+};
 use qc_utils::file_hash::file_sha256;
 use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
@@ -79,15 +84,19 @@ pub struct IntegralsInput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegralStorage {
-    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Hartree–Fock and
-    /// MP2 store only those that don't vanish by symmetry, down to an eighth of them.
+    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Except for coupled
+    /// cluster of open shells, only those that don't vanish by symmetry are stored, down to an
+    /// eighth of them.
     #[default]
     Exact,
     /// A Cholesky decomposition, which approximates the integrals to a given accuracy with fewer
-    /// numbers. The energy has steps of about the size of its error along a scan.
+    /// numbers. The energy has steps of about the size of its error along a scan. Numbers that
+    /// vanish by symmetry are left out as for `exact`, and the `symmetry` changes the energy by
+    /// about its error.
     Cholesky,
     /// Products of basis functions expanded in an auxiliary basis set. The error depends on that
-    /// basis set and is smooth along a scan.
+    /// basis set and is smooth along a scan. Numbers that vanish by symmetry are left out as for
+    /// `exact`.
     DensityFitting,
 }
 
@@ -250,9 +259,9 @@ impl AuxiliaryBasisInput {
 pub(crate) enum Integrals<A> {
     /// The integrals themselves, see [`EriBlocks::compute`] and [`EriTensor::compute`].
     Exact { schwarz_threshold: f64 },
-    /// See [`EriFactors::cholesky`].
+    /// See [`EriFactorBlocks::cholesky`] and [`EriFactors::cholesky`].
     Cholesky { threshold: f64 },
-    /// See [`EriFactors::density_fitting`].
+    /// See [`EriFactorBlocks::density_fitting`] and [`EriFactors::density_fitting`].
     DensityFitting { auxiliary: A },
 }
 
@@ -272,15 +281,17 @@ impl Integrals<BasisSet> {
 impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
-    /// Exact integrals are held in the symmetry blocks of `adapted`, unless a coupled-cluster
-    /// calculation for an open shell is to follow (`for_open_shell_coupled_cluster`), which takes
-    /// them over the basis functions.
+    /// They are held in the symmetry blocks of `adapted`, unless a coupled-cluster calculation for
+    /// an open shell is to follow (`for_open_shell_coupled_cluster`), which takes them over the
+    /// basis functions.
+    ///
+    /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
         for_open_shell_coupled_cluster: bool,
         budget: &MemoryBudget,
-    ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary), Box<dyn Error>> {
+    ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
         let basis = adapted.basis();
         let exact = |elements: &[f64]| IntegralsSummary {
             storage: IntegralStorage::Exact,
@@ -288,17 +299,24 @@ impl Integrals<AoBasis> {
             n_vectors: None,
             n_auxiliary_functions: None,
         };
-        let factorized = |storage, factors: EriFactors<'a>, n_auxiliary| {
-            let vectors = factors.vectors();
-            let summary = IntegralsSummary {
-                storage,
-                memory_bytes: vectors.nrows() * vectors.ncols() * size_of::<f64>(),
-                n_vectors: Some(factors.n_vectors()),
-                n_auxiliary_functions: n_auxiliary,
-            };
+        let factorized = |storage, n_elements: usize, n_vectors, n_auxiliary| IntegralsSummary {
+            storage,
+            memory_bytes: n_elements * size_of::<f64>(),
+            n_vectors: Some(n_vectors),
+            n_auxiliary_functions: n_auxiliary,
+        };
+        let plain = |storage, factors: EriFactors<'a>, n_auxiliary| {
+            let summary = factorized(storage, factors.as_slice().len(), factors.n_vectors(), n_auxiliary);
             (ComputedIntegrals::Factorized(FactorizedJk::new(factors)), summary)
         };
-        Ok(match self {
+        let in_blocks = |storage, factors: EriFactorBlocks<'a>, n_auxiliary| {
+            let n_elements = factors.blocks().map(|block| block.as_slice().len()).sum();
+            let summary = factorized(storage, n_elements, factors.n_vectors(), n_auxiliary);
+            let jk = Box::new(FactorizedBlockJk::new(factors));
+            (ComputedIntegrals::FactorBlocks(jk), summary)
+        };
+        let mut warning = None;
+        let (integrals, summary) = match self {
             &Self::Exact { schwarz_threshold } if for_open_shell_coupled_cluster => {
                 let eri = EriTensor::compute(basis, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
@@ -310,14 +328,34 @@ impl Integrals<AoBasis> {
                 (ComputedIntegrals::Blocks(Box::new(BlockJk::new(eri))), summary)
             }
             &Self::Cholesky { threshold } => {
-                let factors = EriFactors::cholesky(basis, threshold, budget)?;
-                factorized(IntegralStorage::Cholesky, factors, None)
+                let storage = IntegralStorage::Cholesky;
+                if for_open_shell_coupled_cluster {
+                    plain(storage, EriFactors::cholesky(basis, threshold, budget)?, None)
+                } else {
+                    in_blocks(storage, EriFactorBlocks::cholesky(adapted, threshold, budget)?, None)
+                }
             }
             Self::DensityFitting { auxiliary } => {
-                let factors = EriFactors::density_fitting(basis, auxiliary, budget)?;
-                factorized(IntegralStorage::DensityFitting, factors, Some(auxiliary.n_functions()))
+                let (storage, n_auxiliary) = (IntegralStorage::DensityFitting, Some(auxiliary.n_functions()));
+                if for_open_shell_coupled_cluster {
+                    let factors = EriFactors::density_fitting(basis, auxiliary, budget)?;
+                    warning = dependence_warning(auxiliary.n_functions() - factors.n_vectors());
+                    plain(storage, factors, n_auxiliary)
+                } else {
+                    let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
+                    let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?;
+                    // Those with the irrep of no product of two functions are left out too, which
+                    // changes nothing.
+                    let has_products =
+                        |block: &&Block| factors.blocks().any(|vectors| vectors.irrep == block.label().irrep());
+                    let blocks = auxiliary.blocks().iter().filter(has_products);
+                    let n_needed: usize = blocks.map(|block| block.functions().len()).sum();
+                    warning = dependence_warning(n_needed - factors.n_vectors());
+                    in_blocks(storage, factors, n_auxiliary)
+                }
             }
-        })
+        };
+        Ok((integrals, summary, warning))
     }
 }
 
@@ -328,7 +366,10 @@ pub(crate) enum ComputedIntegrals<'a> {
     Exact(InCoreJk<'a>),
     /// Over symmetry-adapted functions, in symmetry blocks.
     Blocks(Box<BlockJk<'a>>),
+    /// Vectors over the basis functions.
     Factorized(FactorizedJk<'a>),
+    /// Vectors over symmetry-adapted functions, in symmetry blocks.
+    FactorBlocks(Box<FactorizedBlockJk<'a>>),
 }
 
 impl<'a> ComputedIntegrals<'a> {
@@ -338,6 +379,7 @@ impl<'a> ComputedIntegrals<'a> {
             Self::Exact(jk) => jk,
             Self::Blocks(jk) => jk.as_mut(),
             Self::Factorized(jk) => jk,
+            Self::FactorBlocks(jk) => jk.as_mut(),
         }
     }
 
@@ -347,6 +389,7 @@ impl<'a> ComputedIntegrals<'a> {
             Self::Exact(jk) => jk.eri().into(),
             Self::Blocks(jk) => jk.eri().into(),
             Self::Factorized(jk) => jk.factors().into(),
+            Self::FactorBlocks(jk) => jk.factors().into(),
         }
     }
 
@@ -358,8 +401,10 @@ impl<'a> ComputedIntegrals<'a> {
     pub(crate) fn eri(&self) -> EriSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
-            Self::Blocks(_) => panic!("the integrals were not computed for coupled cluster of an open shell"),
             Self::Factorized(jk) => jk.factors().into(),
+            Self::Blocks(_) | Self::FactorBlocks(_) => {
+                panic!("the integrals were not computed for coupled cluster of an open shell")
+            }
         }
     }
 }
@@ -376,27 +421,35 @@ pub struct IntegralsSummary {
     #[schemars(with = "usize")]
     pub n_vectors: Option<usize>,
     /// The number of functions in the auxiliary basis, with density fitting. It is larger than
-    /// `n_vectors` if combinations of them were left out as linearly dependent.
+    /// `n_vectors` if combinations of them were left out as linearly dependent, or functions
+    /// because their integrals with all products of two basis functions vanish by symmetry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "usize")]
     pub n_auxiliary_functions: Option<usize>,
 }
 
-impl IntegralsSummary {
-    /// Returns a warning if auxiliary functions were left out.
-    pub(crate) fn warning(&self) -> Option<String> {
-        let n_dropped = self.n_auxiliary_functions?.checked_sub(self.n_vectors?)?;
-        (n_dropped > 0).then(|| {
-            format!(
-                "{n_dropped} combinations of auxiliary functions were left out as linearly dependent; where this number \
-                 changes between geometries, the energy can have small steps"
-            )
-        })
-    }
+/// Returns a warning if `n_dropped` combinations of auxiliary functions were left out as linearly
+/// dependent and this number is not zero.
+fn dependence_warning(n_dropped: usize) -> Option<String> {
+    (n_dropped > 0).then(|| {
+        format!(
+            "{n_dropped} combinations of auxiliary functions were left out as linearly dependent; where this number \
+             changes between geometries, the energy can have small steps"
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use qc_molecule::{
+        Atom,
+        Element,
+    };
+    use qc_shell::{
+        Shell,
+        ShellKind,
+    };
+    use qc_symmetry::Symmetry;
     use qc_utils::file_hash::FileHashError;
 
     use super::*;
@@ -556,14 +609,36 @@ mod tests {
 
     #[test]
     fn test_warning_about_dropped_functions() {
-        let summary = |n_vectors, n_auxiliary_functions| IntegralsSummary {
-            storage: IntegralStorage::DensityFitting,
-            memory_bytes: 8,
-            n_vectors,
-            n_auxiliary_functions,
-        };
-        assert_eq!(summary(Some(5), Some(5)).warning(), None);
-        assert_eq!(summary(Some(5), None).warning(), None);
-        assert!(summary(Some(5), Some(7)).warning().unwrap().starts_with("2 combinations"));
+        // Two s functions and a p shell for H2, whose basis functions are of s type, so that the
+        // products have no irreps of functions perpendicular to the axis.
+        let center = |z| [0.0, 0.0, z];
+        let shell = |z, l, exponent| Shell::new(center(z), l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap();
+        let basis = AoBasis::new(vec![shell(0.0, 0, 0.8), shell(1.4, 0, 0.8)]);
+        let single: Vec<Shell> = [0.0, 1.4]
+            .iter()
+            .flat_map(|&z| [shell(z, 0, 1.6), shell(z, 1, 1.1)])
+            .collect();
+        let double = [single.as_slice(), &single].concat();
+        let hydrogen = Element::from_symbol("H").unwrap();
+        let atoms = [0.0, 1.4].map(|z| Atom::new(hydrogen, center(z)));
+        let hydrogen = Molecule::new(atoms.to_vec(), 0, 1).unwrap();
+        let detected = Symmetry::detect(&hydrogen, &basis);
+        for (symmetry, n_vectors, n_dropped) in [(&detected, 4, 4), (&Symmetry::None, 8, 8)] {
+            let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
+            for (shells, expected) in [(&single, None), (&double, Some(n_dropped))] {
+                let auxiliary = AoBasis::new(shells.clone());
+                let (_, summary, warning) = Integrals::DensityFitting { auxiliary }
+                    .compute(&adapted, false, &MemoryBudget::unlimited())
+                    .unwrap();
+                assert_eq!(
+                    (summary.n_vectors, summary.n_auxiliary_functions),
+                    (Some(n_vectors), Some(shells.len() / 2 * 4))
+                );
+                match expected {
+                    None => assert_eq!(warning, None),
+                    Some(n) => assert!(warning.unwrap().starts_with(&format!("{n} combinations"))),
+                }
+            }
+        }
     }
 }

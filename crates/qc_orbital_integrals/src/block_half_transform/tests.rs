@@ -7,7 +7,10 @@ use qc_hartree_fock::{
     RohfSettings,
     rohf,
 };
-use qc_integral::EriTensor;
+use qc_integral::{
+    EriFactorBlocks,
+    EriTensor,
+};
 use qc_jk::InCoreJk;
 use qc_operator::CorePotentials;
 use qc_scf::{
@@ -27,8 +30,10 @@ use qc_utils::assert_approx_eq;
 
 use super::*;
 use crate::{
+    BlockSource,
     CorrelatedOrbitals,
     FrozenCore,
+    TransformedVectors,
     transform,
 };
 
@@ -51,6 +56,9 @@ const O2_TILTED: Atoms<'_> = &[("O", [0.0; 3]), ("O", [1.2, 0.9, 1.7])];
 struct Integrals<'a> {
     tensor: &'a EriTensor<'a>,
     blocks: &'a EriBlocks<'a>,
+    /// Vectors that reproduce the integrals to rounding errors. The coefficients of the orbitals
+    /// are up to 8 and enlarge the errors by up to their fourth power.
+    factors: &'a EriFactorBlocks<'a>,
 }
 
 fn with_integrals<T>(basis: &AoBasis, symmetry: &Symmetry, test: impl FnOnce(&Integrals<'_>) -> T) -> T {
@@ -59,6 +67,7 @@ fn with_integrals<T>(basis: &AoBasis, symmetry: &Symmetry, test: impl FnOnce(&In
     test(&Integrals {
         tensor: &EriTensor::compute(basis, 0.0, &budget).unwrap(),
         blocks: &EriBlocks::compute(&adapted, 0.0, &budget).unwrap(),
+        factors: &EriFactorBlocks::cholesky(&adapted, 1e-14, &budget).unwrap(),
     })
 }
 
@@ -122,12 +131,23 @@ fn all_elements(tensor: &BlockTensor, [p_set, q_set, r_set, s_set]: [&OrbitalSet
     elements
 }
 
-/// Compares every element with [`transform`] from the integrals without symmetry blocks.
+/// Compares every element with [`transform`] from the integrals without symmetry blocks, for exact
+/// ones and for vectors.
 fn check(integrals: &Integrals<'_>, sets: [&OrbitalSet; 4], case: &str) {
     let coefficients = sets.map(|set| &set.coefficients);
     let expected = transform(integrals.tensor, coefficients, &MemoryBudget::unlimited()).unwrap();
     let computed = all_elements(&compute(integrals.blocks, sets), sets);
     assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-12, "{case}");
+
+    let budget = MemoryBudget::unlimited();
+    let at_once = BlockSource::from(integrals.factors).transform(sets, &budget).unwrap();
+    let [bra, ket] = [[sets[0], sets[1]], [sets[2], sets[3]]]
+        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
+    let from_both = bra.integrals(&ket, &budget).unwrap();
+    for (name, computed) in [("vectors", at_once), ("transformed vectors", from_both)] {
+        let computed = all_elements(&computed, sets);
+        assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-11, "{case}, {name}");
+    }
 }
 
 fn check_molecule(atoms: Atoms<'_>, kind: ShellKind, has_symmetry: bool, n_irreps: usize) {
@@ -243,6 +263,129 @@ fn test_memory() {
         let error = BlockHalfTransformed::new(integrals.blocks, [&o, &v], &budget).unwrap_err();
         assert!(is_for(&error, "half-transformed integrals"), "{error:?}");
         assert_eq!(budget.used(), 0);
+    });
+}
+
+#[test]
+fn test_columns_from_vectors() {
+    with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, v]| {
+        let budget = MemoryBudget::unlimited();
+        let [ov, vv] = [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
+        // From the same vectors, half of the integrals are copies.
+        for (bra, ket) in [(&vv, &ov), (&ov, &ov)] {
+            for (irrep, matrix) in bra.integrals(ket, &budget).unwrap().matrices() {
+                let (n_rows, n_columns) = (matrix.nrows(), matrix.ncols());
+                for columns in [0..n_columns, 0..1, n_columns / 3..n_columns, 2..2] {
+                    // Overwritten, whatever it is.
+                    let mut computed = vec![f64::NAN; n_rows * columns.len()];
+                    bra.write_columns(ket, irrep, columns.clone(), &mut computed);
+                    let expected = Matrix::from_fn(n_rows, columns.len(), |i, j| matrix[(i, columns.start + j)]);
+                    assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-13, "{irrep:?}, {columns:?}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+#[should_panic(expected = "are not among the 61 pairs of orbitals")]
+fn test_too_many_columns_panic() {
+    with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
+        // 4 · 14 + 1 · 5 pairs are even.
+        let vectors = TransformedVectors::new(integrals.factors, [&o, &v], &MemoryBudget::unlimited()).unwrap();
+        vectors.write_columns(&vectors, Irrep::IDENTITY, 60..62, &mut vec![0.0; 2 * 61]);
+    });
+}
+
+#[test]
+fn test_vectors_in_parts() {
+    with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
+        let source = BlockSource::from(integrals.factors);
+        let copies = [o.clone(), v.clone()];
+        for (name, sets) in [
+            ("equal pairs", [&o, &v, &o, &v]),
+            ("copies", [&o, &v, &copies[0], &copies[1]]),
+            ("different pairs", [&v, &v, &o, &v]),
+        ] {
+            let expected = source.transform(sets, &MemoryBudget::unlimited()).unwrap();
+            let size = 8 * expected.as_slice().len();
+            // The pairs with the even product of irreps are the most.
+            let n_pairs = |matrix: MatrixRef<'_>| {
+                if name == "equal pairs" {
+                    matrix.nrows()
+                } else {
+                    matrix.nrows() + matrix.ncols()
+                }
+            };
+            let per_vector = 8 * expected.matrices().map(|(_, matrix)| n_pairs(matrix)).max().unwrap();
+            for n_vectors in [1, 7, 16, 40] {
+                let budget = MemoryBudget::new(size + n_vectors * per_vector);
+                let computed = source.transform(sets, &budget).unwrap();
+                assert_eq!(budget.used(), size);
+                assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-13, "{name}, {n_vectors}");
+            }
+            for limit in [size - 1, size + per_vector - 1] {
+                let budget = MemoryBudget::new(limit);
+                assert!(source.transform(sets, &budget).is_err(), "{name}, {limit}");
+                assert_eq!(budget.used(), 0);
+            }
+        }
+    });
+}
+
+#[test]
+fn test_memory_of_vectors() {
+    with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
+        // The same numbers of pairs of orbitals as in `test_memory`, for each vector.
+        let blocks: Vec<_> = integrals.factors.blocks().collect();
+        let [even, odd] = [0, 1].map(|irrep| blocks[irrep].vectors.ncols());
+        let half_size = 8 * (even * (4 * 14 + 5) + odd * (4 * 5 + 14));
+        let size = 8 * ((4 * 14 + 5) * (4 * 14 + 5) + (4 * 5 + 14) * (4 * 5 + 14));
+
+        let budget = MemoryBudget::new(half_size + size);
+        let vectors = TransformedVectors::new(integrals.factors, [&o, &v], &budget).unwrap();
+        assert_eq!(budget.used(), half_size);
+        let tensor = vectors.integrals(&vectors, &budget).unwrap();
+        assert_eq!(budget.used(), half_size + size);
+        assert!(vectors.integrals(&vectors, &budget).is_err());
+        drop((vectors, tensor));
+        assert_eq!(budget.used(), 0);
+
+        let budget = MemoryBudget::new(half_size - 1);
+        assert!(TransformedVectors::new(integrals.factors, [&o, &v], &budget).is_err());
+        assert_eq!(budget.used(), 0);
+    });
+}
+
+#[test]
+fn test_irrep_without_vectors() {
+    // Only the even auxiliary functions, so the integrals with odd pairs are zero.
+    let basis = ao_basis(&molecule(H2O, 0, 1), CC_PVDZ_HCNO, ShellKind::Spherical);
+    let auxiliary: AoBasis = basis.shells().iter().filter(|shell| shell.l() == 0).cloned().collect();
+    with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
+        let budget = MemoryBudget::unlimited();
+        let adapted = integrals.blocks.adapted_basis();
+        let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), &auxiliary);
+        let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, &budget).unwrap();
+        assert_eq!(factors.blocks().nth(1).unwrap().vectors.ncols(), 0);
+        let [ov, vv] = [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(&factors, pair, &budget).unwrap());
+        for (sets, from_both) in [
+            ([&o, &v, &o, &v], ov.integrals(&ov, &budget)),
+            ([&v, &v, &o, &v], vv.integrals(&ov, &budget)),
+        ] {
+            let at_once = BlockSource::from(&factors).transform(sets, &budget).unwrap();
+            for tensor in [at_once, from_both.unwrap()] {
+                let matrices: Vec<Matrix> = tensor.matrices().map(|(_, matrix)| matrix.to_owned()).collect();
+                assert!(matrices[0].max_abs() > 0.1);
+                assert_eq!(matrices[1].max_abs(), 0.0);
+            }
+        }
+        // The columns replace what was in the target before.
+        let odd = factors.blocks().nth(1).unwrap().irrep;
+        let n_rows = vv.integrals(&ov, &budget).unwrap().matrices().nth(1).unwrap().1.nrows();
+        let mut columns = vec![1.0; 2 * n_rows];
+        vv.write_columns(&ov, odd, 0..2, &mut columns);
+        assert!(n_rows > 0 && columns.iter().all(|&x| x == 0.0));
     });
 }
 

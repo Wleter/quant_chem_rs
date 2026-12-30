@@ -7,11 +7,11 @@ edition.workspace = true
 qc_integral.workspace = true
 qc_matrix.workspace = true
 qc_shell.workspace = true
+qc_symmetry.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
-qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
 
 [[bench]]

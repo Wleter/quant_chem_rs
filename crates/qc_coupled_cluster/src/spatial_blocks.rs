@@ -5,13 +5,19 @@
 
 use std::ops::Range;
 
+use qc_integral::{
+    EriBlocks,
+    EriFactorBlocks,
+};
 use qc_matrix::Matrix;
 use qc_orbital_integrals::{
     BlockHalfTransformed,
     BlockSource,
+    EriSource,
     HalfTransformed,
     OrbitalIntegrals,
     OrbitalSet,
+    TransformedVectors,
 };
 use qc_tensor::{
     BlockTensor,
@@ -133,15 +139,31 @@ impl BlockIntegrals {
         v: &OrbitalSet,
         spaces: &OrbitalSpaces<'_>,
     ) -> Result<Self, MemoryError> {
+        let budget = spaces.budget;
         // The largest first, because the transformation needs scratch space beside them.
-        let vvvv = BlockLadder::new(eri, v, spaces.budget)?;
+        let (vvvv, by_pairs) = match eri {
+            BlockSource::FactorBlocks(factors) => {
+                // Both need the vectors for the pairs of empty orbitals.
+                let vv = TransformedVectors::new(factors, [v, v], budget)?;
+                let vvvv = BlockLadder::from_vectors(&vv, &spaces.empty, budget)?;
+                (vvvv, ByPairs::from_vectors(factors, &vv, [o, v], budget)?)
+            }
+            BlockSource::Blocks(blocks) => {
+                let vvvv = BlockLadder::new(eri, v, budget)?;
+                (vvvv, ByPairs::from_blocks(blocks, [o, v], budget)?)
+            }
+            BlockSource::Plain(plain) => {
+                let vvvv = BlockLadder::new(eri, v, budget)?;
+                (vvvv, ByPairs::from_plain(plain, [o, v], spaces)?)
+            }
+        };
         let ByPairs {
             vvov,
             ovov,
             ovoo,
             vvoo,
             oooo,
-        } = ByPairs::new(eri, o, v, spaces)?;
+        } = by_pairs;
         // With a single irrep of the empty orbitals the elements have the same order for every
         // division into rows and columns, and (bd|kc) = (db|kc).
         let vvov_divided = if spaces.empty.blocks().len() > 1 {
@@ -186,50 +208,69 @@ struct ByPairs {
 }
 
 impl ByPairs {
-    fn new(eri: BlockSource<'_>, o: &OrbitalSet, v: &OrbitalSet, spaces: &OrbitalSpaces<'_>) -> Result<Self, MemoryError> {
+    /// Computes the integrals from the vectors `factors`, which are already transformed to the
+    /// pairs of empty orbitals, `vv`.
+    fn from_vectors(
+        factors: &EriFactorBlocks<'_>,
+        vv: &TransformedVectors,
+        [o, v]: [&OrbitalSet; 2],
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let ov = TransformedVectors::new(factors, [o, v], budget)?;
+        let oo = TransformedVectors::new(factors, [o, o], budget)?;
+        Ok(Self {
+            vvov: vv.integrals(&ov, budget)?,
+            ovov: ov.integrals(&ov, budget)?,
+            ovoo: ov.integrals(&oo, budget)?,
+            vvoo: vv.integrals(&oo, budget)?,
+            oooo: oo.integrals(&oo, budget)?,
+        })
+    }
+
+    /// Computes the integrals from `eri` over the orbitals `o` and `v`, sorted by irrep.
+    fn from_blocks(eri: &EriBlocks<'_>, [o, v]: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
+        let half = BlockHalfTransformed::new(eri, [o, v], budget)?;
+        let vvov = half.transform([v, v], budget)?;
+        let ovov = half.transform([o, v], budget)?;
+        drop(half);
+        let half = BlockHalfTransformed::new(eri, [o, o], budget)?;
+        Ok(Self {
+            vvov,
+            ovov,
+            ovoo: half.transform([o, v], budget)?,
+            vvoo: half.transform([v, v], budget)?,
+            oooo: half.transform([o, o], budget)?,
+        })
+    }
+
+    /// Computes the integrals from `eri` over the orbitals `o` and `v`, whose `spaces` have a
+    /// single irrep.
+    fn from_plain(eri: EriSource<'_>, [o, v]: [&OrbitalSet; 2], spaces: &OrbitalSpaces<'_>) -> Result<Self, MemoryError> {
         let budget = spaces.budget;
-        match eri {
-            BlockSource::Blocks(eri) => {
-                let half = BlockHalfTransformed::new(eri, [o, v], budget)?;
-                let vvov = half.transform([v, v], budget)?;
-                let ovov = half.transform([o, v], budget)?;
-                drop(half);
-                let half = BlockHalfTransformed::new(eri, [o, o], budget)?;
-                Ok(Self {
-                    vvov,
-                    ovov,
-                    ovoo: half.transform([o, v], budget)?,
-                    vvoo: half.transform([v, v], budget)?,
-                    oooo: half.transform([o, o], budget)?,
-                })
-            }
-            BlockSource::Plain(eri) => {
-                // Without symmetry all come from one half-transformed quantity, with the pair of an
-                // occupied orbital and any other one.
-                let (n_occupied, n_empty) = (o.len(), v.len());
-                let [o, v] = [&o.coefficients, &v.coefficients];
-                let all = Matrix::from_column_major(o.nrows(), n_occupied + n_empty, [o.as_slice(), v.as_slice()].concat());
-                let half = HalfTransformed::new(eri, [o, &all], budget)?;
-                let oo = 0..n_occupied * n_occupied;
-                let ov = oo.end..n_occupied * (n_occupied + n_empty);
-                let compute = |labels: &str, bra: &OrbitalIntegrals<'_>, ket: &Range<usize>| {
-                    let mut tensor = spaces.tensor(labels)?;
-                    bra.compute(ket.clone(), tensor.as_mut_slice());
-                    Ok::<_, MemoryError>(tensor)
-                };
-                let bra = half.with_bra([v, v], budget)?;
-                let vvov = compute("bd|kc", &bra, &ov)?;
-                let vvoo = compute("ac|ki", &bra, &oo)?;
-                let bra = half.with_bra([o, v], budget)?;
-                Ok(Self {
-                    vvov,
-                    ovov: compute("kc|ld", &bra, &ov)?,
-                    ovoo: compute("kc|ij", &bra, &oo)?,
-                    vvoo,
-                    oooo: compute("ki|lj", &half.with_bra([o, o], budget)?, &oo)?,
-                })
-            }
-        }
+        // Without symmetry all come from one half-transformed quantity, with the pair of an
+        // occupied orbital and any other one.
+        let (n_occupied, n_empty) = (o.len(), v.len());
+        let [o, v] = [&o.coefficients, &v.coefficients];
+        let all = Matrix::from_column_major(o.nrows(), n_occupied + n_empty, [o.as_slice(), v.as_slice()].concat());
+        let half = HalfTransformed::new(eri, [o, &all], budget)?;
+        let oo = 0..n_occupied * n_occupied;
+        let ov = oo.end..n_occupied * (n_occupied + n_empty);
+        let compute = |labels: &str, bra: &OrbitalIntegrals<'_>, ket: &Range<usize>| {
+            let mut tensor = spaces.tensor(labels)?;
+            bra.compute(ket.clone(), tensor.as_mut_slice());
+            Ok::<_, MemoryError>(tensor)
+        };
+        let bra = half.with_bra([v, v], budget)?;
+        let vvov = compute("bd|kc", &bra, &ov)?;
+        let vvoo = compute("ac|ki", &bra, &oo)?;
+        let bra = half.with_bra([o, v], budget)?;
+        Ok(Self {
+            vvov,
+            ovov: compute("kc|ld", &bra, &ov)?,
+            ovoo: compute("kc|ij", &bra, &oo)?,
+            vvoo,
+            oooo: compute("ki|lj", &half.with_bra([o, o], budget)?, &oo)?,
+        })
     }
 }
 
@@ -256,9 +297,10 @@ pub(crate) mod tests {
     use super::*;
 
     /// Calls `test` for molecules with 2, 4 and 8 irreps, with the integrals in symmetry blocks,
-    /// the same ones over the basis functions, and irregular orbitals sorted by irrep. They need
+    /// the same ones over the basis functions, vectors in symmetry blocks that reproduce them to
+    /// rounding errors, and irregular orbitals sorted by irrep. They need
     /// not be orthogonal. Some irreps have no occupied or no empty orbitals.
-    pub(crate) fn for_each_symmetry(mut test: impl FnMut(&str, [BlockSource<'_>; 2], &CorrelatedOrbitals)) {
+    pub(crate) fn for_each_symmetry(mut test: impl FnMut(&str, [BlockSource<'_>; 3], &CorrelatedOrbitals)) {
         // The atoms, the angular momenta of the shells on each, and for each irrep, in ascending
         // order, the numbers of occupied and empty orbitals.
         type Case<'a> = (&'a str, &'a [(&'a str, [f64; 3])], usize, &'a [&'a [(usize, usize)]]);
@@ -295,6 +337,7 @@ pub(crate) mod tests {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
             let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky(&adapted, 1e-14, &budget).unwrap();
             for counts in all_counts {
                 assert_eq!(blocks.irreps().len(), counts.len(), "{name}");
                 let orbitals = |select: fn(&(usize, usize)) -> usize, seed: f64| {
@@ -320,7 +363,7 @@ pub(crate) mod tests {
                 };
                 test(
                     &format!("{name}, {counts:?}"),
-                    [(&blocks).into(), (&tensor).into()],
+                    [(&blocks).into(), (&tensor).into(), (&factors).into()],
                     &orbitals,
                 );
             }
@@ -410,7 +453,7 @@ pub(crate) mod tests {
     fn test_integrals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
         for_each_symmetry(|name, sources, CorrelatedOrbitals { occupied, empty }| {
-            let [computed, expected] = sources.map(|eri| {
+            let [blocks, expected, factors] = sources.map(|eri| {
                 let [o, v] = [occupied, empty].map(|set| eri.arranged(set));
                 let spaces = OrbitalSpaces::new(&o, &v, &budget);
                 let integrals = BlockIntegrals::new(eri, &o, &v, &spaces).unwrap();
@@ -426,9 +469,11 @@ pub(crate) mod tests {
                 ]
                 .map(|(tensor, labels)| spaces.all_elements(tensor, labels))
             });
-            for (number, (computed, expected)) in computed.iter().zip(&expected).enumerate() {
-                assert!(expected.iter().any(|x| x.abs() > 1e-3), "{name}, {number}");
-                assert_approx_eq!(abs iter => computed, expected, 1e-12, "{name}, {number}");
+            for (form, computed, tolerance) in [("exact", blocks, 1e-12), ("vectors", factors, 1e-11)] {
+                for (number, (computed, expected)) in computed.iter().zip(&expected).enumerate() {
+                    assert!(expected.iter().any(|x| x.abs() > 1e-3), "{name}, {number}");
+                    assert_approx_eq!(abs iter => computed, expected, tolerance, "{name}, {form}, {number}");
+                }
             }
         });
     }

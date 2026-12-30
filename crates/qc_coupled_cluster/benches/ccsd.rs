@@ -1,6 +1,7 @@
 //! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ and the doublet H–H₂ in
 //! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
-//! in symmetry blocks with the same ones in one block, for molecules with 2 and 8 irreps.
+//! in symmetry blocks with the same ones in one block, for molecules with 2 and 8 irreps, exact
+//! ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -38,6 +39,7 @@ use qc_hartree_fock::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
     EriFactors,
     EriTensor,
 };
@@ -106,6 +108,8 @@ fn bench_water(c: &mut Criterion) {
         let restricted_open = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
         let restricted_open = restricted_open.with_fock_matrices(&system, &mut jk);
         let factors = EriFactors::cholesky(&basis, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
+        let without = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        let one_block = EriFactorBlocks::cholesky(&without, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
         for (part, max_iterations) in PARTS {
             let settings = settings(max_iterations);
             group.bench_function(BenchmarkId::new(format!("rhf/{part}"), n_molecules), |b| {
@@ -123,6 +127,9 @@ fn bench_water(c: &mut Criterion) {
             if max_iterations == 0 {
                 group.bench_function(BenchmarkId::new("rhf_cholesky/setup", n_molecules), |b| {
                     b.iter(|| rhf_ccsd(black_box(&restricted), &core, &factors, &settings, &budget).unwrap_err())
+                });
+                group.bench_function(BenchmarkId::new("rhf_cholesky_one_block/setup", n_molecules), |b| {
+                    b.iter(|| rhf_ccsd(black_box(&restricted), &core, &one_block, &settings, &budget).unwrap_err())
                 });
             }
         }
@@ -206,10 +213,21 @@ fn bench_symmetry(c: &mut Criterion) {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+            let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
+            let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap();
             for (part, max_iterations) in PARTS {
                 let settings = settings(max_iterations);
                 group.bench_function(format!("{name}/{part}/{form}"), |b| {
                     b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                });
+                group.bench_function(format!("{name}/{part}/vectors/{form}"), |b| {
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget).unwrap_err())
+                });
+            }
+            if symmetry == Symmetry::None {
+                let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
+                group.bench_function(format!("{name}/setup/vectors/plain"), |b| {
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings(0), &budget).unwrap_err())
                 });
             }
         }
