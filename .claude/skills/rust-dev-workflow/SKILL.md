@@ -29,8 +29,7 @@ verification honestly. Unreviewed volume is a liability, not progress.
    precise questions are better than a confident wrong implementation. Don't ask about things
    you can learn by reading the code or the context.
 
-Then follow the procedure for the task type. The main session delegates increments to subagents
-and can work through several of them, see `references/orchestration.md`.
+Then follow the procedure for the task type.
 
 ## Decisions belong to the author
 
@@ -160,7 +159,7 @@ Output: a short summary for the reviewer, who mainly reads this rather than the 
   what can be done next.
 
 Commit the increment on `dev` and `dev_context` before the summary, without asking, and give the
-hashes in it (`references/orchestration.md`, "Branches"). The author reviews there, may ask for
+hashes in it (`references/branches.md`). The author reviews there, may ask for
 corrections or edit the code themselves, and merges into `main` and `claude_config`.
 
 ## Validation (code review on request)
@@ -265,7 +264,7 @@ before creating a crate file.
   working rules in `CLAUDE.md`).
 - Don't reformat or "tidy" code unrelated to the task, because it pollutes the review diff.
 - Don't add dependencies that weren't agreed in a design or asked for.
-- Don't implement increments beyond those asked for, even when the next one seems obvious.
+- Don't implement increments beyond the one asked for, even when the next one seems obvious.
   Name it as the next step instead.
 - Don't tune a tolerance or a reference value until a test passes. A disagreement with the
   reference is a finding to report.

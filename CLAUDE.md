@@ -71,4 +71,4 @@ development task.
 - Commit finished, checked work on `dev` and `dev_context` without asking. Never commit to, merge
   into or otherwise move `main` and `claude_config`, and don't push, switch branches or rewrite
   existing commits unasked. If another branch is checked out, ask instead of committing.
-  Details: `references/orchestration.md` in the skill, "Branches".
+  Details: `references/branches.md` in the skill.
