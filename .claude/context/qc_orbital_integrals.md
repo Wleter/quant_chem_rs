@@ -1,4 +1,4 @@
-<!-- synced: 125f794 -->
+<!-- synced: 1e012e8 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -16,7 +16,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   sorted by irrep (`OrbitalSet::sorted_by_irrep`), any part of the orbitals (`select`). `size` tells the memory beforehand. Exact integrals only.
 - `transformed_vectors` — `TransformedVectors::new(&EriFactorBlocks, [p, q], budget)` keeps `B_pq,P` in blocks; `integrals(&ket)` gives a `BlockTensor`, `write_columns` some columns `rs` of one block. For CCSD, which needs the
   same pairs several times. `BlockSource::transform` uses `transform_factors` instead, which splits the vectors by the budget. The second pair is half the work if it is the same object.
-- `block_source` — `BlockSource::{Blocks(&EriBlocks), FactorBlocks(&EriFactorBlocks), Plain(EriSource)}`, what methods over blocks take: `arranged(set)` sorts by irrep or drops the irreps (`Plain`), `transform` gives a `BlockTensor`, one block for `Plain`.
+- `block_source` — `BlockSource::{Blocks(&EriBlocks), FactorBlocks(&EriFactorBlocks), Plain(EriSource)}`, what methods over blocks take: `arranged(set)` sorts by irrep or drops the irreps (`Plain`), `transform` gives a `BlockTensor`, one block for `Plain`; `basis` for matrices of operators.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
   ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin and irrep.
   `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.

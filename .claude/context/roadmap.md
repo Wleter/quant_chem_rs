@@ -180,7 +180,9 @@ Comes before M12.
      Whole RHF CCSD of He–H2 with Cholesky vectors 690 → 273 ms. At 1e-6, Cholesky energies with and without symmetry differ by up to 2.6e-6 Eₕ (N2, on both sides of the exact one).
   8. [x] RCCSD. (done: cb5444c)
      `rohf_rccsd` takes any `BlockSource`; the dense `Ladder` and `spatial` are gone. With 5 iterations H–H2 623 → 270 ms, O2 123 → 86 ms; two waters without symmetry 0.92, one 1.06 of the time before (within the noise).
-  9. [ ] UHF and ROHF-UCCSD.
+  9. [x] UHF and ROHF-UCCSD. (done: 1e012e8)
+     `SpinTensor` has a `BlockTensor` per combination of spins; calculations never use the plain integrals any more. With 5 iterations H–H2 1142 → 465 ms, O2 150 → 55 ms; without symmetry 0.88–0.97 of the time before.
+     `⟨ef‖mb⟩` in three orders as in D63, which halves an iteration of H–H2 (30 → 15 ms) for 146 → 166 MB of integrals (one block: 286 MB).
   10. [ ] Only symmetry-unique shell quartets for molecules with g/u.
 
 ### Later (not planned yet, see feature catalogue)
