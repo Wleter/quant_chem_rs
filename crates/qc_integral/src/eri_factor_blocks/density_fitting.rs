@@ -23,6 +23,7 @@ use crate::eri_factors::density_fitting::{
     inverse_square_root,
 };
 use crate::symmetry_pairs::{
+    FunctionKind,
     FunctionPairs,
     adapted_groups,
     functions_by_irrep,
@@ -140,7 +141,7 @@ fn auxiliary_blocks(
     irreps: &[Irrep],
     metric: &Matrix,
 ) -> Result<Vec<AuxiliaryBlock>, EigenError> {
-    let (members, positions) = functions_by_irrep(auxiliary);
+    let (members, positions) = functions_by_irrep(auxiliary, FunctionKind::Real);
     let block = |&irrep: &Irrep| {
         let index = members.iter().position(|&(other, _)| other == irrep);
         let n = index.map_or(0, |index| members[index].1.len());

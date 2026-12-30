@@ -18,6 +18,7 @@ use crate::eri_tensor::{
 };
 use crate::screened_pairs::ScreenedPairs;
 use crate::symmetry_pairs::{
+    FunctionKind,
     FunctionPairs,
     PairBlock,
     PairImages,
@@ -28,10 +29,33 @@ use crate::symmetry_pairs::{
 /// The electron-repulsion integrals `(pq|rs)` (chemists' notation) over the functions of a
 /// [`SymmetryAdaptedBasis`], without those that vanish by symmetry.
 ///
-/// An integral vanishes unless the product of the [`Irrep`]s of `p` and `q` is that of `r` and `s`,
-/// which holds in this form because the functions are real. With `n` irreps of similar size, `1/n`
-/// of the integrals of an [`EriTensor`](crate::EriTensor) is left: a half for a planar molecule, a quarter for a linear one, and an eighth
-/// with an inversion centre.
+/// An integral vanishes unless the product of the [`Irrep`]s of all four functions is
+/// [`Irrep::IDENTITY`]. The functions can be of two kinds.
+///
+/// # Real functions
+///
+/// [`compute`](Self::compute) gives the integrals over the adapted functions themselves. They are
+/// real, so the product of the irreps of `p` and `q` has to be that of `r` and `s`. With `n` irreps
+/// of similar size, `1/n` of the integrals of an [`EriTensor`](crate::EriTensor) is left: a half for
+/// a planar molecule, a quarter for a linear one, and an eighth with an inversion centre.
+///
+/// # Functions with a definite angular momentum
+///
+/// For linear molecules, [`compute_axial`](Self::compute_axial) combines the adapted functions `c`
+/// and `s`, which go as `cos(mφ)` and `sin(mφ)` with the azimuth `φ` about the axis, into
+///
+/// `χ_m = (c + i s)/√2` and `χ_−m = (c − i s)/√2`,
+///
+/// which go as `exp(±imφ)`. In all indices `χ_m` has the place of `c` and `χ_−m` that of `s`, see
+/// [`SymmetryLabel::axial_irrep`](qc_symmetry::SymmetryLabel::axial_irrep). Functions with `m = 0`
+/// stay as they are. The integrals are without complex conjugation,
+///
+/// `(pq|rs) = ∫∫ χ_p(r₁) χ_q(r₁) χ_r(r₂) χ_s(r₂) / r₁₂ dr₁ dr₂`.
+///
+/// They are real, and all exchanges of indices that hold for real functions hold for them too. They
+/// vanish unless the `m` of the four functions add up to zero, and don't change if all functions
+/// are replaced by their conjugates, with `−m`. So fewer integrals are left than for real
+/// functions: about half as many for diatomic molecules in basis sets with d or f functions.
 ///
 /// # Order of the elements
 ///
@@ -46,11 +70,20 @@ use crate::symmetry_pairs::{
 /// [`as_slice`](Self::as_slice). With a single irrep this is the order of an
 /// [`EriTensor`](crate::EriTensor).
 ///
+/// For functions with a definite angular momentum there are two differences:
+///
+/// - The element of the pairs `pq` and `rs` is the integral `(pq|r̄s̄)` with the conjugates of `r`
+///   and `s`, which doesn't vanish if both products of irreps are the same. For real functions this
+///   is `(pq|rs)`.
+/// - Only pairs whose `m` add up to `M ≥ 0` are stored. Those with `M < 0` are the conjugates of
+///   pairs with `M > 0`, and have the same integrals.
+///
 /// # Screening
 ///
 /// As in an [`EriTensor`](crate::EriTensor), shell quartets with a Schwarz bound below the threshold
 /// `τ` are left out. With an inversion centre an element is a sum over the functions on equivalent
-/// atoms, so its error can be a few times `τ`.
+/// atoms, and with a definite angular momentum also over `c` and `s`, so its error can be a few
+/// times `τ`.
 ///
 /// # Memory
 ///
@@ -68,8 +101,8 @@ pub struct EriBlocks<'a> {
 }
 
 impl<'a> EriBlocks<'a> {
-    /// Computes the integrals over the functions of `adapted`, leaving out shell quartets whose
-    /// Schwarz bound is below `screening_threshold` (see [Screening](#screening)).
+    /// Computes the integrals over the real functions of `adapted`, leaving out shell quartets
+    /// whose Schwarz bound is below `screening_threshold` (see [Screening](#screening)).
     ///
     /// A threshold of 0 computes every quartet with all primitives, and
     /// [`EriTensor::DEFAULT_SCREENING_THRESHOLD`](crate::EriTensor::DEFAULT_SCREENING_THRESHOLD) is a good value otherwise. The memory is reserved
@@ -134,11 +167,82 @@ impl<'a> EriBlocks<'a> {
         screening_threshold: f64,
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
+        Self::compute_over(FunctionKind::Real, adapted, screening_threshold, budget)
+    }
+
+    /// Computes the integrals over [functions with a definite angular
+    /// momentum](#functions-with-a-definite-angular-momentum) about the axis of a linear molecule.
+    ///
+    /// Without a linear symmetry, the result is that of [`compute`](Self::compute). The threshold
+    /// and the memory are also as described there.
+    ///
+    /// # Method
+    ///
+    /// The kernel computes the same integrals over real functions as in
+    /// [`compute`](Self::compute). A product of two functions `χ` whose `m` add up to `M` goes as
+    /// `exp(iMφ)`. Its real and its imaginary part have the same Coulomb integrals, so only the
+    /// products of shell functions in the real part are needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryError`] if the elements don't fit in `budget` or can't be allocated.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `screening_threshold` is negative or not finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_basis::test_utils::molecule;
+    /// use qc_integral::EriBlocks;
+    /// use qc_shell::{
+    ///     AoBasis,
+    ///     Shell,
+    ///     ShellKind,
+    /// };
+    /// use qc_symmetry::{
+    ///     Symmetry,
+    ///     SymmetryAdaptedBasis,
+    /// };
+    /// use qc_utils::memory::MemoryBudget;
+    ///
+    /// // An atom is linear about the z axis. The adapted functions of a p shell are σu, πux and πuy,
+    /// // whose places have the functions with m = 0, 1 and −1.
+    /// let p = Shell::new([0.0; 3], 1, ShellKind::Spherical, vec![0.8], vec![1.0])?;
+    /// let basis = AoBasis::new(vec![p]);
+    /// let symmetry = Symmetry::detect(&molecule(&[("He", [0.0; 3])], 0, 1), &basis);
+    /// let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    /// let budget = MemoryBudget::unlimited();
+    /// let real = EriBlocks::compute(&adapted, 0.0, &budget)?;
+    /// let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget)?;
+    ///
+    /// // χ₁ χ₋₁ = (x² + y²)/2
+    /// let expected = (real.get(1, 1, 1, 1) + real.get(1, 1, 2, 2)) / 2.0;
+    /// assert!((axial.get(1, 2, 1, 2) - expected).abs() < 1e-14);
+    /// // The angular momenta add up to 4.
+    /// assert_eq!(axial.get(1, 1, 1, 1), 0.0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn compute_axial(
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        screening_threshold: f64,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Self::compute_over(FunctionKind::Axial, adapted, screening_threshold, budget)
+    }
+
+    fn compute_over(
+        kind: FunctionKind,
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        screening_threshold: f64,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
         assert!(
             screening_threshold.is_finite() && screening_threshold >= 0.0,
             "the screening threshold must be finite and non-negative, got {screening_threshold}"
         );
-        let pairs = FunctionPairs::new(adapted);
+        let pairs = FunctionPairs::new(adapted, kind);
         let starts = function_offsets(pairs.n_pairs.iter().map(|&n| triangle_len(n)));
         let len = pairs.n_pairs.iter().map(|&n| triangle_len(n)).sum();
         let (mut values, reservation) = budget.filled_vec(len, 0.0, "electron-repulsion tensor")?;
@@ -168,12 +272,24 @@ impl<'a> EriBlocks<'a> {
         })
     }
 
-    /// Returns the functions that the indices refer to.
+    /// Returns the adapted functions that the indices refer to. For functions with a definite
+    /// angular momentum, `χ_m` and `χ_−m` have the indices of the functions `c` and `s` they are
+    /// made of.
     pub fn adapted_basis(&self) -> &'a SymmetryAdaptedBasis<'a> {
         self.adapted
     }
 
-    /// Returns `(pq|rs)` for any order of the indices, 0 if it vanishes by symmetry.
+    /// Returns whether all functions are real, so that the integrals are over the adapted functions
+    /// themselves.
+    ///
+    /// This is so for [`compute`](Self::compute), and for [`compute_axial`](Self::compute_axial) if
+    /// no function has an angular momentum about an axis of the molecule.
+    pub fn has_real_functions(&self) -> bool {
+        self.irreps().iter().all(|&(irrep, _)| irrep == irrep.inverse())
+    }
+
+    /// Returns `(pq|rs)`, without complex conjugation, for any order of the indices, 0 if it
+    /// vanishes by symmetry.
     ///
     /// The indices are those of the adapted functions, the columns of
     /// [`SymmetryAdaptedBasis::transform`].
@@ -182,11 +298,20 @@ impl<'a> EriBlocks<'a> {
     ///
     /// Panics if an index is not below the number of functions.
     pub fn get(&self, p: usize, q: usize, r: usize, s: usize) -> f64 {
-        let (bra, ket) = (self.pairs.position(p, q), self.pairs.position(r, s));
-        if bra.product != ket.product {
-            return 0.0;
+        let position = |p, q| self.pairs.position(p, q);
+        let conjugate = |p| self.pairs.conjugate(p);
+        // An element is stored for a pair and the conjugate of the other one. The conjugate of all
+        // four functions has the same integral.
+        let (bra, ket) = match position(p, q) {
+            Some(bra) => (Some(bra), position(conjugate(r), conjugate(s))),
+            None => (position(conjugate(p), conjugate(q)), position(r, s)),
+        };
+        match (bra, ket) {
+            (Some(bra), Some(ket)) if bra.product == ket.product => {
+                self.values[self.starts[bra.product] + symmetric_index(bra.index, ket.index)]
+            }
+            _ => 0.0,
         }
-        self.values[self.starts[bra.product] + symmetric_index(bra.index, ket.index)]
     }
 
     /// Returns the stored elements (see [Order of the elements](#order-of-the-elements)).
@@ -195,7 +320,7 @@ impl<'a> EriBlocks<'a> {
     }
 
     /// Returns the irreps of the functions in the order of the storage, each with the indices of
-    /// its adapted functions in this order.
+    /// its functions in this order.
     pub fn irreps(&self) -> &[(Irrep, Vec<usize>)] {
         &self.pairs.irreps
     }
@@ -212,8 +337,11 @@ impl<'a> EriBlocks<'a> {
     }
 }
 
-/// The integrals `(pq|rs)` of an [`EriBlocks`] between all pairs whose irreps have the same
-/// product, see [`EriBlocks::triangles`].
+/// The integrals of an [`EriBlocks`] between all pairs whose irreps have the same product, see
+/// [`EriBlocks::triangles`].
+///
+/// The element of the pairs `pq` and `rs` is `(pq|r̄s̄)` with the complex conjugates of `r` and `s`,
+/// so `(pq|rs)` for real functions.
 #[derive(Clone, Copy, Debug)]
 pub struct EriTriangle<'a> {
     /// The pairs, grouped by the irreps of their functions, in ascending [`start`](PairBlock::start)
@@ -265,7 +393,12 @@ mod tests {
         AoBasis,
         ShellKind,
     };
-    use qc_symmetry::Symmetry;
+    use qc_symmetry::{
+        Component,
+        LinearLabel,
+        Symmetry,
+        SymmetryLabel,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -280,6 +413,84 @@ mod tests {
         N2_TILTED,
         interleaved_basis,
     };
+
+    const KINDS: [FunctionKind; 2] = [FunctionKind::Real, FunctionKind::Axial];
+
+    /// Returns the label of each function of `adapted`.
+    fn labels(adapted: &SymmetryAdaptedBasis<'_>) -> Vec<SymmetryLabel> {
+        let blocks = adapted.blocks().iter();
+        blocks.flat_map(|block| block.functions().map(|_| block.label())).collect()
+    }
+
+    /// Returns the irrep of each function of `kind` over `adapted`.
+    fn irreps(adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind) -> Vec<Irrep> {
+        let irrep = match kind {
+            FunctionKind::Real => SymmetryLabel::irrep,
+            FunctionKind::Axial => SymmetryLabel::axial_irrep,
+        };
+        labels(adapted).into_iter().map(irrep).collect()
+    }
+
+    /// Returns the real and the imaginary part of the coefficients of the functions
+    /// `χ_±m = (c ± i s)/√2` in the adapted functions.
+    fn axial_transform(adapted: &SymmetryAdaptedBasis<'_>) -> [Matrix; 2] {
+        let labels = labels(adapted);
+        let n = labels.len();
+        let [mut re, mut im] = [Matrix::zeros(n, n), Matrix::zeros(n, n)];
+        let half = 0.5_f64.sqrt();
+        for (c, &label) in labels.iter().enumerate() {
+            match label {
+                SymmetryLabel::Linear(LinearLabel {
+                    component: Some(Component::Y),
+                    ..
+                }) => {}
+                SymmetryLabel::Linear(
+                    pair @ LinearLabel {
+                        component: Some(Component::X),
+                        ..
+                    },
+                ) => {
+                    // The function with the same index among those with the label of s.
+                    let s_label = SymmetryLabel::Linear(LinearLabel {
+                        component: Some(Component::Y),
+                        ..pair
+                    });
+                    let first = |label| labels.iter().position(|&other| other == label).unwrap();
+                    let s = first(s_label) + c - first(label);
+                    for (chi, sign) in [(c, 1.0), (s, -1.0)] {
+                        re[(c, chi)] = half;
+                        im[(s, chi)] = sign * half;
+                    }
+                }
+                _ => re[(c, c)] = 1.0,
+            }
+        }
+        [re, im]
+    }
+
+    /// Returns `Σ_i U_ip T_ijkl` for a tensor with the first index running fastest, with `p` as the
+    /// last index.
+    fn transform_first_index(values: &[f64], u: &Matrix) -> Vec<f64> {
+        let n = u.nrows();
+        let matrix = Matrix::from_column_major(n, n.pow(3), values.to_vec());
+        (matrix.transpose() * u).as_slice().to_vec()
+    }
+
+    /// Returns the real and the imaginary part of the integrals over the functions `χ`, without
+    /// conjugation, from those over the adapted functions.
+    fn axial_integrals(real: &[f64], [u_re, u_im]: &[Matrix; 2]) -> [Vec<f64>; 2] {
+        let mut re = real.to_vec();
+        let mut im = vec![0.0; re.len()];
+        let combine = |a: Vec<f64>, b: Vec<f64>, sign: f64| a.iter().zip(&b).map(|(a, b)| a + sign * b).collect();
+        for _ in 0..4 {
+            let product = transform_first_index;
+            (re, im) = (
+                combine(product(&re, u_re), product(&im, u_im), -1.0),
+                combine(product(&re, u_im), product(&im, u_re), 1.0),
+            );
+        }
+        [re, im]
+    }
 
     /// Returns `Σ_ijkl U_ip U_jq U_kr U_ls (ij|kl)` for all indices, the first one running fastest,
     /// from the integrals over basis functions.
@@ -298,37 +509,51 @@ mod tests {
                 eri.get(i, j, k, l)
             })
             .collect();
-        // Each step transforms the first index and makes it the last one.
         for _ in 0..4 {
-            let matrix = Matrix::from_column_major(n, n.pow(3), values);
-            values = (matrix.transpose() * u).as_slice().to_vec();
+            values = transform_first_index(&values, u);
         }
         values
     }
 
-    /// Compares all integrals with the transformed ones over basis functions.
-    fn check(atoms: &[(&str, [f64; 3])], basis_set: &str, kind: ShellKind, symmetry: Option<Symmetry>, n_irreps: usize) {
+    /// Compares all integrals with the transformed ones over basis functions, see [`check_basis`].
+    fn check(
+        atoms: &[(&str, [f64; 3])],
+        basis_set: &str,
+        kind: ShellKind,
+        symmetry: Option<Symmetry>,
+        n_irreps: [usize; 2],
+    ) {
         let molecule = molecule(atoms, 0, 1);
         let basis = ao_basis(&molecule, basis_set, kind);
         let symmetry = symmetry.unwrap_or_else(|| Symmetry::detect(&molecule, &basis));
         check_basis(&format!("{atoms:?}, {kind:?}"), &basis, &symmetry, n_irreps);
     }
 
-    /// Compares all integrals with the transformed ones over the functions of `basis`.
-    fn check_basis(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) {
+    /// Compares all integrals over real functions and those with a definite angular momentum with
+    /// the transformed ones over the functions of `basis`. `n_irreps` are the numbers of irreps of
+    /// the two kinds.
+    fn check_basis(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: [usize; 2]) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let budget = MemoryBudget::unlimited();
-        let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-        assert_eq!(blocks.irreps().len(), n_irreps);
-
         let reference = transformed(&EriTensor::compute(basis, 0.0, &budget).unwrap(), adapted.transform());
-        let n = basis.n_functions();
-        let irreps: Vec<Irrep> = (0..n)
-            .map(|p| {
-                let block = adapted.blocks().iter().find(|block| block.functions().contains(&p));
-                block.unwrap().label().irrep()
-            })
-            .collect();
+
+        let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+        assert_eq!(blocks.irreps().len(), n_irreps[0]);
+        assert!(blocks.has_real_functions());
+        check_elements(name, &blocks, &irreps(&adapted, FunctionKind::Real), &reference);
+
+        let blocks = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        assert_eq!(blocks.irreps().len(), n_irreps[1]);
+        assert_eq!(blocks.has_real_functions(), !matches!(symmetry, Symmetry::Linear(_)));
+        let [re, im] = axial_integrals(&reference, &axial_transform(&adapted));
+        assert_approx_eq!(abs iter => &im, &vec![0.0; im.len()], 2e-14, "{name}: imaginary part");
+        check_elements(name, &blocks, &irreps(&adapted, FunctionKind::Axial), &re);
+    }
+
+    /// Compares all integrals in `blocks` with `reference`, which has the first index running
+    /// fastest, and checks that those that vanish by the `irreps` of the functions are zero.
+    fn check_elements(name: &str, blocks: &EriBlocks<'_>, irreps: &[Irrep], reference: &[f64]) {
+        let n = irreps.len();
         let mut largest_error = 0.0_f64;
         for (position, expected) in reference.iter().enumerate() {
             let [p, q, r, s] = [1, n, n * n, n.pow(3)].map(|stride| position / stride % n);
@@ -344,26 +569,26 @@ mod tests {
     #[test]
     fn test_symmetries_of_molecules() {
         for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
-            check(&N2, CC_PVDZ_HCNO, kind, None, 8);
-            check(&N2_TILTED, CC_PVDZ_HCNO, kind, None, 8);
-            check(&CO_TILTED, CC_PVDZ_HCNO, kind, None, 4);
-            check(&H2O, CC_PVDZ_HCNO, kind, None, 2);
-            check(&H2O, CC_PVDZ_HCNO, kind, Some(Symmetry::None), 1);
+            check(&N2, CC_PVDZ_HCNO, kind, None, [8, 10]);
+            check(&N2_TILTED, CC_PVDZ_HCNO, kind, None, [8, 10]);
+            check(&CO_TILTED, CC_PVDZ_HCNO, kind, None, [4, 5]);
+            check(&H2O, CC_PVDZ_HCNO, kind, None, [2, 2]);
+            check(&H2O, CC_PVDZ_HCNO, kind, Some(Symmetry::None), [1, 1]);
         }
     }
 
     #[test]
     fn test_symmetries_of_larger_molecules() {
         // An atom on the inversion centre beside two that are exchanged, and a tilted plane.
-        check(&CO2, CC_PVDZ_HCNO, ShellKind::Spherical, None, 8);
-        check(&HNO_TILTED, CC_PVDZ_HCNO, ShellKind::Spherical, None, 2);
+        check(&CO2, CC_PVDZ_HCNO, ShellKind::Spherical, None, [8, 10]);
+        check(&HNO_TILTED, CC_PVDZ_HCNO, ShellKind::Spherical, None, [2, 2]);
     }
 
     #[test]
     fn test_groups_without_an_image() {
         let basis = interleaved_basis();
         let symmetry = Symmetry::detect(&molecule(&INTERLEAVED, 0, 1), &basis);
-        check_basis("interleaved", &basis, &symmetry, 8);
+        check_basis("interleaved", &basis, &symmetry, [8, 14]);
     }
 
     #[test]
@@ -386,30 +611,45 @@ mod tests {
         let molecule = molecule(&N2, 0, 1);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let blocks = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
-        let mut functions: Vec<(Irrep, usize)> = adapted
-            .blocks()
-            .iter()
-            .flat_map(|block| block.functions().map(|p| (block.label().irrep(), p)))
-            .collect();
-        functions.sort();
-        let mut pairs = Vec::new();
-        for (p, &(irrep_p, function_p)) in functions.iter().enumerate() {
-            for &(irrep_q, function_q) in &functions[..=p] {
-                pairs.push((irrep_p * irrep_q, irrep_p, irrep_q, function_p, function_q));
-            }
-        }
-        // Stable, so p and q stay in order, q running fastest.
-        pairs.sort_by_key(|&(product, p, q, _, _)| (product, p, q));
-        let mut stored = blocks.as_slice().iter();
-        for equal in pairs.chunk_by(|x, y| x.0 == y.0) {
-            for (pq, &(_, _, _, p, q)) in equal.iter().enumerate() {
-                for &(_, _, _, r, s) in &equal[..=pq] {
-                    assert_eq!(stored.next(), Some(&blocks.get(p, q, r, s)));
+        for kind in KINDS {
+            let blocks = EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let conjugates = conjugates(&adapted, kind);
+            let mut functions: Vec<(Irrep, usize)> = irreps(&adapted, kind).into_iter().zip(0..).collect();
+            functions.sort();
+            let mut pairs = Vec::new();
+            for (p, &(irrep_p, function_p)) in functions.iter().enumerate() {
+                for &(irrep_q, function_q) in &functions[..=p] {
+                    let product = irrep_p * irrep_q;
+                    // The inverse of an irrep with M < 0 comes before it.
+                    if product <= product.inverse() {
+                        pairs.push((product, irrep_p, irrep_q, function_p, function_q));
+                    }
                 }
             }
+            // Stable, so p and q stay in order, q running fastest.
+            pairs.sort_by_key(|&(product, p, q, _, _)| (product, p, q));
+            let mut stored = blocks.as_slice().iter();
+            for equal in pairs.chunk_by(|x, y| x.0 == y.0) {
+                for (pq, &(_, _, _, p, q)) in equal.iter().enumerate() {
+                    for &(_, _, _, r, s) in &equal[..=pq] {
+                        assert_eq!(stored.next(), Some(&blocks.get(p, q, conjugates[r], conjugates[s])));
+                    }
+                }
+            }
+            assert_eq!(stored.next(), None);
         }
-        assert_eq!(stored.next(), None);
+    }
+
+    /// Returns the index of the complex conjugate of each function of `kind` over `adapted`.
+    fn conjugates(adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind) -> Vec<usize> {
+        let n = adapted.basis().n_functions();
+        if kind == FunctionKind::Real {
+            return (0..n).collect();
+        }
+        // χ* has the same coefficients of c and the opposite ones of s.
+        let [re, im] = axial_transform(adapted);
+        let is_conjugate = |p, q| (0..n).all(|u| re[(u, p)] == re[(u, q)] && im[(u, p)] == -im[(u, q)]);
+        (0..n).map(|p| (0..n).find(|&q| is_conjugate(p, q)).unwrap()).collect()
     }
 
     #[test]
@@ -418,9 +658,15 @@ mod tests {
         // order of the storage.
         let molecule = molecule(&N2, 0, 1);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
-        for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
-            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let blocks = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let detected = Symmetry::detect(&molecule, &basis);
+        for (symmetry, kind) in [
+            (&detected, FunctionKind::Real),
+            (&detected, FunctionKind::Axial),
+            (&Symmetry::None, FunctionKind::Real),
+        ] {
+            let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
+            let conjugates = conjugates(&adapted, kind);
+            let blocks = EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
             let irreps = blocks.irreps();
             assert!(irreps.is_sorted_by_key(|(irrep, _)| *irrep));
             let mut stored = blocks.as_slice().iter();
@@ -438,7 +684,7 @@ mod tests {
                 for (pq, &(p, q)) in pairs.iter().enumerate() {
                     for &(r, s) in &pairs[..=pq] {
                         let element = values.next();
-                        assert_eq!(element, Some(&blocks.get(p, q, r, s)));
+                        assert_eq!(element, Some(&blocks.get(p, q, conjugates[r], conjugates[s])));
                         assert_eq!(element, stored.next());
                     }
                 }
@@ -456,13 +702,19 @@ mod tests {
         let molecule = molecule(&atoms, 0, 1);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let compute = |threshold| EriBlocks::compute(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
-        let full = compute(0.0);
-        for threshold in [1e-12, 1e-6, 1e-3] {
-            let screened = compute(threshold);
-            let errors = screened.as_slice().iter().zip(full.as_slice()).map(|(x, y)| (x - y).abs());
-            let largest = errors.fold(0.0, f64::max);
-            assert!(largest > 0.0 && largest < 4.0 * threshold, "{threshold:e}: {largest:e}");
+        for kind in KINDS {
+            let compute =
+                |threshold| EriBlocks::compute_over(kind, &adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+            let full = compute(0.0);
+            for threshold in [1e-12, 1e-6, 1e-3] {
+                let screened = compute(threshold);
+                let errors = screened.as_slice().iter().zip(full.as_slice()).map(|(x, y)| (x - y).abs());
+                let largest = errors.fold(0.0, f64::max);
+                assert!(
+                    largest > 0.0 && largest < 4.0 * threshold,
+                    "{kind:?}, {threshold:e}: {largest:e}"
+                );
+            }
         }
     }
 

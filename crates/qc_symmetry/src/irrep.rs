@@ -159,6 +159,49 @@ impl SymmetryLabel {
         let signs = changes.iter().fold(0, |signs, &change| 2 * signs + u8::from(change));
         Irrep { m: 0, signs }
     }
+
+    /// Returns the irrep of the complex function that takes the place of the real functions with
+    /// this label.
+    ///
+    /// The two functions `c` and `s` of a `Λ > 0` pair, which go as `cos(Λφ)` and `sin(Λφ)`, are
+    /// combined into `(c ± i s)/√2`, which go as `exp(±iΛφ)`. The one with `m = Λ` takes the place
+    /// of `c` ([`Component::X`]), and the one with `m = −Λ` that of `s` ([`Component::Y`]). All
+    /// other functions stay real. Without a linear symmetry this is the same as
+    /// [`irrep`](Self::irrep).
+    ///
+    /// # Panics
+    ///
+    /// Panics for a species that stands for both functions of a `Λ > 0` pair, such as `πu`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_symmetry::{
+    ///     Irrep,
+    ///     Parity,
+    ///     SymmetryLabel,
+    /// };
+    ///
+    /// let irrep = |label: &str| label.parse::<SymmetryLabel>().unwrap().axial_irrep();
+    /// assert_eq!(irrep("πux"), Irrep::axial(1, Some(Parity::Ungerade)));
+    /// assert_eq!(irrep("πuy"), irrep("πux").inverse());
+    /// ```
+    pub fn axial_irrep(self) -> Irrep {
+        let Self::Linear(LinearLabel {
+            lambda,
+            parity,
+            component,
+        }) = self
+        else {
+            return self.irrep();
+        };
+        assert!(
+            lambda == 0 || component.is_some(),
+            "{self} stands for two functions with different irreps"
+        );
+        let m = i32::try_from(lambda).expect("Λ is at most the largest angular momentum of a shell");
+        Irrep::axial(if component == Some(Component::Y) { -m } else { m }, parity)
+    }
 }
 
 #[cfg(test)]
@@ -244,6 +287,35 @@ mod tests {
     #[should_panic(expected = "πu stands for two functions with different irreps")]
     fn test_pair_panics() {
         "πu".parse::<SymmetryLabel>().unwrap().irrep();
+    }
+
+    #[test]
+    #[should_panic(expected = "δ stands for two functions with different irreps")]
+    fn test_axial_pair_panics() {
+        "δ".parse::<SymmetryLabel>().unwrap().axial_irrep();
+    }
+
+    #[test]
+    fn test_axial_irreps_of_labels() {
+        use Parity::{
+            Gerade,
+            Ungerade,
+        };
+        for (label, irrep) in [
+            ("σ", Irrep::axial(0, None)),
+            ("σg", Irrep::axial(0, Some(Gerade))),
+            ("σu", Irrep::axial(0, Some(Ungerade))),
+            ("πx", Irrep::axial(1, None)),
+            ("πy", Irrep::axial(-1, None)),
+            ("δgx", Irrep::axial(2, Some(Gerade))),
+            ("φuy", Irrep::axial(-3, Some(Ungerade))),
+        ] {
+            assert_eq!(label.parse::<SymmetryLabel>().unwrap().axial_irrep(), irrep, "{label}");
+        }
+        for label in ["a", "a′", "a″"] {
+            let label: SymmetryLabel = label.parse().unwrap();
+            assert_eq!(label.axial_irrep(), label.irrep());
+        }
     }
 
     #[test]

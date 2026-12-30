@@ -428,3 +428,13 @@ fn test_wrong_number_of_rows_panics() {
         compute(integrals.blocks, [&v, &v, &o, &v]);
     });
 }
+
+#[test]
+#[should_panic(expected = "must be over real functions")]
+fn test_complex_functions_panic() {
+    with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, _]| {
+        let budget = MemoryBudget::unlimited();
+        let eri = EriBlocks::compute_axial(integrals.blocks.adapted_basis(), 0.0, &budget).unwrap();
+        BlockHalfTransformed::new(&eri, [&o, &o], &budget).unwrap();
+    });
+}

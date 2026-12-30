@@ -149,8 +149,10 @@ impl<'a> BlockHalfTransformed<'a> {
     /// # Panics
     ///
     /// Panics if the orbitals of a set are not sorted by irrep, if one doesn't have the irrep given
-    /// for it, or if the coefficients don't have one row per basis function.
+    /// for it, if the coefficients don't have one row per basis function, or if `eri` is not over
+    /// [real functions](EriBlocks::has_real_functions).
     pub fn new(eri: &'a EriBlocks<'a>, ket: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
+        assert!(eri.has_real_functions(), "the integrals must be over real functions");
         let inverse = eri.adapted_basis().inverse_transform();
         let orbitals = OrbitalPairs::new(eri.irreps(), &inverse, ket);
         let mut len = 0;

@@ -19,6 +19,7 @@ use crate::eri_tensor::{
 };
 use crate::screened_pairs::ScreenedPairs;
 use crate::symmetry_pairs::{
+    FunctionKind,
     FunctionPairs,
     PairBlock,
     PairMap,
@@ -161,7 +162,7 @@ impl<'a> EriFactorBlocks<'a> {
             threshold.is_finite() && threshold > 0.0,
             "the Cholesky threshold must be finite and positive, got {threshold}"
         );
-        let pairs = FunctionPairs::new(adapted);
+        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
         let mut shell_pairs = ShellPairs::new(adapted, &pairs, SCREENING_FACTOR * threshold);
         let vectors = cholesky::decompose(&pairs, &mut shell_pairs, threshold, budget)?;
         Ok(Self { adapted, pairs, vectors })
@@ -236,7 +237,7 @@ impl<'a> EriFactorBlocks<'a> {
             "the basis and the auxiliary basis must be adapted to the same symmetry"
         );
         let primitive_threshold = PRIMITIVE_THRESHOLD_FACTOR * EriTensor::DEFAULT_SCREENING_THRESHOLD;
-        let pairs = FunctionPairs::new(adapted);
+        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
         let shell_pairs = ShellPairs::new(adapted, &pairs, primitive_threshold);
         let vectors = density_fitting::fit(adapted, &pairs, &shell_pairs, auxiliary, budget)?;
         Ok(Self { adapted, pairs, vectors })
@@ -462,7 +463,7 @@ mod tests {
     /// Returns the integrals of `plain` between the pairs of functions of `adapted`, all pairs in
     /// the order of the products of irreps.
     fn transformed(plain: &EriFactors<'_>, adapted: &SymmetryAdaptedBasis<'_>) -> Matrix {
-        let pairs = FunctionPairs::new(adapted);
+        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
         let n = plain.n_functions();
         let u = adapted.transform();
         let starts: Vec<usize> = (0..pairs.n_pairs.len()).map(|g| pairs.n_pairs[..g].iter().sum()).collect();
@@ -472,7 +473,7 @@ mod tests {
             let matrix = u.transpose() * &Matrix::from_fn(n, n, |i, j| vector[symmetric_index(i, j)]) * u;
             for p in 0..n {
                 for q in 0..=p {
-                    let position = pairs.position(p, q);
+                    let position = pairs.position(p, q).expect("all pairs of real functions are stored");
                     vectors[(starts[position.product] + position.index, v)] = matrix[(p, q)];
                 }
             }

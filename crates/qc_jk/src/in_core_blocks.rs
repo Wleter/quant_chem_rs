@@ -100,7 +100,12 @@ pub struct BlockJk<'a> {
 
 impl<'a> BlockJk<'a> {
     /// Creates a builder that uses the integrals in `eri`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `eri` is not over [real functions](EriBlocks::has_real_functions).
     pub fn new(eri: EriBlocks<'a>) -> Self {
+        assert!(eri.has_real_functions(), "the integrals must be over real functions");
         let functions = AdaptedFunctions::new(eri.adapted_basis(), eri.irreps());
         let pairs = eri
             .triangles()
@@ -669,5 +674,14 @@ pub(crate) mod tests {
         with_builder(&four_s(), &Symmetry::None, |builder| {
             builder.build(&[density.as_ref()], JkRequest::K);
         });
+    }
+
+    #[test]
+    #[should_panic(expected = "must be over real functions")]
+    fn test_complex_functions_panic() {
+        let molecule = molecule(&N2, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap());
     }
 }

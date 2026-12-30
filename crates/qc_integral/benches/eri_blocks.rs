@@ -1,7 +1,8 @@
 //! `EriBlocks::compute` with the symmetry of small molecules (`blocks`) beside
-//! `EriTensor::compute` (`plain`), both with the default screening. The same for the vectors of
-//! `EriFactorBlocks` and `EriFactors`: `cholesky` with the default threshold, `fitting` with the
-//! generated auxiliary basis (AutoAux). Their numbers and memory are printed.
+//! `EriTensor::compute` (`plain`), and for linear molecules over functions with a definite angular
+//! momentum (`axial`), all with the default screening. The memory is printed. The same for the
+//! vectors of `EriFactorBlocks` and `EriFactors`: `cholesky` with the default threshold, `fitting`
+//! with the generated auxiliary basis (AutoAux). Their numbers and memory are printed.
 //!
 //! Run with `cargo bench -p qc_integral --bench eri_blocks`.
 
@@ -85,6 +86,19 @@ fn bench_eri_blocks(c: &mut Criterion) {
                         .len()
                 })
             });
+        }
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        if matches!(symmetry, Symmetry::Linear(_)) {
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let threshold = EriTensor::DEFAULT_SCREENING_THRESHOLD;
+            let axial = || EriBlocks::compute_axial(black_box(&adapted), threshold, &budget).unwrap();
+            let megabytes = |eri: EriBlocks<'_>| size_of_val(eri.as_slice()) as f64 / 1e6;
+            println!(
+                "{name} blocks: {:.3} MB, axial: {:.3} MB",
+                megabytes(EriBlocks::compute(&adapted, threshold, &budget).unwrap()),
+                megabytes(axial())
+            );
+            group.bench_function("axial", |bencher| bencher.iter(|| axial().as_slice().len()));
         }
         group.finish();
     }

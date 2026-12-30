@@ -3,11 +3,18 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::f64::consts::{
+    FRAC_1_SQRT_2,
+    SQRT_2,
+};
 use std::ops::Range;
 
 use qc_symmetry::{
+    Component,
     Irrep,
+    LinearLabel,
     SymmetryAdaptedBasis,
+    SymmetryLabel,
 };
 use qc_tensor::IndexSpace;
 
@@ -51,15 +58,41 @@ pub(crate) fn adapted_groups(adapted: &SymmetryAdaptedBasis<'_>) -> Vec<ShellGro
         .collect()
 }
 
-/// An irrep with the indices of its adapted functions.
+/// Which functions the pairs consist of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FunctionKind {
+    /// The adapted functions themselves, which are real.
+    Real,
+    /// Functions with a definite angular momentum `m` about the axis of a linear molecule. The
+    /// adapted functions `c` and `s` that go as `cos(mφ)` and `sin(mφ)` are combined into
+    /// `χ_±m = (c ± i s)/√2`, where `χ_m` has the index of `c` and `χ_−m` that of `s`. Functions
+    /// with `m = 0`, and all without a linear symmetry, are the adapted ones.
+    Axial,
+}
+
+impl FunctionKind {
+    /// Returns the irrep of the function that has the index of an adapted one with `label`.
+    fn irrep(self, label: SymmetryLabel) -> Irrep {
+        match self {
+            Self::Real => label.irrep(),
+            Self::Axial => label.axial_irrep(),
+        }
+    }
+}
+
+/// An irrep with the indices of its functions.
 type IrrepFunctions = (Irrep, Vec<usize>);
 
-/// Returns the irreps of the functions of `adapted` in ascending order, each with the indices of
-/// its functions, and for each function the index of its irrep and its index within the irrep.
-pub(crate) fn functions_by_irrep(adapted: &SymmetryAdaptedBasis<'_>) -> (Vec<IrrepFunctions>, Vec<[usize; 2]>) {
+/// Returns the irreps of the functions of `kind` over `adapted` in ascending order, each with the
+/// indices of its functions, and for each function the index of its irrep and its index within the
+/// irrep.
+pub(crate) fn functions_by_irrep(
+    adapted: &SymmetryAdaptedBasis<'_>,
+    kind: FunctionKind,
+) -> (Vec<IrrepFunctions>, Vec<[usize; 2]>) {
     let blocks = adapted.blocks().iter();
     let irreps: Vec<Irrep> = blocks
-        .flat_map(|block| block.functions().map(|_| block.label().irrep()))
+        .flat_map(|block| block.functions().map(|_| kind.irrep(block.label())))
         .collect();
     let mut members: Vec<IrrepFunctions> = IndexSpace::from_irreps(&irreps)
         .blocks()
@@ -81,16 +114,26 @@ pub(crate) fn functions_by_irrep(adapted: &SymmetryAdaptedBasis<'_>) -> (Vec<Irr
 }
 
 /// The pairs of symmetry-adapted functions in the order in which integrals are stored.
+///
+/// A pair `pq` and that of the complex conjugate functions have the same integrals. If the product
+/// of their irreps is not its own inverse, only the pair with `M > 0` is stored, for the sum `M` of
+/// the angular momenta of `p` and `q`. The pairs of real functions are all stored.
 #[derive(Debug)]
 pub(crate) struct FunctionPairs {
-    /// The position of each adapted function: the index of its irrep in the space of all functions,
-    /// and its index within the irrep.
+    /// The position of each function: the index of its irrep in the space of all functions, and its
+    /// index within the irrep.
     functions: Vec<[usize; 2]>,
-    /// The irreps with the indices of their adapted functions.
+    /// The complex conjugate of each function.
+    conjugates: Vec<usize>,
+    /// For each adapted function `u` the functions `p` that contain it, with the real and the
+    /// imaginary part of its coefficient. One of the parts is zero.
+    expansions: Vec<Vec<(usize, [f64; 2])>>,
+    /// The irreps with the indices of their functions.
     pub(crate) irreps: Vec<IrrepFunctions>,
-    /// For the irreps of `p` and `q`, `p`'s being the later one, the position of the first pair.
-    starts: Vec<Vec<PairPosition>>,
-    /// The products of the irreps of two functions, in ascending order.
+    /// For the irreps of `p` and `q`, `p`'s being the later one, the position of the first pair if
+    /// the pairs are stored.
+    starts: Vec<Vec<Option<PairPosition>>>,
+    /// The products of the irreps of two functions whose pairs are stored, in ascending order.
     pub(crate) products: Vec<Irrep>,
     /// The pairs of irreps for each product of irreps.
     pub(crate) blocks: Vec<Vec<PairBlock>>,
@@ -108,31 +151,36 @@ pub(crate) struct PairPosition {
 }
 
 impl FunctionPairs {
-    pub(crate) fn new(adapted: &SymmetryAdaptedBasis<'_>) -> Self {
-        let (irreps, functions) = functions_by_irrep(adapted);
+    pub(crate) fn new(adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind) -> Self {
+        let (irreps, functions) = functions_by_irrep(adapted, kind);
+        let conjugates = conjugates(&irreps, &functions);
+        let expansions = expansions(adapted, kind, &conjugates);
         let mut products: Vec<Irrep> = Vec::new();
         for &(p, _) in &irreps {
             products.extend(irreps.iter().map(|&(q, _)| p * q));
         }
+        // Of an irrep and its inverse, the first one has the positive angular momentum.
+        products.retain(|&product| product <= product.inverse());
         products.sort_unstable();
         products.dedup();
-        let product_index = |irrep: Irrep| products.binary_search(&irrep).expect("a product of two irreps");
         let mut n_pairs = vec![0; products.len()];
         let mut blocks = vec![Vec::new(); products.len()];
         let mut starts = Vec::new();
         for (p, (irrep_p, functions_p)) in irreps.iter().enumerate() {
             let row = irreps[..=p].iter().enumerate().map(|(q, (irrep_q, functions_q))| {
                 let (n_p, n_q) = (functions_p.len(), functions_q.len());
-                let product = product_index(*irrep_p * *irrep_q);
+                let product = products.binary_search(&(*irrep_p * *irrep_q)).ok()?;
                 let index = n_pairs[product];
                 blocks[product].push(PairBlock { p, q, start: index });
                 n_pairs[product] += if p == q { triangle_len(n_p) } else { n_p * n_q };
-                PairPosition { product, index }
+                Some(PairPosition { product, index })
             });
             starts.push(row.collect());
         }
         Self {
             functions,
+            conjugates,
+            expansions,
             irreps,
             starts,
             products,
@@ -141,42 +189,95 @@ impl FunctionPairs {
         }
     }
 
-    /// Returns the position of the pair of the adapted functions `p` and `q` in either order.
-    pub(crate) fn position(&self, p: usize, q: usize) -> PairPosition {
+    /// Returns the complex conjugate of the function `p`, which is `p` if it is real.
+    pub(crate) fn conjugate(&self, p: usize) -> usize {
+        self.conjugates[p]
+    }
+
+    /// Returns the position of the pair of the functions `p` and `q` in either order, or `None` if
+    /// that of their conjugates is stored in its place.
+    pub(crate) fn position(&self, p: usize, q: usize) -> Option<PairPosition> {
         let (p, q) = (self.functions[p], self.functions[q]);
         let ([block_p, p], [block_q, q]) = if p >= q { (p, q) } else { (q, p) };
-        let start = self.starts[block_p][block_q];
+        let start = self.starts[block_p][block_q]?;
         let index = if block_p == block_q {
             symmetric_index(p, q)
         } else {
             p * self.irreps[block_q].1.len() + q
         };
-        PairPosition {
+        Some(PairPosition {
             product: start.product,
             index: start.index + index,
-        }
+        })
     }
 
-    /// Returns whether the adapted function `p` comes before `q` in the order of the storage.
+    /// Returns whether the function `p` comes before `q` in the order of the storage.
     fn is_before(&self, p: usize, q: usize) -> bool {
         self.functions[p] < self.functions[q]
     }
 }
 
-/// How the products of the functions of a pair of shell groups enter those of the adapted
+/// Returns the complex conjugate of each function, given the `irreps` with their functions and the
+/// positions of the `functions`.
+fn conjugates(irreps: &[IrrepFunctions], functions: &[[usize; 2]]) -> Vec<usize> {
+    let conjugate = |&[block, index]: &[usize; 2]| {
+        let inverse = irreps[block].0.inverse();
+        let (_, members) = irreps
+            .iter()
+            .find(|&&(irrep, _)| irrep == inverse)
+            .expect("the functions of a pair are both in the basis");
+        // Each shell has both functions of a pair, so those of m and −m are in the same order.
+        members[index]
+    };
+    functions.iter().map(conjugate).collect()
+}
+
+/// Returns for each adapted function the functions of `kind` that contain it, with the real and the
+/// imaginary part of its coefficient.
+fn expansions(adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind, conjugates: &[usize]) -> Vec<Vec<(usize, [f64; 2])>> {
+    const C: f64 = FRAC_1_SQRT_2;
+    let expansion = |label, u: usize| {
+        let component = match (kind, label) {
+            (FunctionKind::Axial, SymmetryLabel::Linear(LinearLabel { component, .. })) => component,
+            _ => None,
+        };
+        match component {
+            None => vec![(u, [1.0, 0.0])],
+            Some(Component::X) => vec![(u, [C, 0.0]), (conjugates[u], [C, 0.0])],
+            Some(Component::Y) => vec![(conjugates[u], [0.0, C]), (u, [0.0, -C])],
+        }
+    };
+    let blocks = adapted.blocks().iter();
+    blocks
+        .flat_map(|block| block.functions().map(move |u| expansion(block.label(), u)))
+        .collect()
+}
+
+/// How the products of the functions of a pair of shell groups enter those of the symmetry-adapted
 /// functions, for each product of irreps.
+///
+/// # Complex functions
+///
+/// With the azimuth `φ` about the axis, the product of two functions with angular momenta that add
+/// up to `M` is `G exp(iMφ)` for a real `G`, so it has the real part `R = G cos(Mφ)` and the
+/// imaginary part `G sin(Mφ)`. The Coulomb integral of two such imaginary parts is that of the real
+/// parts, and those between a real and an imaginary part vanish. So the integral between a product
+/// and the conjugate of another one is `(R|R')` for `M = 0`, and `2 (R|R')` otherwise. The entries
+/// give `R` for `M = 0` and `√2 R` otherwise, whose integrals are then those of the complex
+/// products.
 #[derive(Debug)]
 pub(crate) struct PairMap {
     pub(crate) entries: Vec<Vec<PairEntry>>,
     pub(crate) n_functions: usize,
 }
 
-/// One product of adapted functions that contains a product of shell functions.
+/// One product of symmetry-adapted functions that contains a product of shell functions.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PairEntry {
     /// The index of the product of the shell functions in the integrals of the kernel.
     pub(crate) source: usize,
-    /// The index of the pair of adapted functions among those with the same product of irreps.
+    /// The index of the pair of symmetry-adapted functions among those with the same product of
+    /// irreps.
     pub(crate) target: usize,
     pub(crate) factor: f64,
 }
@@ -186,11 +287,27 @@ impl PairMap {
         let [a, b] = pair.functions();
         let mut entries = vec![Vec::new(); pairs.n_pairs.len()];
         let mut targets: Vec<(PairPosition, f64)> = Vec::new();
+        // The factors of the real parts.
+        let products_of_irreps = pairs.products.iter();
+        let norms: Vec<f64> = products_of_irreps
+            .map(|&product| if product == product.inverse() { 1.0 } else { SQRT_2 })
+            .collect();
+        // The functions that contain a function of a shell, with its complex coefficients in them.
+        let contributions = |i: usize| {
+            let adapted = adapted.contributions(i).iter();
+            adapted.flat_map(|&(u, factor)| {
+                let functions = pairs.expansions[u].iter();
+                functions.map(move |&(p, [re, im])| (p, [factor * re, factor * im]))
+            })
+        };
         let products = a.clone().flat_map(|i| b.clone().map(move |j| (i, j)));
         for (source, (i, j)) in products.enumerate() {
             targets.clear();
-            for &(p, factor_p) in adapted.contributions(i) {
-                for &(q, factor_q) in adapted.contributions(j) {
+            for (p, [re_p, im_p]) in contributions(i) {
+                for (q, [re_q, im_q]) in contributions(j) {
+                    let Some(position) = pairs.position(p, q) else {
+                        continue;
+                    };
                     // The groups a and b stand for b and a too, so a stored product pq contains
                     // both φ_i φ_j and φ_j φ_i. If the groups are the same, both products are in
                     // the block, and each is only counted in its own order.
@@ -201,7 +318,8 @@ impl PairMap {
                     } else {
                         1.0
                     };
-                    targets.push((pairs.position(p, q), factor * factor_p * factor_q));
+                    let real_part = re_p * re_q - im_p * im_q;
+                    targets.push((position, norms[position.product] * factor * real_part));
                 }
             }
             // For two functions that the inversion maps onto each other, gu and ug are the same
