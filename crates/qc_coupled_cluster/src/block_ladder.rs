@@ -444,8 +444,8 @@ impl BlockLadder {
         Ok(ladder)
     }
 
-    /// Computes the integrals from `vectors` for all pairs of the empty orbitals, a
-    /// self-conjugate set whose irreps are those of `space`. See [`new`](Self::new) for the memory.
+    /// Computes the integrals from the [vectors](conjugate_pair_vectors) for all pairs of the empty
+    /// orbitals, whose irreps are those of `space`. See [`new`](Self::new) for the memory.
     pub(crate) fn from_vectors(
         vectors: &TransformedVectors,
         space: &IndexSpace,

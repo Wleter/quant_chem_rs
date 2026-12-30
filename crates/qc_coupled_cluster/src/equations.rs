@@ -460,6 +460,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::spatial_blocks::tests::{
+        all_orbitals,
         for_each_linear_molecule,
         for_each_symmetry,
     };
@@ -825,11 +826,10 @@ pub(crate) mod tests {
     }
 
     /// Returns the orbitals of the equations as complex ones without imaginary parts.
-    fn real_orbitals(CorrelatedOrbitals { occupied, empty }: &CorrelatedOrbitals) -> ComplexOrbitals {
-        let columns = [occupied.coefficients.as_slice(), empty.coefficients.as_slice()].concat();
-        let real = Matrix::from_column_major(occupied.coefficients.nrows(), occupied.len() + empty.len(), columns);
+    fn real_orbitals(orbitals: &CorrelatedOrbitals) -> ComplexOrbitals {
+        let real = all_orbitals(orbitals).coefficients;
         ComplexOrbitals {
-            n_occupied: occupied.len(),
+            n_occupied: orbitals.occupied.len(),
             imaginary: Matrix::zeros(real.nrows(), real.ncols()),
             real,
         }
@@ -854,7 +854,7 @@ pub(crate) mod tests {
     /// momentum and as combinations of basis functions.
     ///
     /// Orbitals with `m` and `−m` are different combinations.
-    fn axial_orbitals(real: &OrbitalSet, irreps: &[Irrep], seed: f64) -> (OrbitalSet, [Matrix; 2]) {
+    pub(crate) fn axial_orbitals(real: &OrbitalSet, irreps: &[Irrep], seed: f64) -> (OrbitalSet, [Matrix; 2]) {
         let n = real.coefficients.nrows();
         let [mut coefficients, mut real_parts, mut imaginary_parts] = [(); 3].map(|()| Vec::new());
         for (p, irrep) in irreps.iter().enumerate() {
@@ -893,6 +893,19 @@ pub(crate) mod tests {
         (set, [matrix(real_parts), matrix(imaginary_parts)])
     }
 
+    /// Returns the equations for [arranged](CcsdEquations::from_arranged) orbitals, with the coupling
+    /// of occupied and empty ones by the Fock matrices `focks`.
+    pub(crate) fn arranged_equations<'a>(
+        orbitals: [CorrelatedOrbitals; 2],
+        focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
+        budget: &'a MemoryBudget,
+    ) -> CcsdEquations<'a> {
+        let mut equations = CcsdEquations::from_arranged(orbitals, eri, budget).unwrap();
+        equations.coupling = equations.fock_elements("ia", focks).unwrap();
+        equations
+    }
+
     #[test]
     fn test_different_orbitals_of_opposite_angular_momentum_vs_plain_sums() {
         let budget = MemoryBudget::unlimited();
@@ -902,16 +915,7 @@ pub(crate) mod tests {
                 panic!("the second source has integrals over basis functions");
             };
             // The orbitals from which others are made, with several for each irrep.
-            let CorrelatedOrbitals { occupied, empty } = orbitals;
-            let all = OrbitalSet {
-                coefficients: Matrix::from_column_major(
-                    occupied.coefficients.nrows(),
-                    occupied.len() + empty.len(),
-                    [occupied.coefficients.as_slice(), empty.coefficients.as_slice()].concat(),
-                ),
-                energies: [occupied.energies.as_slice(), &empty.energies].concat(),
-                irreps: [occupied.irreps.as_slice(), &empty.irreps].concat(),
-            };
+            let all = all_orbitals(orbitals);
             let n_with = |irrep| all.irreps.iter().filter(|&&other| other == irrep).count();
             let parity = name.contains("N2").then_some(Parity::Ungerade);
             let [sigma, plus, minus] = [0, 1, -1].map(|m| Irrep::axial(m, parity));

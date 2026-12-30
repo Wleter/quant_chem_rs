@@ -425,9 +425,7 @@ pub fn rohf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
-/// an angular momentum about the axis of a linear molecule
-/// ([`BlockSource::has_real_functions`]).
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn rohf_rccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -476,14 +474,6 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
     let to_open = square(&t_beta) - square(&empty_beta);
     let sum = square(&(closed_alpha + empty_beta)) + 2.0 * (from_open + to_open);
     0.5 * (sum / n_electrons as f64).sqrt()
-}
-
-/// Panics if `eri` is over functions with an angular momentum about the axis of a linear molecule.
-pub(crate) fn assert_real_functions(eri: BlockSource<'_>) {
-    assert!(
-        eri.has_real_functions(),
-        "the equations of RCCSD need integrals over real functions"
-    );
 }
 
 /// The CCSD equations of a molecule for given orbitals, in a form for certain kinds of orbitals.

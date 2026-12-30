@@ -21,25 +21,23 @@
 //! stored. The orbitals of a set are sorted by irrep first, and within an irrep as above. The order
 //! of the indices of a tensor is given by their names, with a bar between those of the rows and
 //! those of the columns (see [`BlockTensor`]).
+//!
+//! The orbitals can have a definite angular momentum about the axis of a linear molecule, and those
+//! with `m` and `−m` can be different ones. The stars in the names of the indices are explained in
+//! [`spatial_blocks`](crate::spatial_blocks#orbitals-without-their-conjugates).
 
 use qc_matrix::Matrix;
 use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
 };
-use qc_tensor::{
-    BlockTensor,
-    add_block_permuted,
-};
+use qc_tensor::BlockTensor;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
 };
 
-use crate::ccsd::{
-    Equations,
-    assert_real_functions,
-};
+use crate::ccsd::Equations;
 use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
@@ -111,12 +109,24 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        assert_real_functions(eri);
         // Sorting by irrep keeps the order of the closed, open and empty orbitals within an irrep.
         let orbitals = [alpha, beta].map(|orbitals| CorrelatedOrbitals {
             occupied: eri.arranged(&orbitals.occupied),
             empty: eri.arranged(&orbitals.empty),
         });
+        Self::from_arranged(orbitals, focks, eri, budget)
+    }
+
+    /// Does the same as [`new`](Self::new) for orbitals of spin up and spin down that are already
+    /// [arranged](BlockSource::arranged) for `eri`. Orbitals with the angular momenta `m` and `−m`
+    /// about the axis may have different coefficients and energies, or only one of them may be
+    /// there.
+    fn from_arranged(
+        orbitals: [CorrelatedOrbitals; 2],
+        focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
+        budget: &'a MemoryBudget,
+    ) -> Result<Self, MemoryError> {
         let [alpha, beta] = &orbitals;
         let spaces = OpenShellSpaces::new([alpha, beta], budget);
         let (o, v) = (&alpha.occupied.coefficients, &beta.empty.coefficients);
@@ -205,12 +215,12 @@ impl<'a> Equations for RestrictedOpenShellEquations<'a> {
     /// Returns the first change of amplitudes that are zero. Their energy is not that of MP2 for
     /// open shells, because the Fock matrices are not diagonal.
     fn first_order_amplitudes(&self) -> Result<Self::Amplitudes, MemoryError> {
-        let ovov = &self.integrals.ovov;
+        let (spaces, ovov) = (&self.spaces.all, &self.integrals.ovov);
         let mut doubles = [self.tensor("ij|ab")?, self.tensor("ij|ab")?, self.tensor("ij|ab")?];
         for (doubles, [s, r]) in doubles.iter_mut().zip(SPIN_PAIRS) {
-            add_block_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
+            spaces.add_permuted((doubles, "i*j*ab"), 1.0, (ovov, "i*aj*b"));
             if s == r {
-                add_block_permuted(doubles.labelled_mut("ijab"), -1.0, ovov.labelled("ibja"));
+                spaces.add_permuted((doubles, "i*j*ab"), -1.0, (ovov, "i*bj*a"));
             }
         }
         let singles = [self.copy(&self.focks[0].ov)?, self.copy(&self.focks[1].ov)?];
@@ -223,15 +233,15 @@ impl<'a> Equations for RestrictedOpenShellEquations<'a> {
         let spaces = &self.spaces.all;
         let (t1, mut tau) = self.spaces.with_zeros(amplitudes)?;
         self.add_singles_to_pairs(&mut tau, &t1)?;
-        let mut pairs = self.tensor("ia|jb")?;
+        let mut pairs = self.tensor("i*a|j*b")?;
         for (tau, [s, r]) in tau.iter().zip(SPIN_PAIRS) {
             let factor = if s == r { 0.5 } else { 1.0 };
-            add_block_permuted(pairs.labelled_mut("iajb"), factor, tau.labelled("ijab"));
+            spaces.add_permuted((&mut pairs, "i*aj*b"), factor, (tau, "i*j*ab"));
         }
         let mut energy = self.tensor("|")?;
-        spaces.add((&mut energy, ""), 1.0, (&pairs, "iajb"), (&self.integrals.ovov, "iajb"))?;
+        spaces.add((&mut energy, ""), 1.0, (&pairs, "i*aj*b"), (&self.integrals.ovov, "i*aj*b"))?;
         for (t, fock) in t1.iter().zip(&self.focks) {
-            spaces.add((&mut energy, ""), 1.0, (t, "ia"), (&fock.ov, "ia"))?;
+            spaces.add((&mut energy, ""), 1.0, (t, "i*a"), (&fock.ov, "i*a"))?;
         }
         Ok(energy.as_slice()[0])
     }
@@ -248,11 +258,11 @@ impl<'a> Equations for RestrictedOpenShellEquations<'a> {
 /// orbital.
 #[derive(Debug)]
 struct PairAmplitudes {
-    /// `t_ij^ab` in the order `ia|jb`, for the [`SPIN_PAIRS`] of `ia` and `jb`.
+    /// `t_ij^ab` in the order `i*a|j*b`, for the [`SPIN_PAIRS`] of `ia` and `jb`.
     direct: [BlockTensor; 3],
-    /// `t_ij^ab` for `i`, `a` of spin up and `j`, `b` of spin down, in the order `ib|ja`.
+    /// `t_ij^ab` for `i`, `a` of spin up and `j`, `b` of spin down, in the order `i*b|j*a`.
     crossed: BlockTensor,
-    /// `Σ t_ki^ca` over both spins of `kc`, in the order `kc|ia`, for each spin of `ia`.
+    /// `Σ t_ki^ca` over both spins of `kc`, in the order `k*c|i*a`, for each spin of `ia`.
     summed: [BlockTensor; 2],
 }
 
@@ -260,24 +270,24 @@ impl PairAmplitudes {
     /// Returns the matrices of `doubles`, the `t_ij^ab` in the order `ij|ab`.
     fn new(spaces: &OrbitalSpaces<'_>, doubles: &[BlockTensor; 3]) -> Result<Self, MemoryError> {
         let ordered = |doubles: &BlockTensor, labels: &str| {
-            let mut pairs = spaces.tensor("ia|jb")?;
-            add_block_permuted(pairs.labelled_mut(labels), 1.0, doubles.labelled("ijab"));
+            let mut pairs = spaces.tensor("i*a|j*b")?;
+            spaces.add_permuted((&mut pairs, labels), 1.0, (doubles, "i*j*ab"));
             Ok::<_, MemoryError>(pairs)
         };
         let [same_alpha, opposite, same_beta] = doubles;
         let direct = [
-            ordered(same_alpha, "iajb")?,
-            ordered(opposite, "iajb")?,
-            ordered(same_beta, "iajb")?,
+            ordered(same_alpha, "i*aj*b")?,
+            ordered(opposite, "i*aj*b")?,
+            ordered(same_beta, "i*aj*b")?,
         ];
         let sum = |same: &BlockTensor, labels: &str| {
             let mut summed = same.try_clone(spaces.budget, PURPOSE)?;
-            add_block_permuted(summed.labelled_mut("kcia"), 1.0, opposite.labelled(labels));
+            spaces.add_permuted((&mut summed, "k*ci*a"), 1.0, (opposite, labels));
             Ok::<_, MemoryError>(summed)
         };
         Ok(Self {
-            summed: [sum(&direct[0], "ikac")?, sum(&direct[2], "kica")?],
-            crossed: ordered(opposite, "ibja")?,
+            summed: [sum(&direct[0], "i*k*ac")?, sum(&direct[2], "k*i*ca")?],
+            crossed: ordered(opposite, "i*bj*a")?,
             direct,
         })
     }
@@ -298,11 +308,14 @@ impl PairAmplitudes {
 /// of [`residuals`](RestrictedOpenShellEquations::residuals).
 #[derive(Debug)]
 struct Dressed {
-    /// `Y_iakc` in the order `ia|kc`.
+    /// `Y_iakc = t_i^d (ad|kc)` in the order `ia*|k*c`.
     y: BlockTensor,
+    /// `t_i^d (da|kc)` in the order `i*a|k*c`. `None` if it is `y`, because the sets of orbitals
+    /// have all conjugates.
+    y_exchanged: Option<BlockTensor>,
     /// `F_kc`, `F_kj` and `F_bc`
     fock: Fock,
-    /// `(ki|lc)~` in the order `lc|ki`, where only `i` is changed.
+    /// `(ki|lc)~` in the order `l*c|k*i`, where only `i` is changed.
     ooov: BlockTensor,
 }
 
@@ -316,9 +329,9 @@ struct Intermediates {
     /// `τ_ij^ab` in the order `ij|ab`.
     tau: [BlockTensor; 3],
     dressed: [Dressed; 2],
-    /// `(ki|ac) + t_i^d (kd|ac)` in the order `ack|i`, for each spin of `i`.
+    /// `(ki|ac) + t_i^d (kd|ac)` in the order `a*ck*|i`, for each spin of `i`.
     vvoo: [BlockTensor; 2],
-    /// `τ_ij^cd (kc|bd)` in the order `ij|kb`, for the spin of `i` and `k`, and then that of `j`
+    /// `τ_ij^cd (kc|bd)` in the order `i*j*|kb`, for the spin of `i` and `k`, and then that of `j`
     /// and `b`.
     ladders: [[BlockTensor; 2]; 2],
 }
@@ -359,27 +372,27 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let t2 = PairAmplitudes::new(&self.spaces.all, &tau)?;
         self.add_singles_to_pairs(&mut tau, &t1)?;
         let mut sum = self.copy(&t1[0])?;
-        add_block_permuted(sum.labelled_mut("ia"), 1.0, t1[1].labelled("ia"));
+        self.spaces.all.add_permuted((&mut sum, "i*a"), 1.0, (&t1[1], "i*a"));
         // X_acki = t_i^d (ac|kd)
         let x = |t: &BlockTensor| {
-            let mut x = self.tensor("ack|i")?;
+            let mut x = self.tensor("a*ck*|i")?;
             let vvov = &self.integrals.vvov_by_last;
-            self.spaces.all.add((&mut x, "acki"), 1.0, (t, "id"), (vvov, "ackd"))?;
+            self.spaces.all.add((&mut x, "a*ck*i"), 1.0, (t, "i*d"), (vvov, "a*ck*d"))?;
             Ok::<_, MemoryError>(x)
         };
         let mut vvoo = [x(&t1[0])?, x(&t1[1])?];
         let ladder = |s: Spin, r: Spin| {
             let (tau, labels) = match (s, r) {
-                (Spin::Alpha, Spin::Alpha) => (&tau[0], "ijcd"),
-                (Spin::Alpha, Spin::Beta) => (&tau[1], "ijcd"),
-                (Spin::Beta, Spin::Alpha) => (&tau[1], "jidc"),
-                (Spin::Beta, Spin::Beta) => (&tau[2], "ijcd"),
+                (Spin::Alpha, Spin::Alpha) => (&tau[0], "i*j*cd"),
+                (Spin::Alpha, Spin::Beta) => (&tau[1], "i*j*cd"),
+                (Spin::Beta, Spin::Alpha) => (&tau[1], "j*i*dc"),
+                (Spin::Beta, Spin::Beta) => (&tau[2], "i*j*cd"),
             };
-            let mut ladder = self.tensor("ij|kb")?;
+            let mut ladder = self.tensor("i*j*|kb")?;
             let vvov = &self.integrals.vvov_exchanged;
             self.spaces
                 .all
-                .add((&mut ladder, "ijkb"), 1.0, (tau, labels), (vvov, "cdkb"))?;
+                .add((&mut ladder, "i*j*kb"), 1.0, (tau, labels), (vvov, "cdk*b*"))?;
             Ok::<_, MemoryError>(ladder)
         };
         let of_spin = |s: Spin| Ok::<_, MemoryError>([ladder(s, Spin::Alpha)?, ladder(s, Spin::Beta)?]);
@@ -395,12 +408,13 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         // F_bc is completed by (t_k^d of both spins) (bc|kd) − t_k^d (bd|kc).
         for Dressed { y, fock, .. } in &mut dressed {
             for x in &vvoo {
-                add_trace((&mut fock.vv, "bc"), 1.0, (x, "bckk"));
+                add_trace((&mut fock.vv, "b*c"), 1.0, (x, "b*ck*k"));
             }
-            add_trace((&mut fock.vv, "bc"), -1.0, (y, "kbkc"));
+            add_trace((&mut fock.vv, "b*c"), -1.0, (y, "kb*k*c"));
         }
         for x in &mut vvoo {
-            add_block_permuted(x.labelled_mut("acki"), 1.0, self.integrals.vvoo.labelled("acki"));
+            let vvoo = &self.integrals.vvoo;
+            self.spaces.all.add_permuted((x, "a*ck*i"), 1.0, (vvoo, "a*ck*i"));
         }
         let quantities = Intermediates {
             t1,
@@ -426,28 +440,42 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let (fock, summed) = (&self.focks[s as usize], &t2.summed[s as usize]);
 
         // Y_iakc = t_i^d (ad|kc)
-        let mut y = self.tensor("ia|kc")?;
-        spaces.add((&mut y, "iakc"), 1.0, (t, "id"), (self.integrals.vvov_by_first(), "dakc"))?;
+        let mut y = self.tensor("ia*|k*c")?;
+        spaces.add(
+            (&mut y, "ia*k*c"),
+            1.0,
+            (t, "i*d"),
+            (self.integrals.vvov_by_first(), "da*k*c"),
+        )?;
+        // t_i^d (da|kc)
+        let y_exchanged = if spaces.self_conjugate {
+            None
+        } else {
+            let mut y = self.tensor("i*a|k*c")?;
+            spaces.add((&mut y, "i*ak*c"), 1.0, (t, "i*d"), (&self.integrals.vvov_by_last, "d*ak*c"))?;
+            Some(y)
+        };
         // F_kc = f_kc + (t_l^d of both spins) (kc|ld) − t_l^d (kd|lc)
         let mut ov = self.copy(&fock.ov)?;
-        spaces.add((&mut ov, "kc"), 1.0, (sum, "ld"), (ovov, "kcld"))?;
-        spaces.add((&mut ov, "kc"), -1.0, (t, "ld"), (ovov_exchanged, "kcld"))?;
+        spaces.add((&mut ov, "k*c"), 1.0, (sum, "l*d"), (ovov, "k*cl*d"))?;
+        spaces.add((&mut ov, "k*c"), -1.0, (t, "l*d"), (ovov_exchanged, "k*cl*d"))?;
         // F_kj = f_kj + (t_l^c of both spins) (kj|lc) − t_l^c (kc|lj) + t_j^c F_kc + N_lc,jd
         // (kd|lc)
         let mut oo = self.copy(&fock.oo)?;
-        spaces.add((&mut oo, "kj"), 1.0, (sum, "lc"), (ovoo, "lckj"))?;
-        spaces.add((&mut oo, "kj"), -1.0, (t, "lc"), (ovoo, "kclj"))?;
-        spaces.add((&mut oo, "kj"), 1.0, (&ov, "kc"), (t, "jc"))?;
-        spaces.add((&mut oo, "kj"), 1.0, (summed, "lcjd"), (ovov, "lckd"))?;
+        spaces.add((&mut oo, "k*j"), 1.0, (sum, "l*c"), (ovoo, "l*ck*j"))?;
+        spaces.add((&mut oo, "k*j"), -1.0, (t, "l*c"), (ovoo, "k*cl*j"))?;
+        spaces.add((&mut oo, "k*j"), 1.0, (&ov, "k*c"), (t, "j*c"))?;
+        spaces.add((&mut oo, "k*j"), 1.0, (summed, "l*cj*d"), (ovov, "l*ck*d"))?;
         // f_bc − N_ld,kb (ld|kc). The other terms of F_bc are (t_k^d of both spins) (bc|kd) −
         // t_k^d (bd|kc), and −t_k^b F_kc is left out.
         let mut vv = self.copy(&fock.vv)?;
-        spaces.add((&mut vv, "bc"), -1.0, (summed, "ldkb"), (ovov, "ldkc"))?;
+        spaces.add((&mut vv, "b*c"), -1.0, (summed, "l*dk*b"), (ovov, "l*dk*c"))?;
         // (ki|lc)~ = (ki|lc) + t_i^d (kd|lc)
         let mut ooov = self.copy(ovoo)?;
-        spaces.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t, "id"))?;
+        spaces.add((&mut ooov, "l*ck*i"), 1.0, (ovov, "l*ck*d"), (t, "i*d"))?;
         Ok(Dressed {
             y,
+            y_exchanged,
             fock: Fock { ov, oo, vv },
             ooov,
         })
@@ -466,30 +494,30 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         ladders: &[[BlockTensor; 2]; 2],
     ) -> Result<BlockTensor, MemoryError> {
         let spaces = &self.spaces.all;
-        let BlockIntegrals { ovoo, vvoo, ovov, .. } = &self.integrals;
+        let BlockIntegrals { ovoo, vvoo, .. } = &self.integrals;
         let summed = &t2.summed[s as usize];
         let fock = &dressed[s as usize].fock;
 
-        // f_ia + (t_k^c of both spins) (ia|kc) − t_k^c (ac|ki) + t_i^c F_ac − t_k^a F_ki,
+        // f_ia + (t_k^c of both spins) (ai|kc) − t_k^c (ac|ki) + t_i^c F_ac − t_k^a F_ki,
         // where F_ac is only the part in `dressed`
         let mut singles = self.copy(&self.focks[s as usize].ov)?;
-        spaces.add((&mut singles, "ia"), 1.0, (sum, "kc"), (ovov, "kcia"))?;
-        spaces.add((&mut singles, "ia"), -1.0, (t, "kc"), (vvoo, "acki"))?;
-        spaces.add((&mut singles, "ia"), 1.0, (t, "ic"), (&fock.vv, "ac"))?;
-        spaces.add((&mut singles, "ia"), -1.0, (&fock.oo, "ki"), (t, "ka"))?;
+        spaces.add((&mut singles, "i*a"), 1.0, (sum, "k*c"), (self.integrals.voov(), "ia*k*c"))?;
+        spaces.add((&mut singles, "i*a"), -1.0, (t, "k*c"), (vvoo, "a*ck*i"))?;
+        spaces.add((&mut singles, "i*a"), 1.0, (t, "i*c"), (&fock.vv, "a*c"))?;
+        spaces.add((&mut singles, "i*a"), -1.0, (&fock.oo, "k*i"), (t, "k*a"))?;
         // + t_ik^ac F_kc for both spins of kc
         for q in Spin::BOTH {
-            let (amplitudes, labels) = t2.of_spins((s, "ia"), (q, "kc"));
+            let (amplitudes, labels) = t2.of_spins((s, "i*a"), (q, "k*c"));
             let f_ov = &dressed[q as usize].fock.ov;
-            spaces.add((&mut singles, "ia"), 1.0, (amplitudes, &labels), (f_ov, "kc"))?;
+            spaces.add((&mut singles, "i*a"), 1.0, (amplitudes, &labels), (f_ov, "k*c"))?;
         }
         // + τ_ki^cd (ad|kc) for both spins of kc − N_lc,ka (ki|lc). The first term is
         // N_kc,id (ad|kc) and the rest of t_i^c F_ac. The parts of (ad|kc)~ and (ki|lc)~ with t_l^a
         // and t_i^d are the terms of F_ki and F_ac with N.
         for of_k in ladders {
-            add_trace((&mut singles, "ia"), 1.0, (&of_k[s as usize], "kika"));
+            add_trace((&mut singles, "i*a"), 1.0, (&of_k[s as usize], "k*i*ka"));
         }
-        spaces.add((&mut singles, "ia"), -1.0, (summed, "lcka"), (ovoo, "lcki"))?;
+        spaces.add((&mut singles, "i*a"), -1.0, (summed, "l*ck*a"), (ovoo, "l*ck*i"))?;
         Ok(singles)
     }
 
@@ -510,12 +538,12 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             // (ki|lj) + t_i^c (kc|lj) + t_j^c (ki|lc) + ½ τ_ij^cd (kc|ld). For different spins the
             // factor is 1.
             let factor = if s == r { 0.5 } else { 1.0 };
-            let mut b = self.tensor("kl|ij")?;
-            add_block_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"));
-            spaces.add((&mut b, "klij"), 1.0, (&t1[s as usize], "ic"), (ovoo, "kclj"))?;
-            spaces.add((&mut b, "klij"), 1.0, (&t1[r as usize], "jc"), (ovoo, "lcki"))?;
-            spaces.add((&mut b, "klij"), factor, (tau, "ijcd"), (ovov, "kcld"))?;
-            spaces.add((doubles, "ijab"), 1.0, (&b, "klij"), (tau, "klab"))?;
+            let mut b = self.tensor("k*l*|ij")?;
+            spaces.add_permuted((&mut b, "k*l*ij"), 1.0, (oooo, "k*il*j"));
+            spaces.add((&mut b, "k*l*ij"), 1.0, (&t1[s as usize], "i*c"), (ovoo, "k*cl*j"))?;
+            spaces.add((&mut b, "k*l*ij"), 1.0, (&t1[r as usize], "j*c"), (ovoo, "l*ck*i"))?;
+            spaces.add((&mut b, "k*l*ij"), factor, (tau, "i*j*cd"), (ovov, "k*cl*d"))?;
+            spaces.add((doubles, "i*j*ab"), 1.0, (&b, "k*l*ij"), (tau, "k*l*ab"))?;
         }
 
         // The other terms are X_ij^ab + X_ji^ba for different spins, where X depends on the spins
@@ -527,21 +555,21 @@ impl<'a> RestrictedOpenShellEquations<'a> {
                 Spin::Alpha => &mut *same_alpha,
                 Spin::Beta => &mut *same_beta,
             };
-            for (sign, labels) in [(1.0, "iajb"), (-1.0, "ibja"), (-1.0, "jaib"), (1.0, "jbia")] {
-                add_block_permuted(target.labelled_mut("ijab"), sign, same.labelled(labels));
+            for (sign, labels) in [(1.0, "i*aj*b"), (-1.0, "i*bj*a"), (-1.0, "j*ai*b"), (1.0, "j*bi*a")] {
+                spaces.add_permuted((target, "i*j*ab"), sign, (&same, labels));
             }
             let labels = match s {
-                Spin::Alpha => "iajb",
-                Spin::Beta => "jbia",
+                Spin::Alpha => "i*aj*b",
+                Spin::Beta => "j*bi*a",
             };
-            add_block_permuted(opposite.labelled_mut("ijab"), 1.0, other.labelled(labels));
+            spaces.add_permuted((opposite, "i*j*ab"), 1.0, (&other, labels));
         }
         let crossed = self.crossed_rings(quantities)?;
-        add_block_permuted(opposite.labelled_mut("ijab"), 1.0, crossed.labelled("ibja"));
+        spaces.add_permuted((opposite, "i*j*ab"), 1.0, (&crossed, "i*bj*a"));
         Ok(doubles)
     }
 
-    /// Returns `X_ij^ab` of [`doubles`](Self::doubles) in the order `ia|jb`, for `ia` of spin `s` and
+    /// Returns `X_ij^ab` of [`doubles`](Self::doubles) in the order `i*a|j*b`, for `ia` of spin `s` and
     /// `jb` of the same and of the other spin.
     ///
     /// The integrals of each pair `jb` or `kc` with `ia` are changed only by the amplitudes of
@@ -556,39 +584,42 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             ladders,
             ..
         } = quantities;
-        let Dressed { y, fock, .. } = &dressed[s as usize];
+        let Dressed {
+            y, y_exchanged, fock, ..
+        } = &dressed[s as usize];
         let t = &t1[s as usize];
         let w = self.ring_intermediates(s, quantities)?;
         // F_ac − t_k^a F_kc
         let mut f_vv = self.copy(&fock.vv)?;
-        spaces.add((&mut f_vv, "ac"), -1.0, (t, "ka"), (&fock.ov, "kc"))?;
+        spaces.add((&mut f_vv, "a*c"), -1.0, (t, "k*a"), (&fock.ov, "k*c"))?;
 
         let half = |r: Spin| {
             // Terms that are already antisymmetric in one of the pairs occur twice for the same
             // spin.
             let factor = if s == r { 0.5 } else { 1.0 };
-            // ½ (ia|jb) + t_i^c (ac|jb)
-            let mut half = self.tensor("ia|jb")?;
-            add_block_permuted(half.labelled_mut("iajb"), 0.5, ovov.labelled("iajb"));
-            add_block_permuted(half.labelled_mut("iajb"), 1.0, y.labelled("iajb"));
+            // ½ (ia|jb) + t_i^c (ca|jb)
+            let mut half = self.tensor("i*a|j*b")?;
+            let y = y_exchanged.as_ref().unwrap_or(y);
+            spaces.add_permuted((&mut half, "i*aj*b"), 0.5, (ovov, "i*aj*b"));
+            spaces.add_permuted((&mut half, "i*aj*b"), 1.0, (y, "i*aj*b"));
             // t_ij^cb (F_ac − t_k^a F_kc) − t_kj^ab F_ki
-            let (amplitudes, labels) = t2.of_spins((s, "ic"), (r, "jb"));
-            spaces.add((&mut half, "iajb"), factor, (&f_vv, "ac"), (amplitudes, &labels))?;
-            let (amplitudes, labels) = t2.of_spins((s, "ka"), (r, "jb"));
-            spaces.add((&mut half, "iajb"), -factor, (&fock.oo, "ki"), (amplitudes, &labels))?;
+            let (amplitudes, labels) = t2.of_spins((s, "i*c"), (r, "j*b"));
+            spaces.add((&mut half, "i*aj*b"), factor, (&f_vv, "a*c"), (amplitudes, &labels))?;
+            let (amplitudes, labels) = t2.of_spins((s, "k*a"), (r, "j*b"));
+            spaces.add((&mut half, "i*aj*b"), -factor, (&fock.oo, "k*i"), (amplitudes, &labels))?;
             // W_iakc t_kj^cb for both spins of kc
             for q in Spin::BOTH {
-                let (amplitudes, labels) = t2.of_spins((q, "kc"), (r, "jb"));
-                spaces.add((&mut half, "iajb"), 1.0, (&w[q as usize], "iakc"), (amplitudes, &labels))?;
+                let (amplitudes, labels) = t2.of_spins((q, "k*c"), (r, "j*b"));
+                spaces.add((&mut half, "i*aj*b"), 1.0, (&w[q as usize], "ia*k*c"), (amplitudes, &labels))?;
             }
-            // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
-            let mut z = self.tensor("ij|kb")?;
-            add_block_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
-            spaces.add((&mut z, "ijkb"), 1.0, (t, "ic"), (ovov, "kcjb"))?;
-            spaces.add((&mut z, "ijkb"), 1.0, (&t1[r as usize], "jd"), (vvoo, "bdki"))?;
+            // −t_k^a Z_kbij with Z_kbij = (ki|bj) + t_i^c (kc|bj) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
+            let mut z = self.tensor("i*j*|kb")?;
+            spaces.add_permuted((&mut z, "i*j*kb"), 1.0, (ovoo, "j*bi*k"));
+            spaces.add((&mut z, "i*j*kb"), 1.0, (t, "i*c"), (self.integrals.voov(), "kc*j*b"))?;
+            spaces.add((&mut z, "i*j*kb"), 1.0, (&t1[r as usize], "j*d"), (vvoo, "b*dk*i"))?;
             let ladder = &ladders[s as usize][r as usize];
-            add_block_permuted(z.labelled_mut("ijkb"), factor, ladder.labelled("ijkb"));
-            spaces.add((&mut half, "iajb"), -1.0, (t, "ka"), (&z, "ijkb"))?;
+            spaces.add_permuted((&mut z, "i*j*kb"), factor, (ladder, "i*j*kb"));
+            spaces.add((&mut half, "i*aj*b"), -1.0, (t, "k*a"), (&z, "i*j*kb"))?;
             Ok(half)
         };
         Ok(match s {
@@ -597,7 +628,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         })
     }
 
-    /// Returns `W_iakc` in the order `ia|kc` for `ia` of spin `s` and each spin of `kc`:
+    /// Returns `W_iakc` in the order `ia*|k*c` for `ia` of spin `s` and each spin of `kc`:
     /// `(ai|kc)~ + ½ N_ld,ia (ld|kc) − ½ t_il^ad (kd|lc)`, and `−(ki|ac)~` if the spins are equal.
     fn ring_intermediates(&self, s: Spin, quantities: &Intermediates) -> Result<[BlockTensor; 2], MemoryError> {
         let spaces = &self.spaces.all;
@@ -608,11 +639,16 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let Dressed { y, ooov, .. } = &dressed[s as usize];
 
         // (ai|kc)~ = (ai|kc) + Y_iakc − t_l^a (li|kc)~
-        let mut direct = self.tensor("ia|kc")?;
-        add_block_permuted(direct.labelled_mut("iakc"), 1.0, ovov.labelled("iakc"));
-        add_block_permuted(direct.labelled_mut("iakc"), 1.0, y.labelled("iakc"));
-        spaces.add((&mut direct, "iakc"), -1.0, (&t1[s as usize], "la"), (ooov, "kcli"))?;
-        spaces.add((&mut direct, "iakc"), 0.5, (&t2.summed[s as usize], "ldia"), (ovov, "ldkc"))?;
+        let mut direct = self.tensor("ia*|k*c")?;
+        spaces.add_permuted((&mut direct, "ia*k*c"), 1.0, (self.integrals.voov(), "ia*k*c"));
+        spaces.add_permuted((&mut direct, "ia*k*c"), 1.0, (y, "ia*k*c"));
+        spaces.add((&mut direct, "ia*k*c"), -1.0, (&t1[s as usize], "l*a"), (ooov, "k*cl*i"))?;
+        spaces.add(
+            (&mut direct, "ia*k*c"),
+            0.5,
+            (&t2.summed[s as usize], "l*di*a"),
+            (ovov, "l*dk*c"),
+        )?;
 
         let other = self.copy(&direct)?;
         let mut w = match s {
@@ -620,32 +656,32 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             Spin::Beta => [other, direct],
         };
         for q in Spin::BOTH {
-            let (amplitudes, labels) = t2.of_spins((s, "ia"), (q, "ld"));
+            let (amplitudes, labels) = t2.of_spins((s, "i*a"), (q, "l*d"));
             spaces.add(
-                (&mut w[q as usize], "iakc"),
+                (&mut w[q as usize], "ia*k*c"),
                 -0.5,
                 (amplitudes, &labels),
-                (ovov_exchanged, "ldkc"),
+                (ovov_exchanged, "l*dk*c"),
             )?;
         }
         let exchange = self.exchange_integrals([s, s], quantities)?;
-        add_block_permuted(w[s as usize].labelled_mut("iakc"), -1.0, exchange.labelled("acki"));
+        spaces.add_permuted((&mut w[s as usize], "ia*k*c"), -1.0, (&exchange, "a*ck*i"));
         Ok(w)
     }
 
-    /// Returns `(ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~` in the order `ack|i`, for `i`
-    /// and `a` of the given spins.
+    /// Returns `(ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~` in the order `a*ck*|i`, for
+    /// `i` and `a` of the given spins.
     fn exchange_integrals(&self, [i, a]: [Spin; 2], quantities: &Intermediates) -> Result<BlockTensor, MemoryError> {
         let spaces = &self.spaces.all;
         let Intermediates { t1, dressed, vvoo, .. } = quantities;
         let mut changed = self.copy(&vvoo[i as usize])?;
         let ooov = &dressed[i as usize].ooov;
-        spaces.add((&mut changed, "acki"), -1.0, (&t1[a as usize], "la"), (ooov, "lcki"))?;
+        spaces.add((&mut changed, "a*ck*i"), -1.0, (&t1[a as usize], "l*a"), (ooov, "l*ck*i"))?;
         Ok(changed)
     }
 
     /// Returns the terms for `i`, `a` of spin up and `j`, `b` of spin down in which an electron
-    /// changes its spin in each of the pairs `ib` and `ja`, in the order `ib|ja`:
+    /// changes its spin in each of the pairs `ib` and `ja`, in the order `i*b|j*a`:
     ///
     /// `−(ki|bc)~ t_kj^ac − t_ik^cb (kj|ac)~ + t_il^db (kd|lc) t_kj^ac`
     fn crossed_rings(&self, quantities: Intermediates) -> Result<BlockTensor, MemoryError> {
@@ -657,12 +693,17 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let of_i = self.exchange_integrals([Alpha, Beta], &quantities)?;
         let of_j = self.exchange_integrals([Beta, Alpha], &quantities)?;
         let t = &quantities.t2.crossed;
-        let mut w = self.tensor("ib|kc")?;
-        add_block_permuted(w.labelled_mut("ibkc"), -1.0, of_i.labelled("bcki"));
-        spaces.add((&mut w, "ibkc"), 1.0, (t, "ibld"), (&self.integrals.ovov_exchanged, "ldkc"))?;
-        let mut rings = self.tensor("ib|ja")?;
-        spaces.add((&mut rings, "ibja"), 1.0, (&w, "ibkc"), (t, "kcja"))?;
-        spaces.add((&mut rings, "ibja"), -1.0, (t, "ibkc"), (&of_j, "ackj"))?;
+        let mut w = self.tensor("ib*|k*c")?;
+        spaces.add_permuted((&mut w, "ib*k*c"), -1.0, (&of_i, "b*ck*i"));
+        spaces.add(
+            (&mut w, "ib*k*c"),
+            1.0,
+            (t, "i*bl*d"),
+            (&self.integrals.ovov_exchanged, "l*dk*c"),
+        )?;
+        let mut rings = self.tensor("i*b|j*a")?;
+        spaces.add((&mut rings, "i*bj*a"), 1.0, (&w, "ib*k*c"), (t, "k*cj*a"))?;
+        spaces.add((&mut rings, "i*bj*a"), -1.0, (t, "i*bk*c"), (&of_j, "a*ck*j"))?;
         Ok(rings)
     }
 
@@ -672,9 +713,9 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let spaces = &self.spaces.all;
         for (doubles, [s, r]) in doubles.iter_mut().zip(SPIN_PAIRS) {
             let (t, u) = (&t1[s as usize], &t1[r as usize]);
-            spaces.add((doubles, "ijab"), 1.0, (t, "ia"), (u, "jb"))?;
+            spaces.add((doubles, "i*j*ab"), 1.0, (t, "i*a"), (u, "j*b"))?;
             if s == r {
-                spaces.add((doubles, "ijab"), -1.0, (t, "ib"), (u, "ja"))?;
+                spaces.add((doubles, "i*j*ab"), -1.0, (t, "i*b"), (u, "j*a"))?;
             }
         }
         Ok(())
@@ -683,6 +724,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::ops::Range;
 
     use qc_integral::EriTensor;
@@ -693,13 +735,17 @@ mod tests {
         overlap,
     };
     use qc_orbital_integrals::OrbitalSet;
-    use qc_symmetry::Irrep;
-    use qc_tensor::IndexSpace;
+    use qc_symmetry::{
+        Irrep,
+        Parity,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
     use crate::ccsd::CcsdAmplitudes;
     use crate::equations::tests::{
+        arranged_equations,
+        axial_orbitals,
         basis,
         orbital_set,
     };
@@ -707,7 +753,11 @@ mod tests {
         Amplitudes,
         CcsdEquations,
     };
-    use crate::spatial_blocks::tests::for_each_symmetry;
+    use crate::spatial_blocks::tests::{
+        all_orbitals,
+        for_each_linear_molecule,
+        for_each_symmetry,
+    };
     use crate::spin_tensor::tests::irregular;
     use crate::spin_tensor::{
         SpinSpaces,
@@ -762,12 +812,12 @@ mod tests {
         residuals
     }
 
-    /// The same amplitudes in the form of `equations`, which have a single irrep.
-    fn in_one_block<'a>(
+    /// The same amplitudes in the form of `equations`.
+    fn with_same_elements<'a>(
         equations: &RestrictedOpenShellEquations<'a>,
         amplitudes: &Amplitudes<'a>,
     ) -> RestrictedOpenAmplitudes<'a> {
-        // Both have the elements in the order of a dense tensor.
+        // Both have the same spaces, and the pairs ij as rows.
         let block = |spins: &[Spin], tensor: &SpinTensor, index: usize| {
             let mut result = equations.spaces.tensor_of_spins(spins, |_, _| ()).unwrap();
             assert_eq!(tensor.blocks[index].spins[..spins.len()], *spins);
@@ -803,55 +853,71 @@ mod tests {
             let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, (&eri).into(), &budget).unwrap();
             let reference = CcsdEquations::with_coupling(alpha, beta, focks, (&eri).into(), &budget).unwrap();
             assert_eq!(equations.n_electrons(), 2 * numbers[0] + numbers[1]);
-            assert_eq!(equations.n_electrons(), reference.n_electrons());
-            let step = |residuals: &Amplitudes<'_>| {
-                let (singles, doubles) = equations.spaces.with_zeros(&in_one_block(&equations, residuals)).unwrap();
-                equations.step(&singles, &doubles).unwrap()
-            };
-            let compare = |computed: &RestrictedOpenAmplitudes<'_>, expected: &RestrictedOpenAmplitudes<'_>, name: &str| {
-                for ((_, computed), (_, expected)) in computed.blocks().into_iter().zip(expected.blocks()) {
-                    assert_approx_eq!(abs iter => computed, expected, 1e-12, "{numbers:?}, {name}");
-                }
-            };
-
-            // Without the restriction, which the equations don't make use of.
-            let spaces = SpinSpaces::new([alpha, beta]);
-            let over_spin_orbitals = Amplitudes {
-                singles: irregular("ia", &spaces, 0.7),
-                doubles: irregular("ijab", &spaces, 1.2),
-                budget: &budget,
-            };
-            let amplitudes = in_one_block(&equations, &over_spin_orbitals);
-            assert_approx_eq!(
-                abs => equations.energy(&amplitudes).unwrap(), reference.energy(&over_spin_orbitals).unwrap(), 1e-12,
-                "{numbers:?}"
-            );
-            assert_approx_eq!(abs => amplitudes.norm(), over_spin_orbitals.norm(), 1e-13, "{numbers:?}");
-            let (singles, doubles) = equations.residuals(&amplitudes).unwrap();
-            let expected = residuals_over_spin_orbitals(&reference, &over_spin_orbitals, focks, &spaces);
-            compare(&equations.step(&singles, &doubles).unwrap(), &step(&expected), "all terms");
-            compare(
-                &equations.first_order_amplitudes().unwrap(),
-                &step(&reference.first_order_numerators().unwrap()),
-                "first order",
-            );
+            check_equations(&equations, &reference, focks, 1e-12, &format!("{numbers:?}"));
         }
     }
 
-    /// Returns the orbitals of both spins, the same spatial ones as `occupied` and `empty`. The
-    /// last occupied one of every second irrep is open.
-    fn restricted_open(occupied: &OrbitalSet, empty: &OrbitalSet) -> [CorrelatedOrbitals; 2] {
+    /// Compares all terms of the equations with those over spin orbitals, for arbitrary amplitudes.
+    /// Both must have the same orbitals in the same order.
+    fn check_equations(
+        equations: &RestrictedOpenShellEquations<'_>,
+        reference: &CcsdEquations<'_>,
+        focks: [&Matrix; 2],
+        tolerance: f64,
+        case: &str,
+    ) {
+        assert_eq!(equations.n_electrons(), reference.n_electrons());
+        let step = |residuals: &Amplitudes<'_>| {
+            let (singles, doubles) = equations
+                .spaces
+                .with_zeros(&with_same_elements(equations, residuals))
+                .unwrap();
+            equations.step(&singles, &doubles).unwrap()
+        };
+        let compare = |computed: &RestrictedOpenAmplitudes<'_>, expected: &RestrictedOpenAmplitudes<'_>, name: &str| {
+            for ((_, computed), (_, expected)) in computed.blocks().into_iter().zip(expected.blocks()) {
+                assert_approx_eq!(abs iter => computed, expected, tolerance, "{case}, {name}");
+            }
+        };
+
+        // Without the restriction, which the equations don't make use of.
+        let spaces = SpinSpaces::new(reference.orbitals());
+        let over_spin_orbitals = Amplitudes {
+            singles: irregular("ia", &spaces, 0.7),
+            doubles: irregular("ijab", &spaces, 1.2),
+            budget: equations.spaces.budget(),
+        };
+        let amplitudes = with_same_elements(equations, &over_spin_orbitals);
+        assert_approx_eq!(
+            abs => equations.energy(&amplitudes).unwrap(), reference.energy(&over_spin_orbitals).unwrap(), tolerance,
+            "{case}"
+        );
+        assert_approx_eq!(abs => amplitudes.norm(), over_spin_orbitals.norm(), 1e-13, "{case}");
+        let (singles, doubles) = equations.residuals(&amplitudes).unwrap();
+        let expected = residuals_over_spin_orbitals(reference, &over_spin_orbitals, focks, &spaces);
+        compare(&equations.step(&singles, &doubles).unwrap(), &step(&expected), "all terms");
+        compare(
+            &equations.first_order_amplitudes().unwrap(),
+            &step(&reference.first_order_numerators().unwrap()),
+            "first order",
+        );
+    }
+
+    /// Returns the orbitals of both spins, the same spatial ones as `orbitals`. The last occupied
+    /// one of every second irrep is open, where an irrep and its inverse count as one and have the
+    /// same orbitals.
+    fn restricted_open(orbitals: &CorrelatedOrbitals) -> [CorrelatedOrbitals; 2] {
+        let occupied = &orbitals.occupied;
+        let of_pair = |irrep: Irrep| irrep.min(irrep.inverse());
+        let pairs: BTreeSet<Irrep> = occupied.irreps.iter().map(|&irrep| of_pair(irrep)).collect();
         let mut open = Vec::new();
-        for irrep in IndexSpace::from_irreps(&occupied.irreps).blocks().iter().step_by(2) {
-            open.extend(occupied.irreps.iter().rposition(|other| *other == irrep.0));
+        for pair in pairs.into_iter().step_by(2) {
+            for irrep in BTreeSet::from([pair, pair.inverse()]) {
+                open.extend(occupied.irreps.iter().rposition(|&other| other == irrep));
+            }
         }
         let closed: Vec<usize> = (0..occupied.len()).filter(|i| !open.contains(i)).collect();
-        let columns = [occupied.coefficients.as_slice(), empty.coefficients.as_slice()].concat();
-        let all = OrbitalSet {
-            coefficients: Matrix::from_column_major(occupied.coefficients.nrows(), occupied.len() + empty.len(), columns),
-            energies: [occupied.energies.as_slice(), &empty.energies].concat(),
-            irreps: [occupied.irreps.as_slice(), &empty.irreps].concat(),
-        };
+        let all = all_orbitals(orbitals);
         let empty: Vec<usize> = (occupied.len()..all.irreps.len()).collect();
         [
             CorrelatedOrbitals {
@@ -876,7 +942,7 @@ mod tests {
     fn test_blocks_vs_one_block() {
         let budget = MemoryBudget::unlimited();
         for_each_symmetry(|name, sources, orbitals| {
-            let [alpha, beta] = &restricted_open(&orbitals.occupied, &orbitals.empty);
+            let [alpha, beta] = &restricted_open(orbitals);
             let (o, v) = (&alpha.occupied.irreps, &beta.empty.irreps);
             let (n_o, n_v) = (o.len(), v.len());
             let BlockSource::Plain(plain) = sources[1] else {
@@ -966,5 +1032,103 @@ mod tests {
                 }
             }
         });
+    }
+    #[test]
+    fn test_axial_orbitals_vs_one_block() {
+        let budget = MemoryBudget::unlimited();
+        for_each_linear_molecule(|name, sources, orbitals| {
+            let [alpha, beta] = &restricted_open(orbitals);
+            let basis = sources[1].basis();
+            let focks = [basis.matrix(&kinetic()), basis.matrix(&overlap())];
+            // The complex orbitals are not those of the single block, so only numbers that don't
+            // depend on their choice are compared.
+            let [blocks, expected, vectors] = sources.map(|eri| {
+                let equations = RestrictedOpenShellEquations::new(alpha, beta, focks.each_ref(), eri, &budget).unwrap();
+                let mut amplitudes = equations.first_order_amplitudes().unwrap();
+                let mut numbers = Vec::new();
+                for _ in 0..3 {
+                    numbers.extend([
+                        equations.energy(&amplitudes).unwrap(),
+                        amplitudes.norm(),
+                        amplitudes.singles_norm(),
+                        equations.t1_diagnostic(&amplitudes).unwrap(),
+                    ]);
+                    amplitudes = equations.updated(&amplitudes).unwrap();
+                    // Of similar size in each step, so that all terms matter.
+                    let factor = 0.5 / amplitudes.norm();
+                    for block in amplitudes.blocks_mut() {
+                        block.iter_mut().for_each(|x| *x *= factor);
+                    }
+                }
+                numbers
+            });
+            assert!(expected.iter().all(|x| x.abs() > 1e-3), "{name}: {expected:?}");
+            for (form, computed, tolerance) in [("exact", blocks, 1e-11), ("vectors", vectors, 1e-10)] {
+                assert_approx_eq!(iter => &computed, &expected, tolerance, "{name}, {form}");
+            }
+        });
+    }
+
+    #[test]
+    fn test_different_orbitals_of_opposite_angular_momentum_vs_spin_orbitals() {
+        let budget = MemoryBudget::unlimited();
+        let mut n_cases = 0;
+        for_each_linear_molecule(|name, [axial, plain, factors], orbitals| {
+            // The orbitals from which others are made, with several for each irrep.
+            let all = all_orbitals(orbitals);
+            let n_with = |irrep| all.irreps.iter().filter(|&&other| other == irrep).count();
+            let has_inversion = name.contains("N2");
+            let parity = has_inversion.then_some(Parity::Ungerade);
+            let [sigma, plus, minus] = [0, 1, -1].map(|m| Irrep::axial(m, parity));
+            let delta = Irrep::axial(-2, has_inversion.then_some(Parity::Gerade));
+            if n_with(sigma) == 0 || n_with(plus) < 2 || n_with(delta) == 0 {
+                return;
+            }
+            let basis = plain.basis();
+            let focks = [basis.matrix(&kinetic()), basis.matrix(&overlap())];
+            // Closed, open and empty orbitals: pairs of different ones, and some without the
+            // opposite angular momentum.
+            let cases: [[&[Irrep]; 3]; 3] = [
+                [&[sigma, plus, minus], &[plus], &[sigma, plus, minus, delta]],
+                [&[sigma, minus], &[plus, minus], &[plus, minus]],
+                [&[plus], &[sigma], &[plus, plus]],
+            ];
+            for (number, irreps) in cases.into_iter().enumerate() {
+                n_cases += 1;
+                let [closed, open, empty] = [0, 1, 2].map(|kind| {
+                    let mut irreps = irreps[kind].to_vec();
+                    irreps.sort_unstable();
+                    axial_orbitals(&all, &irreps, 0.9 * kind as f64 - 2.1).0
+                });
+                // Sorting by irrep keeps the order of the kinds.
+                let together = |first: &OrbitalSet, second: &OrbitalSet| {
+                    let orbitals = CorrelatedOrbitals {
+                        occupied: first.clone(),
+                        empty: second.clone(),
+                    };
+                    all_orbitals(&orbitals).sorted_by_irrep()
+                };
+                let orbitals = || {
+                    [
+                        CorrelatedOrbitals {
+                            occupied: together(&closed, &open),
+                            empty: empty.clone(),
+                        },
+                        CorrelatedOrbitals {
+                            occupied: closed.clone(),
+                            empty: together(&open, &empty),
+                        },
+                    ]
+                };
+                for (form, eri, tolerance) in [("exact", axial, 1e-11), ("vectors", factors, 1e-10)] {
+                    let focks = focks.each_ref();
+                    let equations = RestrictedOpenShellEquations::from_arranged(orbitals(), focks, eri, &budget).unwrap();
+                    assert!(!equations.spaces.all.self_conjugate);
+                    let reference = arranged_equations(orbitals(), focks, eri, &budget);
+                    check_equations(&equations, &reference, focks, tolerance, &format!("{name}, {form}, {number}"));
+                }
+            }
+        });
+        assert!(n_cases >= 6, "{n_cases} cases");
     }
 }

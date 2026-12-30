@@ -537,16 +537,6 @@ fn test_orbitals_with_angular_momentum() {
 }
 
 #[test]
-#[should_panic(expected = "need integrals over real functions")]
-fn test_open_shell_with_vectors_with_angular_momentum_panics() {
-    let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
-    let symmetry = Symmetry::detect(&molecule, &basis);
-    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-4, &MemoryBudget::unlimited()).unwrap();
-    with_vectors_in_blocks(Method::RohfRestricted, &molecule, factors);
-}
-
-#[test]
 fn test_open_shell_orbitals_with_angular_momentum() {
     // Along (1, 2, 2) and off the origin, with the distance of the references.
     let atoms = [
@@ -583,12 +573,14 @@ fn test_open_shell_orbitals_with_angular_momentum() {
     for (method, reference, energy) in [
         (Method::Uhf, &O2_CC_PVDZ, unrestricted.energy),
         (Method::Rohf, &ROHF_O2_CC_PVDZ, restricted.result.energy),
+        (Method::RohfRestricted, &RCCSD_O2, restricted.result.energy),
     ] {
         for (number, core) in cores.iter().enumerate() {
             for (form, axial, real) in forms {
                 let [computed, expected] = [axial, real].map(|eri| match method {
                     Method::Uhf => uhf_ccsd(&unrestricted, core, eri, &TIGHT, &budget).unwrap(),
-                    _ => rohf_ccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
+                    Method::Rohf => rohf_ccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
+                    _ => rohf_rccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
                 });
                 let case = format!("{method:?}, {form}, core {number}");
                 assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
@@ -817,6 +809,7 @@ fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
         (Method::Uhf, &CH2_CC_PVDZ),
         (Method::Rohf, &ROHF_CH2_CC_PVDZ),
         (Method::Uhf, &O2_CC_PVDZ),
+        (Method::RohfRestricted, &RCCSD_O2),
     ] {
         let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
         for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {

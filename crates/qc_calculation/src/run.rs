@@ -70,10 +70,7 @@ use qc_scf::{
 use qc_symmetry::SymmetryAdaptedBasis;
 
 use self::stability::StabilityReport;
-use crate::correlation::{
-    Correlation,
-    Reference,
-};
+use crate::correlation::Reference;
 use crate::output::error_text;
 use crate::{
     AtomicCharges,
@@ -286,8 +283,7 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            let over_real_functions = self.correlation().is_some_and(Correlation::needs_real_functions);
-            self.integrals().compute(&adapted, over_real_functions, self.memory())
+            self.integrals().compute(&adapted, self.memory())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);
@@ -1322,32 +1318,29 @@ pub(crate) mod tests {
             let exact = run(&input).integrals.unwrap();
             assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
         }
-        // For linear molecules, all methods but RCCSD use the fewer integrals over functions with a
-        // definite angular momentum.
-        let memory = |input: String| run(&input).integrals.unwrap().memory_bytes;
-        let restricted = |extra: &str| memory(input(N2, "cc-pvdz_h_c_n_o", extra));
-        assert_eq!(restricted("correlation: { method: 'mp2' }"), restricted(""));
-        assert_eq!(restricted("correlation: { method: 'ccsd' }"), restricted(""));
-        let ratio = |[fewer, more]: [usize; 2]| fewer as f64 / more as f64;
+        // For linear molecules, all methods use the fewer integrals over functions with a definite
+        // angular momentum, about a ninth of those without symmetry, not a fifth.
+        let summary = |input: String| run(&input).integrals.unwrap();
         let methods = ["method: 'mp2'", "method: 'ccsd'", "method: 'ccsd', variant: 'rohf_rccsd'"];
         let correlation = methods.map(|method| format!("correlation: {{ {method} }}"));
-        assert_eq!(
-            memory(uhf_input(O2, 3, &correlation[1])),
-            memory(uhf_input(O2, 3, &correlation[0]))
-        );
-        let [mp2, ccsd, rccsd] = correlation.each_ref().map(|entries| memory(rohf_input(O2, 3, entries)));
-        assert_eq!(ccsd, mp2);
-        let exact_ratio = ratio([ccsd, rccsd]);
-        assert!((0.4..0.6).contains(&exact_ratio), "{exact_ratio}");
-        // The same for vectors, whose number doesn't depend on the functions.
-        let [mp2, ccsd, rccsd] = correlation.each_ref().map(|entries| {
-            let entries = format!("integrals: {{ storage: 'density_fitting' }}, {entries}");
-            run(&rohf_input(O2, 3, &entries)).integrals.unwrap()
-        });
-        assert_eq!((mp2.n_vectors, mp2.n_vectors), (ccsd.n_vectors, rccsd.n_vectors));
-        assert_eq!(mp2.memory_bytes, ccsd.memory_bytes);
-        let ratio = ratio([ccsd.memory_bytes, rccsd.memory_bytes]);
-        assert!((0.4..0.7).contains(&ratio), "{ratio}");
+        for storage in ["exact", "density_fitting"] {
+            let entries = |extra: &str| format!("integrals: {{ storage: '{storage}' }}, {extra}");
+            let restricted = |extra: &str| summary(input(N2, "cc-pvdz_h_c_n_o", &entries(extra))).memory_bytes;
+            let unrestricted = |extra: &str| summary(uhf_input(O2, 3, &entries(extra))).memory_bytes;
+            let restricted_open = |extra: &str| summary(rohf_input(O2, 3, &entries(extra)));
+            for correlation in &correlation[..2] {
+                assert_eq!(restricted(correlation), restricted(""), "{storage}, {correlation}");
+                assert_eq!(unrestricted(correlation), unrestricted(""), "{storage}, {correlation}");
+            }
+            let expected = restricted_open("");
+            for correlation in &correlation {
+                let computed = restricted_open(correlation);
+                assert_eq!(computed.memory_bytes, expected.memory_bytes, "{storage}, {correlation}");
+                assert_eq!(computed.n_vectors, expected.n_vectors, "{storage}, {correlation}");
+            }
+            let ratio = expected.memory_bytes as f64 / restricted_open("symmetry: 'none'").memory_bytes as f64;
+            assert!(ratio < 0.15, "{storage}: {ratio}");
+        }
     }
 
     #[test]
@@ -1405,6 +1398,7 @@ pub(crate) mod tests {
             ("OH, UHF-CCSD", uhf_input(OH, 2, tight), plane, ccsd),
             ("OH, ROHF-CCSD", rohf_input(OH, 2, tight), plane, ccsd),
             ("O2, UHF-CCSD", uhf_input(O2, 3, tight), "symmetry: 'detect'", ccsd),
+            ("O2, RCCSD", rohf_input(O2, 3, tight), "symmetry: 'detect'", &rccsd),
         ] {
             for (integrals, tolerance) in [
                 ("integrals: { storage: 'density_fitting' }", 1e-10),

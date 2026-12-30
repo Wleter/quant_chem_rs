@@ -280,6 +280,9 @@ fn bench_symmetry(c: &mut Criterion) {
                 let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
+                    group.bench_function(format!("{name}/{part}/axial"), |b| {
+                        b.iter(|| rohf_rccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                    });
                     group.bench_function(format!("{name}/{part}/spin_orbitals/axial"), |b| {
                         b.iter(|| rohf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
                     });

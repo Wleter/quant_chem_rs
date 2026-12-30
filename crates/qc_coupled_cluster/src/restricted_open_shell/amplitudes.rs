@@ -109,7 +109,8 @@ impl<'a> OpenShellSpaces<'a> {
     /// Returns the tensor for the orbitals that exist for the given spins, with the elements that
     /// `fill` adds to the zeros of each block.
     ///
-    /// The order of the indices is `i|a` or `ij|ab`, and `spins` are those of `i` and `j`. `fill`
+    /// The order of the indices is `i|a` or `ij|ab`, and `spins` are those of `i` and `j`. The
+    /// columns are over the conjugates of the orbitals, as in [`OrbitalSpaces::tensor`]. `fill`
     /// gets the irreps of the indices as positions in the common spaces.
     pub(super) fn tensor_of_spins(
         &self,
@@ -125,6 +126,7 @@ impl<'a> OpenShellSpaces<'a> {
             spins.iter().map(of_spin).collect()
         };
         let [rows, columns] = [Space::Occupied, Space::Empty].map(spaces);
+        let columns: Vec<IndexSpace> = columns.iter().map(IndexSpace::inverse).collect();
         let mut tensor = BlockTensor::zeros(&rows, &columns, self.budget(), PURPOSE)?;
         tensor.for_each_sub_block_mut(|block| {
             let parts = indices.iter().zip(&block.irreps);

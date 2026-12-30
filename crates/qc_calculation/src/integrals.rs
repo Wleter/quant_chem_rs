@@ -278,13 +278,11 @@ impl Integrals<AoBasis> {
     /// They are held in the symmetry blocks of `adapted`. The integrals themselves are over
     /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules,
     /// which takes about half the memory of [real functions](EriBlocks::compute), and so are vectors.
-    /// Real functions are used if `over_real_functions`, for methods that need them.
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        over_real_functions: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
         let exact = |elements: &[f64]| IntegralsSummary {
@@ -307,39 +305,22 @@ impl Integrals<AoBasis> {
         let mut warning = None;
         let (integrals, summary) = match self {
             &Self::Exact { schwarz_threshold } => {
-                let eri = if over_real_functions {
-                    EriBlocks::compute(adapted, schwarz_threshold, budget)?
-                } else {
-                    EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?
-                };
+                let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
                 (ComputedIntegrals::Exact(Box::new(BlockJk::new(eri))), summary)
             }
             &Self::Cholesky { threshold } => {
-                let factors = if over_real_functions {
-                    EriFactorBlocks::cholesky(adapted, threshold, budget)?
-                } else {
-                    EriFactorBlocks::cholesky_axial(adapted, threshold, budget)?
-                };
+                let factors = EriFactorBlocks::cholesky_axial(adapted, threshold, budget)?;
                 factorized(IntegralStorage::Cholesky, factors, None)
             }
             Self::DensityFitting { auxiliary } => {
                 let n_auxiliary = auxiliary.n_functions();
                 let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
-                let factors = if over_real_functions {
-                    EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?
-                } else {
-                    EriFactorBlocks::density_fitting_axial(adapted, &auxiliary, budget)?
-                };
+                let factors = EriFactorBlocks::density_fitting_axial(adapted, &auxiliary, budget)?;
                 // Those with the irrep of no product of two functions are left out too, which
                 // changes nothing. Vectors stand for their irrep and its inverse.
                 let has_products = |block: &&Block| {
-                    let label = block.label();
-                    let irrep = if over_real_functions {
-                        label.irrep()
-                    } else {
-                        label.axial_irrep()
-                    };
+                    let irrep = block.label().axial_irrep();
                     let mut irreps = factors.blocks().map(|vectors| vectors.irrep);
                     irreps.any(|other| other == irrep || other == irrep.inverse())
                 };
@@ -600,7 +581,7 @@ mod tests {
             for (shells, expected) in [(&single, None), (&double, Some(n_dropped))] {
                 let auxiliary = AoBasis::new(shells.clone());
                 let (_, summary, warning) = Integrals::DensityFitting { auxiliary }
-                    .compute(&adapted, false, &MemoryBudget::unlimited())
+                    .compute(&adapted, &MemoryBudget::unlimited())
                     .unwrap();
                 assert_eq!(
                     (summary.n_vectors, summary.n_auxiliary_functions),

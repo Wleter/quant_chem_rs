@@ -436,10 +436,7 @@ impl<'a> SpinSum<'a> {
     /// Panics if only some of the indices are on the same side, bra or ket, in both tensors.
     pub(crate) fn add(&mut self, permuted: &str, factor: f64, source: &SpinTensor, labels: &str) {
         let source_labels: Vec<char> = labels.chars().collect();
-        let conjugated = [false, true]
-            .into_iter()
-            .find(|&conjugated| are_joined(&self.labels, &source_labels, conjugated));
-        let conjugated = conjugated.expect("the term is not one of complex orbitals");
+        let conjugated = conjugated_source(&with_sides(&self.labels), &with_sides(&source_labels));
         for block in 0..self.tensor.blocks.len() {
             for (weight, labels) in self.permutations(block, permuted) {
                 let target = &self.tensor.blocks[block];
@@ -533,14 +530,10 @@ impl<'a> SpinSum<'a> {
     ) -> Result<(), MemoryError> {
         let a_labels: Vec<char> = a_labels.chars().collect();
         let b_labels: Vec<char> = b_labels.chars().collect();
-        let choices = [[false, false], [false, true], [true, false], [true, true]];
-        let conjugated = choices.into_iter().find(|&[a, b]| {
-            are_joined(&self.labels, &a_labels, a)
-                && are_joined(&self.labels, &b_labels, b)
-                // One factor has a summed index in the bra, the other one in the ket.
-                && are_joined(&a_labels, &b_labels, a == b)
-        });
-        let [a_conjugated, b_conjugated] = conjugated.expect("the product is not one of complex orbitals");
+        let [a_conjugated, b_conjugated] = conjugated_factors(
+            &with_sides(&self.labels),
+            [&a_labels, &b_labels].map(|labels| with_sides(labels)),
+        );
         let summed: Vec<char> = a_labels
             .iter()
             .filter(|label| !self.labels.contains(label))
@@ -709,12 +702,52 @@ fn antisymmetrize(tensor: &mut BlockTensor, pair: usize) {
     }
 }
 
-/// Returns whether the indices that two tensors share are all on the same side, bra or ket, in
-/// both, or all on different sides if `exchanged`.
-fn are_joined(first: &[char], second: &[char], exchanged: bool) -> bool {
-    first.iter().enumerate().all(|(k, &label)| {
-        position(second, label).is_none_or(|other| ((k < first.len() / 2) == (other < second.len() / 2)) != exchanged)
+/// The name of an index, and whether it stands for the orbitals or for their complex conjugates.
+/// Which of the two is `true` doesn't matter, as long as it is the same for all tensors.
+pub(crate) type SidedLabel = (char, bool);
+
+/// Returns the names of the indices of a [`SpinTensor`], with `true` for those of the bra.
+fn with_sides(labels: &[char]) -> Vec<SidedLabel> {
+    let n_bra = labels.len() / 2;
+    let labels = labels.iter().enumerate();
+    labels.map(|(k, &label)| (label, k < n_bra)).collect()
+}
+
+/// Returns whether the indices that two tensors share stand for the same orbitals in both, or for
+/// the conjugates of each other if `exchanged`.
+fn are_joined(first: &[SidedLabel], second: &[SidedLabel], exchanged: bool) -> bool {
+    first.iter().all(|&(label, side)| {
+        let mut others = second.iter().filter(|&&(other, _)| other == label);
+        others.all(|&(_, other)| (side == other) != exchanged)
     })
+}
+
+/// Returns whether all orbitals of `source` have to be replaced by their conjugates before it is
+/// added to `target`.
+///
+/// # Panics
+///
+/// Panics if neither fits all indices.
+pub(crate) fn conjugated_source(target: &[SidedLabel], source: &[SidedLabel]) -> bool {
+    let conjugated = [false, true]
+        .into_iter()
+        .find(|&conjugated| are_joined(target, source, conjugated));
+    conjugated.expect("the term is not one of complex orbitals")
+}
+
+/// Returns for both factors of a product whether all their orbitals have to be replaced by their
+/// conjugates before the product is added to `target`. A sum over an index joins the orbitals in
+/// one factor and their conjugates in the other one.
+///
+/// # Panics
+///
+/// Panics if no choice fits all indices.
+pub(crate) fn conjugated_factors(target: &[SidedLabel], [a, b]: [Vec<SidedLabel>; 2]) -> [bool; 2] {
+    let choices = [[false, false], [false, true], [true, false], [true, true]];
+    let conjugated = choices.into_iter().find(|&[of_a, of_b]| {
+        are_joined(target, &a, of_a) && are_joined(target, &b, of_b) && are_joined(&a, &b, of_a == of_b)
+    });
+    conjugated.expect("the product is not one of complex orbitals")
 }
 
 /// Returns the position of the first of `labels` for which `is_wanted` returns `true`.
