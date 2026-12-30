@@ -118,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–5 of 10 done; before M12 |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–6 of 10 done; before M12 |
 
 ---
 
@@ -178,7 +178,8 @@ Current milestone (author), before M12.
   4. [x] Orbitals with `m`, frozen core, transformation to orbitals. `OrbitalSet` keeps the irrep with `m` of every real orbital, `BlockSource::arranged` turns it into what the integrals need, so MP2 and CCSD
      get `m` by getting `EriBlocks::compute_axial`. The transformation is already general for D68 (tested). (done: debffd0)
   5. [x] MP2: first complete energies. Used by MP2 calculations of all references with exact integrals; `Correlation::needs_real_functions` decides per method. (done: 8836b44)
-  6. [ ] Closed-shell CCSD with its ladder. Benchmark, then the author decides whether to continue and D67.
+  6. [x] Closed-shell CCSD with its ladder, exact integrals; used by RHF-CCSD calculations. (done: c713095) Now the author decides whether to continue, and D67. Parities → `m` (`qc_coupled_cluster.md`):
+     N2 aug-cc-pVTZ integrals 51.7 → 26.6 MB, setup 100 → 45 ms, iteration 16.8 → 12.0 ms; N2 cc-pVDZ and He2 less memory, but iterations 9 and 22 % slower: many small sub-blocks to copy, products are a small part.
   7. [ ] Cholesky and fitted vectors, their J/K and transformation.
   8. [ ] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals.

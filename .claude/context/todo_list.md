@@ -43,7 +43,8 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 - [ ] **qc_coupled_cluster** `src/closed_shell.rs` — in blocks, two contractions copy `o V³` integrals in every iteration: `u_ki^cd (ad|kc)` (2.2 ms) and `t_i^d (ac|kd)` (1.0 ms) of 6–8 ms for He–H2 aug-cc-pVTZ.
   The first is also the trace of `Σ_cd τ_ij^cd (kc|bd)`, which is computed anyway: `Σ_k (2 Z_kika − Z_ikka)` gives it together with the part of `t_i^c F_ac` with `(ac|kd)` integrals. The second needs `(ac|kd)` divided `ack|d`;
-  this order could replace `bd|kc` of D63, because the sum over `kd` in `F_bc` is the trace of the second contraction. No more memory. (found: 0f72195)
+  this order could replace `bd|kc` of D63, because the sum over `kd` in `F_bc` is the trace of the second contraction. No more memory.
+  With orbitals with `m` (M15.6) the copies are the main limit of the iterations: N2 cc-pVDZ and He2 are 9 and 22 % slower than with parities. Finding the sub-blocks (`Layout::locate`, `decompose` in `qc_tensor`) costs as much as copying them. (found: 0f72195)
 - [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
   no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 
