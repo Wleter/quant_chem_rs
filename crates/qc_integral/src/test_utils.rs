@@ -8,6 +8,7 @@ use qc_shell::{
 };
 
 use crate::PointCharge;
+use crate::eri_factors::test_utils::shell;
 
 /// One shell as written by a reference script, with the coefficients for normalised primitives
 /// as passed to [`Shell::new`].
@@ -83,6 +84,24 @@ impl EriTensorSystem {
     pub(crate) fn basis(&self) -> AoBasis {
         self.shells.iter().map(ShellData::shell).collect()
     }
+}
+
+/// The nuclei of [`interleaved_basis`].
+pub(crate) const INTERLEAVED: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.3]), ("N", [0.0, 0.0, 1.3])];
+
+/// Returns s, p and f shells on two equal atoms, in an order in which the contracted s shells of
+/// the second atom are not consecutive. So they are no group, unlike their images on the first one.
+pub(crate) fn interleaved_basis() -> AoBasis {
+    let shells = |(_, center)| {
+        [
+            shell(center, 0, &[7.8, 2.2, 0.67], &[0.1, 0.3, 0.6]),
+            shell(center, 0, &[7.8, 2.2, 0.67], &[-0.05, -0.2, 0.7]),
+            shell(center, 1, &[1.2, 0.3], &[0.4, 0.6]),
+            shell(center, 3, &[0.8], &[1.0]),
+        ]
+    };
+    let [[s1, s2, p1, f1], [s3, s4, p2, f2]] = INTERLEAVED.map(shells);
+    AoBasis::new(vec![s1, s2, s3, p1, s4, p2, f1, f2])
 }
 
 /// Along z. Like the other molecules here, with positions in bohr for

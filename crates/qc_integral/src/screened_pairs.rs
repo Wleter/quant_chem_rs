@@ -91,15 +91,21 @@ impl ScreenedPairs {
         &self.pairs
     }
 
-    /// Computes the integrals between all pairs of pairs whose product of Schwarz bounds is not
-    /// below `threshold`.
+    /// Computes the integrals between all pairs of pairs that are `selected` and whose product of
+    /// Schwarz bounds is not below `threshold`.
     ///
     /// `store` is called once for each unordered pair of them, with the indices of the bra and of
     /// the ket, in the order that is cheaper to compute, and the [`integrals`](Self::integrals).
-    pub(crate) fn for_each_quartet(&mut self, threshold: f64, mut store: impl FnMut([usize; 2], &[f64])) {
+    /// `selected` gets the two indices in any order.
+    pub(crate) fn for_each_quartet(
+        &mut self,
+        threshold: f64,
+        selected: impl Fn([usize; 2]) -> bool,
+        mut store: impl FnMut([usize; 2], &[f64]),
+    ) {
         for first in 0..self.pairs.len() {
             for second in 0..=first {
-                if self.pairs[first].bound * self.pairs[second].bound < threshold {
+                if self.pairs[first].bound * self.pairs[second].bound < threshold || !selected([first, second]) {
                     continue;
                 }
                 let (bra, ket) = if self.is_exchange_cheaper(first, second) {

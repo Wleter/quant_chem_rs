@@ -332,8 +332,10 @@ mod tests {
         CO2,
         H2O,
         HNO_TILTED,
+        INTERLEAVED,
         N2,
         N2_TILTED,
+        interleaved_basis,
     };
     use crate::{
         EriBlocks,
@@ -421,21 +423,8 @@ mod tests {
 
     #[test]
     fn test_cholesky_with_high_l_and_interleaved_shells() {
-        // The contracted shells of the second atom are not consecutive, so they are no group,
-        // unlike their images on the first one.
-        let centers = [[0.0, 0.0, -1.3], [0.0, 0.0, 1.3]];
-        let shells = |center| {
-            [
-                shell(center, 0, &[7.8, 2.2, 0.67], &[0.1, 0.3, 0.6]),
-                shell(center, 0, &[7.8, 2.2, 0.67], &[-0.05, -0.2, 0.7]),
-                shell(center, 1, &[1.2, 0.3], &[0.4, 0.6]),
-                shell(center, 3, &[0.8], &[1.0]),
-            ]
-        };
-        let [[s1, s2, p1, f1], [s3, s4, p2, f2]] = centers.map(shells);
-        let basis = AoBasis::new(vec![s1, s2, s3, p1, s4, p2, f1, f2]);
-        let atoms = centers.map(|center| ("N", center));
-        check_cholesky("interleaved", &basis, &symmetry(&atoms, &basis), 8, &[1e-3, 1e-6, 1e-9]);
+        let basis = interleaved_basis();
+        check_cholesky("interleaved", &basis, &symmetry(&INTERLEAVED, &basis), 8, &[1e-3, 1e-6, 1e-9]);
     }
 
     #[test]

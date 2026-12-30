@@ -20,6 +20,7 @@ use crate::screened_pairs::ScreenedPairs;
 use crate::symmetry_pairs::{
     FunctionPairs,
     PairBlock,
+    PairImages,
     PairMap,
     adapted_groups,
 };
@@ -80,6 +81,11 @@ impl<'a> EriBlocks<'a> {
     /// [functions of the shells](SymmetryAdaptedBasis::shell_functions) with definite irreps except
     /// for the inversion. They are added to all adapted functions that contain them, so there is no
     /// transformation of the finished integrals and no intermediate storage.
+    ///
+    /// The inversion maps a shell quartet onto one with the same contributions to all integrals
+    /// that don't vanish. Only one of the two is computed and counted twice, which saves up to half
+    /// of the quartets. The other symmetry operations map every shell onto itself, so they save
+    /// none.
     ///
     /// # Errors
     ///
@@ -144,9 +150,15 @@ impl<'a> EriBlocks<'a> {
             .iter()
             .map(|pair| PairMap::new(pair, adapted, &pairs))
             .collect();
-        screened.for_each_quartet(screening_threshold, |[bra, ket], block| {
-            add_block(&mut values, &starts, block, [&maps[bra], &maps[ket]], bra == ket);
-        });
+        let images = PairImages::new(screened.pairs(), adapted);
+        screened.for_each_quartet(
+            screening_threshold,
+            |quartet| images.quartet_count(quartet) > 0,
+            |[bra, ket], block| {
+                let count = images.quartet_count([bra, ket]) as f64;
+                add_block(&mut values, &starts, block, [&maps[bra], &maps[ket]], bra == ket, count);
+            },
+        );
         Ok(Self {
             adapted,
             pairs,
@@ -213,18 +225,20 @@ pub struct EriTriangle<'a> {
     pub values: &'a [f64],
 }
 
-/// Adds the integrals between two pairs of shell groups to the elements that contain them.
+/// Adds the integrals between two pairs of shell groups, `count` times, to the elements that
+/// contain them.
 ///
 /// `block` has a row for each product of functions of the first pair and a column for each one of
 /// the second. It also stands for the integrals with the two pairs exchanged, unless they are the
 /// `same_pair`: then these are in the block, and each element is only counted in its own order.
-fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&PairMap; 2], same_pair: bool) {
+fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&PairMap; 2], same_pair: bool, count: f64) {
     for ((bra_entries, ket_entries), &start) in bra.entries.iter().zip(&ket.entries).zip(starts) {
         let values = &mut values[start..];
         for bra_entry in bra_entries {
             let row = &block[bra_entry.source * ket.n_functions..][..ket.n_functions];
+            let bra_factor = count * bra_entry.factor;
             for ket_entry in ket_entries {
-                let value = bra_entry.factor * ket_entry.factor * row[ket_entry.source];
+                let value = bra_factor * ket_entry.factor * row[ket_entry.source];
                 let (pq, rs) = (bra_entry.target, ket_entry.target);
                 if same_pair {
                     if pq >= rs {
@@ -247,7 +261,10 @@ mod tests {
         molecule,
     };
     use qc_matrix::Matrix;
-    use qc_shell::ShellKind;
+    use qc_shell::{
+        AoBasis,
+        ShellKind,
+    };
     use qc_symmetry::Symmetry;
     use qc_utils::assert_approx_eq;
 
@@ -258,8 +275,10 @@ mod tests {
         CO2,
         H2O,
         HNO_TILTED,
+        INTERLEAVED,
         N2,
         N2_TILTED,
+        interleaved_basis,
     };
 
     /// Returns `Σ_ijkl U_ip U_jq U_kr U_ls (ij|kl)` for all indices, the first one running fastest,
@@ -292,12 +311,17 @@ mod tests {
         let molecule = molecule(atoms, 0, 1);
         let basis = ao_basis(&molecule, basis_set, kind);
         let symmetry = symmetry.unwrap_or_else(|| Symmetry::detect(&molecule, &basis));
-        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        check_basis(&format!("{atoms:?}, {kind:?}"), &basis, &symmetry, n_irreps);
+    }
+
+    /// Compares all integrals with the transformed ones over the functions of `basis`.
+    fn check_basis(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let budget = MemoryBudget::unlimited();
         let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
         assert_eq!(blocks.irreps().len(), n_irreps);
 
-        let reference = transformed(&EriTensor::compute(&basis, 0.0, &budget).unwrap(), adapted.transform());
+        let reference = transformed(&EriTensor::compute(basis, 0.0, &budget).unwrap(), adapted.transform());
         let n = basis.n_functions();
         let irreps: Vec<Irrep> = (0..n)
             .map(|p| {
@@ -314,7 +338,7 @@ mod tests {
             }
             largest_error = largest_error.max((value - expected).abs());
         }
-        assert!(largest_error < 2e-14, "{atoms:?}, {kind:?}: {largest_error:e}");
+        assert!(largest_error < 2e-14, "{name}: {largest_error:e}");
     }
 
     #[test]
@@ -333,6 +357,13 @@ mod tests {
         // An atom on the inversion centre beside two that are exchanged, and a tilted plane.
         check(&CO2, CC_PVDZ_HCNO, ShellKind::Spherical, None, 8);
         check(&HNO_TILTED, CC_PVDZ_HCNO, ShellKind::Spherical, None, 2);
+    }
+
+    #[test]
+    fn test_groups_without_an_image() {
+        let basis = interleaved_basis();
+        let symmetry = Symmetry::detect(&molecule(&INTERLEAVED, 0, 1), &basis);
+        check_basis("interleaved", &basis, &symmetry, 8);
     }
 
     #[test]

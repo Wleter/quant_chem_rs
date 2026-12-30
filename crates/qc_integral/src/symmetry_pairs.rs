@@ -1,6 +1,7 @@
 //! Pairs of symmetry-adapted functions, sorted by the products of their irreps, and how pairs of
 //! shells contribute to them.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -289,17 +290,9 @@ impl PairSet {
             targets.dedup();
         }
 
-        let images = function_images(adapted);
+        let images = PairImages::new(shell_pairs, adapted);
         for set in &mut sets {
-            let image = |index: usize| {
-                let [a, b] = shell_pairs[index].functions();
-                let [a, b] = [image_range(&images, a)?, image_range(&images, b)?];
-                set.members.iter().copied().find(|&other| {
-                    let [c, d] = shell_pairs[other].functions();
-                    (&a, &b) == (c, d) || (&a, &b) == (d, c)
-                })
-            };
-            let representative = |&index: &usize| match image(index) {
+            let representative = |&index: &usize| match images.get(index) {
                 Some(image) if image < index => None,
                 Some(image) if image > index => Some((index, 2.0)),
                 // Groups whose images are divided into other groups stand for themselves too.
@@ -308,6 +301,64 @@ impl PairSet {
             set.representatives = set.members.iter().filter_map(representative).collect();
         }
         sets
+    }
+}
+
+/// The pairs of shell groups that the inversion maps the pairs onto.
+#[derive(Debug)]
+pub(crate) struct PairImages {
+    /// The image of each pair, the pair itself if the inversion keeps it. `None` if no pair has
+    /// exactly the images of its functions, because the shells of the two atoms are divided into
+    /// different groups.
+    images: Vec<Option<usize>>,
+}
+
+impl PairImages {
+    /// Finds the images of all pairs of groups `shell_pairs`. Without inversion, each pair is its
+    /// own image.
+    pub(crate) fn new(shell_pairs: &[ScreenedPair], adapted: &SymmetryAdaptedBasis<'_>) -> Self {
+        let functions = function_images(adapted);
+        let first_functions = |[a, b]: [&Range<usize>; 2]| [a.start.max(b.start), a.start.min(b.start)];
+        let pairs: BTreeMap<[usize; 2], usize> = shell_pairs
+            .iter()
+            .enumerate()
+            .map(|(index, pair)| (first_functions(pair.functions().each_ref()), index))
+            .collect();
+        let image = |pair: &ScreenedPair| {
+            let [a, b] = pair.functions();
+            let [a, b] = [image_range(&functions, a)?, image_range(&functions, b)?];
+            let &index = pairs.get(&first_functions([&a, &b]))?;
+            let [c, d] = shell_pairs[index].functions();
+            ((&a, &b) == (c, d) || (&a, &b) == (d, c)).then_some(index)
+        };
+        Self {
+            images: shell_pairs.iter().map(image).collect(),
+        }
+    }
+
+    /// Returns the image of the pair with the index `pair`, if there is one.
+    fn get(&self, pair: usize) -> Option<usize> {
+        self.images[pair]
+    }
+
+    /// Returns how often the integrals between two pairs, in either order, have to be counted for
+    /// the integrals over adapted functions, so that quartets with the count 0 are not needed.
+    ///
+    /// An integral over adapted functions is the sum of the parts from all quartets. The inversion
+    /// maps the part from a quartet onto that from its image, up to the parities of the four
+    /// functions, whose product is even unless the integral vanishes. So both parts are equal, and
+    /// one quartet with the count 2 stands for both. Quartets that are their own image, or have
+    /// none, have the count 1.
+    pub(crate) fn quartet_count(&self, [x, y]: [usize; 2]) -> u8 {
+        let (Some(image_x), Some(image_y)) = (self.get(x), self.get(y)) else {
+            return 1;
+        };
+        let quartet = (x.max(y), x.min(y));
+        match (image_x.max(image_y), image_x.min(image_y)).cmp(&quartet) {
+            Ordering::Less => 0,
+            Ordering::Equal => 1,
+            Ordering::Greater => 2,
+        }
     }
 }
 
@@ -335,4 +386,62 @@ fn image_range(images: &[usize], functions: &Range<usize>) -> Option<Range<usize
     let start = images[functions.start];
     let range = start..start + functions.len();
     images[functions.clone()].iter().copied().eq(range.clone()).then_some(range)
+}
+
+#[cfg(test)]
+mod tests {
+    use qc_basis::test_utils::molecule;
+    use qc_shell::AoBasis;
+    use qc_symmetry::Symmetry;
+
+    use super::*;
+    use crate::eri_factors::test_utils::shell;
+    use crate::screened_pairs::ScreenedPairs;
+    use crate::test_utils::{
+        INTERLEAVED,
+        interleaved_basis,
+    };
+
+    /// Returns the counts of all unordered pairs of pairs, with the indices of the pairs.
+    fn quartet_counts(basis: &AoBasis, symmetry: &Symmetry) -> Vec<([usize; 2], u8)> {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+        let screened = ScreenedPairs::from_groups(&adapted_groups(&adapted), 0.0);
+        let images = PairImages::new(screened.pairs(), &adapted);
+        let quartets = (0..screened.pairs().len()).flat_map(|x| (0..=x).map(move |y| [x, y]));
+        quartets
+            .map(|[x, y]| {
+                let count = images.quartet_count([x, y]);
+                assert_eq!(images.quartet_count([y, x]), count);
+                ([x, y], count)
+            })
+            .collect()
+    }
+
+    fn detect(basis: &AoBasis) -> Symmetry {
+        Symmetry::detect(&molecule(&INTERLEAVED, 0, 1), basis)
+    }
+
+    #[test]
+    fn test_quartet_counts_of_two_s_shells() {
+        // The pairs are 0 = aa, 1 = ba and 2 = bb. The inversion exchanges a and b, so 0 and 2.
+        let shells = INTERLEAVED.map(|(_, center)| shell(center, 0, &[0.8], &[1.0]));
+        let basis = AoBasis::new(shells.to_vec());
+        let expected = [([0, 0], 2), ([1, 0], 2), ([1, 1], 1), ([2, 0], 1), ([2, 1], 0), ([2, 2], 0)];
+        assert_eq!(quartet_counts(&basis, &detect(&basis)), expected);
+        let without_symmetry = expected.map(|(quartet, _)| (quartet, 1));
+        assert_eq!(quartet_counts(&basis, &Symmetry::None), without_symmetry);
+    }
+
+    #[test]
+    fn test_quartet_counts_add_up_to_all_quartets() {
+        // Some pairs of groups have no image here, because the shells of the atoms are divided into
+        // different groups.
+        let basis = interleaved_basis();
+        let counts = quartet_counts(&basis, &detect(&basis));
+        let sum: usize = counts.iter().map(|&(_, count)| usize::from(count)).sum();
+        assert_eq!(sum, counts.len());
+        for count in 0..=2 {
+            assert!(counts.iter().any(|&(_, other)| other == count), "{count}");
+        }
+    }
 }
