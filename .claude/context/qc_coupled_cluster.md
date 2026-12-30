@@ -122,8 +122,8 @@ M15.6, RHF, exact, parities → `m`, 1 thread, 2026-12-30, load ~3. Setup: crite
 | N2, cc-pVDZ | 8 → 10 | 2.0 → 1.8 ms | 2.13 → 2.33 ms | 0.034 → 0.035 ms | 0.58 → 0.41 MB |
 | N2, aug-cc-pVTZ | 8 → 14 | 100 → 45 ms | 16.8 → 12.0 ms | 1.63 → 0.77 ms | 51.7 → 26.6 MB |
 
-M15.7, the same with Cholesky vectors (1e-6), parities → `m`, load 6–13 from other programs. Fastest samples of 3 rounds, setup: He2 4.5 → 3.1, N2 cc-pVDZ 1.41 → 1.33 ms; setup + 5 iterations: 9.1 → 8.2, 12.5 → 13.2 ms.
-N2 aug-cc-pVTZ (criterion medians, one run): 74.6 → 33.1 and 165 → 105 ms. Code before against after for the same functions, both builds in turns: 0.86–1.07.
+M15.7, the same with Cholesky vectors (1e-6), parities → `m`, load ~4. One core, lowest median of 6 rounds, setup: He2 5.5 → 3.6, N2 cc-pVDZ 1.44 → 1.38 ms; setup + 5 iterations: 11.5 → 8.5, 13.8 → 14.5 ms.
+N2 aug-cc-pVTZ (median of 3 rounds): 81 → 32 and 163 → 101 ms. Code before against after for the same functions, both builds in turns: 0.83–1.10, spreads up to 1.6.
 
 Exact integrals again, setup + 5 iterations: 12.8 → 11.2, 14.1 → 16.6, 198 → 137 ms. Profiles of these (SCF and integrals of the benchmark included): `add_strided`, `add_run` and finding the sub-blocks (`locate`, `for_each_sub_block`, `decompose`) take
 more than the matrix products, so the reordered copies limited the iterations; the two largest are gone since (table above), and finding the sub-blocks is faster (`qc_tensor.md`).

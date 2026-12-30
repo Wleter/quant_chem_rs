@@ -233,7 +233,7 @@ slower (20 and 160 ms), see the todo entry on faer's threads. Not profiled. Poss
 | N2 cc-pVDZ | 12.8 / 13.8 / 8.8 | 0.66 → 0.09 |
 
 `compute_axial` (2026-12-30, same machine, load 5–7), real / axial: He2 12.4–12.8 / 12.4–13.3 ms, 0.625 → 0.300 MB; N2 9.8–10.9 / 10.5–10.6 ms, 0.092 → 0.047 MB.
-Vectors, parities → `m` (2026-12-30, load ~8, two runs, median): Cholesky 1e-6 He2 16.0 → 16.7 ms, 0.361 → 0.156 MB, N2 23.4 → 26.6 ms, 0.093 → 0.043 MB; fitting (AutoAux) He2 8.4 → 7.1 ms, 0.206 → 0.103 MB, N2 8.2 → 7.2 ms, 0.102 → 0.054 MB.
+Vectors, parities → `m` (2026-12-30, load ~4, lowest median of 3 rounds): Cholesky 1e-6 He2 18.4 → 19.8 ms, 0.361 → 0.156 MB, N2 27.7 → 32.5 ms, 0.093 → 0.043 MB; fitting (AutoAux) He2 8.7 → 8.0 ms, 0.206 → 0.103 MB, N2 10.9 → 9.2 ms, 0.102 → 0.054 MB.
 He2 and N2 from 2026-12-30, load 3–5 (M14.10); with all quartets their blocks took 19.0 and 14.0 ms. In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
 frame, where they are the standard ones; not done.
 

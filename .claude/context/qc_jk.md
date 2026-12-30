@@ -83,7 +83,7 @@ that memory bandwidth limits it (not profiled). Not re-measured after R3, which 
 He–H2 plane aug-cc-pVTZ 6.3 / 6.1 / 2.5, He2 aug-cc-pVTZ 2.2 / 1.4 / 0.19, N2 cc-pVDZ 0.30 / 0.27 / 0.067, H2O cc-pVDZ 0.21 / 0.17 / 0.10; s functions without symmetry, N = 6: 0.0049 / 0.0045, N = 100: 23.2 / 22.4.
 Integrals over `χ_m` (2026-12-30, i7-9750H, 1 thread, load ~4), JK, plain / parities / `m`: He2 aug-cc-pVTZ 1.23 / 0.169 / 0.147 ms, N2 cc-pVDZ 0.264 / 0.057 / 0.061 ms. The conversions of the density and the matrices matter here:
 element by element instead of over slices it was 0.235 and 0.088 ms. Planar and one block against the commit before: within the noise. The benchmark density has the full axial symmetry since then (orbitals per label).
-Vectors (Cholesky 1e-6, 2026-12-30, load ~8), JK, plain / parities / `m`: He2 aug-cc-pVTZ 1.44 / 0.287 / 0.208 ms, N2 cc-pVDZ 0.354 / 0.119 / 0.127 ms. Planar, parities and one block against 316576d: 0.93–1.05, within the spread.
+Vectors (Cholesky 1e-6, 2026-12-30, load ~4, one core, lowest median of 8 rounds), JK, parities → `m`: He2 aug-cc-pVTZ 0.328 → 0.239 ms, N2 cc-pVDZ 0.121 → 0.104 ms. Planar, parities and one block against 316576d: 0.94–1.06. The order of the two builds must alternate: with the new one always second it looked 15–20 % slower.
 Whole SCF by the CLI, before → after M14.4 (median of 9): He–H2 53 → 26 ms, integrals 23.3 → 12.0 MB; He2 13.6 → 3.9 ms, 4.7 → 0.6 MB. The time of the integrals is unchanged.
 
 `FactorizedBlockJk`, JK of one density, Cholesky 1e-6 (2026-12-30, i7-9750H, 1 thread, load 2–4), ms, `FactorizedJk` / one block / blocks: He–H2 plane aug-cc-pVTZ 5.08 / 5.16 / 2.33, He2 aug-cc-pVTZ 1.22 / 1.24 / 0.24,

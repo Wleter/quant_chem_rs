@@ -182,7 +182,7 @@ Current milestone (author), before M12.
      N2 aug-cc-pVTZ integrals 51.7 → 26.6 MB, setup 100 → 45 ms, iteration 16.8 → 12.0 ms; N2 cc-pVDZ and He2 less memory, but iterations 9 and 22 % slower: many small sub-blocks to copy, products are a small part.
      Then the two largest copies removed, also a gain for parities: iterations 6 % (N2 cc-pVDZ, He2) and 21 % (N2 aug-cc-pVTZ) faster (done: 076f586), then sub-blocks found faster in `qc_tensor`: another 9, 7 and 12 %, O2 with parities 21 %. (done: 316576d)
   7. [x] Cholesky and fitted vectors, their J/K and transformation, used by the same methods as exact integrals. Half the memory, energies with Cholesky within a few thresholds (`qc_integral.md`).
-     N2 aug-cc-pVTZ, RHF-CCSD with vectors, 5 iterations 165 → 105 ms. (done: a5b409d)
+     N2 aug-cc-pVTZ, RHF-CCSD with vectors, 5 iterations 163 → 101 ms. (done: a5b409d)
   8. [ ] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals.
   9. [ ] RCCSD, likewise.

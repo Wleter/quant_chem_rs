@@ -49,7 +49,7 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 
 Parities → `m` (M15.5), RHF, exact, 2026-12-30, load 3–6, lowest median of 3 runs, µs: He2 aug-cc-pVTZ 464 → 325, N2 cc-pVDZ 304 → 238. Real functions as fast as at debffd0 (0.92–0.94, within the spread). The gain is smaller than that of the transformation alone; not profiled, probably the many small sub-blocks of the energy sum.
 
-Vectors (Cholesky 1e-6), parities → `m` (M15.7, 2026-12-30, load 6–13, fastest samples of 5 rounds): He2 aug-cc-pVTZ 166 → 154, N2 cc-pVDZ 177 → 171 µs. Before against after for the same functions 0.89–1.10, within the noise.
+Vectors (Cholesky 1e-6), parities → `m` (M15.7, 2026-12-30, load ~4, one core, lowest median of 8 rounds): He2 aug-cc-pVTZ 196 → 170, N2 cc-pVDZ 209 → 206 µs. Before against after for the same functions 0.91–1.22, spreads up to 1.38.
 
 M14.7b, criterion, vectors only (Cholesky 1e-6), 2026-12-30, load 2–4, `EriFactors` / `EriFactorBlocks`: He–H2 2.89 / 1.50 ms, He2 0.89 / 0.15, N2 0.45 / 0.15; one block: 1 water RHF 0.248 / 0.252, UHF 0.833 / 0.885, 3 waters 23.4 / 19.6 and 92 / 70 ms.
 
