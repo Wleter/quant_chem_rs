@@ -1,5 +1,6 @@
 //! How functions of a symmetry multiply, which decides which integrals vanish.
 
+use std::cmp::Ordering;
 use std::ops::Mul;
 
 use crate::{
@@ -10,17 +11,19 @@ use crate::{
     SymmetryLabel,
 };
 
-/// An irreducible representation ("irrep") of the symmetry operations that change real functions
-/// at most by a sign.
+/// An irreducible representation ("irrep") of symmetry operations that change a function at most by
+/// a factor.
 ///
 /// The irrep of a product of functions is the product of their irreps. An integral over a product
 /// of functions vanishes unless the product of all irreps is [`Irrep::IDENTITY`], if the operator
-/// has the symmetry of the molecule. The electron-repulsion integral `(pq|rs)` over real functions,
-/// for example, vanishes unless this holds for `p`, `q`, `r` and `s`.
+/// has the symmetry of the molecule. The electron-repulsion integral `(pq|rs)` over functions
+/// without complex conjugation, for example, vanishes unless this holds for `p`, `q`, `r` and `s`.
 ///
-/// [`SymmetryLabel::irrep`] gives the irrep of a function. For a linear molecule there are fewer
-/// irreps than labels, because rotations by any angle mix the two functions of a `Λ > 0` pair. Only
-/// these operations are left:
+/// # Real functions
+///
+/// [`SymmetryLabel::irrep`] gives the irrep of a real function, which the operations change at most
+/// by a sign. For a linear molecule there are fewer irreps than labels, because rotations by any
+/// angle mix the two functions of a `Λ > 0` pair. Only these operations are left:
 ///
 /// - the rotation by 180° about the axis, under which functions of odd `Λ` change their sign,
 /// - the reflection that distinguishes the two [`Component`]s,
@@ -29,14 +32,27 @@ use crate::{
 /// So `σg` and `δgx` have the same irrep, and there are at most eight. A plane has two, and without
 /// symmetry there is one.
 ///
-/// Irreps can only be multiplied if they belong to the same symmetry, which is not checked. Their
-/// order has no meaning, but puts [`Irrep::IDENTITY`] first.
+/// # Complex functions of linear molecules
+///
+/// [`Irrep::axial`] gives the irrep of a function that goes as `exp(imφ)` with the azimuth `φ`
+/// about the axis. A rotation by any angle changes it only by a factor, so every `m` has its own
+/// irreps and more integrals vanish than for real functions. In a product the `m` are added. The
+/// complex conjugate function has the [inverse](Self::inverse) irrep, with `−m`.
+///
+/// # Order
+///
+/// Irreps are ordered by `|m|`, then g before u, then `m` before `−m`. So [`Irrep::IDENTITY`] is
+/// the first one. The order of the irreps of real functions has no meaning otherwise.
+///
+/// Irreps can only be multiplied and compared if they belong to the same symmetry and to the same
+/// kind of functions, which is not checked.
 ///
 /// # Examples
 ///
 /// ```
 /// use qc_symmetry::{
 ///     Irrep,
+///     Parity,
 ///     SymmetryLabel,
 /// };
 ///
@@ -47,16 +63,35 @@ use crate::{
 /// assert_ne!(irrep("σg") * irrep("πuy") * irrep("πux"), Irrep::IDENTITY);
 /// // cos φ · sin φ = sin(2φ) / 2
 /// assert_eq!(irrep("πux") * irrep("πuy"), irrep("δgy"));
+///
+/// // exp(iφ) · exp(iφ) = exp(2iφ)
+/// let pi_u = Irrep::axial(1, Some(Parity::Ungerade));
+/// assert_eq!(pi_u * pi_u, Irrep::axial(2, Some(Parity::Gerade)));
+/// assert_eq!(pi_u.inverse(), Irrep::axial(-1, Some(Parity::Ungerade)));
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Irrep {
+    /// The angular momentum about the axis, 0 for real functions.
+    m: i32,
     /// One bit for each operation, set if it changes the sign.
     signs: u8,
 }
 
+/// The bit of [`Irrep::signs`] for the inversion.
+const INVERSION: u8 = 1;
+
 impl Irrep {
     /// The irrep of functions that no operation changes, such as `σg` and a′.
-    pub const IDENTITY: Self = Self { signs: 0 };
+    pub const IDENTITY: Self = Self { m: 0, signs: 0 };
+
+    /// Returns the irrep of functions of a linear molecule that go as `exp(imφ)` with the azimuth
+    /// `φ` about the axis.
+    ///
+    /// `parity` is their behaviour under inversion, `None` if the molecule has no centre.
+    pub fn axial(m: i32, parity: Option<Parity>) -> Self {
+        let signs = if parity == Some(Parity::Ungerade) { INVERSION } else { 0 };
+        Self { m, signs }
+    }
 
     /// Returns the irrep whose product with `self` is [`Irrep::IDENTITY`], which is that of the
     /// complex conjugate functions.
@@ -64,7 +99,7 @@ impl Irrep {
     /// For real functions it is `self`.
     #[must_use]
     pub fn inverse(self) -> Self {
-        self
+        Self { m: -self.m, ..self }
     }
 }
 
@@ -72,17 +107,30 @@ impl Mul for Irrep {
     type Output = Self;
 
     /// Returns the irrep of the product of two functions.
-    #[expect(clippy::suspicious_arithmetic_impl, reason = "signs multiply by the xor of their bits")]
     fn mul(self, other: Self) -> Self {
-        // Two changes of the sign cancel.
         Self {
+            m: self.m + other.m,
+            // Two changes of the sign cancel.
             signs: self.signs ^ other.signs,
         }
     }
 }
 
+impl Ord for Irrep {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let key = |irrep: &Self| (irrep.m.unsigned_abs(), irrep.signs, irrep.m < 0);
+        key(self).cmp(&key(other))
+    }
+}
+
+impl PartialOrd for Irrep {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl SymmetryLabel {
-    /// Returns the irrep of functions with this label.
+    /// Returns the irrep of the real functions with this label.
     ///
     /// # Panics
     ///
@@ -109,7 +157,7 @@ impl SymmetryLabel {
             }
         };
         let signs = changes.iter().fold(0, |signs, &change| 2 * signs + u8::from(change));
-        Irrep { signs }
+        Irrep { m: 0, signs }
     }
 }
 
@@ -196,5 +244,68 @@ mod tests {
     #[should_panic(expected = "πu stands for two functions with different irreps")]
     fn test_pair_panics() {
         "πu".parse::<SymmetryLabel>().unwrap().irrep();
+    }
+
+    #[test]
+    fn test_axial_selection_rule() {
+        // An integral of exp(imφ) functions over all angles vanishes unless their m add up to zero,
+        // and one of functions that are odd under inversion unless their number is even. The sum
+        // over n equally spaced angles is exact for |Σ m| < n.
+        use Parity::{
+            Gerade,
+            Ungerade,
+        };
+        let functions: Vec<(i32, Parity)> = (-3..=3).flat_map(|m| [(m, Gerade), (m, Ungerade)]).collect();
+        let n_angles = 10;
+        for &(m1, p1) in &functions {
+            for &(m2, p2) in &functions {
+                for &(m3, p3) in &functions {
+                    let m = f64::from(m1 + m2 + m3);
+                    let average = (0..n_angles)
+                        .map(|k| (m * std::f64::consts::TAU * f64::from(k) / f64::from(n_angles)).cos())
+                        .sum::<f64>()
+                        / f64::from(n_angles);
+                    let n_odd = [p1, p2, p3].iter().filter(|&&parity| parity == Ungerade).count();
+                    let product = [(m1, p1), (m2, p2), (m3, p3)]
+                        .iter()
+                        .fold(Irrep::IDENTITY, |product, &(m, parity)| {
+                            product * Irrep::axial(m, Some(parity))
+                        });
+                    assert_eq!(
+                        product == Irrep::IDENTITY,
+                        average > 0.5 && n_odd % 2 == 0,
+                        "{m1} {p1:?}, {m2} {p2:?}, {m3} {p3:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_axial_inverse_and_order() {
+        use Parity::{
+            Gerade,
+            Ungerade,
+        };
+        assert_eq!(Irrep::axial(0, None), Irrep::IDENTITY);
+        assert_eq!(Irrep::axial(0, Some(Gerade)), Irrep::IDENTITY);
+        let sorted: Vec<Irrep> = [0, 1, -1, 2, -2]
+            .chunk_by(|a: &i32, b: &i32| a.abs() == b.abs())
+            .flat_map(|pair| {
+                [Gerade, Ungerade]
+                    .into_iter()
+                    .flat_map(|parity| pair.iter().map(move |&m| (m, parity)))
+            })
+            .map(|(m, parity)| Irrep::axial(m, Some(parity)))
+            .collect();
+        assert!(sorted.is_sorted_by(|a, b| a < b), "{sorted:?}");
+        for m in -2..=2 {
+            for parity in [None, Some(Gerade), Some(Ungerade)] {
+                let irrep = Irrep::axial(m, parity);
+                assert_eq!(irrep.inverse(), Irrep::axial(-m, parity));
+                assert_eq!(irrep * irrep.inverse(), Irrep::IDENTITY);
+                assert_eq!(irrep * Irrep::IDENTITY, irrep);
+            }
+        }
     }
 }

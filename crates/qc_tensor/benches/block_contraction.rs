@@ -1,5 +1,6 @@
 //! `add_block_contraction` and `add_block_permuted` with the numbers of orbitals of small
-//! molecules, with their symmetry (`blocks`) and without (`full`).
+//! molecules, with the symmetry of real functions (`blocks`), for diatomic molecules with that of
+//! functions with definite angular momentum about the axis (`axial`), and without (`full`).
 //!
 //! Run with `cargo bench -p qc_tensor --bench block_contraction`.
 
@@ -13,6 +14,7 @@ use criterion::{
 };
 use qc_symmetry::{
     Irrep,
+    Parity,
     SymmetryLabel,
 };
 use qc_tensor::{
@@ -39,6 +41,28 @@ const MOLECULES: [Molecule; 3] = [
     ("N2_cc-pVTZ", DIATOMIC, &[3, 0, 0, 0, 2, 0, 1, 1], &[10, 3, 7, 7, 11, 3, 6, 6]),
 ];
 
+/// The same orbitals as in [`MOLECULES`] with their angular momentum about the axis: the numbers of
+/// occupied and of empty ones for `m = 0, 1, 2, 3`, first the gerade ones, then the ungerade. Those
+/// with `−m` are as many.
+type AxialOrbitals = (&'static str, [[usize; 4]; 2], [[usize; 4]; 2]);
+
+const AXIAL: [AxialOrbitals; 2] = [
+    ("He2_aug-cc-pVTZ", [[1, 0, 0, 0]; 2], [[8, 5, 2, 0]; 2]),
+    ("N2_cc-pVTZ", [[3, 0, 0, 0], [2, 1, 0, 0]], [[7, 6, 3, 1], [8, 5, 3, 1]]),
+];
+
+fn axial_space(dims: [[usize; 4]; 2]) -> IndexSpace {
+    let mut irreps = Vec::new();
+    for (parity, dims) in [Parity::Gerade, Parity::Ungerade].into_iter().zip(dims) {
+        for (m, dim) in (0..).zip(dims) {
+            for m in if m == 0 { vec![0] } else { vec![m, -m] } {
+                irreps.extend(std::iter::repeat_n(Irrep::axial(m, Some(parity)), dim));
+            }
+        }
+    }
+    IndexSpace::from_irreps(&irreps)
+}
+
 fn space(labels: &[&str], dims: &[usize]) -> IndexSpace {
     let irreps: Vec<Irrep> = labels
         .iter()
@@ -56,7 +80,8 @@ fn tensor(labels: &str, [occupied, empty]: [&IndexSpace; 2], budget: &MemoryBudg
         labels.chars().map(|label| space(label).clone()).collect()
     };
     let (rows, columns) = labels.split_once('|').unwrap();
-    let mut tensor = BlockTensor::zeros(&spaces(rows), &spaces(columns), budget, "benchmark").unwrap();
+    let columns: Vec<IndexSpace> = spaces(columns).iter().map(IndexSpace::inverse).collect();
+    let mut tensor = BlockTensor::zeros(&spaces(rows), &columns, budget, "benchmark").unwrap();
     for (position, value) in tensor.as_mut_slice().iter_mut().enumerate() {
         *value = (position as f64).sin();
     }
@@ -73,7 +98,10 @@ fn bench_block_contraction(c: &mut Criterion) {
             .measurement_time(Duration::from_millis(400));
         let blocks = [occupied, empty].map(|dims| space(labels, dims));
         let full = [occupied, empty].map(|dims| space(&["a"], &[dims.iter().sum()]));
-        for (kind, spaces) in [("full", &full), ("blocks", &blocks)] {
+        let axial = AXIAL.iter().find(|(other, ..)| *other == name);
+        let axial = axial.map(|&(_, occupied, empty)| [occupied, empty].map(axial_space));
+        let kinds = [("full", Some(&full)), ("blocks", Some(&blocks)), ("axial", axial.as_ref())];
+        for (kind, spaces) in kinds.into_iter().filter_map(|(kind, spaces)| Some((kind, spaces?))) {
             let spaces = [&spaces[0], &spaces[1]];
             // Sums over pairs without copies and with three of them, and sums over one index: the
             // first one of a large tensor, divided into pairs and after this index, and the last

@@ -41,6 +41,11 @@ use crate::layout::Layout;
 /// If no index has more than one irrep, the elements are in the order of a
 /// [`Tensor4`](crate::Tensor4) for every division.
 ///
+/// For complex functions the spaces of the columns should be [inverse](IndexSpace::inverse), e.g.
+/// `[occupied, occupied]` and `[empty.inverse(), empty.inverse()]`. Column `n` then belongs to the
+/// conjugates of the functions of row `n` of a tensor with the rows `[empty, empty]`, which is what
+/// a sum over pairs of functions needs to work without copies.
+///
 /// # Memory
 ///
 /// The elements are reserved from a [`MemoryBudget`] and held for the lifetime of the tensor. The
@@ -313,15 +318,15 @@ pub(crate) mod tests {
     /// Returns the values of the indices of all rows or columns with the given irrep, in the
     /// documented order. The values of an index are counted through all its irreps.
     fn combinations(spaces: &[IndexSpace], irrep: Irrep) -> Vec<Vec<usize>> {
-        let values = |space: &IndexSpace| -> Vec<(usize, Irrep)> {
-            let irreps = space
-                .blocks()
-                .iter()
-                .flat_map(|&(irrep, dim)| std::iter::repeat_n(irrep, dim));
+        // The irreps with their positions in the space
+        let values = |space: &IndexSpace| -> Vec<(usize, (usize, Irrep))> {
+            let irreps = space.blocks().iter().enumerate();
+            let irreps = irreps.flat_map(|(position, &(irrep, dim))| std::iter::repeat_n((position, irrep), dim));
             irreps.enumerate().collect()
         };
         // Each with the irreps, for sorting.
-        let mut all: Vec<(Vec<Irrep>, Vec<usize>)> = vec![(vec![], vec![])];
+        type Combination = (Vec<(usize, Irrep)>, Vec<usize>);
+        let mut all: Vec<Combination> = vec![(vec![], vec![])];
         for space in spaces {
             all = all
                 .iter()
@@ -335,11 +340,12 @@ pub(crate) mod tests {
                 })
                 .collect();
         }
-        all.retain(|(irreps, _)| irreps.iter().fold(Irrep::IDENTITY, |product, &irrep| product * irrep) == irrep);
+        all.retain(|(irreps, _)| irreps.iter().fold(Irrep::IDENTITY, |product, &(_, irrep)| product * irrep) == irrep);
         // The last index changes slowest.
         all.sort_by_key(|(irreps, indices)| {
-            let reversed = |i: &Vec<usize>| i.iter().rev().copied().collect::<Vec<_>>();
-            (irreps.iter().rev().copied().collect::<Vec<_>>(), reversed(indices))
+            let positions: Vec<usize> = irreps.iter().rev().map(|&(position, _)| position).collect();
+            let reversed: Vec<usize> = indices.iter().rev().copied().collect();
+            (positions, reversed)
         });
         all.into_iter().map(|(_, indices)| indices).collect()
     }

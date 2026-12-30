@@ -7,8 +7,8 @@ use qc_symmetry::Irrep;
 /// The values of an index of a [`BlockTensor`](crate::BlockTensor), such as the occupied orbitals,
 /// grouped by their irreps.
 ///
-/// The irreps are in ascending order, each with the number of its values. Irreps without values are
-/// left out.
+/// The irreps are in ascending order, except in an [inverse](Self::inverse) space, each with the
+/// number of its values. Irreps without values are left out.
 ///
 /// # Examples
 ///
@@ -55,12 +55,41 @@ impl IndexSpace {
 
     /// Returns the space of the complex conjugate functions, in the same order.
     ///
-    /// For real functions it is `self`. An index that is summed over belongs to a function in one
-    /// tensor and to its conjugate in the other one.
+    /// For real functions it is `self`. For complex ones, a value has the same position as its
+    /// conjugate in `self`. If an index has both `m` and `−m`, the two spaces have the same irreps
+    /// in different orders. An index that is summed over belongs to a function in one tensor and to
+    /// its conjugate in the other one.
     #[must_use]
     pub fn inverse(&self) -> Self {
         Self {
             blocks: self.blocks.iter().map(|&(irrep, dim)| (irrep.inverse(), dim)).collect(),
         }
     }
+
+    /// Returns whether the irreps with their numbers of values are those of `other`, or their
+    /// inverses if `inverted`, in the same order.
+    pub(crate) fn has_same_order(&self, other: &Self, inverted: bool) -> bool {
+        let others = other.blocks.iter().map(|&(irrep, dim)| (invert_if(inverted, irrep), dim));
+        self.blocks.iter().copied().eq(others)
+    }
+
+    /// Returns whether the irreps with their numbers of values are those of `other`, or their
+    /// inverses if `inverted`, in any order.
+    pub(crate) fn has_same_irreps(&self, other: &Self, inverted: bool) -> bool {
+        self.blocks.len() == other.blocks.len()
+            && self.blocks.iter().all(|&(irrep, dim)| {
+                let position = other.position(invert_if(inverted, irrep));
+                position.is_some_and(|position| other.blocks[position].1 == dim)
+            })
+    }
+
+    /// Returns the position of `irrep` in [`blocks`](Self::blocks).
+    pub(crate) fn position(&self, irrep: Irrep) -> Option<usize> {
+        self.blocks.iter().position(|&(other, _)| other == irrep)
+    }
+}
+
+/// Returns the inverse of `irrep` if `inverted`, otherwise `irrep`.
+pub(crate) fn invert_if(inverted: bool, irrep: Irrep) -> Irrep {
+    if inverted { irrep.inverse() } else { irrep }
 }

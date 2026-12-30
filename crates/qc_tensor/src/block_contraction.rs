@@ -17,6 +17,7 @@ use crate::contraction::{
     MatrixProduct,
     Values,
 };
+use crate::index_space::invert_if;
 use crate::labelled::Axis;
 use crate::layout::Layout;
 use crate::permutation::{
@@ -32,12 +33,13 @@ use crate::{
 /// Adds `factor · source` to `target`, matching the indices by their labels, like
 /// [`add_permuted`](crate::add_permuted) for tensors with symmetry blocks.
 ///
-/// The two tensors may divide their indices differently into rows and columns.
+/// The two tensors may divide their indices differently into rows and columns, and an index may
+/// have its irreps in different orders in them.
 ///
 /// # Panics
 ///
-/// Panics if the two tensors don't have the same labels, or if an index has different
-/// [spaces](IndexSpace) in them.
+/// Panics if the two tensors don't have the same labels, or if an index has different irreps or
+/// numbers of values in them.
 pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>) {
     assert_eq!(
         target.axes.len(),
@@ -52,11 +54,9 @@ pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: La
             "the index {axis:?} is not in the other tensor, which has {:?}",
             source.axes
         );
-        check_space(
-            axis,
-            space(target.layout, &target.axes, axis),
-            space(source.layout, &source.axes, axis),
-        );
+        let target_space = space(target.layout, &target.axes, axis);
+        let source_space = space(source.layout, &source.axes, axis);
+        check_irreps(axis, target_space.has_same_irreps(source_space, false));
     }
     add_reordered(target, factor, source);
 }
@@ -66,11 +66,17 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
     // The indices of `target` as positions in `source`.
     let positions: Vec<usize> = target.axes.iter().map(|axis| position(&source.axes, axis)).collect();
     let dims: Vec<&[(Irrep, usize)]> = target.layout.spaces().map(IndexSpace::blocks).collect();
+    let target_positions = irrep_positions(&target, &source, &positions);
     let (mut target_strides, mut source_strides) = (Vec::new(), Vec::new());
     let (mut target_irreps, mut loops) = (Vec::new(), Vec::new());
     source.layout.for_each_sub_block(|source_irreps| {
         target_irreps.clear();
         target_irreps.extend(positions.iter().map(|&position| source_irreps[position]));
+        if let Some(target_positions) = &target_positions {
+            for (irrep, of_axis) in target_irreps.iter_mut().zip(target_positions) {
+                *irrep = of_axis[*irrep];
+            }
+        }
         let target_start = target.layout.locate(&target_irreps, &mut target_strides);
         let source_start = source.layout.locate(source_irreps, &mut source_strides);
         loops.clear();
@@ -93,10 +99,49 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
     });
 }
 
+/// Returns for each index of `target` the positions of the irreps of `source` in the space of
+/// `target`, or `None` if they are the same for all indices. The indices of `target` are those of
+/// `source` at `positions`.
+fn irrep_positions(
+    target: &LabelledBlocksMut<'_>,
+    source: &LabelledBlocks<'_>,
+    positions: &[usize],
+) -> Option<Vec<Vec<usize>>> {
+    let source_spaces: Vec<&IndexSpace> = source.layout.spaces().collect();
+    let spaces = || {
+        target
+            .layout
+            .spaces()
+            .zip(positions.iter().map(|&position| source_spaces[position]))
+    };
+    if spaces().all(|(target, source)| target.has_same_order(source, false)) {
+        return None;
+    }
+    let of_axis = |(target, source): (&IndexSpace, &IndexSpace)| {
+        let irreps = source.blocks().iter();
+        irreps
+            .map(|&(irrep, _)| target.position(irrep).expect("both spaces have the same irreps"))
+            .collect()
+    };
+    Some(spaces().map(of_axis).collect())
+}
+
 /// Adds `factor · Σ a · b` to `target`, summed over the indices that `a` and `b` share, like
 /// [`add_contraction`](crate::add_contraction) for tensors with symmetry blocks.
 ///
 /// Every label has to be in exactly two of the three tensors.
+///
+/// # Complex functions
+///
+/// In a sum over functions with complex conjugates, such as those of [`Irrep::axial`], a function
+/// in `a` meets its conjugate in `b`: a value of the index in `a` belongs to the value of `b` with
+/// the [inverse](Irrep::inverse) irrep and the same number within this irrep. So the functions of `m`
+/// and of `−m` have to be in the same order.
+///
+/// All three tensors must not change if every function is replaced by its conjugate, i.e. the
+/// elements for the irreps `g₁, g₂, …` and for their inverses are equal, which is not checked. This
+/// is so for real integrals and amplitudes if conjugate orbitals have the same coefficients. For
+/// real functions it says nothing, because they are their own conjugates.
 ///
 /// # Method
 ///
@@ -105,6 +150,11 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
 /// and other indices, and each of the two groups has its indices in the same order in both tensors
 /// where it occurs. Otherwise a copy in a suitable order is made. Among the possible orders, the
 /// one with the fewest copied elements is taken.
+///
+/// For a group of several indices the order of their irreps matters too: a pair of functions and
+/// the pair of their conjugates must have the same position in the two factors. Tensors whose rows
+/// have the spaces of the functions and whose columns have the [inverse](IndexSpace::inverse) ones, or
+/// the other way round, always fit together.
 ///
 /// A sum over one index of a tensor whose rows and columns are pairs therefore needs a copy if more
 /// than two of its indices have several irreps. With fewer, the elements can be in the same order
@@ -121,8 +171,8 @@ fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlo
 /// # Panics
 ///
 /// Panics if a label is in only one or in all three of the tensors, if an index of `target` has
-/// another [space](IndexSpace) in `a` or `b`, or if the spaces of a summed index are not
-/// [inverse](IndexSpace::inverse) to each other.
+/// other irreps or numbers of values in `a` or `b`, or if those of a summed index are not inverse
+/// to each other. The order of the irreps in an [`IndexSpace`] may differ.
 ///
 /// # Examples
 ///
@@ -162,17 +212,42 @@ pub fn add_block_contraction(
     b: LabelledBlocks<'_>,
     budget: &MemoryBudget,
 ) -> Result<(), MemoryError> {
-    let product = MatrixProduct::cheapest(&target.axes, &a.axes, &b.axes, |product| {
-        let (left, right) = if product.swapped { (&b, &a) } else { (&a, &b) };
-        let copied = |values: &[f64], usable: bool| if usable { 0 } else { values.len() };
+    let pairs = [
+        ((a.layout, a.axes.as_slice()), (b.layout, b.axes.as_slice()), true),
+        ((a.layout, &a.axes), (target.layout, &target.axes), false),
+        ((b.layout, &b.axes), (target.layout, &target.axes), false),
+    ];
+    // This is always so for real functions, where the comparison would take a noticeable part of
+    // the time of a small contraction.
+    let fit_as_stored = pairs
+        .iter()
+        .all(|&(first, second, summed)| shared_spaces(first, second).all(|(_, x, y)| x.has_same_order(y, summed)));
+    let shared = (!fit_as_stored).then(|| pairs.map(|(first, second, summed)| SharedIndices::new(first, second, summed)));
+    let sizes = [a.values.len(), b.values.len(), target.values.len()];
+    let usage = |product: &MatrixProduct| {
+        let MatrixProduct {
+            swapped,
+            rows,
+            summed,
+            columns,
+        } = product;
         let is_matrix = |tensor: &LabelledBlocks<'_>, rows: &[Axis], columns: &[Axis]| {
             is_divided(tensor.layout, &tensor.axes, rows, columns) || is_divided(tensor.layout, &tensor.axes, columns, rows)
         };
-        copied(left.values, is_matrix(left, &product.rows, &product.summed))
-            + copied(right.values, is_matrix(right, &product.summed, &product.columns))
+        let (a_group, b_group) = if *swapped { (columns, rows) } else { (rows, columns) };
+        let fits = [
+            is_matrix(&a, a_group, summed),
+            is_matrix(&b, summed, b_group),
             // The transpose of the target is covered by swapping the operands.
-            + copied(target.values, is_divided(target.layout, &target.axes, &product.rows, &product.columns))
-    });
+            is_divided(target.layout, &target.axes, rows, columns),
+        ];
+        match &shared {
+            Some(shared) => Usage::cheapest(fits, sizes, shared),
+            None => Usage(fits.map(|fits| if fits { Use::Direct } else { Use::Copied })),
+        }
+    };
+    let product = MatrixProduct::cheapest(&target.axes, &a.axes, &b.axes, |product| usage(product).n_copied(sizes));
+    let [a_use, b_use, target_use] = usage(&product).0;
     let MatrixProduct {
         swapped,
         rows,
@@ -180,53 +255,199 @@ pub fn add_block_contraction(
         columns,
     } = &product;
     let (left, right) = if *swapped { (b, a) } else { (a, b) };
-    for (axes, tensor) in [(rows, &left), (columns, &right)] {
-        for axis in axes {
-            check_space(
-                axis,
-                space(target.layout, &target.axes, axis),
-                space(tensor.layout, &tensor.axes, axis),
-            );
-        }
-    }
-    for axis in summed {
-        check_space(
-            axis,
-            space(left.layout, &left.axes, axis),
-            &space(right.layout, &right.axes, axis).inverse(),
-        );
-    }
+    let (left_use, right_use) = if *swapped { (b_use, a_use) } else { (a_use, b_use) };
 
-    let left = Operand::new(left, rows, summed, budget)?;
-    let right = Operand::new(right, summed, columns, budget)?;
-    let layout = divided(target.layout, &target.axes, rows, columns);
-    let add_products = |values: &mut [f64], factor: f64| {
+    // The spaces of a group in one of the two tensors that have it, in a copy of the other one. If
+    // both are copied, either will do.
+    let of_left = |group, inverted| spaces(left.layout, &left.axes, group, inverted);
+    let of_right = |group, inverted| spaces(right.layout, &right.axes, group, inverted);
+    let of_target = |group, inverted| spaces(target.layout, &target.axes, group, inverted);
+    let copied_left = (left_use == Use::Copied).then(|| {
+        let rows = match target_use.conjugated() {
+            Some(conjugated) => of_target(rows, conjugated),
+            None => of_left(rows, false),
+        };
+        // The right factor has the conjugate functions.
+        let summed = match right_use.conjugated() {
+            Some(conjugated) => of_right(summed, !conjugated),
+            None => of_left(summed, false),
+        };
+        Layout::new(rows, summed)
+    });
+    let copied_right = (right_use == Use::Copied).then(|| {
+        let summed = of_left(summed, !left_use.conjugated().unwrap_or(false));
+        let columns = match target_use.conjugated() {
+            Some(conjugated) => of_target(columns, conjugated),
+            None => of_right(columns, false),
+        };
+        Layout::new(summed, columns)
+    });
+    let copied_target = (target_use == Use::Copied).then(|| {
+        Layout::new(
+            of_left(rows, left_use.conjugated().unwrap_or(false)),
+            of_right(columns, right_use.conjugated().unwrap_or(false)),
+        )
+    });
+
+    let operand = |tensor, tensor_use: Use, copy: Option<Layout>, rows: &[Axis], columns: &[Axis]| match copy {
+        Some(layout) => Operand::copied(tensor, layout, [rows, columns].concat(), budget),
+        None => Ok(Operand::direct(tensor, tensor_use == Use::Conjugated, rows, columns)),
+    };
+    let left = operand(left, left_use, copied_left, rows, summed)?;
+    let right = operand(right, right_use, copied_right, summed, columns)?;
+    let add_products = |values: &mut [f64], layout: &Layout, factor: f64| {
         for matrix in layout.matrices() {
+            let irrep = invert_if(target_use == Use::Conjugated, matrix.irrep);
             // Without values of the summed indices for this irrep there is nothing to add.
-            if let (Some(left), Some(right)) = (left.matrix(matrix.irrep), right.matrix(matrix.irrep)) {
+            if let (Some(left), Some(right)) = (left.matrix(irrep), right.matrix(irrep)) {
                 MatrixMut::from_column_major_slice(&mut values[matrix.range()], matrix.n_rows, matrix.n_columns)
                     .add_product(factor, left, right);
             }
         }
     };
-    if is_divided(target.layout, &target.axes, rows, columns) {
-        add_products(target.values, factor);
-    } else {
+    if let Some(layout) = copied_target {
         let (mut values, _reservation) = budget.filled_vec(layout.len(), 0.0, COPY)?;
-        add_products(&mut values, 1.0);
+        add_products(&mut values, &layout, 1.0);
         let source = LabelledBlocks {
             values: &values,
             layout: &layout,
             axes: [rows.as_slice(), columns].concat(),
         };
         add_reordered(target, factor, source);
+    } else {
+        add_products(target.values, &divided(target.layout, &target.axes, rows, columns), factor);
     }
     Ok(())
 }
 
-/// Panics unless the index `axis` has the same space in two tensors.
-fn check_space(axis: &Axis, first: &IndexSpace, second: &IndexSpace) {
-    assert_eq!(first, second, "the index {:?} has different irreps", axis.label);
+/// How the elements of a tensor are used in a contraction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// As they are stored.
+    Direct,
+    /// As they are stored, but each as the equal element for the conjugates of all functions.
+    Conjugated,
+    /// In a copy with another order.
+    Copied,
+}
+
+impl Use {
+    /// Returns whether the elements are taken for the conjugate functions, or `None` for a copy.
+    fn conjugated(self) -> Option<bool> {
+        (self != Self::Copied).then_some(self == Self::Conjugated)
+    }
+}
+
+/// How the two factors `a` and `b` and the target of a contraction are used, in this order.
+#[derive(Clone, Copy, Debug)]
+struct Usage([Use; 3]);
+
+impl Usage {
+    /// Returns the usage that copies the fewest elements, for tensors with the given numbers of
+    /// elements.
+    ///
+    /// `fits` tells which tensors have their indices in the order of the matrix product. `shared`
+    /// are the indices of `a` and `b`, of `a` and the target, and of `b` and the target.
+    fn cheapest(fits: [bool; 3], sizes: [usize; 3], shared: &[SharedIndices; 3]) -> Self {
+        const ALL: &[Use] = &[Use::Direct, Use::Conjugated, Use::Copied];
+        let options = |fits: bool| if fits { ALL } else { &ALL[2..] }.iter().copied();
+        let mut cheapest: Option<(usize, Self)> = None;
+        for a in options(fits[0]) {
+            // Conjugating all three tensors changes nothing.
+            if a == Use::Conjugated {
+                continue;
+            }
+            for b in options(fits[1]) {
+                for target in options(fits[2]) {
+                    let usage = Self([a, b, target]);
+                    let cost = usage.n_copied(sizes);
+                    if cheapest.is_none_or(|(lowest, _)| cost < lowest) && usage.is_possible(shared) {
+                        cheapest = Some((cost, usage));
+                    }
+                }
+            }
+        }
+        cheapest.expect("copies of all tensors are always possible").1
+    }
+
+    fn is_possible(self, shared: &[SharedIndices; 3]) -> bool {
+        let Self([a, b, target]) = self;
+        [(a, b), (a, target), (b, target)]
+            .into_iter()
+            .zip(shared)
+            .all(|((first, second), shared)| {
+                let conjugated = usize::from((first == Use::Conjugated) != (second == Use::Conjugated));
+                if first == Use::Copied || second == Use::Copied {
+                    shared.same_irreps[conjugated]
+                } else {
+                    shared.same_order[conjugated]
+                }
+            })
+    }
+
+    fn n_copied(self, sizes: [usize; 3]) -> usize {
+        let copied = self.0.into_iter().zip(sizes).filter(|&(tensor, _)| tensor == Use::Copied);
+        copied.map(|(_, size)| size).sum()
+    }
+}
+
+/// Whether the values of the indices that two tensors share are the same functions, or conjugate to
+/// each other for summed indices.
+///
+/// Both arrays have this for the tensors as they are, and for one of them with all functions
+/// replaced by their conjugates.
+#[derive(Clone, Copy, Debug)]
+struct SharedIndices {
+    /// Whether the irreps are the same.
+    same_irreps: [bool; 2],
+    /// Whether also the values of all indices together have the same order for each product of
+    /// their irreps, if the indices have the same order.
+    same_order: [bool; 2],
+}
+
+impl SharedIndices {
+    /// Compares the indices that both tensors have, given by their layouts and axes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the irreps are not the same for the tensors as they are.
+    fn new(first: (&Layout, &[Axis]), second: (&Layout, &[Axis]), summed: bool) -> Self {
+        let common: Vec<(&Axis, &IndexSpace, &IndexSpace)> = shared_spaces(first, second).collect();
+        for &(axis, first, second) in &common {
+            check_irreps(axis, first.has_same_irreps(second, summed));
+        }
+        let all = |compare: fn(&IndexSpace, &IndexSpace, bool) -> bool| {
+            [summed, !summed].map(|inverted| common.iter().all(|&(_, first, second)| compare(first, second, inverted)))
+        };
+        let same_irreps = all(IndexSpace::has_same_irreps);
+        // If only one index has several irreps, each product comes from one of them.
+        let several = common.iter().filter(|(_, first, _)| first.blocks().len() > 1).count();
+        Self {
+            same_irreps,
+            same_order: if several > 1 {
+                all(IndexSpace::has_same_order)
+            } else {
+                same_irreps
+            },
+        }
+    }
+}
+
+/// Returns the indices that two tensors share, given by their layouts and axes, with the spaces in
+/// both.
+fn shared_spaces<'a>(
+    first: (&'a Layout, &'a [Axis]),
+    second: (&'a Layout, &'a [Axis]),
+) -> impl Iterator<Item = (&'a Axis, &'a IndexSpace, &'a IndexSpace)> {
+    first.1.iter().zip(first.0.spaces()).filter_map(move |(axis, space)| {
+        let position = second.1.iter().position(|other| other == axis)?;
+        Some((axis, space, second.0.spaces().nth(position)?))
+    })
+}
+
+/// Panics unless the index `axis` has `same_irreps` in two tensors.
+fn check_irreps(axis: &Axis, same_irreps: bool) {
+    assert!(same_irreps, "the index {:?} has different irreps", axis.label);
 }
 
 fn position(axes: &[Axis], axis: &Axis) -> usize {
@@ -238,6 +459,16 @@ fn space<'a>(layout: &'a Layout, axes: &[Axis], axis: &Axis) -> &'a IndexSpace {
     layout.spaces().nth(position(axes, axis)).expect("each index has a space")
 }
 
+/// Returns the spaces of the indices `group` of a tensor with the indices `axes`, or those of the
+/// conjugate functions if `inverted`.
+fn spaces(layout: &Layout, axes: &[Axis], group: &[Axis], inverted: bool) -> Vec<IndexSpace> {
+    let of_axis = |axis| {
+        let space = space(layout, axes, axis);
+        if inverted { space.inverse() } else { space.clone() }
+    };
+    group.iter().map(of_axis).collect()
+}
+
 /// Returns the layout with the given rows and columns, for the spaces of a tensor with the layout
 /// `layout` and the indices `axes`.
 ///
@@ -246,7 +477,7 @@ fn divided<'a>(layout: &'a Layout, axes: &[Axis], rows: &[Axis], columns: &[Axis
     if axes.iter().eq(rows.iter().chain(columns)) && layout.n_row_indices() == rows.len() {
         return Cow::Borrowed(layout);
     }
-    let [rows, columns] = [rows, columns].map(|group| group.iter().map(|axis| space(layout, axes, axis).clone()).collect());
+    let [rows, columns] = [rows, columns].map(|group| spaces(layout, axes, group, false));
     Cow::Owned(Layout::new(rows, columns))
 }
 
@@ -263,27 +494,36 @@ struct Operand<'a> {
     layout: Cow<'a, Layout>,
     /// Whether the rows of the factor are the columns of `layout`.
     transposed: bool,
+    /// Whether the elements are taken for the conjugates of all functions.
+    conjugated: bool,
 }
 
 impl<'a> Operand<'a> {
-    /// Returns `tensor` with the given indices as rows and columns, copied only if its elements are
-    /// in another order.
-    fn new(tensor: LabelledBlocks<'a>, rows: &[Axis], columns: &[Axis], budget: &MemoryBudget) -> Result<Self, MemoryError> {
-        for (transposed, first, second) in [(false, rows, columns), (true, columns, rows)] {
-            if is_divided(tensor.layout, &tensor.axes, first, second) {
-                return Ok(Self {
-                    values: Values::Borrowed(tensor.values),
-                    layout: divided(tensor.layout, &tensor.axes, first, second),
-                    transposed,
-                });
-            }
+    /// Returns `tensor` with the given indices as rows and columns, which must be a division of its
+    /// indices or the transpose of one.
+    fn direct(tensor: LabelledBlocks<'a>, conjugated: bool, rows: &[Axis], columns: &[Axis]) -> Self {
+        let transposed = !is_divided(tensor.layout, &tensor.axes, rows, columns);
+        let (first, second) = if transposed { (columns, rows) } else { (rows, columns) };
+        Self {
+            values: Values::Borrowed(tensor.values),
+            layout: divided(tensor.layout, &tensor.axes, first, second),
+            transposed,
+            conjugated,
         }
-        let layout = divided(tensor.layout, &tensor.axes, rows, columns);
+    }
+
+    /// Returns a copy of `tensor` with the given layout and indices.
+    fn copied(
+        tensor: LabelledBlocks<'_>,
+        layout: Layout,
+        axes: Vec<Axis>,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
         let (mut values, reservation) = budget.filled_vec(layout.len(), 0.0, COPY)?;
         let copy = LabelledBlocksMut {
             values: &mut values,
             layout: &layout,
-            axes: [rows, columns].concat(),
+            axes,
         };
         add_reordered(copy, 1.0, tensor);
         Ok(Self {
@@ -291,15 +531,17 @@ impl<'a> Operand<'a> {
                 values,
                 _reservation: reservation,
             },
-            layout,
+            layout: Cow::Owned(layout),
             transposed: false,
+            conjugated: false,
         })
     }
 
     /// Returns the matrix whose rows have the given irrep, or `None` if it has no elements.
     fn matrix(&self, irrep: Irrep) -> Option<MatrixRef<'_>> {
         // The irreps of a row and of a column with a non-zero element are inverse to each other.
-        let stored = self.layout.matrix(if self.transposed { irrep.inverse() } else { irrep })?;
+        // So a transposed matrix has the inverse irrep, and so has one for the conjugate functions.
+        let stored = self.layout.matrix(invert_if(self.transposed != self.conjugated, irrep))?;
         let values = &self.values.as_slice()[stored.range()];
         let matrix = MatrixRef::from_column_major_slice(values, stored.n_rows, stored.n_columns);
         Some(if self.transposed { matrix.transpose() } else { matrix })
@@ -308,6 +550,10 @@ impl<'a> Operand<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use qc_symmetry::Parity;
+
     use super::*;
     use crate::block_tensor::tests::{
         for_each_element,
@@ -665,6 +911,292 @@ mod tests {
             block_tensor(1, "ij", 1, &first).labelled_mut("ij"),
             1.0,
             block_tensor(1, "ij", 1, &second).labelled("ij"),
+        );
+    }
+
+    /// The irreps of functions with definite angular momentum about the axis of a molecule with an
+    /// inversion centre. The first five are gerade.
+    fn axial_irreps() -> Vec<Irrep> {
+        let parities = [Parity::Gerade, Parity::Ungerade].into_iter();
+        parities
+            .flat_map(|parity| [0, 1, -1, 2, -2].map(|m| Irrep::axial(m, Some(parity))))
+            .collect()
+    }
+
+    /// Returns a space with the given number of values for each of [`axial_irreps`].
+    fn axial_space(dims: &[usize]) -> IndexSpace {
+        let irreps = axial_irreps().into_iter().zip(dims);
+        let irreps: Vec<Irrep> = irreps.flat_map(|(irrep, &dim)| std::iter::repeat_n(irrep, dim)).collect();
+        IndexSpace::from_irreps(&irreps)
+    }
+
+    /// An index with a value: its label, and the irrep of the function with its number within the
+    /// irrep.
+    type IndexValue = (char, Irrep, usize);
+
+    fn values(label: char, space: &IndexSpace) -> Vec<IndexValue> {
+        let irreps = space.blocks().iter();
+        irreps
+            .flat_map(|&(irrep, dim)| (0..dim).map(move |n| (label, irrep, n)))
+            .collect()
+    }
+
+    /// Returns the element of an irregular tensor that doesn't change if all functions are replaced
+    /// by their conjugates. It is a small integer, zero if it vanishes by symmetry, and doesn't
+    /// depend on the order of the indices.
+    fn axial_element(seed: usize, indices: &[IndexValue]) -> f64 {
+        let product = indices
+            .iter()
+            .fold(Irrep::IDENTITY, |product, &(_, irrep, _)| product * irrep);
+        if product != Irrep::IDENTITY {
+            return 0.0;
+        }
+        let irreps = axial_irreps();
+        let mut sorted = indices.to_vec();
+        sorted.sort_unstable_by_key(|&(label, ..)| label);
+        let hash = |inverted| {
+            let hash = sorted.iter().fold(seed, |hash, &(_, irrep, n)| {
+                let irrep = invert_if(inverted, irrep);
+                let index = 10 * n + irreps.iter().position(|&other| other == irrep).unwrap();
+                (hash * 31 + index * index + 7 * index + 3) % 1009
+            });
+            (hash % 19) as f64 - 9.0
+        };
+        hash(false) + hash(true)
+    }
+
+    /// Returns the tensor of [`axial_element`] with the first `n_rows` indices as rows.
+    fn axial_tensor(seed: usize, labels: &str, n_rows: usize, spaces: &[IndexSpace]) -> BlockTensor {
+        let (rows, columns) = spaces.split_at(n_rows);
+        let mut tensor = BlockTensor::zeros(rows, columns, &MemoryBudget::unlimited(), "test").unwrap();
+        let all: Vec<Vec<IndexValue>> = labels
+            .chars()
+            .zip(spaces)
+            .map(|(label, space)| values(label, space))
+            .collect();
+        for_each_element(&mut tensor, [rows, columns], |indices, value| {
+            let indices: Vec<IndexValue> = indices.iter().zip(&all).map(|(&i, values)| values[i]).collect();
+            *value = axial_element(seed, &indices);
+        });
+        tensor
+    }
+
+    /// Returns `spaces` with the irreps of some indices in the order of the inverse space, in one
+    /// of three ways: for none, for the columns, and for every other index.
+    fn reordered(spaces: &[IndexSpace], n_rows: usize, way: usize) -> Vec<IndexSpace> {
+        let reorder = |(axis, space): (usize, &IndexSpace)| {
+            let inverse = space.inverse();
+            let is_inverse = [false, axis >= n_rows, axis % 2 == 0][way];
+            // Only the order may change, not the functions.
+            if is_inverse && inverse.has_same_irreps(space, false) {
+                inverse
+            } else {
+                space.clone()
+            }
+        };
+        spaces.iter().enumerate().map(reorder).collect()
+    }
+
+    /// Compares contractions of tensors over complex functions with direct sums, for all orders of
+    /// the indices and different orders of the irreps. The summed indices have the inverse spaces
+    /// of `all` in `b`.
+    fn check_axial([target, a, b]: [&str; 3], n_rows: [usize; 3], all: &Spaces) {
+        let spaces_of = |labels: &str, inverted: &str| -> Vec<IndexSpace> {
+            let spaces = labels.chars().zip(of_labels(labels, all));
+            spaces
+                .map(|(label, space)| if inverted.contains(label) { space.inverse() } else { space })
+                .collect()
+        };
+        let summed: String = a.chars().filter(|&label| b.contains(label)).collect();
+        let combinations = |labels: &str| -> Vec<Vec<IndexValue>> {
+            labels.chars().fold(vec![vec![]], |combinations, label| {
+                let values = values(label, &of_labels(&label.to_string(), all)[0]);
+                let with = |others: Vec<IndexValue>| {
+                    values
+                        .iter()
+                        .map(move |&value| [others.as_slice(), &[value]].concat())
+                        .collect::<Vec<_>>()
+                };
+                combinations.into_iter().flat_map(with).collect()
+            })
+        };
+        let of_tensor = |labels: &str, indices: &[IndexValue]| -> Vec<IndexValue> {
+            indices
+                .iter()
+                .filter(|(label, ..)| labels.contains(*label))
+                .copied()
+                .collect()
+        };
+        let sums = combinations(&summed);
+        let mut expected: BTreeMap<Vec<IndexValue>, f64> = BTreeMap::new();
+        for mut indices in combinations(target) {
+            let (of_a, of_b) = (of_tensor(a, &indices), of_tensor(b, &indices));
+            let terms = sums.iter().map(|sum| {
+                let conjugates: Vec<IndexValue> = sum.iter().map(|&(label, irrep, n)| (label, irrep.inverse(), n)).collect();
+                axial_element(1, &[of_a.as_slice(), sum].concat())
+                    * axial_element(2, &[of_b.as_slice(), &conjugates].concat())
+            });
+            let value = axial_element(3, &indices) - 2.0 * terms.sum::<f64>();
+            indices.sort_unstable();
+            expected.insert(indices, value);
+        }
+
+        let tensors = |seed, labels: &str, n_rows, inverted: &str| -> Vec<(String, BlockTensor)> {
+            let orders = permutations(labels).into_iter();
+            orders
+                .flat_map(|labels| {
+                    let spaces = spaces_of(&labels, inverted);
+                    [0, 1, 2].map(|way| {
+                        let spaces = reordered(&spaces, n_rows, way);
+                        (labels.clone(), axial_tensor(seed, &labels, n_rows, &spaces))
+                    })
+                })
+                .collect()
+        };
+        let a_tensors = tensors(1, a, n_rows[1], "");
+        let b_tensors = tensors(2, b, n_rows[2], &summed);
+        let targets = tensors(3, target, n_rows[0], "").into_iter().map(|(labels, start)| {
+            let spaces: Vec<IndexSpace> = start.spaces().cloned().collect();
+            let of_labels: Vec<Vec<IndexValue>> = labels
+                .chars()
+                .zip(&spaces)
+                .map(|(label, space)| values(label, space))
+                .collect();
+            let mut result = start.try_clone(&MemoryBudget::unlimited(), "test").unwrap();
+            for_each_element(&mut result, [&spaces[..n_rows[0]], &spaces[n_rows[0]..]], |indices, value| {
+                let mut indices: Vec<IndexValue> = indices.iter().zip(&of_labels).map(|(&i, values)| values[i]).collect();
+                indices.sort_unstable();
+                *value = expected[&indices];
+            });
+            (labels, start, result)
+        });
+        // Every pair of orders with one of the orders of the irreps.
+        let mut way = 0;
+        for (labels, start, expected) in targets {
+            for a_orders in a_tensors.chunks(3) {
+                for b_orders in b_tensors.chunks(3) {
+                    way = (way + 1) % 9;
+                    let ((a_labels, a), (b_labels, b)) = (&a_orders[way % 3], &b_orders[way / 3]);
+                    let mut result = start.try_clone(&MemoryBudget::unlimited(), "test").unwrap();
+                    add_block_contraction(
+                        result.labelled_mut(&labels),
+                        -2.0,
+                        a.labelled(a_labels),
+                        b.labelled(b_labels),
+                        &MemoryBudget::unlimited(),
+                    )
+                    .unwrap();
+                    assert!(
+                        result.as_slice() == expected.as_slice(),
+                        "{labels} = {a_labels} * {b_labels}, rows {n_rows:?}, {way}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Spaces with the same number of functions for `m` and `−m`.
+    fn axial_spaces() -> Vec<(char, IndexSpace)> {
+        let (occupied, empty) = (axial_space(&[1, 1, 1]), axial_space(&[2, 1, 1, 0, 0, 0, 1, 1]));
+        let label = |label| (label, if "ijk".contains(label) { &occupied } else { &empty }.clone());
+        "ijkabef".chars().map(label).collect()
+    }
+
+    #[test]
+    fn test_axial_sums_over_pairs() {
+        let all = axial_spaces();
+        check_axial(["ijab", "ijef", "efab"], [2, 2, 2], &all);
+        check_axial(["iajb", "iake", "kejb"], [2, 2, 2], &all);
+    }
+
+    #[test]
+    fn test_axial_sums() {
+        let all = axial_spaces();
+        for (labels, n_rows) in [
+            (["ij", "ie", "je"], [1, 1, 1]),
+            (["ia", "ke", "ikae"], [1, 1, 2]),
+            (["ijab", "ijae", "be"], [2, 2, 1]),
+            (["ijab", "ijae", "be"], [1, 3, 0]),
+            (["ab", "ijae", "ijbe"], [1, 3, 2]),
+            (["ijab", "ia", "jb"], [2, 1, 1]),
+            (["", "ijab", "ijab"], [0, 2, 2]),
+        ] {
+            check_axial(labels, n_rows, &all);
+        }
+    }
+
+    #[test]
+    fn test_axial_sums_without_conjugates() {
+        // Only one function of a pair, as an open orbital, in a summed index and in the others.
+        let mut all = axial_spaces();
+        for (label, space) in &mut all {
+            if "ik".contains(*label) {
+                *space = axial_space(&[1, 2]);
+            }
+        }
+        check_axial(["ia", "ke", "ikae"], [1, 1, 2], &all);
+        check_axial(["ijab", "ikae", "kejb"], [2, 2, 2], &all);
+    }
+
+    #[test]
+    fn test_axial_permutations() {
+        let all = axial_spaces();
+        let spaces = |labels: &str, n_rows, way| reordered(&of_labels(labels, &all), n_rows, way);
+        for way in 0..3 {
+            let source = axial_tensor(1, "ijab", 2, &spaces("ijab", 2, way));
+            for labels in permutations("ijab") {
+                for (n_rows, target_way) in (0..=4).flat_map(|n_rows| (0..3).map(move |way| (n_rows, way))) {
+                    let spaces = spaces(&labels, n_rows, target_way);
+                    let mut target = axial_tensor(2, &labels, n_rows, &spaces);
+                    let added = axial_tensor(1, &labels, n_rows, &spaces);
+                    let start = target.as_slice().iter().zip(added.as_slice());
+                    let expected: Vec<f64> = start.map(|(x, y)| x - 2.0 * y).collect();
+                    add_block_permuted(target.labelled_mut(&labels), -2.0, source.labelled("ijab"));
+                    assert!(target.as_slice() == expected, "{labels}, {n_rows}, {way} {target_way}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_no_copies_with_inverse_columns() {
+        // A copy is needed only if rows and columns have their irreps in the same order.
+        let all = axial_spaces();
+        for (way, budget, fits) in [(1, 0, true), (0, 0, false), (0, usize::MAX, true)] {
+            for [target, a, b] in [
+                ["ijab", "ijef", "efab"],
+                ["ijab", "efij", "efab"],
+                ["ijab", "ijef", "abef"],
+                ["abij", "ijef", "efab"],
+                ["iajb", "iake", "kejb"],
+                ["iajb", "keia", "jbke"],
+            ] {
+                let [mut target_tensor, a_tensor, b_tensor] =
+                    [target, a, b].map(|labels| axial_tensor(1, labels, 2, &reordered(&of_labels(labels, &all), 2, way)));
+                let result = add_block_contraction(
+                    target_tensor.labelled_mut(target),
+                    1.0,
+                    a_tensor.labelled(a),
+                    b_tensor.labelled(b),
+                    &MemoryBudget::new(budget),
+                );
+                assert_eq!(result.is_ok(), fits, "{target} = {a} * {b}, {way}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the index 'e' has different irreps")]
+    fn test_summed_index_without_conjugates_panics() {
+        // m = 1 in both factors, where one of them needs m = −1.
+        let space = [axial_space(&[1, 1])];
+        let tensor = || BlockTensor::zeros(&space, &[space[0].inverse()], &MemoryBudget::unlimited(), "test").unwrap();
+        let _ = add_block_contraction(
+            tensor().labelled_mut("ij"),
+            1.0,
+            tensor().labelled("ei"),
+            tensor().labelled("ej"),
+            &MemoryBudget::unlimited(),
         );
     }
 }
