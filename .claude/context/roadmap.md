@@ -173,8 +173,10 @@ Comes before M12.
   5b. [x] MP2 from integrals in blocks (D60): RHF, UHF, ROHF. (done: 0f72195)
      Vectors go through the same energy code as one block until 7.
   6. [x] Closed-shell CCSD with its ladder. `vvov` in three orders (D63). (done: 846f1e6)
-     CCSD step He–H2 495 → 250 ms, He2 90 → 16 ms, one block up to 8 % slower than the dense code before; integrals 91 → 49 and 18 → 2.6 MB, of which the third `vvov` order is 2.5 MB for He–H2.
-  7. [ ] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks: transformation and J/K.
+     CCSD step He–H2 495 → 250 ms, He2 90 → 16 ms, without symmetry 490 → 518 and 86 → 97 ms (slower); integrals 91 → 49 and 18 → 2.6 MB, of which the third `vvov` order is 2.5 MB for He–H2.
+  7. [x] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks. (done: 0d8f0e8)
+     `EriFactorBlocks`; He–H2 Cholesky 99 → 60, fitting 40 → 29 ms, memory about 1/2 to 1/7; no independent review (it was interrupted), checked by the main session.
+  7b. [ ] J/K and transformation to orbitals from these vectors, used by Hartree–Fock, MP2 and RHF CCSD.
   8. [ ] RCCSD.
   9. [ ] UHF and ROHF-UCCSD.
   10. [ ] Only symmetry-unique shell quartets for molecules with g/u.
