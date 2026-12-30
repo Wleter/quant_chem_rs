@@ -13,18 +13,15 @@ use qc_matrix::{
 };
 use qc_shell::AoBasis;
 
-use crate::adapted::{
-    AdaptedFunctions,
-    BlockDensity,
+use crate::adapted::BlockDensity;
+use crate::axial::{
+    AxialFunctions,
+    Part,
 };
 use crate::in_core::{
     Coulomb,
     Exchange,
     dot_axpy,
-};
-use crate::symmetric::{
-    packed_over,
-    unpack_over,
 };
 use crate::{
     Jk,
@@ -35,8 +32,10 @@ use crate::{
 /// A [`JkBuilder`] that contracts the densities with stored [`EriBlocks`], the integrals over
 /// symmetry-adapted functions without those that vanish by symmetry.
 ///
-/// Densities and matrices refer to the functions of the basis, as for every builder, and a density
-/// can be any symmetric matrix. If it has the symmetry of the molecule, as in the iterations of
+/// The integrals can be over [real functions](EriBlocks::compute) or, for linear molecules, over
+/// those with a [definite angular momentum](EriBlocks::compute_axial) about the axis. Densities and
+/// matrices refer to the functions of the basis, as for every builder, and a density can be any
+/// symmetric matrix. If it has the symmetry of the molecule, as in the iterations of
 /// Hartree–Fock, most of the integrals are not needed: with `n` irreps of similar size, `J` takes
 /// `1/n²` and `K` about `2/n²` of those an [`InCoreJk`](crate::InCoreJk) goes through. Without any
 /// symmetry it takes all that are stored, `1/n`.
@@ -52,6 +51,12 @@ use crate::{
 /// obey `J̃ = Uᵀ J U`, as `J = U⁻ᵀ J̃ U⁻¹`. The inverse matters for Cartesian shells, where `U` is
 /// not orthogonal. It combines only the functions of a shell and its image, so the transformations
 /// take about `N²` operations.
+///
+/// For functions with a definite angular momentum, the density becomes a Hermitian matrix
+/// `Z = X + iY` over them, and so do the matrices. The integrals are real, so `X` and `Y` are
+/// contracted separately, and there is no `Y` if the density has the symmetry of the molecule. An
+/// integral and that of the conjugates of all four functions are equal but only one of them is
+/// stored. Its contributions are computed once, and copied to the conjugate functions.
 ///
 /// # Examples
 ///
@@ -93,23 +98,18 @@ use crate::{
 #[derive(Debug)]
 pub struct BlockJk<'a> {
     eri: EriBlocks<'a>,
-    functions: AdaptedFunctions,
+    functions: AxialFunctions,
     /// The pairs of functions of each triangle of the integrals.
     pairs: Vec<Vec<(usize, usize)>>,
 }
 
 impl<'a> BlockJk<'a> {
     /// Creates a builder that uses the integrals in `eri`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `eri` is not over [real functions](EriBlocks::has_real_functions).
     pub fn new(eri: EriBlocks<'a>) -> Self {
-        assert!(eri.has_real_functions(), "the integrals must be over real functions");
-        let functions = AdaptedFunctions::new(eri.adapted_basis(), eri.irreps());
+        let functions = AxialFunctions::new(eri.adapted_basis(), eri.irreps());
         let pairs = eri
             .triangles()
-            .map(|triangle| functions.pairs(triangle.pair_blocks))
+            .map(|triangle| functions.adapted.pairs(triangle.pair_blocks))
             .collect();
         Self { eri, functions, pairs }
     }
@@ -127,51 +127,97 @@ impl JkBuilder for BlockJk<'_> {
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
         let n = self.basis().n_functions();
-        let densities: Vec<BlockDensity> = densities.iter().map(|&density| self.functions.density(density)).collect();
+        let parts: Vec<Vec<(Part, BlockDensity)>> =
+            densities.iter().map(|&density| self.functions.density(density)).collect();
+        let n_parts: Vec<usize> = parts.iter().map(Vec::len).collect();
+        let densities: Vec<(Part, BlockDensity)> = parts.into_iter().flatten().collect();
         let mut coulomb: Vec<Option<Matrix>> = densities
             .iter()
             .map(|_| request.includes_j().then(|| Matrix::zeros(n, n)))
             .collect();
         let mut exchange: Vec<Option<Exchange>> = densities
             .iter()
-            .map(|density| request.includes_k().then(|| Exchange::new(&density.matrix)))
+            .map(|(_, density)| request.includes_k().then(|| Exchange::new(&density.matrix)))
             .collect();
 
-        for (triangle, pairs) in self.eri.triangles().zip(&self.pairs) {
+        // The triangles that also have the pairs of the conjugate functions come first. Their
+        // contributions to K are halved, because at the end those of the conjugates are added to
+        // all.
+        let triangles = || self.eri.triangles().zip(&self.pairs);
+        for (triangle, pairs) in triangles().filter(|(triangle, _)| self.has_conjugate_pairs(triangle)) {
             self.add_triangle(&triangle, pairs, &densities, &mut coulomb, &mut exchange);
         }
+        if !self.functions.is_real() {
+            for exchange in exchange.iter_mut().flatten() {
+                exchange.half.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
+            }
+            for (triangle, pairs) in triangles().filter(|(triangle, _)| !self.has_conjugate_pairs(triangle)) {
+                self.add_triangle(&triangle, pairs, &densities, &mut coulomb, &mut exchange);
+            }
+        }
 
-        coulomb
+        let exchange = exchange.into_iter().zip(&densities).map(|(exchange, &(part, _))| {
+            let exchange = exchange?.into_matrix_with_sign(part.sign());
+            Some(if self.functions.is_real() {
+                exchange
+            } else {
+                self.functions.with_conjugate(part, &exchange)
+            })
+        });
+        let coulomb = coulomb.into_iter();
+        let (mut coulomb, mut exchange) = (coulomb.zip(&densities), exchange.zip(&densities));
+        n_parts
             .into_iter()
-            .zip(exchange)
-            .map(|(coulomb, exchange)| Jk {
-                j: coulomb.map(|coulomb| self.functions.matrix(&coulomb)),
-                k: exchange.map(|exchange| self.functions.matrix(&exchange.into_matrix())),
+            .map(|n_parts| Jk {
+                j: self.matrix(coulomb.by_ref().take(n_parts)),
+                k: self.matrix(exchange.by_ref().take(n_parts)),
             })
             .collect()
     }
 }
 
 impl BlockJk<'_> {
+    /// Returns the matrix over the basis functions from those of the parts of one density, or
+    /// `None` if there are none.
+    fn matrix<'d>(&self, matrices: impl Iterator<Item = (Option<Matrix>, &'d (Part, BlockDensity))>) -> Option<Matrix> {
+        let parts: Option<Vec<(Part, Matrix)>> = matrices.map(|(matrix, &(part, _))| Some((part, matrix?))).collect();
+        parts.map(|parts| self.functions.matrix(&parts))
+    }
+
+    /// Returns whether `triangle` has the pairs of the conjugate functions of all its pairs, which
+    /// is so if their irreps have a product that is its own inverse.
+    fn has_conjugate_pairs(&self, triangle: &EriTriangle<'_>) -> bool {
+        let irrep = |index: usize| self.eri.irreps()[index].0;
+        triangle.pair_blocks.iter().all(|pairs| {
+            let product = irrep(pairs.p) * irrep(pairs.q);
+            product == product.inverse()
+        })
+    }
+
     /// Adds the contributions of the integrals in `triangle`, between the given `pairs`, to the
     /// matrices of all `densities` in the functions of the storage.
+    ///
+    /// The element of the pairs `pq` and `rs` is `(pq|r̄s̄)`, with the conjugates of `r` and `s`. In
+    /// terms of the Hermitian matrices of [`axial`](crate::axial), it contributes `(pq|r̄s̄) Z_qs` to
+    /// the exchange matrix `L_pr`, as `(pq|rs)` does for real functions.
     fn add_triangle(
         &self,
         triangle: &EriTriangle<'_>,
         pairs: &[(usize, usize)],
-        densities: &[BlockDensity],
+        densities: &[(Part, BlockDensity)],
         coulomb: &mut [Option<Matrix>],
         exchange: &mut [Option<Exchange<'_>>],
     ) {
         let blocks = triangle.pair_blocks;
-        // An element (pq|rs) contributes to J only if the density connects p with q or r with s,
-        // whose irreps have the same product.
+        // An element contributes to J only if the density connects p̄ with q or r̄ with s, whose
+        // irreps have the same product.
         let mut packed: Vec<Option<Coulomb>> = densities
             .iter()
             .zip(&*coulomb)
-            .map(|(density, coulomb)| {
-                let is_needed = coulomb.is_some() && blocks.iter().any(|block| density.connects[block.p][block.q]);
-                is_needed.then(|| Coulomb::new(packed_over(&density.matrix, pairs.iter().copied())))
+            .map(|((_, density), coulomb)| {
+                let is_needed = |block| self.functions.is_needed_for_coulomb(density, block);
+                let is_needed = coulomb.is_some() && blocks.iter().any(is_needed);
+                is_needed.then(|| Coulomb::new(self.functions.packed_density(&density.matrix, pairs)))
             })
             .collect();
 
@@ -180,7 +226,7 @@ impl BlockJk<'_> {
             let kets: Vec<Vec<KetBlock>> = densities
                 .iter()
                 .zip(&*exchange)
-                .map(|(density, exchange)| match exchange {
+                .map(|((_, density), exchange)| match exchange {
                     Some(_) => self.exchange_kets(density, &blocks[..=index]),
                     None => Vec::new(),
                 })
@@ -199,9 +245,9 @@ impl BlockJk<'_> {
             }
         }
 
-        for (coulomb, packed) in coulomb.iter_mut().zip(packed) {
+        for ((coulomb, packed), &(part, _)) in coulomb.iter_mut().zip(packed).zip(densities) {
             if let (Some(coulomb), Some(packed)) = (coulomb, packed) {
-                unpack_over(&packed.values, pairs, coulomb);
+                self.functions.unpack(part, &packed.values, pairs, coulomb);
             }
         }
     }
@@ -223,8 +269,8 @@ impl BlockJk<'_> {
             };
             Some(KetBlock {
                 start: ket.start,
-                r: self.functions.irreps[ket.p].clone(),
-                s: self.functions.irreps[ket.q].clone(),
+                r: self.functions.adapted.irreps[ket.p].clone(),
+                s: self.functions.adapted.irreps[ket.q].clone(),
                 orders,
                 is_bra: ket == bra,
             })
@@ -411,6 +457,14 @@ pub(crate) mod tests {
     pub(crate) const O2: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, -1.141]), ("O", [0.0, 0.0, 1.141])];
     pub(crate) const ATOM: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
 
+    /// Calls `check` with the builder of the integrals over functions of `basis` with a definite
+    /// angular momentum.
+    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut BlockJk<'_>)) {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        check(&mut BlockJk::new(eri));
+    }
+
     /// Calls `check` with the builder of the integrals over `basis` with `symmetry`.
     fn with_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut BlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -455,30 +509,41 @@ pub(crate) mod tests {
 
     /// Compares every request for several densities at once with [`InCoreJk`].
     fn check_vs_in_core(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) {
-        let mut reference = InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap());
         with_builder(basis, symmetry, |builder| {
             assert_eq!(builder.eri().irreps().len(), n_irreps, "{name}");
             let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
-            let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
-            let expected = reference.build(&densities, JkRequest::JK);
-            for request in [JkRequest::J, JkRequest::K, JkRequest::JK] {
-                let built = builder.build(&densities, request);
-                assert_eq!(built.len(), densities.len());
-                for (index, (jk, expected)) in built.iter().zip(&expected).enumerate() {
-                    let matrices = [
-                        (request.includes_j(), &jk.j, &expected.j),
-                        (request.includes_k(), &jk.k, &expected.k),
-                    ];
-                    for (is_requested, matrix, expected) in matrices {
-                        assert_eq!(matrix.is_some(), is_requested, "{name} {request:?}");
-                        if let (Some(matrix), Some(expected)) = (matrix, expected) {
-                            assert_eq!(matrix, &matrix.transpose().to_owned(), "{name} {request:?}, density {index}");
-                            assert_approx_eq!(abs mat => matrix, expected, 1e-13, "{name} {request:?}, density {index}");
-                        }
+            check_builder(name, builder, &densities);
+            // The same densities, which are over the basis functions, some of them odd under the
+            // reflections that contain the axis.
+            with_axial_builder(basis, symmetry, |builder| {
+                assert_eq!(builder.eri().has_real_functions(), !matches!(symmetry, Symmetry::Linear(_)));
+                check_builder(&format!("{name}, axial"), builder, &densities);
+            });
+        });
+    }
+
+    fn check_builder(name: &str, builder: &mut BlockJk<'_>, densities: &[Matrix]) {
+        let tensor = EriTensor::compute(builder.basis(), 0.0, &MemoryBudget::unlimited()).unwrap();
+        let mut reference = InCoreJk::new(tensor);
+        let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
+        let expected = reference.build(&densities, JkRequest::JK);
+        for request in [JkRequest::J, JkRequest::K, JkRequest::JK] {
+            let built = builder.build(&densities, request);
+            assert_eq!(built.len(), densities.len());
+            for (index, (jk, expected)) in built.iter().zip(&expected).enumerate() {
+                let matrices = [
+                    (request.includes_j(), &jk.j, &expected.j),
+                    (request.includes_k(), &jk.k, &expected.k),
+                ];
+                for (is_requested, matrix, expected) in matrices {
+                    assert_eq!(matrix.is_some(), is_requested, "{name} {request:?}");
+                    if let (Some(matrix), Some(expected)) = (matrix, expected) {
+                        assert_eq!(matrix, &matrix.transpose().to_owned(), "{name} {request:?}, density {index}");
+                        assert_approx_eq!(abs mat => matrix, expected, 1e-13, "{name} {request:?}, density {index}");
                     }
                 }
             }
-        });
+        }
     }
 
     fn check_molecule(atoms: &[(&str, [f64; 3])], kind: ShellKind, n_irreps: usize) {
@@ -674,14 +739,5 @@ pub(crate) mod tests {
         with_builder(&four_s(), &Symmetry::None, |builder| {
             builder.build(&[density.as_ref()], JkRequest::K);
         });
-    }
-
-    #[test]
-    #[should_panic(expected = "must be over real functions")]
-    fn test_complex_functions_panic() {
-        let molecule = molecule(&N2, 0, 1);
-        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
-        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap());
     }
 }

@@ -202,8 +202,16 @@ impl<'a> Exchange<'a> {
     }
 
     pub(crate) fn into_matrix(self) -> Matrix {
+        self.into_matrix_with_sign(1.0)
+    }
+
+    /// Returns `K` for a density with `D_σλ = sign · D_λσ`, where `sign` is 1 or −1.
+    ///
+    /// The elements are contracted with `D_σλ`, which gives `sign · H`, and the orders with `kl`
+    /// first give `sign · Hᵀ`. So `K = H + sign · Hᵀ` is `sign · (sign · H) + (sign · H)ᵀ`.
+    pub(crate) fn into_matrix_with_sign(self, sign: f64) -> Matrix {
         let n = self.half.nrows();
-        Matrix::from_fn(n, n, |i, j| self.half[(i, j)] + self.half[(j, i)])
+        Matrix::from_fn(n, n, |i, j| self.half[(i, j)] + sign * self.half[(j, i)])
     }
 }
 

@@ -30,6 +30,11 @@ use crate::symmetric::symmetrised;
 /// contracted with them, which costs only time. Leaving them out changes an element of `J` or `K`
 /// by at most the sum of the absolute integrals times the bound: below 1e-13 of the largest density
 /// element for He–H2 in aug-cc-pVTZ, where these sums are up to 32 Eₕ.
+///
+/// Between functions with the angular momenta `m` and `−m` about an axis, the elements are the
+/// differences between two blocks of the density over real functions, whose orbitals come from
+/// separate diagonalisations. They reach about 40 `f64::EPSILON` in the iterations for N2 and O2,
+/// so some of them are contracted.
 const NEGLIGIBLE: f64 = 8.0 * f64::EPSILON;
 
 /// The symmetry-adapted functions in the order in which integrals over them are stored: sorted by
@@ -87,8 +92,14 @@ impl AdaptedFunctions {
     ///
     /// Panics if `density` is not a symmetric matrix over the basis functions.
     pub(crate) fn density(&self, density: MatrixRef<'_>) -> BlockDensity {
-        let density = symmetrised(density, self.rows.len());
-        BlockDensity::new(transformed(&density, &self.rows), &self.irreps)
+        let density = self.transformed_density(density);
+        let largest = density.max_abs();
+        BlockDensity::new(density, &self.irreps, largest)
+    }
+
+    /// As [`density`](Self::density), without looking for irreps that are not connected.
+    pub(crate) fn transformed_density(&self, density: MatrixRef<'_>) -> Matrix {
+        transformed(&symmetrised(density, self.rows.len()), &self.rows)
     }
 
     /// Returns the symmetric matrix `adapted` of an operator over these functions as one over the
@@ -107,11 +118,11 @@ pub(crate) struct BlockDensity {
 }
 
 impl BlockDensity {
-    /// Sets the elements of the symmetric `matrix` between two of the `irreps` to zero if they are
-    /// [`NEGLIGIBLE`].
-    fn new(mut matrix: Matrix, irreps: &[Range<usize>]) -> Self {
+    /// Sets the elements of the `matrix`, which is symmetric or antisymmetric, between two of the
+    /// `irreps` to zero if they are [`NEGLIGIBLE`] compared with `largest`, the largest element of
+    /// the whole density that the matrix is a part of.
+    pub(crate) fn new(mut matrix: Matrix, irreps: &[Range<usize>], largest: f64) -> Self {
         let n = matrix.nrows();
-        let largest = matrix.max_abs();
         // An infinite element has to reach the result, so then nothing but zeros is negligible.
         let negligible = if largest.is_finite() { NEGLIGIBLE * largest } else { 0.0 };
         let connects = irreps.iter().map(|columns| {
@@ -193,13 +204,13 @@ mod tests {
             (20.0 * rounding, true),
             (f64::NAN, true),
         ] {
-            let blocks = BlockDensity::new(density(between), &irreps);
+            let blocks = BlockDensity::new(density(between), &irreps, 3.0);
             assert_eq!(blocks.connects, [[true, connects], [connects, true]], "{between:e}");
             if !connects {
                 assert_eq!(blocks.matrix, density(0.0), "{between:e}");
             }
         }
-        let zero = BlockDensity::new(Matrix::zeros(4, 4), &irreps);
+        let zero = BlockDensity::new(Matrix::zeros(4, 4), &irreps, 0.0);
         assert_eq!(zero.connects, [[false; 2]; 2]);
     }
 }

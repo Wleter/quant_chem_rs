@@ -126,17 +126,19 @@ fn bench_jk_builders(c: &mut Criterion) {
 
 /// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
 /// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`), each also
-/// with the vectors of a Cholesky decomposition.
+/// with the vectors of a Cholesky decomposition. For linear molecules also with integrals over
+/// functions with a definite angular momentum (`axial`).
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
     let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-    // Random orbitals, a fifth of those of each irrep.
+    // Random orbitals, a fifth of those with each label. They are the same for both components of
+    // a degenerate pair, so that the density has the full symmetry of a linear molecule.
     let n = basis.n_functions();
     let mut density = Matrix::zeros(n, n);
-    for (_, functions) in blocks.irreps() {
+    for functions in adapted.blocks().iter().map(|block| block.functions()) {
         let coefficients = |i: usize, a: usize| {
-            let position = functions.iter().position(|&function| function == i);
+            let position = functions.clone().position(|function| function == i);
             position.map_or(0.0, |k| ((k * (a + 1)) as f64 + 0.3 * k as f64).sin())
         };
         let orbitals = adapted.transform() * &Matrix::from_fn(n, functions.len().div_ceil(5), coefficients);
@@ -159,6 +161,10 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     if *symmetry != Symmetry::None {
         builders.push(("blocks", Box::new(BlockJk::new(blocks))));
         builders.push(("vectors/blocks", Box::new(factor_blocks(&adapted))));
+    }
+    if matches!(symmetry, Symmetry::Linear(_)) {
+        let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        builders.push(("axial", Box::new(BlockJk::new(axial))));
     }
     let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
     group.sample_size(20);

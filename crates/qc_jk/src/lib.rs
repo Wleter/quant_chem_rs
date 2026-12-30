@@ -14,6 +14,7 @@
 //! All quantities are in Hartree atomic units.
 
 mod adapted;
+mod axial;
 mod factorized;
 mod factorized_blocks;
 mod in_core;
