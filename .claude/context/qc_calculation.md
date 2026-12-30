@@ -1,4 +1,4 @@
-<!-- synced: c713095 -->
+<!-- synced: a5b409d -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -16,7 +16,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
-  Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. `EriBlocks::compute_axial` for Hartree–Fock, MP2 and RHF-CCSD (M15.5, M15.6), `compute` where `Correlation::needs_real_functions` (CCSD of UHF and ROHF) until these methods take `m`. The plain `EriTensor` and `EriFactors` are not used here.
+  Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. Functions with `m` (`compute_axial`, `cholesky_axial`, `density_fitting_axial`) for Hartree–Fock, MP2 and RHF-CCSD (M15.5–M15.7), real ones where `Correlation::needs_real_functions` (CCSD of UHF and ROHF) until these methods take `m`. The plain `EriTensor` and `EriFactors` are not used here.
   HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from

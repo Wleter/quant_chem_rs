@@ -1,4 +1,4 @@
-<!-- synced: 316576d -->
+<!-- synced: a5b409d -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -27,6 +27,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   unchanged. Traces, the exchange in `norm` and orbital energies go by position, because an orbital and its conjugate have the same one.
 - `BlockPairIntegrals` with `m`: stored is `(ac̄|bd̄) ± (ad̄|bc̄)` for the pairs `ab`, `cd`, symmetric matrices as for real functions. The callback of `for_each_pair` gives `(ac|b̄d̄)`, so `add` replaces `b` and `c` by their
   conjugates. This needs the same radial parts for `±m`; for D68 (M15.8) the callback has to give the integrals over the right functions. In `add_sums` the pairs `ij` have the same product of irreps as `ab`, not the inverse.
+- Vectors over `χ_m` (M15.7): `for_each_factor_pair` computes the products `M ≥ 0` if the sets are self-conjugate and calls `add` for the conjugate pair too. That is allowed because irreps are sorted by `|m|` first, so `b ≥ d` holds for the conjugates.
 - Possible: the parts of `d` in `for_each_block_pair` separate `m` from `−m`, so the first half of the transformation is not stored once for `±M`. Parts with both would save up to half of it.
 
 - Letters give the space: `i`–`n` occupied, `a`–`h` empty. Two indices of a pair in the same space are always antisymmetric.
@@ -76,6 +77,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 - Orbitals with `m` (M15.6): energy and norms over three updates from irregular orbitals vs. one block (1e-11), ladder vs. the plain contraction element by element (1e-12) and for every budget, tilted CO and N2 with irreps lacking occupied or empty
   orbitals; whole energies vs. plain from the same orbitals (1e-11, equal iterations), N2 (both kinds) and CO, tilted, frozen core both ways, and PySCF (1e-9).
+  The same with vectors: three updates (1e-10), ladder (1e-12), fitted energies vs. plain fitted (1e-11), Cholesky for N2 within twice the threshold.
 
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
 - `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `UCCSD`, projected over spin orbitals with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
@@ -120,7 +122,10 @@ M15.6, RHF, exact, parities → `m`, 1 thread, 2026-12-30, load ~3. Setup: crite
 | N2, cc-pVDZ | 8 → 10 | 2.0 → 1.8 ms | 2.13 → 2.33 ms | 0.034 → 0.035 ms | 0.58 → 0.41 MB |
 | N2, aug-cc-pVTZ | 8 → 14 | 100 → 45 ms | 16.8 → 12.0 ms | 1.63 → 0.77 ms | 51.7 → 26.6 MB |
 
-Setup + 5 iterations: 12.8 → 11.2, 14.1 → 16.6, 198 → 137 ms. Profiles of these (SCF and integrals of the benchmark included): `add_strided`, `add_run` and finding the sub-blocks (`locate`, `for_each_sub_block`, `decompose`) take
+M15.7, the same with Cholesky vectors (1e-6), parities → `m`, load 6–13 from other programs. Fastest samples of 3 rounds, setup: He2 4.5 → 3.1, N2 cc-pVDZ 1.41 → 1.33 ms; setup + 5 iterations: 9.1 → 8.2, 12.5 → 13.2 ms.
+N2 aug-cc-pVTZ (criterion medians, one run): 74.6 → 33.1 and 165 → 105 ms. Code before against after for the same functions, both builds in turns: 0.86–1.07.
+
+Exact integrals again, setup + 5 iterations: 12.8 → 11.2, 14.1 → 16.6, 198 → 137 ms. Profiles of these (SCF and integrals of the benchmark included): `add_strided`, `add_run` and finding the sub-blocks (`locate`, `for_each_sub_block`, `decompose`) take
 more than the matrix products, so the reordered copies limited the iterations; the two largest are gone since (table above), and finding the sub-blocks is faster (`qc_tensor.md`).
 Real functions against 8836b44: He–H2, N2 0.97–1.00; H–H2 RCCSD and spin orbitals 1.02–1.13 in one comparison, best of three more runs of the latter 1.01–1.04, within the spread (up to 1.18).
 

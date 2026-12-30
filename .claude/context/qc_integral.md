@@ -1,4 +1,4 @@
-<!-- synced: 89c6875 -->
+<!-- synced: a5b409d -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -91,7 +91,9 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `EriBlocks::compute_axial` (M15.2, D64): over `χ_±m = (c ± i s)/√2`, `χ_m` with the index of `c`, `χ_−m` with that of `s` (as `SymmetryLabel::axial_irrep`), everything else shared (`FunctionKind`). The triangle element of `pq`, `rs`
   is `[pq|r̄s̄]`; only products with `M ≥ 0` (`product <= product.inverse()`, no special case for real functions), `FunctionPairs::position` is `None` for `M < 0`. `PairMap` has `R` (`M = 0`) or `√2 R`, the real part of the product.
   For `M = 0` the imaginary part vanishes as a function though not by its coefficients, because `c` and `s` have the same radial part. Not used: the kernel still computes products `cs`, which enter nothing; for `M = 0` the pairs
-  `(m_a, −m_b)` and `(−m_a, m_b)` are equal and both stored. Vectors (`EriFactorBlocks`) use `FunctionKind::Real` until M15.7.
+  `(m_a, −m_b)` and `(−m_a, m_b)` are equal and both stored.
+- `EriFactorBlocks::cholesky_axial`, `density_fitting_axial` (M15.7): the same decomposition and fit per product `M ≥ 0`, `(pq|r̄s̄) ≈ Σ_P L_pq,P L_rs,P`, real vectors, those for `−M` are `L_p̄q̄,P = L_pq,P` and not stored. Fitting: the real part `R` only
+  meets auxiliary functions that go as `cos(Mφ)`, so those with `sin(Mφ)` are left out. `n_vectors` counts vectors with `M > 0` twice, so it is comparable to the number without symmetry (equal for fitting).
 - `EriFactorBlocks`: with an inversion centre, several pairs of groups share adapted pairs. A `PairSet` has all that do (found from the targets of the `PairMap`s, so also if the groups of the two atoms are cut
   differently) and is the unit of candidates, negligible test (largest residual diagonal of the adapted pairs of the set, per product `g`) and fitting batches. Cholesky: candidate sets by the largest diagonal
   over all `g`, `BATCH_COLUMNS` counts all `g`, the smallest pivot is relative to the largest diagonal of each `g`. As a ket for functions of one irrep, a member and its image under the inversion give equal integrals, so
@@ -146,6 +148,9 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   bytes and releases them on drop, one byte short gives `ExceedsBudget`.
 - `EriBlocks` (τ = 0) vs. `EriTensor` transformed with `U`, all elements, below 2e-14 (tested): N2, tilted N2 and CO, H2O (plane, none), cc-pVDZ, both kinds; CO2, tilted HNO, two atoms up to f with groups that have no image, spherical. Zero by symmetry
   exactly. Counts of quartets by hand for two s shells, their sum = all quartets. Documented order; one irrep equals `EriTensor` to 1e-15; screening errors below 4τ on two H2 far apart; budget exact.
+- `cholesky_axial`, `density_fitting_axial`: errors of all integrals below the threshold, vs. `compute_axial`, and fitted integrals vs. the plain ones transformed with the complex coefficients, same systems as for real functions.
+- Energies with Cholesky vectors scatter around the threshold τ for every choice of functions, because other vectors are chosen. HF errors in τ, rms over ten thresholds 1e-3..3e-8, cc-pVDZ (2026-12-30), no symmetry / parities / `m`:
+  N2 0.7 / 1.5 / 1.5, N2 at 4 bohr (septet) 0.4 / 1.1 / 1.5, CO 0.3 / 0.3 / 0.5, NO⁻ 0.7 / 0.7 / 0.6, OH⁻ 0.4 / 0.8 / 0.4, O2 0.7 / 1.4 / 3.0 (largest 6.2). No systematic loss with `m`; O2 is the worst case seen.
 - `compute_axial` on the same systems (10 irreps D∞h, 5 C∞v, 14 with f): vs. `EriTensor` transformed with the complex coefficients, all elements and imaginary parts below 2e-14 (tested); order, triangles, screening as above.
 - `EriFactors::cholesky` vs. `EriTensor` (τ = 0), every element below the threshold: two atoms with s, p, d and general contractions 2.5 and 14 bohr
   apart, 1e-2 to 1e-11; mixed kinds up to g, 1e-3 to 1e-9; repeated functions add no vectors; budget exact.
@@ -228,6 +233,7 @@ slower (20 and 160 ms), see the todo entry on faer's threads. Not profiled. Poss
 | N2 cc-pVDZ | 12.8 / 13.8 / 8.8 | 0.66 → 0.09 |
 
 `compute_axial` (2026-12-30, same machine, load 5–7), real / axial: He2 12.4–12.8 / 12.4–13.3 ms, 0.625 → 0.300 MB; N2 9.8–10.9 / 10.5–10.6 ms, 0.092 → 0.047 MB.
+Vectors, parities → `m` (2026-12-30, load ~8, two runs, median): Cholesky 1e-6 He2 16.0 → 16.7 ms, 0.361 → 0.156 MB, N2 23.4 → 26.6 ms, 0.093 → 0.043 MB; fitting (AutoAux) He2 8.4 → 7.1 ms, 0.206 → 0.103 MB, N2 8.2 → 7.2 ms, 0.102 → 0.054 MB.
 He2 and N2 from 2026-12-30, load 3–5 (M14.10); with all quartets their blocks took 19.0 and 14.0 ms. In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
 frame, where they are the standard ones; not done.
 

@@ -1,4 +1,4 @@
-<!-- synced: debffd0 -->
+<!-- synced: a5b409d -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -29,7 +29,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   One-electron matrices as `Cᵀ F C` are then right within an irrep only; between `m` and `−m` they are not zero.
 - Tensors over such orbitals are `(pq|r̄s̄)`, columns with inverse spaces. `BlockHalfTransformed` doesn't need the conjugates in the sets (D68, sets lacking some). If the sets have them with exactly equal coefficients
   (`is_self_conjugate`), `±M` is stored once in the first half, and in the second half `−M` is copied from `M`. Mixed cases (only bra or only ket) work too.
-- `TransformedVectors` and `transform_factors` are for real functions only until M15.7.
+- `TransformedVectors` and `transform_factors` over `χ_m` (M15.7): `B_pq,P` for `M` and `−M`; stored once if the sets are self-conjugate, then `of_product(−M)` gives the stored vectors with the places of the conjugate pairs
+  (`StoredVectors::pairs`). Otherwise both are transformed from the vectors for `M`. `for_each_matrix` computes the matrices with `M ≥ 0` and copies the others, for exact integrals and vectors.
 
 - The pair `kl` is transformed first, for each packed pair `ij`, then `ij` for each `rs`: the result of the second half is then contiguous in `Tensor4`.
 - `unpack_symmetric` puts the batch index between the two function indices, so each half is two matrix products per batch, without a loop over pairs.

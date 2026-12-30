@@ -1,4 +1,4 @@
-<!-- synced: 8836b44 -->
+<!-- synced: a5b409d -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -41,12 +41,15 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - Blocks vs. plain from the same orbitals (1e-12): H2O, OH, O2 (8 irreps), one block; UHF, ROHF, RHF; cores none, canonical, rotated. Parts by the budget (1e-14), down to one `j`.
 - Orbitals with `m` vs. plain from the same orbitals (1e-12): tilted N2 (both kinds), CO, tilted triplet O2; UHF, ROHF, RHF; three cores; parts by the budget down to one `j`, which separate `m` from `−m` (1e-13).
+- Fitted vectors over `χ_m` vs. plain fitted from the same orbitals (1e-11), the systems of the exact ones. Cholesky for O2 within 3 times the threshold (parities within it), see the scatter in `qc_integral.md`.
 - Vectors in blocks (M14.7b): fitted as above, one block and with symmetry; Cholesky both spin parts within the threshold of the exact ones.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
 
 Parities → `m` (M15.5), RHF, exact, 2026-12-30, load 3–6, lowest median of 3 runs, µs: He2 aug-cc-pVTZ 464 → 325, N2 cc-pVDZ 304 → 238. Real functions as fast as at debffd0 (0.92–0.94, within the spread). The gain is smaller than that of the transformation alone; not profiled, probably the many small sub-blocks of the energy sum.
+
+Vectors (Cholesky 1e-6), parities → `m` (M15.7, 2026-12-30, load 6–13, fastest samples of 5 rounds): He2 aug-cc-pVTZ 166 → 154, N2 cc-pVDZ 177 → 171 µs. Before against after for the same functions 0.89–1.10, within the noise.
 
 M14.7b, criterion, vectors only (Cholesky 1e-6), 2026-12-30, load 2–4, `EriFactors` / `EriFactorBlocks`: He–H2 2.89 / 1.50 ms, He2 0.89 / 0.15, N2 0.45 / 0.15; one block: 1 water RHF 0.248 / 0.252, UHF 0.833 / 0.885, 3 waters 23.4 / 19.6 and 92 / 70 ms.
 
