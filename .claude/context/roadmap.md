@@ -118,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–3 of 10 done; before M12 |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–4 of 10 done; before M12 |
 
 ---
 
@@ -175,7 +175,8 @@ Current milestone (author), before M12.
   2. [x] `EriBlocks` over `χ_m`: `EriBlocks::compute_axial` beside `compute` until all methods use it, then it takes its place for linear molecules (D65). `BlockHalfTransformed` refuses such integrals
      (`has_real_functions`) until 4. (done: 89c6875)
   3. [x] J/K from them, any symmetric density. Used by Hartree–Fock without correlation: integrals half as large, J/K as fast as before. (done: 4b2cff5)
-  4. [ ] Orbitals with `m`, frozen core, transformation to orbitals.
+  4. [x] Orbitals with `m`, frozen core, transformation to orbitals. `OrbitalSet` keeps the irrep with `m` of every real orbital, `BlockSource::arranged` turns it into what the integrals need, so MP2 and CCSD
+     get `m` by getting `EriBlocks::compute_axial`. The transformation is already general for D68 (tested). (done: debffd0)
   5. [ ] MP2: first complete energies.
   6. [ ] Closed-shell CCSD with its ladder. Benchmark, then the author decides whether to continue and D67.
   7. [ ] Cholesky and fitted vectors, their J/K and transformation.

@@ -1,4 +1,4 @@
-<!-- synced: 1e012e8 -->
+<!-- synced: debffd0 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -24,6 +24,13 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 
 ## Conventions and invariants
 
+- Orbitals with `m` (M15.4, D64): `OrbitalSet`s of a solution are real, but have the irreps with `m` (`axial_irrep`), so rotations are per label and σ and δ don't mix. `BlockSource::arranged` converts them: irreps of real
+  functions, or `±m`, where both orbitals of a pair get the coefficients of the x function (`√2 Re ψ`). It panics if a pair is incomplete or its energies differ by more than 1e-6 Eₕ. Never pass sets that are not arranged to blocks.
+  One-electron matrices as `Cᵀ F C` are then right within an irrep only; between `m` and `−m` they are not zero.
+- Tensors over such orbitals are `(pq|r̄s̄)`, columns with inverse spaces. `BlockHalfTransformed` doesn't need the conjugates in the sets (D68, sets lacking some). If the sets have them with exactly equal coefficients
+  (`is_self_conjugate`), `±M` is stored once in the first half, and in the second half `−M` is copied from `M`. Mixed cases (only bra or only ket) work too.
+- `TransformedVectors` and `transform_factors` are for real functions only until M15.7.
+
 - The pair `kl` is transformed first, for each packed pair `ij`, then `ij` for each `rs`: the result of the second half is then contiguous in `Tensor4`.
 - `unpack_symmetric` puts the batch index between the two function indices, so each half is two matrix products per batch, without a loop over pairs.
 - The half-transformed integrals fill what the budget has left, for as many orbitals `s` as fit; each part repeats the whole first half.
@@ -44,6 +51,9 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   ascending energy, not grouped by irrep; only irreps are kept, not labels (σ and δ of one irrep may mix if degenerate).
 
 ## Verification
+
+- `m`: `(pq|r̄s̄)` against complex sums over real integrals from `EriTensor` (2e-12, imaginary parts below 1e-12): CO, tilted N2 (both kinds); also with different orbitals for `±m` in bra, ket or both, and sets without some conjugates;
+  exact memory of the first half.
 
 - Irreps: tilted N2 (both separations) and tilted triplet O2 (semi-canonical, common, with and without core) against no symmetry: energies 1e-9, projectors 1e-8, no overlap with SCF orbitals of other irreps (1e-12);
   K⁺ with irreps that are completely in the core. `(pq|rs)` over all orbitals of H2O, HCN and tilted N2 (2, 4, 8 irreps): below 1e-12 unless the product of irreps is the identity, and then the largest of each combination is above 1e-3.
@@ -71,5 +81,7 @@ Batches of 8, 16 and 32 pairs are equal within the noise; 64 and 256 are up to 1
 | He2, aug-cc-pVTZ | 4.0 / 3.9 / 0.42 | 4.8 / 4.9 / 0.53 |
 | N2, cc-pVDZ | 1.09 / 1.08 / 0.18 | 1.33 / 1.25 / 0.24 |
 | H2O plane, cc-pVDZ | 0.48 / 0.45 / 0.25 | 0.64 / 0.62 / 0.34 |
+
+Parities → `m` (M15.4, 2026-12-30, load 5–12 and falling), µs: He2 aug-cc-pVTZ `(ia|jb)` 559 → 297, `(ab|ip)` 701 → 506; N2 cc-pVDZ 223 → 154, 295 → 253. Real functions as fast as at 4b2cff5 (within 1–4 %, 8 interleaved runs).
 
 He–H2: gathering, unpacking and copying take more time than the matrix products, and their data only halve with 2 irreps.
