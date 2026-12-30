@@ -96,6 +96,8 @@ changes are noted as `Deviation: <what and why>`.
 | D57 | Symmetry used for blocks | M14 | decided: parities of real orbitals, prepared for `m` of complex ones, which is wanted later with high priority (2026-12-29) |
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 | D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
+| D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors decided after M15.6 (2026-12-30) |
+| D68 | Π states with `m = ±1`: input entry, default, correlated methods | M15.10 | open |
 
 | Milestone | Status |
 |-----------|--------|
@@ -116,12 +118,13 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), next, not started; before M12 |
 
 ---
 
 ## Milestones
 
-M0–M8, M10, M11 and M14 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M8, M10, M11 and M14 are in `roadmap_done.md`; M15 is next, the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M9 Performance pass for HF
@@ -136,6 +139,47 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 1. Counterpoise-corrected interaction energies from a dimer definition (ghost atoms).
 2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
    Verification: He2 or Ar2 interaction energies vs. literature.
+
+### M15 Symmetry blocks by `m` for linear molecules (F18) — agreed 2026-12-30; D57 B, D64–D68
+Next milestone (author), before M12. Not started.
+- **Goal:** the same energies for linear molecules with smaller blocks than the parities of M14, for exact integrals, vectors, MP2 and all CCSD codes; exact `Λ` in the amplitudes. Planar molecules and those
+  without symmetry keep their blocks, by the same code with `m = 0`. New input only for D66. Left out: `Ω`, general groups, (T).
+- **Idea (D64):** `χ_±m = (c_m ± i s_m)/√2` from the cosine and sine type functions, `χ_0` real, so `χ_m* = χ_−m`. All tensors are without conjugation, `[pq|rs] = ∫∫ p q r s / r₁₂`, amplitudes likewise. They are the present
+  real tensors in other coordinates: real numbers, all swaps of indices kept, equations unchanged. The only new rule: in a sum over an orbital, `m` in one tensor meets `−m` in the other. Nonzero only if all `m` add up to 0
+  (and g/u to g). Elements don't change under `m → −m` of all indices. This needs the same radial coefficients for `+m` and `−m`, i.e. densities with full axial symmetry.
+- **Probe** 2026-12-30 (`quant_chem_rs_testing/m15/axial_probe.py`, PySCF integrals): N2 cc-pVDZ swaps `[pq|rs] = [qp|rs] = [rs|pq]` 2e-13, forbidden elements 5e-15, `m → −m` 6e-17; with conjugation the first swap fails by 0.1.
+  Doubles equations with ladders and a part of the ring terms, same code for both orbitals: energies equal to 3e-16. Counts, parities against `m` (no times measured):
+
+  | | irreps | ladder operations | same, `±M` once | `(vv\|vv)` | same, `±M` once | integrals over functions, `±M` once |
+  |---|---|---|---|---|---|---|
+  | N2 cc-pVDZ | 8 → 10 | 1.79 | 2.14 | 1.50 | 2.23 | 1.94 |
+  | He2 aug-cc-pVTZ | 8 → 10 | 1.72 | 1.72 | 1.46 | 2.15 | 2.08 |
+  | N2 aug-cc-pVTZ | 8 → 14 | 2.43 | 3.00 | 1.92 | 3.04 | 2.89 |
+  | CO aug-cc-pVTZ | 4 → 7 | 2.43 | 2.99 | 1.92 | 3.04 | 2.89 |
+- **Shared and changed:**
+  - `Irrep`: `m` beside the signs (then only g/u); products add `m`, `inverse` negates it. Order by `|m|`, so that the identity stays first. `SymmetryLabel::irrep` of a real function stays; `πux` alone has no `m`.
+  - `qc_tensor`: a summed block is matched with that of the inverse irrep, not with the one at the same position (`check_space`, `IndexSpace::inverse`). Orbitals of `m` and `−m` have to be in the same order.
+  - `EriBlocks`, `EriFactorBlocks`: same kernel and packing `p ≥ q`. A product `χ_p χ_q` with `M ≠ 0` has a real part `R` (from `cc` and `ss`) and an imaginary one `I` (`cs`, `sc`), and `(R|R') = (I|I')`, so
+    `[pq|r̄s̄] = 2 (R|R')`: `PairMap` needs only `R`, with factors `√2` (`M = 0`: `R` is all, factor 1). Triangles for `M ≥ 0` between pairs `pq` and the conjugates of `rs`. The counts of M14.10 stay valid.
+  - `BlockJk`, `FactorizedBlockJk`: SCF matrices stay real, the block of `±m` is that of the x functions. Densities without axial symmetry (stability analysis) are split into the parts even and odd under the reflection; each is
+    real in the functions `χ`, up to a common `i`.
+  - `OrbitalSet`, frozen core: a pair πx, πy becomes `±m`, both columns with the coefficients of the x function (signs of y are arbitrary). Rotations for `m ≥ 0`, copied to `−m`; σ and δ then don't mix.
+  - MP2, CCSD: contractions stay as written. To adapt: traces (`subtract_trace`, `add_trace`), order of the pairs `cd` in `block_ladder` (the conjugate of a stored pair can be stored the other way round, a sign for antisymmetric pairs),
+    sums over pairs of energies, `projection` of RCCSD (an open orbital as hole and particle). Plain scalar products of amplitudes stay right because of `m → −m`.
+- **Risk:** small blocks. He2 has 46 functions in 10 irreps, overhead may cancel the gain; N2 and CO in large basis sets should gain most.
+- **Verification:** against `EriTensor` transformed, plane and no symmetry (1e-10 Eₕ, Cholesky within its threshold, D62), PySCF (1e-9); tilted molecules, both kinds of functions, ³Σ⁻ states with a half-filled pair (O2).
+  Benchmarks He2, N2, CO, in small and large basis sets; He–H2 and water must not get slower.
+- **Increments** (calculations switch from parities to `m` for a method when it is finished, as in M14):
+  1. [ ] `Irrep` with `m`; conjugate blocks in the contractions of `qc_tensor`.
+  2. [ ] `EriBlocks` over `χ_m`.
+  3. [ ] J/K from them, any symmetric density.
+  4. [ ] Orbitals with `m`, frozen core, transformation to orbitals.
+  5. [ ] MP2: first complete energies.
+  6. [ ] Closed-shell CCSD with its ladder. Benchmark, then the author decides whether to continue and D67.
+  7. [ ] Cholesky and fitted vectors, their J/K and transformation.
+  8. [ ] UHF and ROHF-UCCSD.
+  9. [ ] RCCSD.
+  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66). Needs D68 first.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry

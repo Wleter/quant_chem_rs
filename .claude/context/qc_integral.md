@@ -88,7 +88,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
   `add_block` adds `Cᵀ B C`. Order: functions by irrep, pairs by product of irreps, then by irrep of `p`; rectangles `q` fastest, triangles if both irreps are equal. One irrep = order of `EriTensor`.
   The inversion gives a quartet and its image the same part of every integral that doesn't vanish, so one of them counts twice (`PairImages::quartet_count`, M14.10), at most half of the quartets saved. Pairs whose
   image is cut into other groups have none and count once. No other operation of a linear or planar molecule moves a shell.
-  Storing only `p ≥ q` relies on real functions, to be redone for `m` (D57).
+  Storing only `p ≥ q` stays right for `m`, because integrals are without conjugation (D64).
 - `EriFactorBlocks`: with an inversion centre, several pairs of groups share adapted pairs. A `PairSet` has all that do (found from the targets of the `PairMap`s, so also if the groups of the two atoms are cut
   differently) and is the unit of candidates, negligible test (largest residual diagonal of the adapted pairs of the set, per product `g`) and fitting batches. Cholesky: candidate sets by the largest diagonal
   over all `g`, `BATCH_COLUMNS` counts all `g`, the smallest pivot is relative to the largest diagonal of each `g`. As a ket for functions of one irrep, a member and its image under the inversion give equal integrals, so

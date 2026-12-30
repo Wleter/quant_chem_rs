@@ -55,8 +55,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   Products and eigensolver measured on an idle machine 2026-12-27, results in roadmap D15. Left: a full SCF, the Coulomb build and `InCoreJk`; then a size limit
   for threads in `qc_matrix`, as part of the selectable level of parallelism (D15, M9). (added: 1cd1005)
 
-- [ ] **HIGH PRIORITY, workspace** — symmetry blocks by `m` of complex orbitals `e^{imφ}` for linear molecules (author, 2026-12-29; roadmap D57 B), after M14. About half the
-  ladder operations and memory of the parities, exact `Λ` in correlated states, needed for `Ω`. (added: 4bca9e8)
 - [ ] **workspace** — general point groups (D2h subgroups) for molecules beyond diatomics and
   atom + diatom (author, 2026-12-16; roadmap D13). (added: a309e41)
 

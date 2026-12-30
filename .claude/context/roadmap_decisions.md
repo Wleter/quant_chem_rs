@@ -406,7 +406,7 @@ B is wanted later with high priority (todo list), so nothing outside the irrep t
 - **B.** `m` itself, with complex orbitals `e^{imφ}`; `m` adds up. Only for linear molecules, planar ones need A in any case. Integrals stay real.
   - For: smaller blocks, B against A (`m11_17/axial.py`, aug-cc-pVTZ, products only): ladder operations 1.7 (He2), 2.1 (heavy + He), 2.4 (N2) times fewer, memory 1.4, 1.7, 1.9 times less; blocks `M` and `−M`
     are related, up to 2 more. Amplitudes and later excited states carry the exact `Λ` (in A σ and one δ component share an irrep), πx = πy exactly; `Ω` with spin-orbit coupling (D27) needs `m`.
-  - Against: `(pq|rs) ≠ (qp|rs)`, only `(pq|rs) = (rs|pq) = (qp|sr)` remain, so every place where the equations and the packed integrals swap one pair has to be redone. The ladder over pairs still works.
+  - With conjugated `p`, `r` the swap `(pq|rs) = (qp|rs)` is lost; without conjugation it stays (D64). Now planned as M15.
 ### D58 Which CCSD codes get blocks — decided: all (author, 2026-12-29)
 Closed shell, RCCSD, then UHF and ROHF-UCCSD, the default for open shells. Rejected: a dense spin-orbital code as an independent check.
 ### D59 Where the integrals become blocks — decided: everywhere (author, 2026-12-29)
@@ -422,6 +422,23 @@ Rejected: vectors as before M14, which mix irreps, so no gain in memory. Density
 ### D63 Orders of `(bd|kc)` in blocks — decided: three, unless there is a substantial downside (author, 2026-12-29)
 Divided `(d|akc)` for sums with `t_i^d`, by pairs for the sum over `kd` in `F_bc`, and `cdkb` for sums over `cd`: no copies in an iteration, for `o V³` more numbers (divided by the irreps).
 Report memory and time in M14.6. The alternative was without the pair order.
+
+### D64–D67 Blocks by `m` (M15) — decided (author, 2026-12-30)
+- **D64 Convention** — decided: integrals and amplitudes without complex conjugation, details in M15. Rejected: the usual form with conjugated `p` and `r`, which loses `(pq|rs) = (qp|rs)`, so packed integrals and equations would have to be redone.
+- **D65 When `m` is used** — decided: always for linear symmetry, no input entry. Rejected: selectable, two paths for the same molecules.
+- **D66 Open-shell Π states** — decided: an option, real πx/πy with the plane as now, or `m = ±1`. Claude had recommended only πx/πy for now. Consequences: D68.
+- **D67 `±M` stored once for tensors over orbitals too** — decided: to be decided after the benchmark of M15.6. Up to 1.6 times less memory, but every contraction changes. Integrals over functions and vectors have it from the start.
+
+### D68 Π states with `m = ±1` — open, before M15.10
+A single electron in `χ_+1` has a density with axial symmetry, so the full linear symmetry and `Λ` are kept, unlike with πx. It is another Hartree–Fock solution, whose energy can differ from that with πx.
+- **The problem:** exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m`, and the orbitals `+m` and `−m` get different radial parts. The conjugate of an orbital is then no orbital, and what D64 rests on fails for
+  tensors over orbitals: `[pq|rs]` of orbitals and their conjugates loses the swap of one pair, and `m → −m` is no symmetry. Integrals over functions, J/K and the SCF in blocks of `m` are not affected (J/K needs `D_+m ≠ D_−m`).
+- **Options for the orbitals:**
+  - **A.** Different orbitals for `+m` and `−m`, the true UHF/ROHF solution. MP2 and CCSD then need equations without the swap, a large rework, or are not offered for it.
+  - **B.** The same radial parts, with `F` averaged over `±m`. All of M15 works unchanged, but the energy is not the lowest one of its kind, orbitals don't fulfil the Hartree–Fock equations exactly
+    (singles in MP2 and CCSD as for ROHF).
+  - Not evaluated numerically yet: energies of πx, A and B for OH and NO, with CCSD where possible. Do this before asking.
+- **Also open:** name and place of the input entry, and its default (πx/πy keeps present results).
 
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
