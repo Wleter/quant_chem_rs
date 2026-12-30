@@ -26,6 +26,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
     TransformedVectors,
 };
+use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
@@ -108,28 +109,50 @@ impl<'a> OrbitalSpaces<'a> {
             self.budget,
         )
     }
+}
 
-    /// Subtracts `Σ_k Y_kbkc` from the element `bc` of `target`, for `y` in the order `ia|kc` and
-    /// `target` in the order `b|c`.
-    pub(crate) fn subtract_trace(&self, target: &mut BlockTensor, y: &BlockTensor) {
-        target.for_each_sub_block_mut(|target| {
-            let (&[b_irrep, c_irrep], &[n_b, n_c]) = (&target.irreps[..], &target.dims[..]) else {
-                panic!("the target has two indices")
-            };
-            // The orbital k of the rows and its conjugate in the columns have the same position.
-            for k_irrep in 0..self.occupied.blocks().len() {
-                let y = y.sub_block(&[k_irrep, b_irrep, k_irrep, c_irrep]);
-                for c in 0..n_c {
-                    for k in 0..y.dims[0] {
-                        for b in 0..n_b {
-                            let position = k * (y.strides[0] + y.strides[2]) + b * y.strides[1] + c * y.strides[3];
-                            target.values[b * target.strides[0] + c * target.strides[1]] -= y.values[position];
-                        }
+/// Adds `factor · Σ_k source` to `target`. Each tensor is given with the names of its indices,
+/// two for `target`, and two more for `source` that are both the summed index, as in `"kbkc"`.
+pub(crate) fn add_trace(
+    (target, labels): (&mut BlockTensor, &str),
+    factor: f64,
+    (source, source_labels): (&BlockTensor, &str),
+) {
+    let spaces: Vec<&IndexSpace> = source.spaces().collect();
+    let find = |space: usize, irrep: Irrep| {
+        let position = spaces[space].blocks().iter().position(|&(other, _)| other == irrep);
+        position.expect("both tensors have the same irreps")
+    };
+    let free: Vec<usize> = labels
+        .chars()
+        .map(|label| source_labels.find(label).expect("the source has the indices of the target"))
+        .collect();
+    let summed: Vec<usize> = (0..spaces.len()).filter(|index| !free.contains(index)).collect();
+    let (&[row, column], &[first, second]) = (&free[..], &summed[..]) else {
+        panic!("a trace of {source_labels:?} can't have the indices {labels:?}")
+    };
+    let target_spaces: Vec<IndexSpace> = target.spaces().cloned().collect();
+    target.for_each_sub_block_mut(|target| {
+        let mut irreps = [0; 4];
+        for (index, (space, &irrep)) in [row, column].into_iter().zip(target_spaces.iter().zip(&target.irreps)) {
+            irreps[index] = find(index, space.blocks()[irrep].0);
+        }
+        for (number, &(irrep, dim)) in spaces[first].blocks().iter().enumerate() {
+            // An orbital meets its conjugate.
+            irreps[first] = number;
+            irreps[second] = find(second, irrep.inverse());
+            let source = source.sub_block(&irreps);
+            for c in 0..target.dims[1] {
+                for k in 0..dim {
+                    let start = k * (source.strides[first] + source.strides[second]) + c * source.strides[column];
+                    for r in 0..target.dims[0] {
+                        target.values[r * target.strides[0] + c * target.strides[1]] +=
+                            factor * source.values[start + r * source.strides[row]];
                     }
                 }
             }
-        });
-    }
+        }
+    });
 }
 
 /// Returns the number of orbitals before those of each irrep, for the rows and for the columns of a
@@ -215,10 +238,11 @@ pub(crate) struct BlockIntegrals {
     pub(crate) ovov: BlockTensor,
     /// `(kd|lc)` in the order `kc|ld`.
     pub(crate) ovov_exchanged: BlockTensor,
-    /// `(bd|kc)` in the order `bd|kc`, for sums over `kc`.
-    pub(crate) vvov: BlockTensor,
-    /// `(bd|kc)` in the order `d|bkc`, `None` if that is the order of the elements of `vvov`.
-    vvov_divided: Option<BlockTensor>,
+    /// `(bd|kc)` in the order `bdk|c`, for sums over `c`.
+    pub(crate) vvov_by_last: BlockTensor,
+    /// `(bd|kc)` in the order `d|bkc`, for sums over `d`. `None` if the elements of `vvov_by_last`
+    /// have the same order.
+    vvov_by_first: Option<BlockTensor>,
     /// `(bd|kc)` in the order `cd|kb`, for sums over `cd`.
     pub(crate) vvov_exchanged: BlockTensor,
     /// `(ac|bd)`
@@ -262,15 +286,18 @@ impl BlockIntegrals {
         } = by_pairs;
         // With a single irrep of the empty orbitals the elements have the same order for every
         // division into rows and columns, and (bd|kc) = (db|kc).
-        let vvov_divided = if spaces.empty.blocks().len() > 1 {
-            let mut divided = spaces.tensor("d|bkc")?;
-            add_block_permuted(divided.labelled_mut("dbkc"), 1.0, vvov.labelled("bdkc"));
-            Some(divided)
+        let (vvov_by_last, vvov_by_first) = if spaces.empty.blocks().len() > 1 {
+            let mut by_last = spaces.tensor("bdk|c")?;
+            add_block_permuted(by_last.labelled_mut("bdkc"), 1.0, vvov.labelled("bdkc"));
+            drop(vvov);
+            let mut by_first = spaces.tensor("d|bkc")?;
+            add_block_permuted(by_first.labelled_mut("dbkc"), 1.0, by_last.labelled("bdkc"));
+            (by_last, Some(by_first))
         } else {
-            None
+            (vvov, None)
         };
         let mut vvov_exchanged = spaces.tensor("cd|kb")?;
-        add_block_permuted(vvov_exchanged.labelled_mut("cdkb"), 1.0, vvov.labelled("bdkc"));
+        add_block_permuted(vvov_exchanged.labelled_mut("cdkb"), 1.0, vvov_by_last.labelled("bdkc"));
         let mut ovov_exchanged = spaces.tensor("kc|ld")?;
         add_block_permuted(ovov_exchanged.labelled_mut("kcld"), 1.0, ovov.labelled("kdlc"));
         Ok(Self {
@@ -279,16 +306,16 @@ impl BlockIntegrals {
             vvoo,
             ovov,
             ovov_exchanged,
-            vvov,
-            vvov_divided,
+            vvov_by_last,
+            vvov_by_first,
             vvov_exchanged,
             vvvv,
         })
     }
 
     /// Returns `(bd|kc)` in the order `dbkc`, for sums over `d`.
-    pub(crate) fn vvov_divided(&self) -> &BlockTensor {
-        self.vvov_divided.as_ref().unwrap_or(&self.vvov)
+    pub(crate) fn vvov_by_first(&self) -> &BlockTensor {
+        self.vvov_by_first.as_ref().unwrap_or(&self.vvov_by_last)
     }
 }
 
@@ -653,8 +680,8 @@ pub(crate) mod tests {
                     (&integrals.vvoo, "acki"),
                     (&integrals.ovov, "kcld"),
                     (&integrals.ovov_exchanged, "kcld"),
-                    (&integrals.vvov, "bdkc"),
-                    (integrals.vvov_divided(), "dbkc"),
+                    (&integrals.vvov_by_last, "bdkc"),
+                    (integrals.vvov_by_first(), "dbkc"),
                     (&integrals.vvov_exchanged, "cdkb"),
                 ]
                 .map(|(tensor, labels)| spaces.all_elements(tensor, labels))

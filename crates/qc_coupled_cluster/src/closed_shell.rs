@@ -38,6 +38,7 @@ use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
     PURPOSE,
+    add_trace,
     divide_by_energies,
 };
 
@@ -210,7 +211,7 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     ///
     /// The changed integrals over three and four empty orbitals are not computed. Their parts are
     /// multiplied with the amplitudes one by one, and those with the same integrals are collected
-    /// in `τ_ij^ab = t_ij^ab + t_i^a t_j^b`, `Y_iakc` and `Z_kbij`.
+    /// in `τ_ij^ab = t_ij^ab + t_i^a t_j^b`, `X_acki`, `Y_iakc` and `Z_kbij`.
     ///
     /// Quantities with two occupied and two empty orbitals are matrices with the pairs `ia` and
     /// `jb` as far as possible, because most sums over them are then products without reordered
@@ -227,17 +228,23 @@ impl<'a> Equations for ClosedShellEquations<'a> {
             oooo,
             vvoo,
             ovov,
-            vvov,
+            vvov_by_last,
             vvov_exchanged,
             vvvv,
             ..
         } = &self.integrals;
         let pairs = PairAmplitudes::new(spaces, t2)?;
         let u = &pairs.combined;
+        let tau = self.pair_amplitudes(amplitudes)?;
 
-        // Y_iakc = t_i^d (ad|kc)
+        // X_acki = t_i^d (ac|kd), Y_iakc = t_i^d (ad|kc), and the last part of Z_kbij,
+        // τ_ij^cd (kc|bd)
+        let mut x = spaces.tensor("ack|i")?;
+        spaces.add((&mut x, "acki"), 1.0, (t1, "id"), (vvov_by_last, "ackd"))?;
         let mut y = spaces.tensor("ia|kc")?;
-        spaces.add((&mut y, "iakc"), 1.0, (t1, "id"), (self.integrals.vvov_divided(), "dakc"))?;
+        spaces.add((&mut y, "iakc"), 1.0, (t1, "id"), (self.integrals.vvov_by_first(), "dakc"))?;
+        let mut z = spaces.tensor("ij|kb")?;
+        spaces.add((&mut z, "ijkb"), 1.0, (&tau, "ijcd"), (vvov_exchanged, "cdkb"))?;
 
         // F_kc = t_l^d (2 (kc|ld) − (kd|lc))
         let mut f_ov = spaces.tensor("k|c")?;
@@ -248,25 +255,29 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         spaces.add((&mut f_oo, "kj"), -1.0, (t1, "lc"), (ovoo, "kclj"))?;
         spaces.add((&mut f_oo, "kj"), 1.0, (&f_ov, "kc"), (t1, "jc"))?;
         spaces.add((&mut f_oo, "kj"), 1.0, (u, "jdlc"), (ovov, "kdlc"))?;
-        // F_bc = t_k^d (2 (bc|kd) − (bd|kc)) − u_kl^bd (ld|kc), without −t_k^b F_kc
+        // The part −u_kl^bd (ld|kc) of F_bc
         let mut f_vv = spaces.tensor("b|c")?;
-        spaces.add((&mut f_vv, "bc"), 2.0, (t1, "kd"), (vvov, "bckd"))?;
-        spaces.subtract_trace(&mut f_vv, &y);
         spaces.add((&mut f_vv, "bc"), -1.0, (u, "ldkb"), (ovov, "ldkc"))?;
 
-        // t_k^c (2 (ia|kc) − (ac|ki)) + t_i^c F_ac − t_k^a F_ki + u_ik^ac F_kc
+        // t_k^c (2 (ia|kc) − (ac|ki)) + t_i^c F_ac − t_k^a F_ki + u_ik^ac F_kc, where F_ac is only
+        // the part above
         let mut singles = spaces.tensor("i|a")?;
         spaces.add((&mut singles, "ia"), 2.0, (t1, "kc"), (ovov, "kcia"))?;
         spaces.add((&mut singles, "ia"), -1.0, (t1, "kc"), (vvoo, "acki"))?;
         spaces.add((&mut singles, "ia"), 1.0, (t1, "ic"), (&f_vv, "ac"))?;
         spaces.add((&mut singles, "ia"), -1.0, (&f_oo, "ki"), (t1, "ka"))?;
         spaces.add((&mut singles, "ia"), 1.0, (u, "iakc"), (&f_ov, "kc"))?;
-        // + u_ki^cd (ad|kc) − u_kl^ac (ki|lc). The parts of (ad|kc)~ and (ki|lc)~ with t_l^a and
-        // t_i^d are the terms of F_ki and F_ac with u.
-        spaces.add((&mut singles, "ia"), 1.0, (u, "kcid"), (vvov_exchanged, "cdka"))?;
+        // + (2 τ_ki^cd − τ_ik^cd) (ad|kc) − u_kl^ac (ki|lc). The first term is u_ki^cd (ad|kc) and
+        // the rest of t_i^c F_ac. The parts of (ad|kc)~ and (ki|lc)~ with t_l^a and t_i^d are the
+        // terms of F_ki and F_ac with u.
+        add_trace((&mut singles, "ia"), 2.0, (&z, "kika"));
+        add_trace((&mut singles, "ia"), -1.0, (&z, "ikka"));
         spaces.add((&mut singles, "ia"), -1.0, (u, "lcka"), (ovoo, "lcki"))?;
 
-        let tau = self.pair_amplitudes(amplitudes)?;
+        // F_bc = t_k^d (2 (bc|kd) − (bd|kc)) − u_kl^bd (ld|kc), without −t_k^b F_kc
+        add_trace((&mut f_vv, "bc"), 2.0, (&x, "bckk"));
+        add_trace((&mut f_vv, "bc"), -1.0, (&y, "kbkc"));
+
         let mut doubles = spaces.tensor("ij|ab")?;
         // (ia|jb) + τ_ij^cd (ac|bd)
         add_block_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
@@ -279,9 +290,10 @@ impl<'a> Equations for ClosedShellEquations<'a> {
         spaces.add((&mut b, "klij"), 1.0, (&tau, "ijcd"), (ovov, "kcld"))?;
         spaces.add((&mut doubles, "ijab"), 1.0, (&b, "klij"), (&tau, "klab"))?;
         drop(b);
+        drop(tau);
 
         // The other terms are added with both pairs in either order, X_ij^ab + X_ji^ba.
-        let half = self.half_of_doubles(t1, &pairs, &tau, y, [&f_ov, &f_oo, &f_vv])?;
+        let half = self.half_of_doubles(t1, &pairs, [x, y, z], [&f_ov, &f_oo, &f_vv])?;
         add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"));
         add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"));
         drop(half);
@@ -291,13 +303,13 @@ impl<'a> Equations for ClosedShellEquations<'a> {
 
 impl ClosedShellEquations<'_> {
     /// Returns the terms `X_ij^ab` that enter the equations of the doubles as `X_ij^ab + X_ji^ba`,
-    /// in the order `ia|jb`. The arguments are named as in [`updated`](Self::updated).
+    /// in the order `ia|jb`. The arguments are named as in [`updated`](Self::updated), and `Z_kbij` has
+    /// only its last part.
     fn half_of_doubles(
         &self,
         t1: &BlockTensor,
         pairs: &PairAmplitudes,
-        tau: &BlockTensor,
-        y: BlockTensor,
+        [x, y, mut z]: [BlockTensor; 3],
         [f_ov, f_oo, f_vv]: [&BlockTensor; 3],
     ) -> Result<BlockTensor, MemoryError> {
         let spaces = &self.spaces;
@@ -306,8 +318,6 @@ impl ClosedShellEquations<'_> {
             vvoo,
             ovov,
             ovov_exchanged,
-            vvov,
-            vvov_exchanged,
             ..
         } = &self.integrals;
         let PairAmplitudes {
@@ -320,8 +330,8 @@ impl ClosedShellEquations<'_> {
         let mut ooov = ovoo.try_clone(spaces.budget, PURPOSE)?;
         spaces.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
         // W_kiac = (ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~
-        let mut vvoo_changed = vvoo.try_clone(spaces.budget, PURPOSE)?;
-        spaces.add((&mut vvoo_changed, "acki"), 1.0, (t1, "id"), (vvov, "ackd"))?;
+        let mut vvoo_changed = x;
+        add_block_permuted(vvoo_changed.labelled_mut("acki"), 1.0, vvoo.labelled("acki"));
         spaces.add((&mut vvoo_changed, "acki"), -1.0, (t1, "la"), (&ooov, "lcki"))?;
         let mut w = spaces.tensor("ia|kc")?;
         add_block_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"));
@@ -350,12 +360,11 @@ impl ClosedShellEquations<'_> {
         add_block_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"));
         drop(c);
 
-        // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd)
-        let mut z = spaces.tensor("ij|kb")?;
+        // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd),
+        // whose last part is already in z.
         add_block_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
         spaces.add((&mut z, "ijkb"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
         spaces.add((&mut z, "ijkb"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
-        spaces.add((&mut z, "ijkb"), 1.0, (tau, "ijcd"), (vvov_exchanged, "cdkb"))?;
         spaces.add((&mut half, "iajb"), -1.0, (t1, "ka"), (&z, "ijkb"))?;
         drop(z);
 

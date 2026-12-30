@@ -44,6 +44,7 @@ use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
     PURPOSE,
+    add_trace,
     divide_by_energies,
 };
 use crate::spin_tensor::Spin;
@@ -315,6 +316,8 @@ struct Intermediates {
     /// `τ_ij^ab` in the order `ij|ab`.
     tau: [BlockTensor; 3],
     dressed: [Dressed; 2],
+    /// `(ki|ac) + t_i^d (kd|ac)` in the order `ack|i`, for each spin of `i`.
+    vvoo: [BlockTensor; 2],
 }
 
 impl<'a> RestrictedOpenShellEquations<'a> {
@@ -354,11 +357,28 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         self.add_singles_to_pairs(&mut tau, &t1)?;
         let mut sum = self.copy(&t1[0])?;
         add_block_permuted(sum.labelled_mut("ia"), 1.0, t1[1].labelled("ia"));
+        // X_acki = t_i^d (ac|kd)
+        let x = |t: &BlockTensor| {
+            let mut x = self.tensor("ack|i")?;
+            let vvov = &self.integrals.vvov_by_last;
+            self.spaces.all.add((&mut x, "acki"), 1.0, (t, "id"), (vvov, "ackd"))?;
+            Ok::<_, MemoryError>(x)
+        };
+        let mut vvoo = [x(&t1[0])?, x(&t1[1])?];
         let dressed = [
-            self.dressed(Spin::Alpha, &t1[0], &sum, &t2)?,
-            self.dressed(Spin::Beta, &t1[1], &sum, &t2)?,
+            self.dressed(Spin::Alpha, &t1[0], &sum, &t2, &vvoo)?,
+            self.dressed(Spin::Beta, &t1[1], &sum, &t2, &vvoo)?,
         ];
-        let quantities = Intermediates { t1, t2, tau, dressed };
+        for x in &mut vvoo {
+            add_block_permuted(x.labelled_mut("acki"), 1.0, self.integrals.vvoo.labelled("acki"));
+        }
+        let quantities = Intermediates {
+            t1,
+            t2,
+            tau,
+            dressed,
+            vvoo,
+        };
         let singles = [
             self.singles(Spin::Alpha, &sum, &quantities)?,
             self.singles(Spin::Beta, &sum, &quantities)?,
@@ -366,22 +386,28 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         Ok((singles, self.doubles(quantities)?))
     }
 
-    /// Returns the quantities for the spin `s` from its amplitudes `t` and the `sum` of those of
-    /// both spins.
-    fn dressed(&self, s: Spin, t: &BlockTensor, sum: &BlockTensor, t2: &PairAmplitudes) -> Result<Dressed, MemoryError> {
+    /// Returns the quantities for the spin `s` from its amplitudes `t`, the `sum` of those of both
+    /// spins, and `X_acki = t_i^d (ac|kd)` for each spin of `i`.
+    fn dressed(
+        &self,
+        s: Spin,
+        t: &BlockTensor,
+        sum: &BlockTensor,
+        t2: &PairAmplitudes,
+        x: &[BlockTensor; 2],
+    ) -> Result<Dressed, MemoryError> {
         let spaces = &self.spaces.all;
         let BlockIntegrals {
             ovoo,
             ovov,
             ovov_exchanged,
-            vvov,
             ..
         } = &self.integrals;
         let (fock, summed) = (&self.focks[s as usize], &t2.summed[s as usize]);
 
         // Y_iakc = t_i^d (ad|kc)
         let mut y = self.tensor("ia|kc")?;
-        spaces.add((&mut y, "iakc"), 1.0, (t, "id"), (self.integrals.vvov_divided(), "dakc"))?;
+        spaces.add((&mut y, "iakc"), 1.0, (t, "id"), (self.integrals.vvov_by_first(), "dakc"))?;
         // F_kc = f_kc + (t_l^d of both spins) (kc|ld) − t_l^d (kd|lc)
         let mut ov = self.copy(&fock.ov)?;
         spaces.add((&mut ov, "kc"), 1.0, (sum, "ld"), (ovov, "kcld"))?;
@@ -396,8 +422,10 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         // F_bc = f_bc + (t_k^d of both spins) (bc|kd) − t_k^d (bd|kc) − N_ld,kb (ld|kc),
         // without −t_k^b F_kc
         let mut vv = self.copy(&fock.vv)?;
-        spaces.add((&mut vv, "bc"), 1.0, (sum, "kd"), (vvov, "bckd"))?;
-        spaces.subtract_trace(&mut vv, &y);
+        for x in x {
+            add_trace((&mut vv, "bc"), 1.0, (x, "bckk"));
+        }
+        add_trace((&mut vv, "bc"), -1.0, (&y, "kbkc"));
         spaces.add((&mut vv, "bc"), -1.0, (summed, "ldkb"), (ovov, "ldkc"))?;
         // (ki|lc)~ = (ki|lc) + t_i^d (kd|lc)
         let mut ooov = self.copy(ovoo)?;
@@ -505,7 +533,9 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             vvov_exchanged,
             ..
         } = &self.integrals;
-        let Intermediates { t1, t2, tau, dressed } = quantities;
+        let Intermediates {
+            t1, t2, tau, dressed, ..
+        } = quantities;
         let Dressed { y, fock, .. } = &dressed[s as usize];
         let t = &t1[s as usize];
         let w = self.ring_intermediates(s, quantities)?;
@@ -588,14 +618,12 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         Ok(w)
     }
 
-    /// Returns `(ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~` in the order `ac|ki`, for `i`
+    /// Returns `(ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~` in the order `ack|i`, for `i`
     /// and `a` of the given spins.
     fn exchange_integrals(&self, [i, a]: [Spin; 2], quantities: &Intermediates) -> Result<BlockTensor, MemoryError> {
         let spaces = &self.spaces.all;
-        let BlockIntegrals { vvoo, vvov, .. } = &self.integrals;
-        let Intermediates { t1, dressed, .. } = quantities;
-        let mut changed = self.copy(vvoo)?;
-        spaces.add((&mut changed, "acki"), 1.0, (&t1[i as usize], "id"), (vvov, "ackd"))?;
+        let Intermediates { t1, dressed, vvoo, .. } = quantities;
+        let mut changed = self.copy(&vvoo[i as usize])?;
         let ooov = &dressed[i as usize].ooov;
         spaces.add((&mut changed, "acki"), -1.0, (&t1[a as usize], "la"), (ooov, "lcki"))?;
         Ok(changed)
