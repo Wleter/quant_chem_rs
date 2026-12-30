@@ -1,4 +1,4 @@
-<!-- synced: 846f1e6 -->
+<!-- synced: 125f794 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource` for `rhf_ccsd` (M14.6), any `EriSource` for the open shells.
@@ -45,7 +45,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `ladder`: built from `HalfTransformed` `(ij|db)` for a third of the orbitals `d` at a time (vectors: all; fewer if the budget is tight) and pairs `b ≥ d`. `d` is transformed
   first, so parts repeat only the reading of the integrals. Pairs `ab` are stored with `a` running fastest for each `b`, so that `(ac|bd)` is added in contiguous runs.
 - `BlockLadder`: per product `g` of the irreps of `ab` and per sign one symmetric matrix. Pairs of irreps `A > B` are full rectangles in both, `A = B` the triangles; `a` runs fastest. Exact blocks: `BlockHalfTransformed` for a third of the
-  sorted orbitals `d` at a time, `b ≥ d`, then the whole `(ac|db)` of the part is in memory (dense: only that for one `b`), so the scratch is up to twice as large. `Plain` sources use `for_each_pair` of `ladder`.
+  sorted orbitals `d` at a time, `b ≥ d`, then the whole `(ac|db)` of the part is in memory (dense: only that for one `b`), so the scratch is up to twice as large. Vectors in blocks: `(ac|bd)` for one `b` and all `d` of an irrep from `TransformedVectors` over `vv`, which `BlockIntegrals` makes once for the ladder and the other classes (`M V²` numbers beside the results, not split by the budget). `Plain` sources use `for_each_pair` of `ladder`.
 - `BlockIntegrals`: `(bd|kc)` in three orders with several irreps (D63): `bd|kc`, `d|bkc`, `cd|kb`; the second is left out if the empty orbitals have one irrep, because it is then the first one.
   From blocks there are two half transformations, `ov` and `oo`, since the orbitals of a set have to be sorted by irrep; from plain integrals one, as below.
 - Two contractions with `o V³` integrals still copy them in blocks in every iteration: `t_i^d (ac|kd)` (sum over the empty orbital of the pair with `k`, no order of D63 has it) and `u_ki^cd (ad|kc)` (sum over `cdk`). See the todo list.
@@ -92,6 +92,8 @@ M14.6, RHF, criterion, 1 thread, 2026-12-29, load ~4, `EriBlocks` with one irrep
 
 Ladder per iteration: 4.6 → 1.4, 0.72 → 0.061, 0.16 → 0.13 ms. What is left for N2 is the work per sub-block (up to 512) of about 45 contractions, not products.
 Setup of He–H2 in blocks, ladder 145 ms: first halves 51, second halves 68, adding to the pairs 18 ms. With one irrep `EriBlocks` is slower than `EriTensor` (He–H2 setup 339 ms).
+M14.7b, setup from vectors (Cholesky 1e-6), criterion, 2026-12-30, load ~3, `EriFactors` / one block / blocks: He–H2 476 / 384 / 110 ms, He2 57 / 53 / 3.4, N2 5.7 / 4.5 / 1.0, 1 water 3.04 / 2.50, 2 waters 66 / 56 ms.
+With 5 iterations, one block / blocks: 413 / 140, 66 / 7.7, 21 / 12.9 ms.
 From `EriTensor` against 0f72195, `bench_compare.sh`, new / old: 1 water 5 iterations 1.07 (spread 1.4), 2 waters setup 0.96, 5 iterations 0.99, He–H2 0.83 and 0.96, Cholesky setup 0.91 and 0.97.
 
 M11.13, criterion, 1 thread, 2026-12-29, both builds run alternately (load ~4), before (7d71946) → after:

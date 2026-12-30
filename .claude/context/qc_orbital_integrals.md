@@ -1,7 +1,7 @@
-<!-- synced: 846f1e6 -->
+<!-- synced: 125f794 -->
 # qc_orbital_integrals
 
-Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` (symmetry blocks, M14.5), and the frozen core (D17, D35):
+Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`, each made of `OrbitalSet`s (coefficients, energies, irreps; `energies_by_irrep` for sorted ones).
 
 **Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
@@ -14,7 +14,9 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   Uses the two halves of `transform`. Doesn't split itself by the budget, the caller chooses the sets. Used by closed-shell CCSD.
 - `block_half_transform` — `BlockHalfTransformed::new(&EriBlocks, [r, s], budget)`, then `transform([p, q], budget)` gives a `BlockTensor` with rows `pq`, columns `rs`. Takes `OrbitalSet`s
   sorted by irrep (`OrbitalSet::sorted_by_irrep`), any part of the orbitals (`select`). `size` tells the memory beforehand. Exact integrals only.
-- `block_source` — `BlockSource::{Blocks(&EriBlocks), Plain(EriSource)}`, what methods over blocks take: `arranged(set)` sorts by irrep or drops the irreps (`Plain`), `transform` gives a `BlockTensor`, one block for `Plain`.
+- `transformed_vectors` — `TransformedVectors::new(&EriFactorBlocks, [p, q], budget)` keeps `B_pq,P` in blocks; `integrals(&ket)` gives a `BlockTensor`, `write_columns` some columns `rs` of one block. For CCSD, which needs the
+  same pairs several times. `BlockSource::transform` uses `transform_factors` instead, which splits the vectors by the budget. The second pair is half the work if it is the same object.
+- `block_source` — `BlockSource::{Blocks(&EriBlocks), FactorBlocks(&EriFactorBlocks), Plain(EriSource)}`, what methods over blocks take: `arranged(set)` sorts by irrep or drops the irreps (`Plain`), `transform` gives a `BlockTensor`, one block for `Plain`.
 - `frozen_core` — `FrozenCore::new(system, selection, separation, budget)` once per geometry (one atomic HF per atom with a core), `CorrelatedOrbitals::new(orbitals, occupied, core)` per spin.
   ROHF: `CorrelatedOrbitals::semicanonical(reference, core)` takes the core out of the closed orbitals, then diagonalises `F^σ` per spin and irrep.
   `RestrictedOpenOrbitals` are the same orbitals before that rotation, common to both spins, with the mean energies of `result.orbitals`; `of_spins` gives them as `CorrelatedOrbitals`, whose Fock matrices are then not diagonal.
@@ -52,6 +54,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - `HalfTransformed` vs. `transform` (1e-13), exact and vectors, ranges of pairs, empty sets.
 - Blocks vs. `transform` from `EriTensor`, all elements, zeros included (1e-12): H2O (plane, none; spherical, Cartesian), tilted HNO, CO, tilted N2 (both kinds), α/β sets of tilted triplet O2, sets lacking irreps, empty
   sets; PySCF elements through `Symmetry::None` (1e-12); exact reservations. For `(vv|vv)` of tilted N2 the two differ by 1.2e-12 (not tested): `transform` breaks `(pq|rs) = (rs|pq)` by 1.1e-12, the blocks by 9e-14.
+- Vectors in blocks: vs. `transform` from the exact integrals (1e-11 with a Cholesky threshold of 1e-14; at 1e-13 the irregular orbitals, coefficients up to 8, amplify the errors to 5e-10), the same molecules and sets; ranges
+  of columns, parts by the budget, an irrep without vectors, budget exact.
 - Vectors: definition with a coarse threshold (1e-13), Cholesky 1e-12 vs. the PySCF elements (1e-10), same-pair path = general path, split by the budget.
 
 ## Performance

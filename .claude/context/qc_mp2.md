@@ -1,4 +1,4 @@
-<!-- synced: 0f72195 -->
+<!-- synced: 125f794 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -9,7 +9,7 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 
 ## Modules
 
-- `energy` — everything, over `BlockTensor`s from a `BlockSource` (M14.5b); plain integrals and vectors are one block. All functions take a `FrozenCore` (`FrozenCore::none()` for all electrons); `Mp2Error` is a `FrozenCoreError` or `MemoryError`.
+- `energy` — everything, over `BlockTensor`s from a `BlockSource` (M14.5b); `EriTensor` and `EriFactors` are one block. All functions take a `FrozenCore` (`FrozenCore::none()` for all electrons); `Mp2Error` is a `FrozenCoreError` or `MemoryError`.
 - `tests/energies` — all tests; `reference_values.rs` from `uv run reference_scripts/mp2.py`.
 - `benches/mp2.rs` — criterion, water and three waters in cc-pVDZ.
 
@@ -36,9 +36,12 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - ROHF: Li cc-pVTZ, CH2, O2 (also D∞h), OH cc-pVDZ vs. PySCF `ROMP2`, all three parts (1e-9), all electrons and 1s frozen both ways; OH fitted; closed shell = RHF.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - Blocks vs. plain from the same orbitals (1e-12): H2O, OH, O2 (8 irreps), one block; UHF, ROHF, RHF; cores none, canonical, rotated. Parts by the budget (1e-14), down to one `j`.
+- Vectors in blocks (M14.7b): fitted as above, one block and with symmetry; Cholesky both spin parts within the threshold of the exact ones.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
+
+M14.7b, criterion, vectors only (Cholesky 1e-6), 2026-12-30, load 2–4, `EriFactors` / `EriFactorBlocks`: He–H2 2.89 / 1.50 ms, He2 0.89 / 0.15, N2 0.45 / 0.15; one block: 1 water RHF 0.248 / 0.252, UHF 0.833 / 0.885, 3 waters 23.4 / 19.6 and 92 / 70 ms.
 
 M14.5b, MP2 step of the CLI (2026-12-29, median of 7), aug-cc-pVTZ, before → after, ms: He–H2 RHF 25 → 14, UHF 67 → 37; He2 5.0 → 0.5, 13.6 → 1.4; without symmetry and for water clusters unchanged.
 

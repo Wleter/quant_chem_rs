@@ -1,4 +1,4 @@
-<!-- synced: 846f1e6 -->
+<!-- synced: 125f794 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -20,13 +20,13 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
 | `qc_tensor` | Tensors for correlated methods, dense (`Tensor4`) or without zeros by symmetry (`BlockTensor`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
-| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriBlocks` (symmetry), `EriFactors` |
+| `qc_integral` | McMurchie–Davidson integrals: Boys function, V, `EriTensor`, `EriBlocks` (symmetry), `EriFactors`, `EriFactorBlocks` (symmetry) |
 | `qc_operator` | One-electron operators as local rules and potentials, `basis.matrix(&op)` |
 | `qc_molecule` | Elements, atoms (ghosts), validated `Molecule`, nuclear repulsion, `molecule` input, `.xyz` |
 | `qc_core_potential` | Effective core potentials: `CorePotential`, integrals of the semi-local and local parts (F20) |
 | `qc_basis` | BSE JSON basis sets, inline shells, the `AoBasis` of a molecule |
 | `qc_symmetry` | Point-group symmetry: detection, symmetry-adapted functions in labelled blocks (linear and planar Cs so far) |
-| `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `BlockJk` (exact, symmetry blocks), `FactorizedJk` (compressed ERIs) |
+| `qc_jk` | Coulomb and exchange matrices: `JkBuilder` trait, `InCoreJk` (exact tensor), `BlockJk` (exact, symmetry blocks), `FactorizedJk` (compressed ERIs), `FactorizedBlockJk` (the same in symmetry blocks) |
 | `qc_orbital_integrals` | What correlated methods start from: ERIs over orbitals (`transform`), occupied and empty orbitals without the frozen core (M10) |
 | `qc_iteration` | Iterative numerical methods: `Diis`, Davidson's `lowest_eigenpairs` |
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
@@ -156,7 +156,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).
-- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, so far used by Hartree–Fock, MP2 and RHF CCSD with exact integrals): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
+- Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, so far used by Hartree–Fock, MP2 and RHF CCSD): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
   MP2 gets blocks too; `EriTensor` and `InCoreJk` stay as reference for tests and free atoms; Cholesky is decomposed per irrep, so its energies depend on the symmetry within the threshold (author, 2026-12-29, D60–D62).
 - Open-shell CCSD (author, 2026-12-28, D51–D56): spin-orbital equations stay for UHF and ROHF; RCCSD of Knowles et al. as `variant: "rohf_rccsd"`, default `rohf_uccsd`;
   one frozen core for both spins, from the closed ROHF orbitals, in all ROHF methods (MP2 too).

@@ -176,7 +176,8 @@ Comes before M12.
      CCSD step He–H2 495 → 250 ms, He2 90 → 16 ms, without symmetry 490 → 518 and 86 → 97 ms (slower); integrals 91 → 49 and 18 → 2.6 MB, of which the third `vvov` order is 2.5 MB for He–H2.
   7. [x] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks. (done: 0d8f0e8)
      `EriFactorBlocks`; He–H2 Cholesky 99 → 60, fitting 40 → 29 ms, memory about 1/2 to 1/7; no independent review (it was interrupted), checked by the main session.
-  7b. [ ] J/K and transformation to orbitals from these vectors, used by Hartree–Fock, MP2 and RHF CCSD.
+  7b. [x] J/K and transformation to orbitals from these vectors, used by Hartree–Fock, MP2 and RHF CCSD. (done: 125f794)
+     Whole RHF CCSD of He–H2 with Cholesky vectors 690 → 273 ms. At 1e-6, Cholesky energies with and without symmetry differ by up to 2.6e-6 Eₕ (N2, on both sides of the exact one).
   8. [ ] RCCSD.
   9. [ ] UHF and ROHF-UCCSD.
   10. [ ] Only symmetry-unique shell quartets for molecules with g/u.

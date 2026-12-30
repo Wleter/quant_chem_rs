@@ -1,4 +1,4 @@
-<!-- synced: 995e95a -->
+<!-- synced: 125f794 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -7,7 +7,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 `SymmetryAdaptedBasis`, `Block`, `SymmetryLabel`, `Irrep`.
 
 **Depends on (internal):** `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_utils` (`input`) (dev: `qc_basis` with
-`test-utils`, `qc_operator`) · **Used by:** `qc_tensor`, `qc_integral`, `qc_scf`, `qc_hartree_fock`, `qc_orbital_integrals`, `qc_properties`, `qc_scan`, `qc_calculation`
+`test-utils`, `qc_operator`) · **Used by:** `qc_tensor`, `qc_integral`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_orbital_integrals`, `qc_properties`, `qc_scan`, `qc_calculation`
 
 ## Modules
 
@@ -26,7 +26,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 - `input` — `SymmetryInput::{Detect (default), None, Plane(PlaneInput)}`; `{ plane: "xz" }` is the plane
   through atom 1 parallel to a coordinate plane, an error (`NotInPlane`) if another atom is off it.
   `choice_by_type` keeps the paths of schema violations (text or object).
-- `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`): square transform `U`
+- `adapted_basis` — `SymmetryAdaptedBasis<'a>` (borrows the `AoBasis`, keeps its `symmetry()`, by which users of two bases compare them): square transform `U`
   (columns = adapted functions), sorted blocks; `shell_functions(shell)` and `contributions(function)` give `U` in two steps, combinations within a shell and then the
   inversion pairs, for `qc_integral`; `inverse_transform()` = `Uᵀ G` with the shell metric `G`, for densities (`U⁻¹ D U⁻ᵀ`); `Block::new` is public so that `qc_scf` labels its
   orbital columns with it.

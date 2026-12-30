@@ -34,9 +34,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_hartree_fock** `src/rohf.rs` — a guess without a density (SAP, core) still closes the lowest orbitals, so ROHF doesn't converge where only
   solutions with an open orbital below a closed one are near: He2⁺ cc-pVDZ at 100 bohr with a plane or no symmetry (with D∞h it converges, and following
   from there works; at 8 bohr the plane works too). Same between symmetries: overlap decides only within one species, a fixed `occupation` is the way out. (found: 9c3be1a)
-- [ ] **qc_integral** `src/eri_factor_blocks.rs` (`EriFactorBlocks::density_fitting`) — the basis and the auxiliary basis must be adapted to the same symmetry, which is documented but not checked:
-  a `SymmetryAdaptedBasis` doesn't keep its `Symmetry`. Different planes or axes give wrong integrals silently. Possible fix: store the `Symmetry` in `SymmetryAdaptedBasis` and compare, or pass the
-  auxiliary `AoBasis` and adapt it inside. (found: 846f1e6)
 
 ## Style / structure
 

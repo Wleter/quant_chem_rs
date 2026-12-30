@@ -1,4 +1,4 @@
-<!-- synced: 0d8f0e8 -->
+<!-- synced: 125f794 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -36,7 +36,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `eri_factors` — `EriFactors` (F19): `M` vectors over packed pairs `i ≥ j`, one constructor per method (`eri_factors/cholesky`, `eri_factors/density_fitting`;
   the generated auxiliary basis of increment 3 only has to make an `AoBasis`).
 - `eri_factor_blocks` — `EriFactorBlocks` (M14.7): the vectors of `EriFactors` over symmetry-adapted functions, a matrix per product of irreps (`blocks()`, `EriFactorBlock`), pairs in the order of `EriBlocks`.
-  `eri_factor_blocks/{cholesky,density_fitting}` use `factorise`, `subtract_vectors`, the constants, `AuxiliaryIntegrals` and `inverse_square_root` of `eri_factors/`. Nothing uses it yet (M14.7b).
+  `eri_factor_blocks/{cholesky,density_fitting}` use `factorise`, `subtract_vectors`, the constants, `AuxiliaryIntegrals` and `inverse_square_root` of `eri_factors/`. Used by `qc_jk::FactorizedBlockJk` and `qc_orbital_integrals`.
 - `symmetry_pairs` (private) — order of the pairs of adapted functions (`FunctionPairs`, `PairBlock`, `functions_by_irrep`), and how pairs of shell groups enter them (`adapted_groups`, `PairMap`, `PairSet`).
   Used by `eri_blocks` and `eri_factor_blocks`.
 - `screened_pairs` (private) — `ScreenedPairs`: all pairs of groups with Schwarz bounds, negligible primitives dropped, and the kernel; shared by
@@ -90,7 +90,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `EriFactorBlocks`: with an inversion centre, several pairs of groups share adapted pairs. A `PairSet` has all that do (found from the targets of the `PairMap`s, so also if the groups of the two atoms are cut
   differently) and is the unit of candidates, negligible test (largest residual diagonal of the adapted pairs of the set, per product `g`) and fitting batches. Cholesky: candidate sets by the largest diagonal
   over all `g`, `BATCH_COLUMNS` counts all `g`, the smallest pivot is relative to the largest diagonal of each `g`. As a ket for functions of one irrep, a member and its image under the inversion give equal integrals, so
-  `PairSet::representatives` has one of them with the factor 2 (half the integrals). That both bases of `density_fitting` have the same symmetry isn't checked (todo). Auxiliary functions with an irrep that no pair has
+  `PairSet::representatives` has one of them with the factor 2 (half the integrals). `density_fitting` panics if its bases have different symmetries. Auxiliary functions with an irrep that no pair has
   are left out, so there can be fewer vectors than in `EriFactors`.
 - `EriTensor<'a>` borrows its `AoBasis` (`basis()`; author, R3), so J/K builders and later
   transformations know which functions the indices mean, and `rhf` can compare bases.

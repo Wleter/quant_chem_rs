@@ -1,4 +1,4 @@
-<!-- synced: 846f1e6 -->
+<!-- synced: 125f794 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -16,7 +16,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
-  Exact integrals: `EriBlocks` with `BlockJk`, also for RHF CCSD (M14.6), but `EriTensor` with `InCoreJk` for CCSD of UHF and ROHF references until M14.8 and M14.9. HF energies of the two agree only to rounding.
+  Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), but the dense `EriTensor` or `EriFactors` with their builders for CCSD of UHF and ROHF references until M14.8 and M14.9.
+  HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
@@ -75,6 +76,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Stability vs. PySCF: H2 at 5.0 bohr (RHF, UHF), O2 (ROHF), checked and followed, with a plane and D∞h (energy 1e-9, eigenvalue
   1e-6); too few iterations after the rotation keep the first solution.
 - Compressed integrals through the input: H2O, O2 (UHF, ROHF) fitted vs. PySCF (1e-9); O2 UHF, D∞h, Cholesky at all default thresholds (1e-5 to the exact energy).
+- Symmetry detected vs. none with vectors, HF, MP2 and RHF CCSD: He–H2, He2, N2, O2 (UHF), OH (ROHF), fitted ≤ 2.8e-13 (tested 1e-10); Cholesky 1e-6: 6e-14 to 2.6e-6 (N2: −1.4e-6 and 1.2e-6 from the exact energy), tested 1e-5.
+- Whole CLI, RHF CCSD of He–H2 aug-cc-pVTZ, Cholesky 1e-6 (2026-12-30, median of 3, load ~3), before (0d8f0e8) → after with symmetry / without: integrals 77 → 52 / 78 ms, SCF 30 → 17 / 32, CCSD 581 → 200 / 478, total 690 → 273 / 595 ms; vectors 8.7 → 4.6 MB.
 - ECPs vs. PySCF def2-SVP: RbHe⁺ (RHF), Rb (UHF, ROHF), total 1e-9, components 1e-8.
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
 - MP2 through the input vs. PySCF (both spin parts 1e-9, commutator 1e-10): H2O, N2, OH, all electrons and frozen, both separations; fitted; RbHe⁺ with ECP. ROHF with singles: O2 (all, frozen), OH (rotated, fitted); closed-shell H2O gives the RHF values.
