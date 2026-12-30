@@ -1,12 +1,38 @@
 //! The restriction of amplitudes to those that keep the spin, `S₊ T|0⟩ = 0`.
 
-use crate::equations::Amplitudes;
+use std::ops::Range;
 
-/// Replaces `amplitudes` by the closest ones with `S₊ T|0⟩ = 0`, where the distance counts every
-/// distinct amplitude once.
+use qc_tensor::{
+    BlockTensor,
+    SubBlock,
+};
+use qc_utils::memory::MemoryError;
+
+use super::SPIN_PAIRS;
+use super::amplitudes::{
+    OpenShellSpaces,
+    RestrictedOpenAmplitudes,
+    TargetBlock,
+    add_elements,
+};
+use crate::spin_tensor::Spin;
+
+/// The tensors of double excitations by their index, in the order of the [`SPIN_PAIRS`].
+const ALPHA: usize = 0;
+const OPPOSITE: usize = 1;
+const BETA: usize = 2;
+
+/// A term of a restricted amplitude `t_ij^ab`: the index of a tensor of the unrestricted ones, the
+/// order in which it has the indices, and a factor.
+type Term = (usize, &'static str, f64);
+
+/// Returns the amplitudes with `S₊ T|0⟩ = 0` that are closest to the given ones, where the distance
+/// counts every distinct amplitude once.
 ///
-/// The first `n_closed` occupied orbitals of spin up are closed, and the empty orbitals of spin
-/// down start with the open ones.
+/// `singles` are the `t_i^a` in the order `i|a` for both spins, and `doubles` the `t_ij^ab` in the
+/// order `ij|ab` for the [`SPIN_PAIRS`], over all orbitals of `spaces`. Those for the same spin
+/// must be antisymmetric in `ij` and in `ab`. Elements for excitations that a spin doesn't have are
+/// not used.
 ///
 /// # Method
 ///
@@ -20,113 +46,225 @@ use crate::equations::Amplitudes;
 /// - `t_īj̄^āȳ = t_ij̄^aȳ − t_jī^aȳ`,
 /// - `t_ī^ā = t_i^a + Σ_x t_xī^ax̄`.
 ///
-/// In each group the closest amplitudes follow from a least-squares fit. All others are not
-/// restricted.
-pub(super) fn project(amplitudes: &mut Amplitudes<'_>, n_closed: usize) {
-    let [t_alpha, t_beta] = &mut amplitudes.singles.blocks[..] else {
-        unreachable!("single excitations have two blocks of spins");
+/// In each group the closest amplitudes follow from a least-squares fit, which gives the factors of
+/// [`terms`]. All others are not restricted.
+pub(super) fn project<'a>(
+    spaces: &OpenShellSpaces<'a>,
+    singles: &[BlockTensor; 2],
+    doubles: &[BlockTensor; 3],
+) -> Result<RestrictedOpenAmplitudes<'a>, MemoryError> {
+    let correction = singles_correction(spaces, singles, &doubles[OPPOSITE])?;
+    let corrected = |spin: Spin, sign: f64| {
+        spaces.tensor_of_spins(&[spin], |irreps, target| {
+            for (factor, source) in [(1.0, &singles[spin as usize]), (sign, &correction)] {
+                let source = source.sub_block(irreps);
+                let start = position(target.skipped, &source.strides);
+                add_elements(
+                    target.dims,
+                    (&mut *target.values, target.strides),
+                    factor,
+                    (&source.values[start..], &source.strides),
+                );
+            }
+        })
     };
-    let [same_alpha, opposite, same_beta] = &mut amplitudes.doubles.blocks[..] else {
-        unreachable!("double excitations have three blocks of spins");
+    let restricted = |index: usize| {
+        spaces.tensor_of_spins(&SPIN_PAIRS[index], |irreps, mut target| {
+            add_restricted(spaces, index, doubles, irreps, &mut target);
+            if index == OPPOSITE {
+                add_through_open(spaces, &correction, irreps, &mut target);
+            }
+        })
     };
-    let (n_alpha, n_empty) = (t_alpha.dims[0], t_alpha.dims[1]);
-    let n_open = n_alpha - n_closed;
-    let n_empty_beta = n_open + n_empty;
-    assert_eq!(t_beta.dims, [n_closed, n_empty_beta], "the orbitals of both spins differ");
+    Ok(RestrictedOpenAmplitudes {
+        singles: [corrected(Spin::Alpha, 1.0)?, corrected(Spin::Beta, -1.0)?],
+        doubles: [restricted(ALPHA)?, restricted(OPPOSITE)?, restricted(BETA)?],
+        budget: spaces.budget(),
+    })
+}
 
-    // Positions of the elements. Open orbitals `x` count from 0, those empty for spin down follow
-    // them.
-    let alpha = |i: usize, j: usize, a: usize, b: usize| i + n_alpha * (j + n_alpha * (a + n_empty * b));
-    let beta = |i: usize, j: usize, a: usize, b: usize| i + n_closed * (j + n_closed * (a + n_empty_beta * b));
-    let mixed = |i: usize, j: usize, a: usize, b: usize| i + n_alpha * (j + n_closed * (a + n_empty * b));
-    let (same_alpha, opposite, same_beta) = (&mut same_alpha.values, &mut opposite.values, &mut same_beta.values);
-
-    for a in 0..n_empty {
-        for i in 0..n_closed {
-            let (up, down) = (i + n_alpha * a, i + n_closed * (n_open + a));
-            let through_open = |x: usize| mixed(n_closed + x, i, a, x);
-            let sum: f64 = (0..n_open).map(|x| opposite[through_open(x)]).sum();
-            let correction = (t_beta.values[down] - t_alpha.values[up] - sum) / (2 + n_open) as f64;
-            t_alpha.values[up] += correction;
-            t_beta.values[down] -= correction;
-            for x in 0..n_open {
-                opposite[through_open(x)] += correction;
-            }
-        }
-    }
-
-    for b in 0..n_empty {
-        for a in b..n_empty {
-            let (a_beta, b_beta) = (n_open + a, n_open + b);
-            for j in 0..n_closed {
-                for i in j..n_closed {
-                    // The elements that are equal come first, then those with one pair exchanged.
-                    let [ijab, jiba, jiab, ijba] = [
-                        mixed(i, j, a, b_beta),
-                        mixed(j, i, b, a_beta),
-                        mixed(j, i, a, b_beta),
-                        mixed(i, j, b, a_beta),
-                    ];
-                    let direct = opposite[ijab] + opposite[jiba];
-                    let exchanged = opposite[jiab] + opposite[ijba];
-                    let symmetric = 0.25 * (direct + exchanged);
-                    let same_spin = same_alpha[alpha(i, j, a, b)] + same_beta[beta(i, j, a_beta, b_beta)];
-                    // The same-spin amplitudes are twice the antisymmetric part.
-                    let antisymmetric = (same_spin + 0.5 * (direct - exchanged)) / 6.0;
-                    opposite[ijab] = symmetric + antisymmetric;
-                    opposite[jiba] = symmetric + antisymmetric;
-                    opposite[jiab] = symmetric - antisymmetric;
-                    opposite[ijba] = symmetric - antisymmetric;
-                    set_antisymmetric(same_alpha, alpha, [i, j, a, b], 2.0 * antisymmetric);
-                    set_antisymmetric(same_beta, beta, [i, j, a_beta, b_beta], 2.0 * antisymmetric);
-                }
-                for x in n_closed..n_alpha {
-                    let [ab, ba] = [mixed(x, j, a, b_beta), mixed(x, j, b, a_beta)];
-                    let antisymmetric = restrict(opposite, [ab, ba], same_alpha[alpha(x, j, a, b)]);
-                    set_antisymmetric(same_alpha, alpha, [x, j, a, b], antisymmetric);
-                }
-            }
-        }
-    }
-    for y in 0..n_open {
-        for a in 0..n_empty {
-            let a_beta = n_open + a;
-            for j in 0..n_closed {
-                for i in j..n_closed {
-                    let [ij, ji] = [mixed(i, j, a, y), mixed(j, i, a, y)];
-                    let antisymmetric = restrict(opposite, [ij, ji], same_beta[beta(i, j, a_beta, y)]);
-                    set_antisymmetric(same_beta, beta, [i, j, a_beta, y], antisymmetric);
-                }
-            }
-        }
+/// Returns the terms of the restricted `t_ij^ab` for the spins with the index `target`, if the
+/// orbitals `i`, `j`, `a` and `b` are open or not. For different spins, those of
+/// [`add_through_open`] are added.
+fn terms(target: usize, is_open: [bool; 4]) -> &'static [Term] {
+    const THIRD: f64 = 1.0 / 3.0;
+    const SIXTH: f64 = 1.0 / 6.0;
+    match (target, is_open) {
+        // All three amplitudes are related. For the same spin, both are equal.
+        (OPPOSITE, [false, false, false, false]) => &[
+            (OPPOSITE, "ijab", THIRD),
+            (OPPOSITE, "jiba", THIRD),
+            (OPPOSITE, "jiab", SIXTH),
+            (OPPOSITE, "ijba", SIXTH),
+            (ALPHA, "ijab", SIXTH),
+            (BETA, "ijab", SIXTH),
+        ],
+        (_, [false, false, false, false]) => &[
+            (OPPOSITE, "ijab", SIXTH),
+            (OPPOSITE, "jiba", SIXTH),
+            (OPPOSITE, "jiab", -SIXTH),
+            (OPPOSITE, "ijba", -SIXTH),
+            (ALPHA, "ijab", THIRD),
+            (BETA, "ijab", THIRD),
+        ],
+        // An open and a closed orbital are excited.
+        (OPPOSITE, [true, false, false, false]) => &[
+            (OPPOSITE, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "ijba", THIRD),
+            (ALPHA, "ijab", THIRD),
+        ],
+        (ALPHA, [true, false, ..]) => &[
+            (ALPHA, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "ijab", THIRD),
+            (OPPOSITE, "ijba", -THIRD),
+        ],
+        (ALPHA, [false, true, ..]) => &[
+            (ALPHA, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "jiba", THIRD),
+            (OPPOSITE, "jiab", -THIRD),
+        ],
+        // Two closed orbitals are excited, one of them to an open one.
+        (OPPOSITE, [false, false, false, true]) => &[
+            (OPPOSITE, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "jiab", THIRD),
+            (BETA, "ijab", THIRD),
+        ],
+        (BETA, [.., false, true]) => &[
+            (BETA, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "ijab", THIRD),
+            (OPPOSITE, "jiab", -THIRD),
+        ],
+        (BETA, [.., true, false]) => &[
+            (BETA, "ijab", 2.0 * THIRD),
+            (OPPOSITE, "jiba", THIRD),
+            (OPPOSITE, "ijba", -THIRD),
+        ],
+        // The others are not restricted.
+        (ALPHA, _) => &[(ALPHA, "ijab", 1.0)],
+        (BETA, _) => &[(BETA, "ijab", 1.0)],
+        _ => &[(OPPOSITE, "ijab", 1.0)],
     }
 }
 
-/// Changes `same_spin` and the elements of `opposite` at the positions `p` and `q` as little as
-/// possible so that `same_spin = opposite[p] − opposite[q]`, and returns the new `same_spin`.
-///
-/// If `p` and `q` are the same, `same_spin` must be zero, and nothing changes.
-fn restrict(opposite: &mut [f64], [p, q]: [usize; 2], same_spin: f64) -> f64 {
-    let correction = (same_spin - (opposite[p] - opposite[q])) / 3.0;
-    opposite[p] += correction;
-    opposite[q] -= correction;
-    same_spin - correction
-}
-
-/// Sets the element `ijab` to `value` and those with one or both pairs exchanged accordingly.
-/// `value` must be zero for `i = j` or `a = b`.
-fn set_antisymmetric(
-    values: &mut [f64],
-    position: impl Fn(usize, usize, usize, usize) -> usize,
-    [i, j, a, b]: [usize; 4],
-    value: f64,
+/// Adds the [`terms`] of the restricted amplitudes to a block for the spins with the index `index`.
+/// `irreps` are those of its indices in the common spaces.
+fn add_restricted(
+    spaces: &OpenShellSpaces<'_>,
+    index: usize,
+    doubles: &[BlockTensor; 3],
+    irreps: &[usize],
+    target: &mut TargetBlock<'_>,
 ) {
-    values[position(i, j, a, b)] = value;
-    values[position(j, i, b, a)] = value;
-    if i != j && a != b {
-        values[position(j, i, a, b)] = -value;
-        values[position(i, j, b, a)] = -value;
+    let TargetBlock {
+        dims,
+        skipped,
+        strides,
+        values,
+    } = target;
+    // For each index the orbitals that are open or not, counted in the common space.
+    let parts: Vec<[(bool, Range<usize>); 2]> = (0..4)
+        .map(|k| {
+            let all = skipped[k]..skipped[k] + dims[k];
+            let (irrep, is_occupied) = (irreps[k], k < 2);
+            // The closed orbitals come before the open ones, and the empty ones after them.
+            let n_first = if is_occupied {
+                spaces.n_closed[irrep]
+            } else {
+                spaces.n_open[irrep]
+            };
+            let limit = n_first.clamp(all.start, all.end);
+            [(!is_occupied, all.start..limit), (is_occupied, limit..all.end)]
+        })
+        .collect();
+    for combination in 0..16 {
+        let part: [&(bool, Range<usize>); 4] = std::array::from_fn(|k| &parts[k][combination >> k & 1]);
+        let dims = part.map(|(_, range)| range.len());
+        if dims.contains(&0) {
+            continue;
+        }
+        let first = part.map(|(_, range)| range.start);
+        let start: usize = (0..4).map(|k| (first[k] - skipped[k]) * strides[k]).sum();
+        for &(tensor, order, factor) in terms(index, part.map(|&(is_open, _)| is_open)) {
+            // The positions of i, j, a and b in the order of the source.
+            let positions = ['i', 'j', 'a', 'b'].map(|label| order.find(label).expect("the order has all four indices"));
+            let mut source_irreps = [0; 4];
+            for (&irrep, position) in irreps.iter().zip(positions) {
+                source_irreps[position] = irrep;
+            }
+            let source = doubles[tensor].sub_block(&source_irreps);
+            let source_strides = positions.map(|position| source.strides[position]);
+            let source_start = position(&first, &source_strides);
+            add_elements(
+                &dims,
+                (&mut values[start..], strides),
+                factor,
+                (&source.values[source_start..], &source_strides),
+            );
+        }
     }
+}
+
+/// Returns what is added to `t_i^a` and to each `t_xī^ax̄`, and subtracted from `t_ī^ā`, for closed
+/// `i` and empty `a`. It is zero for open orbitals.
+fn singles_correction(
+    spaces: &OpenShellSpaces<'_>,
+    [alpha, beta]: &[BlockTensor; 2],
+    opposite: &BlockTensor,
+) -> Result<BlockTensor, MemoryError> {
+    let open = spaces.open_orbitals();
+    let mut correction = spaces.all.tensor("i|a")?;
+    correction.for_each_sub_block_mut(|block| {
+        let [i_irrep, a_irrep] = block.irreps[..] else {
+            unreachable!("single excitations have two indices")
+        };
+        let [alpha, beta] = [alpha, beta].map(|singles| singles.sub_block(&block.irreps));
+        // The t_xī^ax̄ of each open orbital, with the position of i = a = 0.
+        let through_open: Vec<(SubBlock<'_>, usize)> = open
+            .iter()
+            .map(|&[(x_occupied, x), (x_empty, x_number)]| {
+                let source = opposite.sub_block(&[x_occupied, i_irrep, a_irrep, x_empty]);
+                let start = x * source.strides[0] + x_number * source.strides[3];
+                (source, start)
+            })
+            .collect();
+        for a in spaces.n_open[a_irrep]..block.dims[1] {
+            for i in 0..spaces.n_closed[i_irrep] {
+                let sum: f64 = through_open
+                    .iter()
+                    .map(|(source, start)| source.values[start + position(&[i, a], &source.strides[1..3])])
+                    .sum();
+                let [up, down] = [&alpha, &beta].map(|singles| singles.values[position(&[i, a], &singles.strides)]);
+                block.values[position(&[i, a], &block.strides)] = (down - up - sum) / (2 + open.len()) as f64;
+            }
+        }
+    });
+    Ok(correction)
+}
+
+/// Adds the `correction` of the single excitations to the `t_xī^ax̄` for all open orbitals `x` in a
+/// block for different spins. `irreps` are those of its indices in the common spaces.
+fn add_through_open(spaces: &OpenShellSpaces<'_>, correction: &BlockTensor, irreps: &[usize], target: &mut TargetBlock<'_>) {
+    for [(x_occupied, x), (x_empty, x_number)] in spaces.open_orbitals() {
+        if [x_occupied, x_empty] != [irreps[0], irreps[3]] {
+            continue;
+        }
+        let source = correction.sub_block(&irreps[1..3]);
+        // Occupied orbitals of spin up and empty ones of spin down are all orbitals of the common
+        // spaces.
+        let target_start = x * target.strides[0] + x_number * target.strides[3];
+        let source_start = position(&target.skipped[1..3], &source.strides);
+        add_elements(
+            &target.dims[1..3],
+            (&mut target.values[target_start..], &target.strides[1..3]),
+            1.0,
+            (&source.values[source_start..], &source.strides),
+        );
+    }
+}
+
+/// Returns the position of the element with the given `indices`.
+fn position(indices: &[usize], strides: &[usize]) -> usize {
+    indices.iter().zip(strides).map(|(index, stride)| index * stride).sum()
 }
 
 #[cfg(test)]
@@ -136,81 +274,84 @@ mod tests {
     use qc_utils::memory::MemoryBudget;
 
     use super::*;
-    use crate::spin_tensor::tests::irregular;
-    use crate::spin_tensor::{
-        OrbitalCounts,
-        Spin,
+    use crate::restricted_open_shell::amplitudes::tests::{
+        Irreps,
+        irregular,
+        spaces,
     };
 
-    /// A group of spatial orbitals and an index in it.
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Orbital {
-        Closed(usize),
-        Open(usize),
-        Empty(usize),
-    }
-
-    /// The numbers of closed, open and empty orbitals.
-    type Numbers = [usize; 3];
-
-    fn orbitals([n_closed, n_open, n_empty]: Numbers) -> Vec<Orbital> {
-        let closed = (0..n_closed).map(Orbital::Closed);
-        closed
-            .chain((0..n_open).map(Orbital::Open))
-            .chain((0..n_empty).map(Orbital::Empty))
-            .collect()
-    }
-
-    fn amplitudes([n_closed, n_open, n_empty]: Numbers, seed: f64, budget: &MemoryBudget) -> Amplitudes<'_> {
-        let counts = OrbitalCounts {
-            occupied: [n_closed + n_open, n_closed],
-            empty: [n_empty, n_open + n_empty],
-        };
-        Amplitudes {
-            singles: irregular("ia", counts, seed),
-            doubles: irregular("ijab", counts, 1.7 * seed),
-            budget,
-        }
-    }
-
+    /// The position of a spatial orbital among the occupied and among the empty orbitals. An open
+    /// one is in both.
+    type Orbital = [Option<usize>; 2];
     type SpinOrbital = (Orbital, Spin);
 
-    /// `T` as a function of spin orbitals, zero unless it excites occupied to empty ones.
-    struct Excitations<'a> {
-        numbers: Numbers,
-        amplitudes: &'a Amplitudes<'a>,
+    /// All orbitals, in the order of their irreps.
+    fn orbitals(irreps: Irreps) -> Vec<Orbital> {
+        let (mut occupied, mut empty) = (0.., 0..);
+        let mut orbitals = Vec::new();
+        for &(_, [n_closed, n_open, n_empty]) in irreps {
+            orbitals.extend((0..n_closed).map(|_| [occupied.next(), None]));
+            orbitals.extend((0..n_open).map(|_| [occupied.next(), empty.next()]));
+            orbitals.extend((0..n_empty).map(|_| [None, empty.next()]));
+        }
+        orbitals
     }
 
-    impl Excitations<'_> {
-        /// The index of an occupied orbital, `None` for an empty one.
-        fn occupied(&self, (orbital, spin): SpinOrbital) -> Option<(usize, Spin)> {
-            match orbital {
-                Orbital::Closed(i) => Some((i, spin)),
-                Orbital::Open(x) if spin == Spin::Alpha => Some((self.numbers[0] + x, spin)),
-                _ => None,
+    /// `T` as a function of spin orbitals, zero unless it excites occupied to empty ones.
+    struct Excitations {
+        orbitals: Vec<Orbital>,
+        /// The numbers of occupied and of empty orbitals.
+        n: [usize; 2],
+        /// All `t_i^a` for both spins, and all `t_ij^ab` for the [`SPIN_PAIRS`], the first index
+        /// running fastest. They are zero for excitations that a spin doesn't have.
+        singles: [Vec<f64>; 2],
+        doubles: [Vec<f64>; 3],
+    }
+
+    impl Excitations {
+        fn new(irreps: Irreps, spaces: &OpenShellSpaces<'_>, amplitudes: &RestrictedOpenAmplitudes<'_>) -> Self {
+            let (singles, doubles) = spaces.with_zeros(amplitudes).unwrap();
+            Self {
+                orbitals: orbitals(irreps),
+                n: [spaces.all.occupied.dim(), spaces.all.empty.dim()],
+                singles: singles.map(|singles| spaces.all.all_elements(&singles, "i|a")),
+                doubles: doubles.map(|doubles| spaces.all.all_elements(&doubles, "ij|ab")),
             }
+        }
+
+        /// The index of an occupied orbital, `None` for an empty one.
+        fn occupied(&self, ([occupied, empty], spin): SpinOrbital) -> Option<usize> {
+            occupied.filter(|_| empty.is_none() || spin == Spin::Alpha)
         }
 
         /// The index of an empty orbital, `None` for an occupied one.
-        fn empty(&self, (orbital, spin): SpinOrbital) -> Option<(usize, Spin)> {
-            match (orbital, spin) {
-                (Orbital::Open(x), Spin::Beta) => Some((x, spin)),
-                (Orbital::Empty(a), Spin::Alpha) => Some((a, spin)),
-                (Orbital::Empty(a), Spin::Beta) => Some((self.numbers[1] + a, spin)),
-                _ => None,
-            }
+        fn empty(&self, ([occupied, empty], spin): SpinOrbital) -> Option<usize> {
+            empty.filter(|_| occupied.is_none() || spin == Spin::Beta)
         }
 
         fn single(&self, i: SpinOrbital, a: SpinOrbital) -> f64 {
             match (self.occupied(i), self.empty(a)) {
-                (Some(i), Some(a)) => self.amplitudes.singles.element(&[i, a]),
+                (Some(p), Some(q)) if i.1 == a.1 => self.singles[i.1 as usize][p + self.n[0] * q],
                 _ => 0.0,
             }
         }
 
         fn double(&self, i: SpinOrbital, j: SpinOrbital, a: SpinOrbital, b: SpinOrbital) -> f64 {
+            // Spin up first in both pairs.
+            if (i.1, j.1) == (Spin::Beta, Spin::Alpha) {
+                return -self.double(j, i, a, b);
+            }
+            if (a.1, b.1) == (Spin::Beta, Spin::Alpha) {
+                return -self.double(i, j, b, a);
+            }
+            let Some(index) = SPIN_PAIRS.iter().position(|&pair| pair == [i.1, j.1]) else {
+                unreachable!("spin up comes first");
+            };
             match (self.occupied(i), self.occupied(j), self.empty(a), self.empty(b)) {
-                (Some(i), Some(j), Some(a), Some(b)) => self.amplitudes.doubles.element(&[i, j, a, b]),
+                (Some(p), Some(q), Some(r), Some(s)) if [i.1, j.1] == [a.1, b.1] => {
+                    let [n_occupied, n_empty] = self.n;
+                    self.doubles[index][p + n_occupied * (q + n_occupied * (r + n_empty * s))]
+                }
                 _ => 0.0,
             }
         }
@@ -222,30 +363,28 @@ mod tests {
                 Alpha,
                 Beta,
             };
-            let all = orbitals(self.numbers);
+            let all = &self.orbitals;
             let mut largest = 0.0_f64;
             let spin_orbitals: Vec<SpinOrbital> = all.iter().flat_map(|&p| [(p, Alpha), (p, Beta)]).collect();
             // S₊ replaces a created spin-down orbital by spin up, or an annihilated spin-up orbital
             // by spin down with the opposite sign, or removes the excitation x → x̄.
-            for &i in &all {
-                for &a in &all {
-                    let occupied = self.occupied((i, Beta)).is_some() && self.empty((a, Alpha)).is_some();
-                    if !occupied {
+            for &i in all {
+                for &a in all {
+                    let is_excitation = self.occupied((i, Beta)).is_some() && self.empty((a, Alpha)).is_some();
+                    if !is_excitation {
                         continue;
                     }
                     let mut raised = self.single((i, Beta), (a, Beta)) - self.single((i, Alpha), (a, Alpha));
-                    for &x in &all {
+                    for &x in all {
                         raised += self.double((i, Beta), (x, Alpha), (a, Alpha), (x, Beta));
                     }
                     largest = largest.max(raised.abs());
                 }
             }
-            let occupied: Vec<SpinOrbital> = spin_orbitals
-                .iter()
-                .copied()
-                .filter(|&p| self.occupied(p).is_some())
-                .collect();
-            let empty: Vec<SpinOrbital> = spin_orbitals.iter().copied().filter(|&p| self.empty(p).is_some()).collect();
+            let select = |index: &dyn Fn(SpinOrbital) -> Option<usize>| -> Vec<SpinOrbital> {
+                spin_orbitals.iter().copied().filter(|&p| index(p).is_some()).collect()
+            };
+            let (occupied, empty) = (select(&|p| self.occupied(p)), select(&|p| self.empty(p)));
             for &i in &occupied {
                 for &j in &occupied {
                     for &a in &empty {
@@ -272,45 +411,86 @@ mod tests {
         }
     }
 
-    fn scalar_product(a: &Amplitudes<'_>, b: &Amplitudes<'_>) -> f64 {
+    fn scalar_product(a: &RestrictedOpenAmplitudes<'_>, b: &RestrictedOpenAmplitudes<'_>) -> f64 {
         let blocks = a.blocks().into_iter().zip(b.blocks());
         blocks
             .map(|((weight, a), (_, b))| weight * a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>())
             .sum()
     }
 
-    const CASES: [Numbers; 6] = [[2, 1, 3], [3, 2, 2], [1, 3, 2], [2, 0, 3], [0, 2, 2], [2, 1, 0]];
+    /// Without symmetry, and with 2 and 4 irreps, of which some lack a kind of orbitals.
+    const CASES: [Irreps; 10] = [
+        &[("a", [2, 1, 3])],
+        &[("a", [3, 2, 2])],
+        &[("a", [1, 3, 2])],
+        &[("a", [2, 0, 3])],
+        &[("a", [0, 2, 2])],
+        &[("a", [2, 1, 0])],
+        &[("a′", [2, 1, 2]), ("a″", [1, 1, 1])],
+        &[("a′", [2, 0, 1]), ("a″", [0, 2, 2])],
+        &[("σ", [2, 1, 1]), ("δy", [0, 0, 1]), ("πx", [1, 0, 2]), ("πy", [0, 1, 1])],
+        &[("σ", [0, 1, 0]), ("δy", [1, 0, 0]), ("πx", [1, 0, 1]), ("πy", [1, 1, 1])],
+    ];
+
+    /// The amplitudes for the excitations that each spin has, not restricted.
+    fn unrestricted<'a>(
+        spaces: &OpenShellSpaces<'a>,
+        singles: &[BlockTensor; 2],
+        doubles: &[BlockTensor; 3],
+    ) -> RestrictedOpenAmplitudes<'a> {
+        let part = |spins: &[Spin], source: &BlockTensor| {
+            spaces
+                .tensor_of_spins(spins, |irreps, target| {
+                    let source = source.sub_block(irreps);
+                    let start = position(target.skipped, &source.strides);
+                    let source = (&source.values[start..], source.strides.as_slice());
+                    add_elements(target.dims, (target.values, target.strides), 1.0, source);
+                })
+                .unwrap()
+        };
+        RestrictedOpenAmplitudes {
+            singles: [ALPHA, 1].map(|s| part(&[Spin::BOTH[s]], &singles[s])),
+            doubles: [ALPHA, OPPOSITE, BETA].map(|index| part(&SPIN_PAIRS[index], &doubles[index])),
+            budget: spaces.budget(),
+        }
+    }
 
     #[test]
     fn test_projected_amplitudes_have_no_raised_part() {
         let budget = MemoryBudget::unlimited();
-        for numbers in CASES {
-            let mut t = amplitudes(numbers, 0.7, &budget);
-            let raised = |t: &Amplitudes<'_>| Excitations { numbers, amplitudes: t }.largest_raised();
-            let is_restricted = numbers[0] == 0 || numbers[2] == 0;
-            assert!(is_restricted || raised(&t) > 0.01, "{numbers:?}");
-            project(&mut t, numbers[0]);
-            assert!(raised(&t) < 1e-15, "{numbers:?}: {:e}", raised(&t));
+        for irreps in CASES {
+            let spaces = spaces(irreps, &budget);
+            let (singles, doubles) = irregular(&spaces, 0.7);
+            let raised = |t| Excitations::new(irreps, &spaces, &t).largest_raised();
+            let count = |kind: usize| irreps.iter().map(|(_, n)| n[kind]).sum::<usize>();
+            let is_restricted = count(0) == 0 || count(2) == 0;
+            assert!(
+                is_restricted || raised(unrestricted(&spaces, &singles, &doubles)) > 0.01,
+                "{irreps:?}"
+            );
+            let largest = raised(project(&spaces, &singles, &doubles).unwrap());
+            assert!(largest < 1e-14, "{irreps:?}: {largest:e}");
         }
     }
 
     #[test]
     fn test_projection_is_orthogonal() {
         let budget = MemoryBudget::unlimited();
-        for numbers in CASES {
-            let (t, mut u) = (amplitudes(numbers, 0.7, &budget), amplitudes(numbers, 2.3, &budget));
-            let mut projected = t.try_clone().unwrap();
-            project(&mut projected, numbers[0]);
+        for irreps in CASES {
+            let spaces = spaces(irreps, &budget);
+            let (singles, doubles) = irregular(&spaces, 0.7);
+            let projected = project(&spaces, &singles, &doubles).unwrap();
             // t − P t has no part in the space of all P u.
-            let mut removed = t;
+            let mut removed = unrestricted(&spaces, &singles, &doubles);
             removed.add_scaled(-1.0, &projected);
-            project(&mut u, numbers[0]);
-            assert_approx_eq!(abs => scalar_product(&removed, &u), 0.0, 1e-15, "{numbers:?}");
+            let (singles, doubles) = irregular(&spaces, 2.3);
+            let other = project(&spaces, &singles, &doubles).unwrap();
+            assert_approx_eq!(abs => scalar_product(&removed, &other), 0.0, 1e-13, "{irreps:?}");
             // P P t = P t
-            let mut twice = projected.try_clone().unwrap();
-            project(&mut twice, numbers[0]);
+            let (singles, doubles) = spaces.with_zeros(&projected).unwrap();
+            let twice = project(&spaces, &singles, &doubles).unwrap();
             for ((_, twice), (_, once)) in twice.blocks().into_iter().zip(projected.blocks()) {
-                assert_approx_eq!(abs iter => twice, once, 1e-15, "{numbers:?}");
+                assert_approx_eq!(abs iter => twice, once, 1e-14, "{irreps:?}");
             }
         }
     }

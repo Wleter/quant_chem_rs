@@ -61,8 +61,8 @@ impl Amplitudes<'_> {
     }
 
     /// Divides by `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b` with the energies of the `orbitals` of
-    /// spin up and spin down, where differences above `largest` are replaced by it.
-    pub(crate) fn divide_by_energies(&mut self, orbitals: [&CorrelatedOrbitals; 2], largest: f64) {
+    /// spin up and spin down.
+    fn divide_by_energies(&mut self, orbitals: [&CorrelatedOrbitals; 2]) {
         let energies = |space: Space, spin: Spin| {
             let orbitals = orbitals[spin as usize];
             match space {
@@ -70,13 +70,13 @@ impl Amplitudes<'_> {
                 Space::Empty => orbitals.empty.energies.as_slice(),
             }
         };
-        self.singles.divide_by_energies(energies, largest);
-        self.doubles.divide_by_energies(energies, largest);
+        self.singles.divide_by_energies(energies);
+        self.doubles.divide_by_energies(energies);
     }
 }
 
 /// Returns the sum of the squares of all elements of `blocks`, with their weights.
-fn square(blocks: Vec<(f64, &[f64])>) -> f64 {
+pub(crate) fn square(blocks: Vec<(f64, &[f64])>) -> f64 {
     blocks
         .iter()
         .map(|(weight, block)| weight * block.iter().map(|x| x * x).sum::<f64>())
@@ -208,7 +208,7 @@ impl<'a> Equations for CcsdEquations<'a> {
     /// Returns `f_ia / (ε_i − ε_a)` and `⟨ij‖ab⟩ / (ε_i + ε_j − ε_a − ε_b)`.
     fn first_order_amplitudes(&self) -> Result<Amplitudes<'a>, MemoryError> {
         let mut amplitudes = self.first_order_numerators()?;
-        amplitudes.divide_by_energies(self.orbitals, f64::INFINITY);
+        amplitudes.divide_by_energies(self.orbitals);
         Ok(amplitudes)
     }
 
@@ -222,7 +222,7 @@ impl<'a> Equations for CcsdEquations<'a> {
 
     fn updated(&self, amplitudes: &Amplitudes<'_>) -> Result<Amplitudes<'a>, MemoryError> {
         let mut updated = self.numerators(amplitudes)?;
-        updated.divide_by_energies(self.orbitals, f64::INFINITY);
+        updated.divide_by_energies(self.orbitals);
         Ok(updated)
     }
 }

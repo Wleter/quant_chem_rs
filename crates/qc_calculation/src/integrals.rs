@@ -84,9 +84,9 @@ pub struct IntegralsInput {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum IntegralStorage {
-    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Except for coupled
-    /// cluster of open shells, only those that don't vanish by symmetry are stored, down to an
-    /// eighth of them.
+    /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Only those that
+    /// don't vanish by symmetry are stored, down to an eighth of them, except for CCSD of `"uhf"`
+    /// and the variant `"rohf_uccsd"`.
     #[default]
     Exact,
     /// A Cholesky decomposition, which approximates the integrals to a given accuracy with fewer
@@ -281,15 +281,14 @@ impl Integrals<BasisSet> {
 impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
-    /// They are held in the symmetry blocks of `adapted`, unless a coupled-cluster calculation for
-    /// an open shell is to follow (`for_open_shell_coupled_cluster`), which takes them over the
-    /// basis functions.
+    /// They are held in the symmetry blocks of `adapted`, unless coupled cluster over spin orbitals
+    /// is to follow (`for_spin_orbitals`), which takes them over the basis functions.
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        for_open_shell_coupled_cluster: bool,
+        for_spin_orbitals: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
         let basis = adapted.basis();
@@ -317,7 +316,7 @@ impl Integrals<AoBasis> {
         };
         let mut warning = None;
         let (integrals, summary) = match self {
-            &Self::Exact { schwarz_threshold } if for_open_shell_coupled_cluster => {
+            &Self::Exact { schwarz_threshold } if for_spin_orbitals => {
                 let eri = EriTensor::compute(basis, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
                 (ComputedIntegrals::Exact(InCoreJk::new(eri)), summary)
@@ -329,7 +328,7 @@ impl Integrals<AoBasis> {
             }
             &Self::Cholesky { threshold } => {
                 let storage = IntegralStorage::Cholesky;
-                if for_open_shell_coupled_cluster {
+                if for_spin_orbitals {
                     plain(storage, EriFactors::cholesky(basis, threshold, budget)?, None)
                 } else {
                     in_blocks(storage, EriFactorBlocks::cholesky(adapted, threshold, budget)?, None)
@@ -337,7 +336,7 @@ impl Integrals<AoBasis> {
             }
             Self::DensityFitting { auxiliary } => {
                 let (storage, n_auxiliary) = (IntegralStorage::DensityFitting, Some(auxiliary.n_functions()));
-                if for_open_shell_coupled_cluster {
+                if for_spin_orbitals {
                     let factors = EriFactors::density_fitting(basis, auxiliary, budget)?;
                     warning = dependence_warning(auxiliary.n_functions() - factors.n_vectors());
                     plain(storage, factors, n_auxiliary)
@@ -383,7 +382,7 @@ impl<'a> ComputedIntegrals<'a> {
         }
     }
 
-    /// Returns the integrals for MP2 and for coupled cluster of a closed shell.
+    /// Returns the integrals for MP2 and for coupled cluster over spatial orbitals.
     pub(crate) fn blocks(&self) -> BlockSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
@@ -393,7 +392,7 @@ impl<'a> ComputedIntegrals<'a> {
         }
     }
 
-    /// Returns the integrals for coupled cluster of an open shell.
+    /// Returns the integrals for coupled cluster over spin orbitals.
     ///
     /// # Panics
     ///
@@ -403,7 +402,7 @@ impl<'a> ComputedIntegrals<'a> {
             Self::Exact(jk) => jk.eri().into(),
             Self::Factorized(jk) => jk.factors().into(),
             Self::Blocks(_) | Self::FactorBlocks(_) => {
-                panic!("the integrals were not computed for coupled cluster of an open shell")
+                panic!("the integrals were not computed for coupled cluster over spin orbitals")
             }
         }
     }

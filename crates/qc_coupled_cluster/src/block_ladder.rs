@@ -1,4 +1,4 @@
-//! The sum over pairs of empty orbitals in symmetry blocks.
+//! The sums over pairs of empty orbitals in symmetry blocks.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -18,8 +18,6 @@ use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
-    SubBlock,
-    SubBlockMut,
 };
 use qc_utils::memory::{
     MemoryBudget,
@@ -38,7 +36,7 @@ use crate::ladder::{
 
 /// An orbital as the position of its irrep in [`IndexSpace::blocks`], and its number among the
 /// orbitals of this irrep. The order of such pairs is that of the orbitals in the space.
-type Orbital = (usize, usize);
+pub(crate) type Orbital = (usize, usize);
 
 /// The order of the pairs `pq` of orbitals of one space, each stored only once.
 ///
@@ -83,12 +81,6 @@ impl PairSpace {
         }
     }
 
-    /// Returns the number of pairs whose irreps have the given product.
-    fn n_pairs(&self, product: Irrep) -> usize {
-        let same = self.products.iter().find(|&&(irrep, _)| irrep == product);
-        same.map_or(0, |&(_, n_pairs)| n_pairs)
-    }
-
     /// Returns whether the pair `pq` is stored, and not `qp` or neither of them.
     fn is_stored(&self, p: Orbital, q: Orbital) -> bool {
         p.0 > q.0 || p.0 == q.0 && p.1 >= self.exchange.first(q.1)
@@ -113,17 +105,138 @@ impl PairSpace {
         positions.start + p.1 - first
     }
 
-    /// Returns the position of `pq` or `qp`, whichever is stored, and the factor of the element for
-    /// `pq` relative to the stored one. `None` stands for a pair whose element is zero.
-    fn signed_position(&self, p: Orbital, q: Orbital) -> Option<(usize, f64)> {
-        if self.is_stored(p, q) {
-            Some((self.position(p, q), 1.0))
-        } else if self.is_stored(q, p) {
-            Some((self.position(q, p), self.exchange.sign()))
-        } else {
-            None
+    /// Returns the stored pairs `pq` whose irreps have the given product, in their order.
+    fn pairs(&self, product: Irrep) -> Vec<(Orbital, Orbital)> {
+        let mut pairs = Vec::new();
+        for (p_irrep, row) in self.blocks.iter().enumerate() {
+            for (q_irrep, &(index, _)) in row.iter().enumerate() {
+                if self.products[index].0 != product {
+                    continue;
+                }
+                for q in 0..self.dims[q_irrep] {
+                    let first = if p_irrep == q_irrep { self.exchange.first(q) } else { 0 };
+                    pairs.extend((first..self.dims[p_irrep]).map(|p| ((p_irrep, p), (q_irrep, q))));
+                }
+            }
+        }
+        pairs
+    }
+}
+
+/// The order of all pairs `pq` of orbitals of one space, each in both orders, in the rows or
+/// columns of a [`BlockTensor`].
+#[derive(Debug)]
+struct OrderedPairs {
+    /// The number of orbitals of each irrep.
+    dims: Vec<usize>,
+    /// The pairs for each product of their irreps.
+    products: BTreeMap<Irrep, ProductPairs>,
+    /// For each irrep of `p` and each irrep of `q`, the first pair among those with the same
+    /// product.
+    starts: Vec<Vec<usize>>,
+}
+
+/// Pairs of two orbitals whose irreps have the same product.
+#[derive(Debug, Default)]
+struct ProductPairs {
+    /// The number of pairs.
+    len: usize,
+    /// The irreps of both orbitals, as positions in [`IndexSpace::blocks`], with the first pair
+    /// that has them.
+    parts: Vec<([usize; 2], usize)>,
+}
+
+impl OrderedPairs {
+    fn new(space: &IndexSpace) -> Self {
+        let irreps = space.blocks();
+        let mut products: BTreeMap<Irrep, ProductPairs> = BTreeMap::new();
+        let mut starts = vec![vec![0; irreps.len()]; irreps.len()];
+        for (q, &(irrep_q, n_q)) in irreps.iter().enumerate() {
+            for (p, &(irrep_p, n_p)) in irreps.iter().enumerate() {
+                let pairs = products.entry(irrep_p * irrep_q).or_default();
+                pairs.parts.push(([p, q], pairs.len));
+                starts[p][q] = pairs.len;
+                pairs.len += n_p * n_q;
+            }
+        }
+        Self {
+            dims: irreps.iter().map(|&(_, dim)| dim).collect(),
+            products,
+            starts,
         }
     }
+
+    /// Returns the position of `pq` among the pairs with the same product of irreps.
+    fn position(&self, p: Orbital, q: Orbital) -> usize {
+        self.starts[p.0][q.0] + p.1 + self.dims[p.0] * q.1
+    }
+
+    /// Returns all pairs whose irreps have the given product.
+    fn pairs(&self, product: Irrep) -> impl Iterator<Item = (Orbital, Orbital)> {
+        let parts = self.products.get(&product).into_iter().flat_map(|pairs| &pairs.parts);
+        parts.flat_map(|&([p_irrep, q_irrep], _)| {
+            let (n_p, n_q) = (self.dims[p_irrep], self.dims[q_irrep]);
+            (0..n_q).flat_map(move |q| (0..n_p).map(move |p| ((p_irrep, p), (q_irrep, q))))
+        })
+    }
+}
+
+/// Sums over pairs of empty orbitals, one for each row: which amplitudes they are computed from and
+/// to what they are added.
+///
+/// The pairs `ij` of all of them have the same product of irreps. The vectors have one entry for
+/// each tensor.
+#[derive(Debug)]
+struct PairSums {
+    n_rows: usize,
+    sources: Vec<Vec<PairTerm>>,
+    targets: Vec<Vec<PairTerm>>,
+}
+
+/// The part of a tensor in one row of [`PairSums`].
+#[derive(Debug)]
+struct PairTerm {
+    row: usize,
+    /// The row `ij` of the tensor among those with the same product of irreps.
+    ij: usize,
+    factor: f64,
+}
+
+impl PairSums {
+    fn new(n_tensors: usize) -> Self {
+        let none = || (0..n_tensors).map(|_| Vec::new()).collect();
+        Self {
+            n_rows: 0,
+            sources: none(),
+            targets: none(),
+        }
+    }
+
+    /// Adds a sum. Both the amplitudes and what it is added to are given by the index of a tensor,
+    /// the position of `ij` in it, and a factor.
+    fn push(&mut self, sources: &[(usize, usize, f64)], targets: &[(usize, usize, f64)]) {
+        let row = self.n_rows;
+        for (all, terms) in [(&mut self.sources, sources), (&mut self.targets, targets)] {
+            for &(tensor, ij, factor) in terms {
+                all[tensor].push(PairTerm { row, ij, factor });
+            }
+        }
+        self.n_rows += 1;
+    }
+}
+
+/// Returns the positions of the elements of `tensor` whose rows have the given irrep, and the
+/// number of these rows.
+fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usize>, usize) {
+    let mut start = 0;
+    for (other, matrix) in tensor.matrices() {
+        let end = start + matrix.nrows() * matrix.ncols();
+        if other == irrep {
+            return (start..end, matrix.nrows());
+        }
+        start = end;
+    }
+    panic!("the tensor has no rows with the irrep {irrep:?}")
 }
 
 /// The combinations `(ac|bd) + (ad|bc)` or `(ac|bd) − (ad|bc)` of integrals over real empty
@@ -194,109 +307,88 @@ impl BlockPairIntegrals {
         }
     }
 
-    /// Adds the part of `Σ_cd τ_ij^cd (ac|bd)` for these combinations to `target`, see
-    /// [`BlockLadder::add_to`].
+    /// Adds `Σ_cd z_r^cd (ac|bd) ± Σ_cd z_r^cd (bc|ad)` for rows `r` to `targets`, for the pairs
+    /// `ab` for which `is_included` returns `true`, in both orders. The sign is that of the
+    /// exchange.
+    ///
+    /// `z_r` is a combination of `taus`. `rows` returns the sums for a product of the irreps of
+    /// `ij`. All tensors have the same indices in the order `ij|ab`, and `columns` is the order of
+    /// the pairs of empty orbitals in them.
     fn add_sums(
         &self,
-        target: &mut BlockTensor,
-        tau: &BlockTensor,
-        occupied: &IndexSpace,
+        columns: &OrderedPairs,
+        rows: impl Fn(Irrep) -> PairSums,
+        is_included: impl Fn(Orbital, Orbital) -> bool,
+        targets: &mut [BlockTensor],
+        taus: &[BlockTensor],
         budget: &MemoryBudget,
     ) -> Result<(), MemoryError> {
-        // The sums X_ij^ab for i ≥ j are enough, because X_ji^ba = X_ij^ab. For i = j the
-        // antisymmetric part is zero.
-        let (pairs, exchange) = (&self.pairs, self.pairs.exchange);
-        let occupied = PairSpace::new(exchange, occupied);
-        // For each product of the irreps of ab, the number of pairs ij and the position of the
-        // matrix with them as rows and with ab as columns.
-        let mut len = 0;
-        let sums = pairs.products.iter().map(|&(product, n_pairs)| {
-            let (start, n_rows) = (len, occupied.n_pairs(product.inverse()));
-            len += n_rows * n_pairs;
-            (n_rows, start)
-        });
-        let sums: Vec<(usize, usize)> = sums.collect();
-        if len == 0 {
-            return Ok(());
-        }
-
-        // The amplitudes are in the same order as the sums, with cd for ab.
-        let (mut packed, _packed_reservation) = budget.filled_vec(len, 0.0, SUM_PURPOSE)?;
-        for block in tau.sub_blocks() {
-            let [i, j, c_irrep, d_irrep] = four(&block.irreps);
-            if i < j || c_irrep < d_irrep {
-                continue;
-            }
-            let rows = stored_elements(&occupied, [i, j], &block);
-            let exchanged = tau.sub_block(&[i, j, d_irrep, c_irrep]);
-            let (n_rows, start) = sums[pairs.blocks[c_irrep][d_irrep].0];
-            for d in 0..block.dims[3] {
-                let (positions, first) = pairs.positions(c_irrep, (d_irrep, d));
-                for (cd, c) in positions.zip(first..) {
-                    let direct = &block.values[c * block.strides[2] + d * block.strides[3]..];
-                    let exchanged = &exchanged.values[d * exchanged.strides[2] + c * exchanged.strides[3]..];
-                    // The pairs cd and dc are one term of the sum, but c = d occurs only once.
-                    let weight = if (c_irrep, c) == (d_irrep, d) { 0.5 } else { 1.0 };
-                    let column = &mut packed[start + n_rows * cd..][..n_rows];
-                    for &(row, ij) in &rows {
-                        column[row] = weight * (direct[ij] + exchange.sign() * exchanged[ij]);
-                    }
-                }
-            }
-        }
-
-        let (mut products, _products_reservation) = budget.filled_vec(len, 0.0, SUM_PURPOSE)?;
-        for ((&(_, n_pairs), &first), &(n_rows, start)) in pairs.products.iter().zip(&self.starts).zip(&sums) {
-            let range = start..start + n_rows * n_pairs;
-            if range.is_empty() {
-                continue;
-            }
-            MatrixMut::from_column_major_slice(&mut products[range.clone()], n_rows, n_pairs).add_product(
-                1.0,
-                MatrixRef::from_column_major_slice(&packed[range], n_rows, n_pairs),
-                MatrixRef::from_column_major_slice(&self.values[first..][..n_pairs * n_pairs], n_pairs, n_pairs),
-            );
-        }
-
-        target.for_each_sub_block_mut(|block: SubBlockMut<'_>| {
-            let [i_irrep, j_irrep, a_irrep, b_irrep] = four(&block.irreps);
-            let (n_rows, start) = sums[pairs.blocks[a_irrep.max(b_irrep)][a_irrep.min(b_irrep)].0];
-            let [n_i, n_j, n_a, n_b] = four(&block.dims);
-            let ij = (0..n_j).flat_map(|j| (0..n_i).map(move |i| (i, j)));
-            let rows: Vec<(usize, usize, f64)> = ij
-                .filter_map(|(i, j)| {
-                    let (row, sign) = occupied.signed_position((i_irrep, i), (j_irrep, j))?;
-                    Some((row, i * block.strides[0] + j * block.strides[1], 0.5 * sign))
-                })
+        let sign = self.pairs.exchange.sign();
+        for (&(product, n_pairs), &first) in self.pairs.products.iter().zip(&self.starts) {
+            let sums = rows(product.inverse());
+            let n_rows = sums.n_rows;
+            // For each stored pair the columns of `ab` and `ba`, and whether it is included.
+            let pairs: Vec<([usize; 2], bool)> = self
+                .pairs
+                .pairs(product)
+                .into_iter()
+                .map(|(a, b)| ([columns.position(a, b), columns.position(b, a)], is_included(a, b)))
                 .collect();
-            for b in 0..n_b {
-                for a in 0..n_a {
-                    let Some((ab, sign)) = pairs.signed_position((a_irrep, a), (b_irrep, b)) else {
-                        continue;
-                    };
-                    let sums = &products[start + n_rows * ab..][..n_rows];
-                    let target = &mut block.values[a * block.strides[2] + b * block.strides[3]..];
-                    for &(row, ij, factor) in &rows {
-                        target[ij] += sign * factor * sums[row];
+            if n_rows == 0 || !pairs.iter().any(|&(_, is_included)| is_included) {
+                continue;
+            }
+            let (positions, n_ij) = matrix_positions(&taus[0], product.inverse());
+
+            let (mut packed, _packed_reservation) = budget.filled_vec(n_rows * n_pairs, 0.0, SUM_PURPOSE)?;
+            for (tau, terms) in taus.iter().zip(&sums.sources).filter(|(_, terms)| !terms.is_empty()) {
+                let tau = &tau.as_slice()[positions.clone()];
+                for (&([cd, dc], _), packed) in pairs.iter().zip(packed.chunks_exact_mut(n_rows)) {
+                    let [direct, exchanged] = [cd, dc].map(|pair| &tau[n_ij * pair..][..n_ij]);
+                    // The pairs cd and dc are one term of the sum, but c = d occurs only once.
+                    let weight = if cd == dc { 0.5 } else { 1.0 };
+                    for &PairTerm { row, ij, factor } in terms {
+                        packed[row] += weight * factor * (direct[ij] + sign * exchanged[ij]);
                     }
                 }
             }
-        });
+
+            // The included pairs are products with some columns of the integrals.
+            let (mut products, _products_reservation) = budget.filled_vec(n_rows * n_pairs, 0.0, SUM_PURPOSE)?;
+            let packed = MatrixRef::from_column_major_slice(&packed, n_rows, n_pairs);
+            let integrals = &self.values[first..][..n_pairs * n_pairs];
+            let mut start = 0;
+            for run in pairs.chunk_by(|(_, is_included), (_, next)| is_included == next) {
+                let ab = start..start + run.len();
+                start = ab.end;
+                if !run[0].1 {
+                    continue;
+                }
+                let n_columns = ab.len();
+                let products = &mut products[n_rows * ab.start..n_rows * ab.end];
+                let integrals = &integrals[n_pairs * ab.start..n_pairs * ab.end];
+                MatrixMut::from_column_major_slice(products, n_rows, n_columns).add_product(
+                    1.0,
+                    packed,
+                    MatrixRef::from_column_major_slice(integrals, n_pairs, n_columns),
+                );
+            }
+
+            for (target, terms) in targets.iter_mut().zip(&sums.targets).filter(|(_, terms)| !terms.is_empty()) {
+                let target = &mut target.as_mut_slice()[positions.clone()];
+                let products = pairs.iter().zip(products.chunks_exact(n_rows));
+                for (&([ab, ba], _), sums) in products.filter(|((_, is_included), _)| *is_included) {
+                    let orders = [(ab, 1.0), (ba, sign)];
+                    for (column, sign) in orders.into_iter().take(if ab == ba { 1 } else { 2 }) {
+                        let target = &mut target[n_ij * column..][..n_ij];
+                        for &PairTerm { row, ij, factor } in terms {
+                            target[ij] += sign * factor * sums[row];
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
-}
-
-/// Returns the positions of the stored pairs `ij` in `pairs`, and those of their elements in
-/// `block`, whose first two indices are `i` and `j` with the given irreps.
-fn stored_elements(pairs: &PairSpace, [i_irrep, j_irrep]: [usize; 2], block: &SubBlock<'_>) -> Vec<(usize, usize)> {
-    (0..block.dims[1])
-        .flat_map(|j| {
-            let (positions, first) = pairs.positions(i_irrep, (j_irrep, j));
-            positions
-                .zip(first..)
-                .map(move |(ij, i)| (ij, i * block.strides[0] + j * block.strides[1]))
-        })
-        .collect()
 }
 
 /// Returns the numbers for the four indices of a sub-block.
@@ -304,8 +396,8 @@ pub(crate) fn four(numbers: &[usize]) -> [usize; 4] {
     numbers.try_into().expect("the tensor has four indices")
 }
 
-/// The integrals `(ac|bd)` over four empty orbitals of a closed shell in symmetry blocks, for the
-/// sum `Σ_cd τ_ij^cd (ac|bd)`.
+/// The integrals `(ac|bd)` over four empty spatial orbitals in symmetry blocks, for the sum
+/// `Σ_cd τ_ij^cd (ac|bd)`.
 ///
 /// Instead of `(ac|bd)`, the combinations `(ac|bd) ± (ad|bc)` are stored. They are symmetric (`+`)
 /// or antisymmetric (`−`) in `ab` and in `cd`, so only the pairs `a ≥ b` and `c ≥ d` are needed,
@@ -317,8 +409,10 @@ pub(crate) fn four(numbers: &[usize]) -> [usize; 4] {
 /// too.
 #[derive(Debug)]
 pub(crate) struct BlockLadder {
-    /// The integrals for each [`Exchange`].
+    /// The symmetric and the antisymmetric combinations of the integrals.
     integrals: [BlockPairIntegrals; 2],
+    /// The order of the pairs of empty orbitals in the amplitudes.
+    columns: OrderedPairs,
 }
 
 impl BlockLadder {
@@ -365,6 +459,7 @@ impl BlockLadder {
         let zeros = |exchange| BlockPairIntegrals::zeros(exchange, space, budget);
         Ok(Self {
             integrals: [zeros(Exchange::Symmetric)?, zeros(Exchange::Antisymmetric)?],
+            columns: OrderedPairs::new(space),
         })
     }
 
@@ -387,10 +482,134 @@ impl BlockLadder {
         occupied: &IndexSpace,
         budget: &MemoryBudget,
     ) -> Result<(), MemoryError> {
+        let ordered = OrderedPairs::new(occupied);
         for integrals in &self.integrals {
-            integrals.add_sums(target, tau, occupied, budget)?;
+            // The sums X_ij^ab for i ≥ j are enough, because X_ji^ba = X_ij^ab. For i = j the
+            // antisymmetric part is zero.
+            let exchange = integrals.pairs.exchange;
+            let stored = PairSpace::new(exchange, occupied);
+            let rows = |product| {
+                let mut sums = PairSums::new(1);
+                for (i, j) in stored.pairs(product) {
+                    let [ij, ji] = [ordered.position(i, j), ordered.position(j, i)];
+                    let targets = [(0, ij, 0.5), (0, ji, 0.5 * exchange.sign())];
+                    sums.push(&[(0, ij, 1.0)], &targets[..if i == j { 1 } else { 2 }]);
+                }
+                sums
+            };
+            let (targets, taus) = (std::slice::from_mut(&mut *target), std::slice::from_ref(tau));
+            integrals.add_sums(&self.columns, rows, |_, _| true, targets, taus, budget)?;
         }
         Ok(())
+    }
+
+    /// Adds sums over pairs of empty orbitals for restricted open-shell orbitals to `targets`,
+    /// which have the same part with `S₊ T|0⟩ = 0` as `Σ_cd τ_ij^cd (ac|bd)`. Their other part is
+    /// different.
+    ///
+    /// `targets` and `taus` are for two electrons with spin up, with different spins (`i` and `a`
+    /// for spin up), and with spin down, in the order `ij|ab`. For each irrep of the `occupied`
+    /// orbitals, the first `n_closed` ones are closed and the others open, and for each irrep of
+    /// the empty ones, the first `n_open` are open. `taus` must be zero for the excitations that a
+    /// spin doesn't have. Elements of `targets` for such excitations have no meaning.
+    ///
+    /// # Method
+    ///
+    /// The restriction relates the amplitudes of different spins, and projecting on it only needs
+    /// certain sums of what is left of their equations. With `X` for different spins, `Y` for the
+    /// same spin, a bar for spin down, and `a`, `b` empty for both spins, these are
+    ///
+    /// - `X_ij^ab + X_ij^ba + X_ji^ab + X_ji^ba` and `Y_ij^ab + Y_īj̄^āb̄ + ½ (X_ij^ab − X_ij^ba −
+    ///   X_ji^ab + X_ji^ba)` for closed `i`, `j`,
+    /// - `X_xj^ab + X_xj^ba` and `Y_xj^ab + ½ (X_xj^ab − X_xj^ba)` for open `x` and closed `j`.
+    ///
+    /// Since the integrals are the same for all spins, the amplitudes are added before the sums
+    /// over `cd`. This leaves as many sums for closed orbitals as in a closed shell. If `a` or `b`
+    /// is an open orbital, the sums are done for all spins, but there are few such pairs `ab`.
+    pub(crate) fn add_to_projected(
+        &self,
+        targets: &mut [BlockTensor; 3],
+        taus: &[BlockTensor; 3],
+        (occupied, n_closed): (&IndexSpace, &[usize]),
+        n_open: &[usize],
+        budget: &MemoryBudget,
+    ) -> Result<(), MemoryError> {
+        const ALPHA: usize = 0;
+        const OPPOSITE: usize = 1;
+        const BETA: usize = 2;
+        let is_closed = |(irrep, i): Orbital| i < n_closed[irrep];
+        let is_open = |(irrep, a): Orbital| a < n_open[irrep];
+        let has_open = |a: Orbital, b: Orbital| is_open(a) || is_open(b);
+        let without_open = |a: Orbital, b: Orbital| !has_open(a, b);
+        let ordered = OrderedPairs::new(occupied);
+        let both = |(i, j): (Orbital, Orbital)| [ordered.position(i, j), ordered.position(j, i)];
+        // An open orbital comes first in a pair with a closed one.
+        let open_first = |(i, j): (Orbital, Orbital)| if is_closed(j) { (i, j) } else { (j, i) };
+        let [symmetric, antisymmetric] = &self.integrals;
+
+        let stored = PairSpace::new(Exchange::Symmetric, occupied);
+        let rows = |product| {
+            let mut sums = PairSums::new(3);
+            for (i, j) in stored
+                .pairs(product)
+                .into_iter()
+                .map(open_first)
+                .filter(|&(_, j)| is_closed(j))
+            {
+                let [ij, ji] = both((i, j));
+                if is_closed(i) && i != j {
+                    sums.push(
+                        &[(OPPOSITE, ij, 1.0), (OPPOSITE, ji, 1.0)],
+                        &[(OPPOSITE, ij, 0.25), (OPPOSITE, ji, 0.25)],
+                    );
+                } else {
+                    sums.push(&[(OPPOSITE, ij, 1.0)], &[(OPPOSITE, ij, 0.5)]);
+                }
+            }
+            sums
+        };
+        symmetric.add_sums(&self.columns, rows, without_open, targets, taus, budget)?;
+
+        // Amplitudes for the same spin are antisymmetric, so half of them is enough before they
+        // are antisymmetrised.
+        let stored = PairSpace::new(Exchange::Antisymmetric, occupied);
+        let rows = |product| {
+            let mut sums = PairSums::new(3);
+            for (i, j) in stored.pairs(product).into_iter().map(open_first) {
+                let [ij, ji] = both((i, j));
+                let mut sources = vec![(ALPHA, ij, 0.5)];
+                if is_closed(j) {
+                    sources.push((OPPOSITE, ij, 0.5));
+                }
+                if is_closed(i) {
+                    sources.extend([(OPPOSITE, ji, -0.5), (BETA, ij, 0.5)]);
+                }
+                sums.push(&sources, &[(ALPHA, ij, 1.0), (ALPHA, ji, -1.0)]);
+            }
+            sums
+        };
+        antisymmetric.add_sums(&self.columns, rows, without_open, targets, taus, budget)?;
+
+        let opposite_rows = |product| {
+            let mut sums = PairSums::new(3);
+            for (i, j) in ordered.pairs(product).filter(|&(_, j)| is_closed(j)) {
+                let ij = ordered.position(i, j);
+                sums.push(&[(OPPOSITE, ij, 1.0)], &[(OPPOSITE, ij, 0.5)]);
+            }
+            sums
+        };
+        symmetric.add_sums(&self.columns, opposite_rows, has_open, targets, taus, budget)?;
+        let rows = |product| {
+            let mut sums = opposite_rows(product);
+            for (i, j) in stored.pairs(product) {
+                if is_closed(i) && is_closed(j) {
+                    let [ij, ji] = both((i, j));
+                    sums.push(&[(BETA, ij, 0.5)], &[(BETA, ij, 1.0), (BETA, ji, -1.0)]);
+                }
+            }
+            sums
+        };
+        antisymmetric.add_sums(&self.columns, rows, has_open, targets, taus, budget)
     }
 }
 
@@ -456,16 +675,6 @@ fn for_each_block_pair(
     Ok(())
 }
 
-/// Pairs of two orbitals whose irreps have the same product.
-#[derive(Default)]
-struct OrderedPairs {
-    /// The number of pairs.
-    len: usize,
-    /// The irreps of both orbitals, as positions in [`IndexSpace::blocks`], with the first pair
-    /// that has them.
-    parts: Vec<([usize; 2], usize)>,
-}
-
 /// Computes `(ac|bd)` for all pairs `b ≥ d` from the `vectors` for all pairs of empty orbitals,
 /// otherwise like [`for_each_block_pair`].
 ///
@@ -477,18 +686,9 @@ fn for_each_factor_pair(
     budget: &MemoryBudget,
     mut add: impl FnMut(Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
-    // The pairs ac for each product of their irreps, which are also the pairs db, in the order of
-    // the rows and columns of a `BlockTensor`.
+    // The pairs ac, which are also the pairs db.
     let irreps = space.blocks();
-    let mut products: BTreeMap<Irrep, OrderedPairs> = BTreeMap::new();
-    for (c, &(irrep_c, n_c)) in irreps.iter().enumerate() {
-        for (a, &(irrep_a, n_a)) in irreps.iter().enumerate() {
-            let pairs = products.entry(irrep_a * irrep_c).or_default();
-            pairs.parts.push(([a, c], pairs.len));
-            pairs.len += n_a * n_c;
-        }
-    }
-
+    let OrderedPairs { products, starts, .. } = OrderedPairs::new(space);
     let max_pairs = products.values().map(|pairs| pairs.len).max().unwrap_or(0);
     let max_len = irreps.iter().map(|&(_, n_d)| n_d).max().unwrap_or(0);
     if max_pairs == 0 {
@@ -504,9 +704,8 @@ fn for_each_factor_pair(
             // The product for the pairs db, which is also that for ac because the orbitals are
             // real.
             let product = irrep_d * irrep_b;
-            let first_db = products[&product].parts.iter().find(|(pair, _)| *pair == [d_irrep, b_irrep]);
-            let &(_, first_db) = first_db.expect("every pair of irreps is in the list of its product");
-            let OrderedPairs {
+            let first_db = starts[d_irrep][b_irrep];
+            let ProductPairs {
                 len: n_ac,
                 parts: ac_parts,
             } = &products[&product];

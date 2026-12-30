@@ -31,10 +31,11 @@ use crate::ccsd::{
     CcsdAmplitudes,
     Equations,
 };
-use crate::spatial::PURPOSE;
 use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
+    PURPOSE,
+    divide_by_energies,
 };
 
 /// The amplitudes of the excitations of one and two electrons of a closed shell.
@@ -156,35 +157,14 @@ impl<'a> ClosedShellEquations<'a> {
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital
     /// energies.
     fn divided(&self, mut singles: BlockTensor, mut doubles: BlockTensor) -> ClosedShellAmplitudes<'a> {
-        let (occupied, empty) = (self.occupied.energies_by_irrep(), self.empty.energies_by_irrep());
-        singles.for_each_sub_block_mut(|block| {
-            for (a, e_a) in empty[block.irreps[1]].iter().enumerate() {
-                divide(&mut block.values[a * block.strides[1]..], occupied[block.irreps[0]], -e_a);
-            }
-        });
-        doubles.for_each_sub_block_mut(|block| {
-            let ([i, j, a, b], strides) = (four(&block.irreps), block.strides);
-            for (b, e_b) in empty[b].iter().enumerate() {
-                for (a, e_a) in empty[a].iter().enumerate() {
-                    for (j, e_j) in occupied[j].iter().enumerate() {
-                        let first = j * strides[1] + a * strides[2] + b * strides[3];
-                        divide(&mut block.values[first..], occupied[i], e_j - e_a - e_b);
-                    }
-                }
-            }
-        });
+        let (i, a) = (&self.occupied, &self.empty);
+        divide_by_energies(&mut singles, &[i, a], f64::INFINITY);
+        divide_by_energies(&mut doubles, &[i, i, a, a], f64::INFINITY);
         ClosedShellAmplitudes {
             singles,
             doubles,
             budget: self.spaces.budget,
         }
-    }
-}
-
-/// Divides the first values, one for each of the `energies`, by the energy plus `shift`.
-fn divide(values: &mut [f64], energies: &[f64], shift: f64) {
-    for (value, energy) in values.iter_mut().zip(energies) {
-        *value /= energy + shift;
     }
 }
 

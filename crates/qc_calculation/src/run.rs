@@ -283,10 +283,11 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let is_closed_shell = matches!(self.method(), Method::Rhf { .. });
-        let is_coupled_cluster = self.correlation().is_some_and(|correlation| correlation.is_coupled_cluster());
+        let is_over_spin_orbitals = self
+            .correlation()
+            .is_some_and(|correlation| correlation.is_over_spin_orbitals(is_closed_shell));
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals()
-                .compute(&adapted, is_coupled_cluster && !is_closed_shell, self.memory())
+            self.integrals().compute(&adapted, is_over_spin_orbitals, self.memory())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);
@@ -1312,7 +1313,11 @@ pub(crate) mod tests {
             assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None), "{extra}");
             assert_eq!(exact.memory_bytes, 8 * n_elements, "{extra}");
         }
-        // Coupled cluster of open shells is without symmetry: 190 pairs of 19 functions.
+        // The variant RCCSD for open shells too. Of 19 functions 14 are a′ and 5 are a″.
+        let rccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd', variant: 'rohf_rccsd' }";
+        let exact = run(&rohf_input(OH, 2, rccsd)).integrals.unwrap();
+        assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
+        // Coupled cluster over spin orbitals is without symmetry: 190 pairs of 19 functions.
         let ccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd' }";
         let exact = run(&uhf_input(OH, 2, ccsd)).integrals.unwrap();
         assert_eq!(exact.memory_bytes, 8 * 190 * 191 / 2);
@@ -1372,6 +1377,7 @@ pub(crate) mod tests {
             { element: 'H', position: [0, 0, -0.7] }";
         let he2 = "{ element: 'He', position: [0, 0, -2.8] }, { element: 'He', position: [0, 0, 2.8] }";
         let ccsd = "correlation: { method: 'ccsd', convergence: { amplitudes: 1e-9, energy: [1e-11, 'Hartree'] } }";
+        let rccsd = ccsd.replace("'ccsd',", "'ccsd', variant: 'rohf_rccsd',");
         let mp2 = "correlation: { method: 'mp2' }";
         for (name, input, symmetry, correlation) in [
             ("He-H2", input(he_h2, "cc-pvdz_h_he", tight), "symmetry: 'detect'", ccsd),
@@ -1379,6 +1385,7 @@ pub(crate) mod tests {
             ("N2", input(N2, "cc-pvdz_h_c_n_o", tight), "symmetry: 'detect'", mp2),
             ("O2", uhf_input(O2, 3, tight), "symmetry: 'detect'", mp2),
             ("OH, ROHF", rohf_input(OH, 2, tight), plane, mp2),
+            ("OH, RCCSD", rohf_input(OH, 2, tight), plane, &rccsd),
         ] {
             for (integrals, tolerance) in [
                 ("integrals: { storage: 'density_fitting' }", 1e-10),

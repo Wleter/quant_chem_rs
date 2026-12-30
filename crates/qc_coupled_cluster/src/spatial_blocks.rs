@@ -31,8 +31,10 @@ use qc_utils::memory::{
 };
 
 use crate::block_ladder::BlockLadder;
-use crate::spatial::PURPOSE;
 use crate::spin_tensor::Space;
+
+/// What the memory of the tensors is used for, in errors.
+pub(crate) const PURPOSE: &str = "coupled-cluster tensors";
 
 /// The occupied and the empty orbitals as spaces of tensor indices, and the memory for tensors over
 /// them.
@@ -61,6 +63,34 @@ impl<'a> OrbitalSpaces<'a> {
             spaces.collect()
         });
         BlockTensor::zeros(&rows, &columns, self.budget, PURPOSE)
+    }
+
+    /// Returns the elements of `matrix` that don't vanish by symmetry as a tensor. Its rows and
+    /// columns are the orbitals for which the two `labels` stand, sorted by irrep.
+    pub(crate) fn tensor_from_matrix(&self, labels: &str, matrix: &Matrix) -> Result<BlockTensor, MemoryError> {
+        let mut tensor = self.tensor(labels)?;
+        // The numbers of orbitals before those of each irrep.
+        let starts = |label: Option<char>| -> Vec<usize> {
+            let space = match label.map(Space::of) {
+                Some(Space::Occupied) => &self.occupied,
+                Some(Space::Empty) => &self.empty,
+                None => panic!("a matrix has two indices"),
+            };
+            let blocks = space.blocks().iter();
+            blocks
+                .scan(0, |start, &(_, dim)| Some(std::mem::replace(start, *start + dim)))
+                .collect()
+        };
+        let [rows, columns] = [labels.chars().next(), labels.chars().last()].map(starts);
+        tensor.for_each_sub_block_mut(|block| {
+            let (row, column) = (rows[block.irreps[0]], columns[block.irreps[1]]);
+            for q in 0..block.dims[1] {
+                for p in 0..block.dims[0] {
+                    block.values[p * block.strides[0] + q * block.strides[1]] = matrix[(row + p, column + q)];
+                }
+            }
+        });
+        Ok(tensor)
     }
 
     /// Adds `factor · Σ a · b` to `target`, summed over the indices that `a` and `b` share. Each
@@ -100,6 +130,41 @@ impl<'a> OrbitalSpaces<'a> {
             }
         });
     }
+}
+
+/// Divides the elements of `tensor` by the energies of the occupied orbitals minus those of the
+/// empty ones, `ε_i + ε_j − ε_a − ε_b` for the order `ij|ab` of the indices.
+///
+/// `orbitals` are the sets over which the indices run, sorted by irrep, the occupied ones first.
+/// Differences above `largest` are replaced by it.
+pub(crate) fn divide_by_energies(tensor: &mut BlockTensor, orbitals: &[&OrbitalSet], largest: f64) {
+    let energies: Vec<Vec<&[f64]>> = orbitals.iter().map(|set| set.energies_by_irrep()).collect();
+    let n_occupied = orbitals.len() / 2;
+    tensor.for_each_sub_block_mut(|block| {
+        let of_index: Vec<&[f64]> = energies
+            .iter()
+            .zip(&block.irreps)
+            .map(|(energies, &irrep)| energies[irrep])
+            .collect();
+        let (first, others) = of_index.split_first().expect("the tensor has indices");
+        for combination in 0..others.iter().map(|energies| energies.len()).product() {
+            let (mut shift, mut position, mut rest) = (0.0, 0, combination);
+            for (index, energies) in (1..).zip(others) {
+                let number = rest % energies.len();
+                shift += if index < n_occupied {
+                    energies[number]
+                } else {
+                    -energies[number]
+                };
+                position += number * block.strides[index];
+                rest /= energies.len();
+            }
+            // The first index of the rows has the stride 1.
+            for (value, energy) in block.values[position..].iter_mut().zip(*first) {
+                *value /= (energy + shift).min(largest);
+            }
+        }
+    });
 }
 
 /// The integrals `(pq|rs)` over spatial orbitals, named by the kinds of `p`, `q`, `r` and `s`: `o`
@@ -474,6 +539,27 @@ pub(crate) mod tests {
                     assert!(expected.iter().any(|x| x.abs() > 1e-3), "{name}, {number}");
                     assert_approx_eq!(abs iter => computed, expected, tolerance, "{name}, {form}, {number}");
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn test_divide_by_energies() {
+        let budget = MemoryBudget::unlimited();
+        for_each_symmetry(|name, [eri, ..], CorrelatedOrbitals { occupied, empty }| {
+            let (occupied, empty) = (eri.arranged(occupied), eri.arranged(empty));
+            let spaces = OrbitalSpaces::new(&occupied, &empty, &budget);
+            // In the order of the irreps, as the indices are counted.
+            let (o, v) = (&occupied.energies, &empty.energies);
+            let largest = o[0] + o[0] - v[0] - v[1];
+            for limit in [f64::INFINITY, largest] {
+                let mut divided = spaces.tensor_from_fn("ij|ab", |_| 1.0);
+                divide_by_energies(&mut divided, &[&occupied, &occupied, &empty, &empty], limit);
+                let expected = spaces.tensor_from_fn("ij|ab", |indices| {
+                    let [i, j, a, b] = indices[..] else { unreachable!() };
+                    1.0 / (o[i] + o[j] - v[a] - v[b]).min(limit)
+                });
+                assert_approx_eq!(iter => divided.as_slice(), expected.as_slice(), 1e-14, "{name}, {limit}");
             }
         });
     }

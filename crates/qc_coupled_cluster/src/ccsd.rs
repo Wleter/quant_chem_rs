@@ -35,10 +35,7 @@ use qc_utils::memory::{
 use thiserror::Error;
 
 use crate::closed_shell::ClosedShellEquations;
-use crate::equations::{
-    Amplitudes,
-    CcsdEquations,
-};
+use crate::equations::CcsdEquations;
 use crate::restricted_open_shell::RestrictedOpenShellEquations;
 use crate::spin_tensor::SpinTensor;
 
@@ -364,7 +361,12 @@ pub fn rohf_ccsd<'a>(
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
-    solve_restricted_open(&equations, [&alpha, &beta], eri, settings)
+    let solution = solve(&equations, settings)?;
+    let overlap = eri.basis().matrix(&overlap());
+    Ok(CcsdResult {
+        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, [&alpha, &beta], &overlap),
+        ..solution.result(&equations)
+    })
 }
 
 /// Returns the partially spin-restricted CCSD correlation energy (RCCSD) of the restricted
@@ -389,16 +391,19 @@ pub fn rohf_ccsd<'a>(
 /// closed, open and empty orbitals are chosen within each of the three sets.
 ///
 /// The sums over pairs of empty orbitals take about as long as for a closed shell, the others
-/// nearly as long as in [`rohf_ccsd`].
+/// nearly as long as in [`rohf_ccsd`]. With integrals in symmetry blocks, no quantity has elements
+/// that vanish by symmetry, as in [`rhf_ccsd`].
 ///
 /// The orbitals of `core` are left out of the closed orbitals. `eri` must have the integrals over
-/// the basis functions of `reference`.
+/// the basis functions of `reference`. If they are in symmetry blocks, it has to be the same
+/// symmetry as that of `reference`.
 ///
 /// # Memory
 ///
 /// The integrals are as many as for [`rhf_ccsd`], where the open orbitals count both as occupied
 /// and as empty ones. The largest are `n_empty⁴ / 2` numbers, a third of those of [`rohf_ccsd`].
-/// The DIIS history is that of [`rohf_ccsd`].
+/// The DIIS history is that of [`rohf_ccsd`]. Symmetry blocks divide all of them by about the
+/// number of irreps.
 ///
 /// # Errors
 ///
@@ -406,34 +411,22 @@ pub fn rohf_ccsd<'a>(
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn rohf_rccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
-    eri: impl Into<EriSource<'a>>,
+    eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
-    let eri = eri.into();
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
-    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget)?;
-    solve_restricted_open(&equations, [&alpha, &beta], eri, settings)
-}
-
-/// Solves `equations` for the given orbitals of spin up and spin down of a restricted open-shell
-/// solution, and returns the result with the T₁ diagnostic for such solutions.
-fn solve_restricted_open<'a>(
-    equations: &impl Equations<Amplitudes = Amplitudes<'a>>,
-    orbitals: [&CorrelatedOrbitals; 2],
-    eri: EriSource<'_>,
-    settings: &CcsdSettings,
-) -> Result<CcsdResult, CcsdError> {
-    let solution = solve(equations, settings)?;
-    let overlap = eri.basis().matrix(&overlap());
+    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri.into(), budget)?;
+    let solution = solve(&equations, settings)?;
     Ok(CcsdResult {
-        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, orbitals, &overlap),
-        ..solution.result(equations)
+        t1_diagnostic: equations.t1_diagnostic(&solution.amplitudes)?,
+        ..solution.result(&equations)
     })
 }
 

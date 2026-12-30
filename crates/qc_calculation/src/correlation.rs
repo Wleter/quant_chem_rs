@@ -393,9 +393,14 @@ impl Correlation {
         Ok(core)
     }
 
-    /// Returns whether the method is a coupled-cluster one.
-    pub(crate) fn is_coupled_cluster(&self) -> bool {
-        matches!(self.method, MethodSettings::Ccsd { .. })
+    /// Returns whether the method is CCSD over spin orbitals, which takes the integrals over the
+    /// basis functions: all variants for open shells but RCCSD. `is_closed_shell` tells whether the
+    /// reference is a solution of `"rhf"`.
+    pub(crate) fn is_over_spin_orbitals(&self, is_closed_shell: bool) -> bool {
+        match &self.method {
+            MethodSettings::Mp2 => false,
+            MethodSettings::Ccsd { variant, .. } => !is_closed_shell && *variant != Some(CcsdVariant::RohfRccsd),
+        }
     }
 
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
@@ -440,7 +445,7 @@ impl Correlation {
                         let reference = result.with_fock_matrices(system, integrals.jk());
                         match variant.expect("the defaults are filled in") {
                             CcsdVariant::RohfUccsd => rohf_ccsd(&reference, core, integrals.eri(), settings, budget)?,
-                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.eri(), settings, budget)?,
+                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.blocks(), settings, budget)?,
                         }
                     }
                 };

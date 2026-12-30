@@ -1,7 +1,8 @@
 //! CCSD for one and two water molecules in cc-pVDZ, and for He–H₂ and the doublet H–H₂ in
 //! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
-//! in symmetry blocks with the same ones in one block, for molecules with 2 and 8 irreps, exact
-//! ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks.
+//! in symmetry blocks with the same ones in one block. For closed shells with 2 and 8 irreps these
+//! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
+//! and for open shells with 2 (H–H₂) and 8 irreps (O₂), by RCCSD, exact ones.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -228,6 +229,26 @@ fn bench_symmetry(c: &mut Criterion) {
                 let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
                 group.bench_function(format!("{name}/setup/vectors/plain"), |b| {
                     b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings(0), &budget).unwrap_err())
+                });
+            }
+        }
+    }
+
+    let h_h2 = [("H", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];
+    let o2 = [("O", [0.0, 0.0, 1.141]), ("O", [0.0, 0.0, -1.141])];
+    for (name, atoms, multiplicity, basis_set) in [("h_h2", h_h2.as_slice(), 2, AUG_CC_PVTZ), ("o2", &o2, 3, CC_PVDZ_HCNO)] {
+        let molecule = molecule(atoms, 0, multiplicity);
+        let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
+        for (form, symmetry) in [("one_block", Symmetry::None), ("blocks", Symmetry::detect(&molecule, &basis))] {
+            let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
+            let solution = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
+            let reference = solution.with_fock_matrices(&system, &mut jk);
+            for (part, max_iterations) in PARTS {
+                let settings = settings(max_iterations);
+                group.bench_function(format!("{name}/{part}/{form}"), |b| {
+                    b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
                 });
             }
         }
