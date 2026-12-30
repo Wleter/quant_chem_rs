@@ -500,11 +500,19 @@ impl AxialOrbitals {
     }
 }
 
+/// The same integrals over basis functions and over functions with a definite angular momentum.
+struct AxialIntegrals<'a> {
+    tensor: &'a EriTensor<'a>,
+    blocks: &'a EriBlocks<'a>,
+    /// Vectors that reproduce the integrals to rounding errors.
+    factors: &'a EriFactorBlocks<'a>,
+}
+
 /// Compares every element with `(pq|r̄s̄)` from the integrals over the real orbitals in `real`, from
-/// which `sets` are made.
-fn check_axial(tensor: &EriTensor<'_>, eri: &EriBlocks<'_>, real: [&OrbitalSet; 4], sets: [&AxialOrbitals; 4], case: &str) {
+/// which `sets` are made, for exact integrals and for vectors.
+fn check_axial(integrals: &AxialIntegrals<'_>, real: [&OrbitalSet; 4], sets: [&AxialOrbitals; 4], case: &str) {
     let budget = MemoryBudget::unlimited();
-    let over_real = transform(tensor, real.map(|set| &set.coefficients), &budget).unwrap();
+    let over_real = transform(integrals.tensor, real.map(|set| &set.coefficients), &budget).unwrap();
     let [n_p, n_q, n_r, _] = real.map(OrbitalSet::len);
     let mut expected = Vec::new();
     let mut largest_imaginary: f64 = 0.0;
@@ -544,12 +552,20 @@ fn check_axial(tensor: &EriTensor<'_>, eri: &EriBlocks<'_>, real: [&OrbitalSet; 
     }
     assert!(largest_imaginary < 1e-12, "{case}: {largest_imaginary:e}");
     let sets = sets.map(|orbitals| &orbitals.set);
-    let integrals = compute(eri, sets);
     let spaces = sets.map(|set| IndexSpace::from_irreps(&set.irreps));
     let [p, q, r, s] = &spaces;
-    assert!(integrals.spaces().eq([p, q, &r.inverse(), &s.inverse()]), "{case}");
-    let computed = all_elements(&integrals, sets);
-    assert_approx_eq!(abs iter => &computed, &expected, 2e-12, "{case}");
+    let [bra, ket] = [[sets[0], sets[1]], [sets[2], sets[3]]]
+        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
+    let at_once = BlockSource::from(integrals.factors).transform(sets, &budget).unwrap();
+    for (name, tensor, tolerance) in [
+        ("exact", compute(integrals.blocks, sets), 2e-12),
+        ("vectors", at_once, 1e-11),
+        ("transformed vectors", bra.integrals(&ket, &budget).unwrap(), 1e-11),
+    ] {
+        assert!(tensor.spaces().eq([p, q, &r.inverse(), &s.inverse()]), "{case}, {name}");
+        let computed = all_elements(&tensor, sets);
+        assert_approx_eq!(abs iter => &computed, &expected, tolerance, "{case}, {name}");
+    }
 }
 
 #[test]
@@ -574,6 +590,12 @@ fn test_axial_orbitals_vs_real_ones() {
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
         assert!(!eri.has_real_functions());
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget).unwrap();
+        let integrals = AxialIntegrals {
+            tensor: &tensor,
+            blocks: &eri,
+            factors: &factors,
+        };
 
         let [o, v] = [&o_real, &v_real].map(AxialOrbitals::new);
         // Not the conjugates of each other, as for open shells with different orbitals for ±m.
@@ -597,7 +619,7 @@ fn test_axial_orbitals_vs_real_ones() {
             ("part in bra", [v_real, o_real, o_real, v_real], [&part, &o, &o, &v]),
             ("part in ket", [v_real, o_real, o_real, v_real], [&v, &o, &o, &part]),
         ] {
-            check_axial(&tensor, &eri, real, sets, &format!("{atoms:?} {kind:?}, {name}"));
+            check_axial(&integrals, real, sets, &format!("{atoms:?} {kind:?}, {name}"));
         }
         // The same through the source of the integrals.
         let source = BlockSource::from(&eri);
@@ -605,7 +627,102 @@ fn test_axial_orbitals_vs_real_ones() {
         let sets = [&o_arranged, &v_arranged, &o_arranged, &v_arranged];
         let expected = compute(&eri, [&o.set, &v.set, &o.set, &v.set]);
         assert_eq!(source.transform(sets, &budget).unwrap().as_slice(), expected.as_slice());
+        let arranged = BlockSource::from(&factors).arranged(v_real);
+        assert_eq!(
+            (&arranged.irreps, &arranged.coefficients),
+            (&v_arranged.irreps, &v_arranged.coefficients)
+        );
     }
+}
+
+/// Calls `test` with vectors over functions with a definite angular momentum for CO, and with
+/// orbitals that have one too, among them the conjugates of all.
+fn with_axial_vectors(test: impl FnOnce(&EriFactorBlocks<'_>, &OrbitalSet)) {
+    let molecule = molecule(CO, 0, 1);
+    let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+    let symmetry = Symmetry::detect(&molecule, &basis);
+    let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
+    let empty = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap();
+    test(&factors, &empty.over_axial_functions());
+}
+
+#[test]
+fn test_columns_from_axial_vectors() {
+    with_axial_vectors(|factors, all| {
+        let budget = MemoryBudget::unlimited();
+        // The vectors for M and −M are stored once for all orbitals and twice for some of them.
+        let part = all.select(&(all.len() / 4..all.len() / 2).collect::<Vec<_>>());
+        let [both, some] = [[all, all], [&part, all]].map(|pair| TransformedVectors::new(factors, pair, &budget).unwrap());
+        assert!(both.is_self_conjugate() && !some.is_self_conjugate());
+        for (name, bra, ket) in [
+            ("all", &both, &both),
+            ("part in ket", &both, &some),
+            ("part in bra", &some, &both),
+            ("part", &some, &some),
+        ] {
+            for (irrep, matrix) in bra.integrals(ket, &budget).unwrap().matrices() {
+                let (n_rows, n_columns) = (matrix.nrows(), matrix.ncols());
+                for columns in [0..n_columns, 0..1, n_columns / 3..n_columns, 2..2] {
+                    let mut computed = vec![f64::NAN; n_rows * columns.len()];
+                    bra.write_columns(ket, irrep, columns.clone(), &mut computed);
+                    let expected = Matrix::from_fn(n_rows, columns.len(), |i, j| matrix[(i, columns.start + j)]);
+                    let case = format!("{name}, {irrep:?}, {columns:?}");
+                    assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-13, "{case}");
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn test_axial_vectors_in_parts() {
+    with_axial_vectors(|factors, all| {
+        let source = BlockSource::from(factors);
+        let part = all.select(&(0..all.len() / 2).collect::<Vec<_>>());
+        for (name, sets) in [
+            ("equal pairs", [&part, all, &part, all]),
+            ("other pairs", [all, all, &part, all]),
+        ] {
+            let expected = source.transform(sets, &MemoryBudget::unlimited()).unwrap();
+            let size = 8 * expected.as_slice().len();
+            let n_pairs = expected.matrices().map(|(_, matrix)| matrix.nrows() + matrix.ncols());
+            let n_pairs = n_pairs.max().unwrap();
+            for n_vectors in [1, 7, 40] {
+                let budget = MemoryBudget::new(size + 8 * n_vectors * n_pairs);
+                let computed = source.transform(sets, &budget).unwrap();
+                assert_eq!(budget.used(), size);
+                assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-13, "{name}, {n_vectors}");
+            }
+            assert!(source.transform(sets, &MemoryBudget::new(size)).is_err(), "{name}");
+        }
+    });
+}
+
+#[test]
+fn test_memory_of_axial_vectors() {
+    with_axial_vectors(|factors, all| {
+        let position = |m| all.irreps.iter().position(|&irrep| irrep == Irrep::axial(m, None)).unwrap();
+        let n_vectors = |m| {
+            let block = factors.blocks().find(|block| block.irrep == Irrep::axial(m, None));
+            block.unwrap().vectors.ncols()
+        };
+        let sigma = all.select(&[position(0)]);
+        let pair = all.select(&[position(1), position(-1)]);
+        let one = all.select(&[position(-1)]);
+        for (orbitals, size) in [
+            ([&sigma, &pair], n_vectors(1)),
+            ([&sigma, &one], n_vectors(1)),
+            ([&pair, &pair], 2 * n_vectors(0) + n_vectors(2)),
+            ([&pair, &one], n_vectors(0) + n_vectors(2)),
+        ] {
+            let budget = MemoryBudget::new(8 * size);
+            let _vectors = TransformedVectors::new(factors, orbitals, &budget).unwrap();
+            assert_eq!(budget.used(), 8 * size);
+        }
+    });
 }
 
 #[test]

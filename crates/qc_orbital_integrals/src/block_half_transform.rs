@@ -281,37 +281,11 @@ impl<'a> BlockHalfTransformed<'a> {
         let orbitals = OrbitalPairs::new(self.eri.irreps(), &self.inverse, bra);
         let columns = self.ket.spaces().map(|space| space.inverse());
         let mut integrals = BlockTensor::zeros(&orbitals.spaces(), &columns, budget, "transformed integrals")?;
-        let is_copied = |irrep: Irrep| {
-            // Of an irrep and its inverse, the first one is computed.
-            irrep > irrep.inverse() && orbitals.is_self_conjugate && self.ket.is_self_conjugate
-        };
-        let mut end = 0;
-        let matrices = integrals.matrices().map(|(irrep, matrix)| {
-            let start = end;
-            end += matrix.nrows() * matrix.ncols();
-            (irrep, matrix.nrows(), start..end)
-        });
-        let (copied, computed): (Vec<_>, Vec<_>) = matrices.partition(|&(irrep, ..)| is_copied(irrep));
-        let values = integrals.as_mut_slice();
         let mut workspace = Workspace::default();
-        for &(irrep, n_rows, ref range) in &computed {
-            self.transform_matrix(&orbitals, irrep, n_rows, &mut values[range.clone()], &mut workspace);
-        }
-        for (irrep, n_rows, range) in copied {
-            let inverse = irrep.inverse();
-            let source = computed.iter().find(|&&(other, ..)| other == inverse);
-            let (.., source) = source.expect("the conjugates of all orbitals are in the sets");
-            let rows = orbitals.conjugate_pairs(inverse);
-            for [from, to, n_columns] in self.ket.conjugate_pairs(inverse) {
-                for column in 0..n_columns {
-                    let from = source.start + (from + column) * n_rows;
-                    let to = range.start + (to + column) * n_rows;
-                    for &[from_row, to_row, len] in &rows {
-                        values.copy_within(from + from_row..from + from_row + len, to + to_row);
-                    }
-                }
-            }
-        }
+        for_each_matrix(&mut integrals, [&orbitals, &self.ket], |irrep, n_rows, matrix| {
+            self.transform_matrix(&orbitals, irrep, n_rows, matrix, &mut workspace);
+            Ok(())
+        })?;
         Ok(integrals)
     }
 
@@ -352,6 +326,48 @@ impl<'a> BlockHalfTransformed<'a> {
             });
         }
     }
+}
+
+/// Fills the matrices of `integrals` with the pairs `pq` of `bra` as rows and the conjugates of the
+/// pairs `rs` of `ket` as columns.
+///
+/// `compute` is called with the product of the irreps of `p` and `q`, the number of rows and the
+/// elements of a matrix. If the sets have the conjugates of all orbitals, the matrix for a product
+/// is also that for the inverse product, up to the order of the pairs, and is copied.
+pub(crate) fn for_each_matrix(
+    integrals: &mut BlockTensor,
+    [bra, ket]: [&OrbitalPairs; 2],
+    mut compute: impl FnMut(Irrep, usize, &mut [f64]) -> Result<(), MemoryError>,
+) -> Result<(), MemoryError> {
+    // Of an irrep and its inverse, the first one is computed.
+    let is_copied = |irrep: Irrep| irrep > irrep.inverse() && bra.is_self_conjugate && ket.is_self_conjugate;
+    let mut end = 0;
+    let matrices = integrals.matrices().map(|(irrep, matrix)| {
+        let start = end;
+        end += matrix.nrows() * matrix.ncols();
+        (irrep, matrix.nrows(), start..end)
+    });
+    let (copied, computed): (Vec<_>, Vec<_>) = matrices.partition(|&(irrep, ..)| is_copied(irrep));
+    let values = integrals.as_mut_slice();
+    for &(irrep, n_rows, ref range) in &computed {
+        compute(irrep, n_rows, &mut values[range.clone()])?;
+    }
+    for (irrep, n_rows, range) in copied {
+        let inverse = irrep.inverse();
+        let source = computed.iter().find(|&&(other, ..)| other == inverse);
+        let (.., source) = source.expect("the conjugates of all orbitals are in the sets");
+        let rows = bra.conjugate_pairs(inverse);
+        for [from, to, n_columns] in ket.conjugate_pairs(inverse) {
+            for column in 0..n_columns {
+                let from = source.start + (from + column) * n_rows;
+                let to = range.start + (to + column) * n_rows;
+                for &[from_row, to_row, len] in &rows {
+                    values.copy_within(from + from_row..from + from_row + len, to + to_row);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Returns the product of the irreps of the functions in each pair of `triangle`.
@@ -457,6 +473,12 @@ impl OrbitalPairs {
         self.sets.each_ref().map(|set| set.space.clone())
     }
 
+    /// Returns whether both sets have the conjugates of all their orbitals, with equal
+    /// coefficients.
+    pub(crate) fn is_self_conjugate(&self) -> bool {
+        self.is_self_conjugate
+    }
+
     /// Returns the number of pairs whose irreps have the given product.
     pub(crate) fn n_pairs(&self, product: Irrep) -> usize {
         self.n_pairs.get(&product).copied().unwrap_or(0)
@@ -465,7 +487,7 @@ impl OrbitalPairs {
     /// Returns where the conjugates of the pairs `xy` with the given `product` of irreps are among
     /// the pairs with the inverse product: the first of some consecutive pairs, the first of their
     /// conjugates, and their number. The sets must have the conjugates of all orbitals.
-    fn conjugate_pairs(&self, product: Irrep) -> Vec<[usize; 3]> {
+    pub(crate) fn conjugate_pairs(&self, product: Irrep) -> Vec<[usize; 3]> {
         let n_irreps = self.irreps.len();
         let pairs = (0..n_irreps).flat_map(|y| (0..n_irreps).map(move |x| [x, y]));
         pairs

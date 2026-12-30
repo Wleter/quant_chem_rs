@@ -383,7 +383,7 @@ impl Correlation {
         }
     }
 
-    /// Returns whether the method needs exact integrals over real functions, not over those with an
+    /// Returns whether the method needs integrals over real functions, not over those with an
     /// angular momentum about the axis of a linear molecule, for a solution of `reference`.
     pub(crate) fn needs_real_functions(&self, reference: &Method) -> bool {
         match self.method {

@@ -42,6 +42,22 @@ mod density_fitting;
 /// unless the product of the irreps of `p` and `q` is this one. With `n` irreps of similar size,
 /// `1/n` of the elements is left.
 ///
+/// # Functions with a definite angular momentum
+///
+/// [`cholesky`](Self::cholesky) and [`density_fitting`](Self::density_fitting) give the vectors over
+/// the adapted functions themselves, which are real. For linear molecules,
+/// [`cholesky_axial`](Self::cholesky_axial) and
+/// [`density_fitting_axial`](Self::density_fitting_axial) give them over the functions `χ_m` with a
+/// definite angular momentum `m` about the axis, which are described for
+/// [`EriBlocks`](crate::EriBlocks#functions-with-a-definite-angular-momentum). The vectors stay
+/// real, and give the integrals with the conjugates of `r` and `s`,
+///
+/// `(pq|r̄s̄) ≈ Σ_P L_pq,P L_rs,P`.
+///
+/// The irrep of a vector has the sum `M` of the `m` of `p` and `q`. The vectors for `−M` are those
+/// for `M` with the conjugates of `p` and `q`, `L_p̄q̄,P = L_pq,P`, so only those with `M ≥ 0` are
+/// stored.
+///
 /// # Order of the elements
 ///
 /// The pairs `pq` have the order of [`EriBlocks`](crate::EriBlocks#order-of-the-elements): sorted
@@ -158,11 +174,73 @@ impl<'a> EriFactorBlocks<'a> {
         threshold: f64,
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
+        Self::cholesky_over(FunctionKind::Real, adapted, threshold, budget)
+    }
+
+    /// Computes the vectors by a Cholesky decomposition as [`cholesky`](Self::cholesky), but over
+    /// [functions with a definite angular momentum](#functions-with-a-definite-angular-momentum)
+    /// about the axis of a linear molecule.
+    ///
+    /// Without a linear symmetry, the result is that of [`cholesky`](Self::cholesky). Each of the
+    /// integrals `(pq|r̄s̄)` is reproduced to within `threshold` (in Eₕ).
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`MemoryError`] if the vectors don't fit in `budget` or can't be allocated, see
+    /// [`cholesky`](Self::cholesky).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `threshold` is not finite and positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_basis::test_utils::molecule;
+    /// use qc_integral::EriFactorBlocks;
+    /// use qc_shell::{
+    ///     AoBasis,
+    ///     Shell,
+    ///     ShellKind,
+    /// };
+    /// use qc_symmetry::{
+    ///     Symmetry,
+    ///     SymmetryAdaptedBasis,
+    /// };
+    /// use qc_utils::memory::MemoryBudget;
+    ///
+    /// // An atom is linear about the z axis, and a p shell has functions with m = 0, 1 and −1.
+    /// let p = Shell::new([0.0; 3], 1, ShellKind::Spherical, vec![0.8], vec![1.0])?;
+    /// let basis = AoBasis::new(vec![p]);
+    /// let symmetry = Symmetry::detect(&molecule(&[("He", [0.0; 3])], 0, 1), &basis);
+    /// let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    /// let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-10, &MemoryBudget::unlimited())?;
+    ///
+    /// // The products with M = 0 are χ₀χ₀ and χ₋₁χ₁, that with M = 1 is χ₁χ₀, and that with M = 2
+    /// // is χ₁χ₁.
+    /// let n_pairs: Vec<usize> = factors.blocks().map(|block| block.n_pairs).collect();
+    /// assert_eq!(n_pairs, [2, 1, 1]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn cholesky_axial(
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        threshold: f64,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        Self::cholesky_over(FunctionKind::Axial, adapted, threshold, budget)
+    }
+
+    fn cholesky_over(
+        kind: FunctionKind,
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        threshold: f64,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
         assert!(
             threshold.is_finite() && threshold > 0.0,
             "the Cholesky threshold must be finite and positive, got {threshold}"
         );
-        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
+        let pairs = FunctionPairs::new(adapted, kind);
         let mut shell_pairs = ShellPairs::new(adapted, &pairs, SCREENING_FACTOR * threshold);
         let vectors = cholesky::decompose(&pairs, &mut shell_pairs, threshold, budget)?;
         Ok(Self { adapted, pairs, vectors })
@@ -231,21 +309,70 @@ impl<'a> EriFactorBlocks<'a> {
         auxiliary: &SymmetryAdaptedBasis<'_>,
         budget: &MemoryBudget,
     ) -> Result<Self, DensityFittingError> {
+        Self::density_fitting_over(FunctionKind::Real, adapted, auxiliary, budget)
+    }
+
+    /// Computes the vectors by density fitting as [`density_fitting`](Self::density_fitting), but
+    /// over [functions with a definite angular
+    /// momentum](#functions-with-a-definite-angular-momentum) about the axis of a linear molecule.
+    ///
+    /// The fitted integrals are the same up to rounding errors, and without a linear symmetry the
+    /// vectors are too.
+    ///
+    /// # Method
+    ///
+    /// The product of two functions whose `m` add up to `M` goes as `exp(iMφ)` with the azimuth `φ`
+    /// about the axis. Its real part, from which the vectors are made, only needs the auxiliary
+    /// functions that go as `cos(Mφ)`.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`density_fitting`](Self::density_fitting).
+    ///
+    /// # Panics
+    ///
+    /// Panics if the [symmetries](SymmetryAdaptedBasis::symmetry) of `adapted` and `auxiliary`
+    /// differ.
+    pub fn density_fitting_axial(
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        auxiliary: &SymmetryAdaptedBasis<'_>,
+        budget: &MemoryBudget,
+    ) -> Result<Self, DensityFittingError> {
+        Self::density_fitting_over(FunctionKind::Axial, adapted, auxiliary, budget)
+    }
+
+    fn density_fitting_over(
+        kind: FunctionKind,
+        adapted: &'a SymmetryAdaptedBasis<'a>,
+        auxiliary: &SymmetryAdaptedBasis<'_>,
+        budget: &MemoryBudget,
+    ) -> Result<Self, DensityFittingError> {
         assert_eq!(
             adapted.symmetry(),
             auxiliary.symmetry(),
             "the basis and the auxiliary basis must be adapted to the same symmetry"
         );
         let primitive_threshold = PRIMITIVE_THRESHOLD_FACTOR * EriTensor::DEFAULT_SCREENING_THRESHOLD;
-        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
+        let pairs = FunctionPairs::new(adapted, kind);
         let shell_pairs = ShellPairs::new(adapted, &pairs, primitive_threshold);
-        let vectors = density_fitting::fit(adapted, &pairs, &shell_pairs, auxiliary, budget)?;
+        let vectors = density_fitting::fit(kind, adapted, &pairs, &shell_pairs, auxiliary, budget)?;
         Ok(Self { adapted, pairs, vectors })
     }
 
-    /// Returns the functions that the pairs refer to.
+    /// Returns the adapted functions that the pairs refer to. For functions with a definite angular
+    /// momentum, `χ_m` and `χ_−m` have the indices of the functions `c` and `s` they are made of.
     pub fn adapted_basis(&self) -> &'a SymmetryAdaptedBasis<'a> {
         self.adapted
+    }
+
+    /// Returns whether all functions are real, so that the vectors are over the adapted functions
+    /// themselves.
+    ///
+    /// This is so for [`cholesky`](Self::cholesky) and [`density_fitting`](Self::density_fitting),
+    /// and for the other methods if no function has an angular momentum about an axis of the
+    /// molecule.
+    pub fn has_real_functions(&self) -> bool {
+        self.pairs.has_real_functions()
     }
 
     /// Returns the irreps of the functions in the order of the storage, each with the indices of
@@ -255,11 +382,16 @@ impl<'a> EriFactorBlocks<'a> {
     }
 
     /// Returns the number of vectors of all irreps together.
+    ///
+    /// Vectors for an angular momentum `M > 0` count twice, because they are also those for `−M`,
+    /// which are not stored.
     pub fn n_vectors(&self) -> usize {
-        self.blocks().map(|block| block.vectors.ncols()).sum()
+        let count = |irrep: Irrep| if irrep == irrep.inverse() { 1 } else { 2 };
+        self.blocks().map(|block| count(block.irrep) * block.vectors.ncols()).sum()
     }
 
-    /// Returns the vectors of each product of two irreps, in the order of the storage.
+    /// Returns the vectors of each product of two irreps, in the order of the storage. For
+    /// functions with a definite angular momentum there are only the products with `M ≥ 0`.
     pub fn blocks(&self) -> impl Iterator<Item = EriFactorBlock<'_>> {
         let FunctionPairs {
             products,
@@ -319,15 +451,16 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::eri_blocks::tests::{
+        KINDS,
+        axial_transform,
+    };
     use crate::eri_factors::test_utils::{
         diatomic,
         even_tempered,
         shell,
     };
-    use crate::eri_tensor::{
-        symmetric_index,
-        triangle_len,
-    };
+    use crate::eri_tensor::symmetric_index;
     use crate::test_utils::{
         CO_TILTED,
         CO2,
@@ -361,13 +494,33 @@ mod tests {
         vectors * vectors.transpose()
     }
 
-    /// Checks the errors of the Cholesky vectors and returns their number for each threshold.
-    fn check_cholesky(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize, thresholds: &[f64]) -> Vec<usize> {
+    /// Checks the errors of the Cholesky vectors over both kinds of functions, which have the given
+    /// numbers of irreps.
+    fn check_cholesky(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: [usize; 2], thresholds: &[f64]) {
+        for (kind, n_irreps) in KINDS.into_iter().zip(n_irreps) {
+            check_cholesky_over(kind, &format!("{name}, {kind:?}"), basis, symmetry, n_irreps, thresholds);
+        }
+    }
+
+    fn check_cholesky_over(
+        kind: FunctionKind,
+        name: &str,
+        basis: &AoBasis,
+        symmetry: &Symmetry,
+        n_irreps: usize,
+        thresholds: &[f64],
+    ) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let exact = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let budget = MemoryBudget::unlimited();
+        let exact = match kind {
+            FunctionKind::Real => EriBlocks::compute(&adapted, 0.0, &budget),
+            FunctionKind::Axial => EriBlocks::compute_axial(&adapted, 0.0, &budget),
+        };
+        let exact = exact.unwrap();
         let mut n_vectors = Vec::new();
         for &threshold in thresholds {
-            let factors = cholesky(&adapted, threshold);
+            let factors = EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget).unwrap();
+            assert_eq!(factors.has_real_functions(), exact.has_real_functions());
             assert_eq!(factors.irreps(), exact.irreps());
             assert_eq!(factors.irreps().len(), n_irreps, "{name}");
             assert_eq!(factors.blocks().count(), exact.triangles().count());
@@ -390,7 +543,6 @@ mod tests {
             n_vectors.push(factors.n_vectors());
         }
         assert!(n_vectors.is_sorted_by(|x, y| x < y), "{name}: more accuracy, more vectors");
-        n_vectors
     }
 
     #[test]
@@ -400,19 +552,19 @@ mod tests {
         for (name, distance) in [("near", 2.5), ("far", 14.0)] {
             let basis = diatomic(distance);
             let symmetry = symmetry(&diatomic_atoms(distance), &basis);
-            check_cholesky(name, &basis, &symmetry, 8, &[1e-2, 1e-4, 1e-6, 1e-8, 1e-10]);
+            check_cholesky(name, &basis, &symmetry, [8, 10], &[1e-2, 1e-4, 1e-6, 1e-8, 1e-10]);
         }
     }
 
     #[test]
     fn test_cholesky_for_molecules() {
         for (atoms, n_irreps) in [
-            (&N2_TILTED[..], 8),
+            (&N2_TILTED[..], [8, 10]),
             // An atom on the inversion centre beside two that are exchanged.
-            (&CO2, 8),
-            (&CO_TILTED, 4),
-            (&H2O, 2),
-            (&HNO_TILTED, 2),
+            (&CO2, [8, 10]),
+            (&CO_TILTED, [4, 5]),
+            (&H2O, [2, 2]),
+            (&HNO_TILTED, [2, 2]),
         ] {
             for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
                 let basis = ao_basis(&molecule(atoms, 0, 1), CC_PVDZ_HCNO, kind);
@@ -425,7 +577,13 @@ mod tests {
     #[test]
     fn test_cholesky_with_high_l_and_interleaved_shells() {
         let basis = interleaved_basis();
-        check_cholesky("interleaved", &basis, &symmetry(&INTERLEAVED, &basis), 8, &[1e-3, 1e-6, 1e-9]);
+        check_cholesky(
+            "interleaved",
+            &basis,
+            &symmetry(&INTERLEAVED, &basis),
+            [8, 14],
+            &[1e-3, 1e-6, 1e-9],
+        );
     }
 
     #[test]
@@ -448,68 +606,87 @@ mod tests {
             let basis = ao_basis(&molecule(atoms, 0, 1), CC_PVDZ_HCNO, ShellKind::Spherical);
             let adapted = SymmetryAdaptedBasis::new(&symmetry(atoms, &basis), &basis);
             for threshold in [1e-4, 1e-6, 1e-8] {
-                let n_vectors = cholesky(&adapted, threshold).n_vectors();
-                let plain = EriFactors::cholesky(&basis, threshold, &MemoryBudget::unlimited()).unwrap();
-                let difference = n_vectors.abs_diff(plain.n_vectors());
-                assert!(
-                    20 * difference <= plain.n_vectors(),
-                    "{atoms:?}, {threshold:e}: {n_vectors} and {}",
-                    plain.n_vectors()
-                );
+                let budget = MemoryBudget::unlimited();
+                let plain = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
+                for kind in KINDS {
+                    let factors = EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget).unwrap();
+                    let n_vectors = factors.n_vectors();
+                    assert!(
+                        20 * n_vectors.abs_diff(plain.n_vectors()) <= plain.n_vectors(),
+                        "{atoms:?}, {kind:?}, {threshold:e}: {n_vectors} and {}",
+                        plain.n_vectors()
+                    );
+                }
             }
         }
     }
 
-    /// Returns the integrals of `plain` between the pairs of functions of `adapted`, all pairs in
-    /// the order of the products of irreps.
-    fn transformed(plain: &EriFactors<'_>, adapted: &SymmetryAdaptedBasis<'_>) -> Matrix {
-        let pairs = FunctionPairs::new(adapted, FunctionKind::Real);
-        let n = plain.n_functions();
+    /// Returns the integrals `(pq|r̄s̄)` of `plain` between the stored pairs of functions of `kind`
+    /// over `adapted`, all pairs in the order of the products of irreps.
+    fn transformed(plain: &EriFactors<'_>, adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind) -> Matrix {
+        let pairs = FunctionPairs::new(adapted, kind);
+        let (n, n_vectors) = (plain.n_functions(), plain.n_vectors());
         let u = adapted.transform();
         let starts: Vec<usize> = (0..pairs.n_pairs.len()).map(|g| pairs.n_pairs[..g].iter().sum()).collect();
-        let mut vectors = Matrix::zeros(triangle_len(n), plain.n_vectors());
-        for v in 0..plain.n_vectors() {
+        // The real parts of the vectors over the complex functions, then the imaginary ones. The
+        // integral is Σ_v L_pq,v (L_rs,v)*, whose real part is the sum over both.
+        let mut vectors = Matrix::zeros(pairs.n_pairs.iter().sum(), 2 * n_vectors);
+        for v in 0..n_vectors {
             let vector = plain.vector(v);
-            let matrix = u.transpose() * &Matrix::from_fn(n, n, |i, j| vector[symmetric_index(i, j)]) * u;
-            for p in 0..n {
-                for q in 0..=p {
-                    let position = pairs.position(p, q).expect("all pairs of real functions are stored");
-                    vectors[(starts[position.product] + position.index, v)] = matrix[(p, q)];
+            let real = u.transpose() * &Matrix::from_fn(n, n, |i, j| vector[symmetric_index(i, j)]) * u;
+            let parts = match kind {
+                FunctionKind::Real => [real, Matrix::zeros(n, n)],
+                FunctionKind::Axial => {
+                    let [re, im] = axial_transform(adapted);
+                    let product = |x: &Matrix, y: &Matrix| x.transpose() * &real * y;
+                    [product(&re, &re) - product(&im, &im), product(&re, &im) + product(&im, &re)]
+                }
+            };
+            for (part, matrix) in parts.iter().enumerate() {
+                for (p, q) in (0..n).flat_map(|p| (0..=p).map(move |q| (p, q))) {
+                    if let Some(position) = pairs.position(p, q) {
+                        let row = starts[position.product] + position.index;
+                        vectors[(row, v + part * n_vectors)] = matrix[(p, q)];
+                    }
                 }
             }
         }
         integrals(vectors.as_ref())
     }
 
-    /// Compares the fitted integrals with those without symmetry and returns the number of vectors.
-    fn check_fitting(name: &str, symmetry: &Symmetry, basis: &AoBasis, auxiliary: &AoBasis, n_irreps: usize) -> usize {
+    /// Compares the fitted integrals over both kinds of functions, which have the given numbers of
+    /// irreps, with those without symmetry. Returns the number of vectors.
+    fn check_fitting(name: &str, symmetry: &Symmetry, basis: &AoBasis, auxiliary: &AoBasis, n_irreps: [usize; 2]) -> usize {
         let budget = MemoryBudget::unlimited();
         let plain = EriFactors::density_fitting(basis, auxiliary, &budget).unwrap();
         let [adapted, auxiliary] = [basis, auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
-        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
-        assert_eq!(factors.irreps().len(), n_irreps, "{name}");
-        assert_eq!(factors.n_vectors(), plain.n_vectors(), "{name}");
+        for (kind, n_irreps) in KINDS.into_iter().zip(n_irreps) {
+            let name = format!("{name}, {kind:?}");
+            let factors = EriFactorBlocks::density_fitting_over(kind, &adapted, &auxiliary, &budget).unwrap();
+            assert_eq!(factors.irreps().len(), n_irreps, "{name}");
+            assert_eq!(factors.n_vectors(), plain.n_vectors(), "{name}");
 
-        let expected = transformed(&plain, &adapted);
-        let mut computed = Matrix::zeros(expected.nrows(), expected.ncols());
-        let mut start = 0;
-        for block in factors.blocks() {
-            let n = block.n_pairs;
-            computed
-                .submatrix_mut(start, start, n, n)
-                .copy_from(integrals(block.vectors).as_ref());
-            start += n;
+            let expected = transformed(&plain, &adapted, kind);
+            let mut computed = Matrix::zeros(expected.nrows(), expected.ncols());
+            let mut start = 0;
+            for block in factors.blocks() {
+                let n = block.n_pairs;
+                computed
+                    .submatrix_mut(start, start, n, n)
+                    .copy_from(integrals(block.vectors).as_ref());
+                start += n;
+            }
+            assert_eq!(start, expected.nrows());
+            let error = (computed - expected).max_abs();
+            assert!(error < 1e-11, "{name}: {error:e}");
         }
-        assert_eq!(start, expected.nrows());
-        let error = (computed - expected).max_abs();
-        assert!(error < 1e-11, "{name}: {error:e}");
-        factors.n_vectors()
+        plain.n_vectors()
     }
 
     #[test]
     fn test_fitting_vs_plain_vectors() {
         let generated = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
-        for (atoms, n_irreps) in [(&N2_TILTED[..], 8), (&CO_TILTED, 4), (&HNO_TILTED, 2)] {
+        for (atoms, n_irreps) in [(&N2_TILTED[..], [8, 10]), (&CO_TILTED, [4, 5]), (&HNO_TILTED, [2, 2])] {
             let molecule = molecule(atoms, 0, 1);
             let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
             let auxiliary = generated.ao_basis(&molecule).unwrap();
@@ -519,8 +696,8 @@ mod tests {
         let auxiliary = ao_basis(&water, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
         for kind in [ShellKind::Spherical, ShellKind::Cartesian] {
             let basis = ao_basis(&water, CC_PVDZ_HCNO, kind);
-            check_fitting("H2O", &symmetry(&H2O, &basis), &basis, &auxiliary, 2);
-            check_fitting("H2O, no symmetry", &Symmetry::None, &basis, &auxiliary, 1);
+            check_fitting("H2O", &symmetry(&H2O, &basis), &basis, &auxiliary, [2, 2]);
+            check_fitting("H2O, no symmetry", &Symmetry::None, &basis, &auxiliary, [1, 1]);
         }
     }
 
@@ -532,7 +709,7 @@ mod tests {
         let single = even_tempered(2.5, 4);
         let repeated: AoBasis = single.shells().iter().chain(single.shells()).cloned().collect();
         let [expected, n_vectors] = [("single", &single), ("repeated", &repeated)]
-            .map(|(name, auxiliary)| check_fitting(name, &symmetry, &basis, auxiliary, 8));
+            .map(|(name, auxiliary)| check_fitting(name, &symmetry, &basis, auxiliary, [8, 10]));
         assert_eq!(n_vectors, expected);
     }
 

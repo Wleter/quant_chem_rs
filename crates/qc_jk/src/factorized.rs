@@ -28,7 +28,7 @@ pub(crate) const BATCH_SIZE: usize = 16;
 
 /// Eigenvalues of a density below this fraction of the largest one (in absolute value) count as
 /// zero. They are the rounding errors of a density with fewer orbitals than basis functions.
-const NEGLIGIBLE_OCCUPATION: f64 = 1e-14;
+pub(crate) const NEGLIGIBLE_OCCUPATION: f64 = 1e-14;
 
 /// A [`JkBuilder`] for integrals in the form `(ij|kl) ≈ Σ_P L_ij,P L_kl,P`, held as
 /// [`EriFactors`].
@@ -177,6 +177,19 @@ pub(crate) struct SignedTerms {
     pub(crate) vectors: Matrix,
 }
 
+/// Returns the eigenvalues and eigenvectors of the symmetric matrix `block`, which comes from a
+/// density.
+///
+/// # Panics
+///
+/// Panics if it can't be diagonalised, which means infinite or NaN elements.
+pub(crate) fn diagonalised(block: &Matrix) -> SymmetricEigen {
+    block
+        .as_ref()
+        .symmetric_eigen()
+        .unwrap_or_else(|error| panic!("exchange needs the eigenvectors of the density: {error}"))
+}
+
 /// Returns the terms of each of the symmetric matrices `blocks`, which are the diagonal blocks of a
 /// density that is zero elsewhere, from their eigenvectors. Each block has terms of at most two
 /// signs.
@@ -185,13 +198,7 @@ pub(crate) struct SignedTerms {
 ///
 /// Panics if a block can't be diagonalised, which means infinite or NaN elements.
 pub(crate) fn signed_terms(blocks: &[Matrix]) -> Vec<Vec<SignedTerms>> {
-    let diagonalise = |block: &Matrix| -> SymmetricEigen {
-        block
-            .as_ref()
-            .symmetric_eigen()
-            .unwrap_or_else(|error| panic!("exchange needs the eigenvectors of the density: {error}"))
-    };
-    let blocks: Vec<SymmetricEigen> = blocks.iter().map(diagonalise).collect();
+    let blocks: Vec<SymmetricEigen> = blocks.iter().map(diagonalised).collect();
     let values = blocks.iter().flat_map(|eigen| &eigen.values);
     let largest = values.fold(0.0_f64, |largest, value| largest.max(value.abs()));
     let threshold = NEGLIGIBLE_OCCUPATION * largest;

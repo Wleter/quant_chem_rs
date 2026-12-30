@@ -18,6 +18,7 @@ use crate::axial::{
     AxialFunctions,
     Part,
 };
+use crate::factorized::by_density;
 use crate::in_core::{
     Coulomb,
     Exchange,
@@ -127,10 +128,9 @@ impl JkBuilder for BlockJk<'_> {
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
         let n = self.basis().n_functions();
-        let parts: Vec<Vec<(Part, BlockDensity)>> =
-            densities.iter().map(|&density| self.functions.density(density)).collect();
-        let n_parts: Vec<usize> = parts.iter().map(Vec::len).collect();
-        let densities: Vec<(Part, BlockDensity)> = parts.into_iter().flatten().collect();
+        let n_densities = densities.len();
+        let all_parts = self.functions.densities(densities);
+        let densities = &all_parts.parts;
         let mut coulomb: Vec<Option<Matrix>> = densities
             .iter()
             .map(|_| request.includes_j().then(|| Matrix::zeros(n, n)))
@@ -145,18 +145,18 @@ impl JkBuilder for BlockJk<'_> {
         // all.
         let triangles = || self.eri.triangles().zip(&self.pairs);
         for (triangle, pairs) in triangles().filter(|(triangle, _)| self.has_conjugate_pairs(triangle)) {
-            self.add_triangle(&triangle, pairs, &densities, &mut coulomb, &mut exchange);
+            self.add_triangle(&triangle, pairs, densities, &mut coulomb, &mut exchange);
         }
         if !self.functions.is_real() {
             for exchange in exchange.iter_mut().flatten() {
                 exchange.half.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
             }
             for (triangle, pairs) in triangles().filter(|(triangle, _)| !self.has_conjugate_pairs(triangle)) {
-                self.add_triangle(&triangle, pairs, &densities, &mut coulomb, &mut exchange);
+                self.add_triangle(&triangle, pairs, densities, &mut coulomb, &mut exchange);
             }
         }
 
-        let exchange = exchange.into_iter().zip(&densities).map(|(exchange, &(part, _))| {
+        let exchange = exchange.into_iter().zip(densities).map(|(exchange, &(part, _))| {
             let exchange = exchange?.into_matrix_with_sign(part.sign());
             Some(if self.functions.is_real() {
                 exchange
@@ -164,26 +164,14 @@ impl JkBuilder for BlockJk<'_> {
                 self.functions.with_conjugate(part, &exchange)
             })
         });
-        let coulomb = coulomb.into_iter();
-        let (mut coulomb, mut exchange) = (coulomb.zip(&densities), exchange.zip(&densities));
-        n_parts
-            .into_iter()
-            .map(|n_parts| Jk {
-                j: self.matrix(coulomb.by_ref().take(n_parts)),
-                k: self.matrix(exchange.by_ref().take(n_parts)),
-            })
-            .collect()
+        // `None` if they are not requested.
+        let [coulomb, exchange]: [Option<Vec<Matrix>>; 2] = [coulomb.into_iter().collect(), exchange.collect()];
+        let [coulomb, exchange] = [coulomb, exchange].map(|matrices| Some(self.functions.matrices(&all_parts, matrices?)));
+        by_density(n_densities, coulomb, exchange)
     }
 }
 
 impl BlockJk<'_> {
-    /// Returns the matrix over the basis functions from those of the parts of one density, or
-    /// `None` if there are none.
-    fn matrix<'d>(&self, matrices: impl Iterator<Item = (Option<Matrix>, &'d (Part, BlockDensity))>) -> Option<Matrix> {
-        let parts: Option<Vec<(Part, Matrix)>> = matrices.map(|(matrix, &(part, _))| Some((part, matrix?))).collect();
-        parts.map(|parts| self.functions.matrix(&parts))
-    }
-
     /// Returns whether `triangle` has the pairs of the conjugate functions of all its pairs, which
     /// is so if their irreps have a product that is its own inverse.
     fn has_conjugate_pairs(&self, triangle: &EriTriangle<'_>) -> bool {

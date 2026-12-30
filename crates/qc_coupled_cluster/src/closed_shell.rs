@@ -518,7 +518,7 @@ mod tests {
         for_each_linear_molecule(|name, sources, orbitals| {
             // The amplitudes over other orbitals are different, but not these numbers. Every term
             // of the equations enters them, because the orbitals are irregular.
-            let [axial, expected] = sources.map(|eri| {
+            let [axial, expected, factors] = sources.map(|eri| {
                 let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
                 let mut amplitudes = equations.first_order_amplitudes().unwrap();
                 let mut numbers = Vec::new();
@@ -534,6 +534,7 @@ mod tests {
             });
             assert!(expected[3..].iter().all(|x| x.abs() > 1e-3), "{name}: {expected:?}");
             assert_approx_eq!(iter => &axial, &expected, 1e-11, "{name}");
+            assert_approx_eq!(iter => &factors, &expected, 1e-10, "{name}, vectors");
         });
     }
 

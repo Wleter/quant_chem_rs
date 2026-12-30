@@ -560,6 +560,13 @@ fn test_orbitals_with_angular_momentum_vs_plain_integrals() {
         let unlimited = MemoryBudget::unlimited();
         let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited).unwrap());
         assert!(!axial.eri().has_real_functions(), "{name}");
+        // The energies with fitted integrals don't depend on the symmetry either.
+        let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
+        let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
+        let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &unlimited).unwrap();
+        let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &unlimited).unwrap();
+        assert!(!factors.has_real_functions(), "{name}");
 
         // From the same orbitals, so that only the integrals differ.
         let unrestricted = uhf(&system, &mut axial, &UhfSettings::new(TIGHT)).unwrap();
@@ -581,6 +588,11 @@ fn test_orbitals_with_angular_momentum_vs_plain_integrals() {
             let computed = solve(axial.eri().into(), &unlimited).unwrap();
             for (&computed, &expected) in computed.iter().zip(&expected) {
                 check_parts(name, computed, all_parts(expected), 1e-12);
+            }
+            let expected = solve((&plain_factors).into(), &unlimited).unwrap();
+            let fitted = solve((&factors).into(), &unlimited).unwrap();
+            for (fitted, expected) in fitted.into_iter().zip(expected) {
+                check_parts(&format!("{name}, fitted"), fitted, all_parts(expected), 1e-11);
             }
 
             // In smaller and smaller parts, which separate the orbitals of m and −m, until not even
@@ -608,8 +620,17 @@ fn test_vectors_in_blocks_vs_exact_integrals() {
         for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            for threshold in [1e-4, 1e-6, 1e-8] {
-                let mut jk = FactorizedBlockJk::new(EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap());
+            // The threshold bounds the errors of the integrals. Those of the energies are close to
+            // it, but not bounded: with other functions other vectors are chosen, and for O2 those
+            // over functions with a definite angular momentum happen to give twice the threshold.
+            let kinds = [EriFactorBlocks::cholesky, EriFactorBlocks::cholesky_axial]
+                .into_iter()
+                .zip([1.0, 3.0]);
+            let thresholds = [1e-4, 1e-6, 1e-8].into_iter();
+            for (threshold, (compute, factor)) in
+                thresholds.flat_map(|threshold| kinds.clone().map(move |kind| (threshold, kind)))
+            {
+                let mut jk = FactorizedBlockJk::new(compute(&adapted, threshold, &budget).unwrap());
                 let correlation = if molecule.multiplicity() == 1 {
                     let solution = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
                     rhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
@@ -621,7 +642,11 @@ fn test_vectors_in_blocks_vs_exact_integrals() {
                     ("same spin", correlation.same_spin, reference.same_spin),
                     ("opposite spin", correlation.opposite_spin, reference.opposite_spin),
                 ] {
-                    assert_approx_eq!(abs => computed, expected, threshold, "{name}, {part}, {threshold:e}, {symmetry:?}");
+                    let real = jk.factors().has_real_functions();
+                    assert_approx_eq!(
+                        abs => computed, expected, factor * threshold,
+                        "{name}, {part}, {threshold:e}, {symmetry:?}, real functions: {real}"
+                    );
                 }
             }
         }

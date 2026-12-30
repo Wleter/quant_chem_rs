@@ -189,6 +189,11 @@ impl FunctionPairs {
         }
     }
 
+    /// Returns whether all functions are real.
+    pub(crate) fn has_real_functions(&self) -> bool {
+        self.irreps.iter().all(|&(irrep, _)| irrep == irrep.inverse())
+    }
+
     /// Returns the complex conjugate of the function `p`, which is `p` if it is real.
     pub(crate) fn conjugate(&self, p: usize) -> usize {
         self.conjugates[p]

@@ -149,6 +149,14 @@ fn bench_eri_factor_blocks(c: &mut Criterion) {
             print(name, &format!("fitting/{kind}"), fitting().n_vectors());
             group.bench_function(format!("cholesky/{kind}"), |bencher| bencher.iter(cholesky));
             group.bench_function(format!("fitting/{kind}"), |bencher| bencher.iter(fitting));
+            if matches!(symmetry, Symmetry::Linear(_)) {
+                let cholesky = || EriFactorBlocks::cholesky_axial(black_box(&adapted), THRESHOLD, &budget).unwrap();
+                let fitting = || EriFactorBlocks::density_fitting_axial(black_box(&adapted), &auxiliary, &budget).unwrap();
+                print(name, "cholesky/axial", cholesky().n_vectors());
+                print(name, "fitting/axial", fitting().n_vectors());
+                group.bench_function("cholesky/axial", |bencher| bencher.iter(cholesky));
+                group.bench_function("fitting/axial", |bencher| bencher.iter(fitting));
+            }
         }
         group.finish();
     }

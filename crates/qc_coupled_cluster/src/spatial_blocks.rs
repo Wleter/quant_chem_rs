@@ -496,9 +496,10 @@ pub(crate) mod tests {
     }
 
     /// Calls `test` for linear molecules with integrals over functions with a definite angular
-    /// momentum, the same ones over the basis functions, and irregular real orbitals with axial
-    /// symmetry, as in [`for_each_symmetry`]. Some irreps have no occupied or no empty orbitals.
-    pub(crate) fn for_each_linear_molecule(mut test: impl FnMut(&str, [BlockSource<'_>; 2], &CorrelatedOrbitals)) {
+    /// momentum, the same ones over the basis functions, vectors over the former that reproduce
+    /// them to rounding errors, and irregular real orbitals with axial symmetry, as in
+    /// [`for_each_symmetry`]. Some irreps have no occupied or no empty orbitals.
+    pub(crate) fn for_each_linear_molecule(mut test: impl FnMut(&str, [BlockSource<'_>; 3], &CorrelatedOrbitals)) {
         // The numbers of occupied and empty orbitals, or pairs of them, for each irrep of a real
         // function that goes as cos(mφ), in ascending order of `m`, then g before u.
         type Case<'a> = (&'a str, [(&'a str, [f64; 3]); 2], &'a [&'a [(usize, usize)]]);
@@ -535,6 +536,7 @@ pub(crate) mod tests {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
             assert!(!axial.has_real_functions(), "{name}");
+            let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget).unwrap();
             let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
             // The irreps of m ≥ 0 with the first functions of the blocks for cos(mφ) and sin(mφ).
             let mut functions: BTreeMap<Irrep, (usize, Vec<(Irrep, usize)>)> = BTreeMap::new();
@@ -574,7 +576,11 @@ pub(crate) mod tests {
                     occupied: orbitals(|n| n.0, -4.1),
                     empty: orbitals(|n| n.1, 0.6),
                 };
-                test(&format!("{name}, {counts:?}"), [(&axial).into(), (&tensor).into()], &orbitals);
+                test(
+                    &format!("{name}, {counts:?}"),
+                    [(&axial).into(), (&tensor).into(), (&factors).into()],
+                    &orbitals,
+                );
             }
         }
     }

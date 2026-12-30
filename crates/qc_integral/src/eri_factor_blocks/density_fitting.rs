@@ -38,9 +38,14 @@ const BATCH_ROWS: usize = 256;
 /// `B_pq,Q = (pq|Q)` for the functions `Q` of `auxiliary` with this irrep and `W Wᵀ = V⁻¹` for
 /// `V_PQ = (P|Q)` between them.
 ///
+/// Functions of the given `kind` with an angular momentum `M > 0` stand for the real parts of
+/// complex products (see [`PairMap`](crate::symmetry_pairs::PairMap)), and the `Q` for them are the
+/// real auxiliary functions that go as `cos(Mφ)`. The integrals of those with `sin(Mφ)` vanish.
+///
 /// Shell pairs are neglected as in [`EriFactors::density_fitting`](crate::EriFactors), which is as
 /// harmless for adapted functions: the fitted product is a projection here too.
 pub(super) fn fit(
+    kind: FunctionKind,
     adapted: &SymmetryAdaptedBasis<'_>,
     pairs: &FunctionPairs,
     shell_pairs: &ShellPairs,
@@ -48,7 +53,7 @@ pub(super) fn fit(
     budget: &MemoryBudget,
 ) -> Result<Vec<Vectors>, DensityFittingError> {
     let mut integrals = AuxiliaryIntegrals::from_groups(adapted.basis(), &adapted_groups(auxiliary));
-    let blocks = auxiliary_blocks(auxiliary, &pairs.products, &integrals.metric())?;
+    let blocks = auxiliary_blocks(kind, auxiliary, &pairs.products, &integrals.metric())?;
     let mut vectors = Vec::with_capacity(blocks.len());
     for (&n_pairs, block) in pairs.n_pairs.iter().zip(&blocks) {
         let len = n_pairs.saturating_mul(block.transformation.ncols());
@@ -132,16 +137,17 @@ struct AuxiliaryBlock {
     transformation: Matrix,
 }
 
-/// Returns the functions of `auxiliary` with each of the `irreps`, for the matrix `metric` of
-/// `(P|Q)` over the functions of the shells.
+/// Returns the functions of `auxiliary` in the places of those of `kind` with each of the `irreps`,
+/// for the matrix `metric` of `(P|Q)` over the functions of the shells.
 ///
 /// The integrals of other auxiliary functions with products of the `irreps` vanish.
 fn auxiliary_blocks(
+    kind: FunctionKind,
     auxiliary: &SymmetryAdaptedBasis<'_>,
     irreps: &[Irrep],
     metric: &Matrix,
 ) -> Result<Vec<AuxiliaryBlock>, EigenError> {
-    let (members, positions) = functions_by_irrep(auxiliary, FunctionKind::Real);
+    let (members, positions) = functions_by_irrep(auxiliary, kind);
     let block = |&irrep: &Irrep| {
         let index = members.iter().position(|&(other, _)| other == irrep);
         let n = index.map_or(0, |index| members[index].1.len());

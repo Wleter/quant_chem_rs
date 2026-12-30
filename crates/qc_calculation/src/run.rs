@@ -1337,6 +1337,15 @@ pub(crate) mod tests {
             }));
             assert!((0.4..0.6).contains(&ratio), "{ratio}");
         }
+        // The same for vectors, whose number doesn't depend on the functions.
+        let fitted = |method: &str| {
+            let entries = format!("integrals: {{ storage: 'density_fitting' }}, correlation: {{ method: '{method}' }}");
+            run(&uhf_input(O2, 3, &entries)).integrals.unwrap()
+        };
+        let [mp2, ccsd] = ["mp2", "ccsd"].map(fitted);
+        assert_eq!(mp2.n_vectors, ccsd.n_vectors);
+        let ratio = ratio([mp2.memory_bytes, ccsd.memory_bytes]);
+        assert!((0.4..0.7).contains(&ratio), "{ratio}");
     }
 
     #[test]

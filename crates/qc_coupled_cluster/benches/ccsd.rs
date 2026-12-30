@@ -236,10 +236,14 @@ fn bench_symmetry(c: &mut Criterion) {
             }
             if matches!(symmetry, Symmetry::Linear(_)) {
                 let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+                let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
                     group.bench_function(format!("{name}/{part}/axial"), |b| {
                         b.iter(|| rhf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                    });
+                    group.bench_function(format!("{name}/{part}/vectors/axial"), |b| {
+                        b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget).unwrap_err())
                     });
                 }
             }

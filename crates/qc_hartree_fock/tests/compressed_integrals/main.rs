@@ -115,9 +115,11 @@ fn test_density_fitting_vs_pyscf() {
             // The symmetry doesn't change the fitted integrals.
             for symmetry in [&detected, &Symmetry::None] {
                 let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
-                let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited()).unwrap();
-                let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
-                assert_approx_eq!(abs => energy, plain, 1e-10, "{method:?}, {name}, {symmetry:?}");
+                for compute in [EriFactorBlocks::density_fitting, EriFactorBlocks::density_fitting_axial] {
+                    let factors = compute(&adapted, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+                    let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
+                    assert_approx_eq!(abs => energy, plain, 1e-10, "{method:?}, {name}, {symmetry:?}");
+                }
             }
         }
     }
@@ -143,9 +145,12 @@ fn test_cholesky_converges_to_exact_integrals() {
             // These have the symmetry of the molecule exactly.
             for symmetry in [&detected, &Symmetry::None] {
                 let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
-                let factors = EriFactorBlocks::cholesky(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
-                let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
-                assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "blocks, {method:?}, {threshold:e}, {symmetry:?}");
+                for compute in [EriFactorBlocks::cholesky, EriFactorBlocks::cholesky_axial] {
+                    let factors = compute(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+                    let energy = energy(method, &molecule, &basis, symmetry, &mut FactorizedBlockJk::new(factors));
+                    let case = format!("blocks, {method:?}, {threshold:e}, {symmetry:?}");
+                    assert_approx_eq!(abs => energy, exact, 10.0 * threshold, "{case}");
+                }
             }
         }
     }

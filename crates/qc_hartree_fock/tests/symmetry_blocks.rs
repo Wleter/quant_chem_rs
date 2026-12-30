@@ -89,12 +89,14 @@ fn check(method: Method, atoms: &[(&str, [f64; 3])], multiplicity: u32) {
     let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
     // Vectors whose errors are below the tolerances.
     let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget).unwrap();
-    let builders: [&mut dyn JkBuilder; 3] = [
+    let axial_factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-12, &budget).unwrap();
+    let builders: [&mut dyn JkBuilder; 4] = [
         &mut BlockJk::new(blocks),
         &mut BlockJk::new(axial),
         &mut FactorizedBlockJk::new(factors),
+        &mut FactorizedBlockJk::new(axial_factors),
     ];
-    for (form, jk) in ["exact", "axial", "vectors"].into_iter().zip(builders) {
+    for (form, jk) in ["exact", "axial", "vectors", "axial vectors"].into_iter().zip(builders) {
         let (energy, stability) = solve(method, &system, jk);
         assert_approx_eq!(abs => energy, expected_energy, 1e-10, "{method:?}, {atoms:?}, {form}");
         assert!(expected.rotations.len() > 1);

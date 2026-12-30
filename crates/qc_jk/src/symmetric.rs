@@ -41,12 +41,8 @@ pub(crate) fn symmetrised(density: MatrixRef<'_>, n: usize) -> Matrix {
 /// Returns `D_kl + D_lk` for the pairs `k > l` and `D_kk` for `k = l`, so that a sum over the pairs
 /// covers all `k, l`.
 pub(crate) fn packed_density(density: &Matrix) -> Vec<f64> {
-    packed_over(density, (0..density.nrows()).flat_map(|k| (0..=k).map(move |l| (k, l))))
-}
-
-/// As [`packed_density`], for the given `pairs` in their order.
-pub(crate) fn packed_over(density: &Matrix, pairs: impl Iterator<Item = (usize, usize)>) -> Vec<f64> {
     let (n, elements) = (density.nrows(), density.as_slice());
+    let pairs = (0..n).flat_map(|k| (0..=k).map(move |l| (k, l)));
     pairs
         .map(|(k, l)| {
             if k == l {
@@ -56,14 +52,6 @@ pub(crate) fn packed_over(density: &Matrix, pairs: impl Iterator<Item = (usize, 
             }
         })
         .collect()
-}
-
-/// Writes the elements `packed` over the given `pairs` to the symmetric `matrix`.
-pub(crate) fn unpack_over(packed: &[f64], pairs: &[(usize, usize)], matrix: &mut Matrix) {
-    for (&(p, q), &value) in pairs.iter().zip(packed) {
-        matrix[(p, q)] = value;
-        matrix[(q, p)] = value;
-    }
 }
 
 /// Returns the symmetric `n × n` matrix with the elements `packed` over the pairs.

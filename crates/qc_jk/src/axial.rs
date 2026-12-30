@@ -119,6 +119,14 @@ impl Part {
     }
 }
 
+/// The parts of several densities, see [`AxialFunctions::densities`].
+pub(crate) struct DensityParts {
+    /// Those of the first density, then those of the second one, and so on.
+    pub(crate) parts: Vec<(Part, BlockDensity)>,
+    /// The number of parts of each density.
+    counts: Vec<usize>,
+}
+
 impl AxialFunctions {
     /// `irreps` has the functions of `adapted` for each irrep in the order of the storage, as
     /// [`EriBlocks::irreps`](qc_integral::EriBlocks::irreps).
@@ -155,13 +163,22 @@ impl AxialFunctions {
         self.is_real
     }
 
-    /// Returns the parts of the symmetric matrix `density` over the basis functions that differ
+    /// Returns the parts of the symmetric matrices `densities` over the basis functions that differ
     /// from zero, except that the real part is always there.
     ///
     /// # Panics
     ///
-    /// Panics if `density` is not a symmetric matrix over the basis functions.
-    pub(crate) fn density(&self, density: MatrixRef<'_>) -> Vec<(Part, BlockDensity)> {
+    /// Panics if a density is not a symmetric matrix over the basis functions.
+    pub(crate) fn densities(&self, densities: &[MatrixRef<'_>]) -> DensityParts {
+        let parts: Vec<Vec<(Part, BlockDensity)>> = densities.iter().map(|&density| self.density(density)).collect();
+        DensityParts {
+            counts: parts.iter().map(Vec::len).collect(),
+            parts: parts.into_iter().flatten().collect(),
+        }
+    }
+
+    /// Returns the parts of one density.
+    fn density(&self, density: MatrixRef<'_>) -> Vec<(Part, BlockDensity)> {
         let real = self.adapted.transformed_density(density);
         let irreps = &self.adapted.irreps;
         let largest = real.max_abs();
@@ -211,9 +228,19 @@ impl AxialFunctions {
         hermitian
     }
 
+    /// Returns the matrix over the basis functions of an operator for each of the `densities`,
+    /// given the Hermitian matrices that it has for their parts.
+    pub(crate) fn matrices(&self, densities: &DensityParts, matrices: Vec<Matrix>) -> Vec<Matrix> {
+        let mut parts = densities.parts.iter().map(|&(part, _)| part).zip(matrices);
+        let counts = densities.counts.iter();
+        counts
+            .map(|&count| self.matrix(&parts.by_ref().take(count).collect::<Vec<_>>()))
+            .collect()
+    }
+
     /// Returns the matrix over the basis functions of an operator given by the `parts` of its
     /// Hermitian matrix `L`.
-    pub(crate) fn matrix(&self, parts: &[(Part, Matrix)]) -> Matrix {
+    fn matrix(&self, parts: &[(Part, Matrix)]) -> Matrix {
         let mut real = Matrix::zeros(self.conjugates.len(), self.conjugates.len());
         for (part, matrix) in parts {
             if self.is_real {

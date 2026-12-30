@@ -277,8 +277,8 @@ impl Integrals<AoBasis> {
     ///
     /// They are held in the symmetry blocks of `adapted`. The integrals themselves are over
     /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules,
-    /// which takes about half the memory of [real functions](EriBlocks::compute). The latter are
-    /// used if `over_real_functions`, for methods that need them.
+    /// which takes about half the memory of [real functions](EriBlocks::compute), and so are vectors.
+    /// Real functions are used if `over_real_functions`, for methods that need them.
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
@@ -316,16 +316,33 @@ impl Integrals<AoBasis> {
                 (ComputedIntegrals::Exact(Box::new(BlockJk::new(eri))), summary)
             }
             &Self::Cholesky { threshold } => {
-                let factors = EriFactorBlocks::cholesky(adapted, threshold, budget)?;
+                let factors = if over_real_functions {
+                    EriFactorBlocks::cholesky(adapted, threshold, budget)?
+                } else {
+                    EriFactorBlocks::cholesky_axial(adapted, threshold, budget)?
+                };
                 factorized(IntegralStorage::Cholesky, factors, None)
             }
             Self::DensityFitting { auxiliary } => {
                 let n_auxiliary = auxiliary.n_functions();
                 let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
-                let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?;
+                let factors = if over_real_functions {
+                    EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?
+                } else {
+                    EriFactorBlocks::density_fitting_axial(adapted, &auxiliary, budget)?
+                };
                 // Those with the irrep of no product of two functions are left out too, which
-                // changes nothing.
-                let has_products = |block: &&Block| factors.blocks().any(|vectors| vectors.irrep == block.label().irrep());
+                // changes nothing. Vectors stand for their irrep and its inverse.
+                let has_products = |block: &&Block| {
+                    let label = block.label();
+                    let irrep = if over_real_functions {
+                        label.irrep()
+                    } else {
+                        label.axial_irrep()
+                    };
+                    let mut irreps = factors.blocks().map(|vectors| vectors.irrep);
+                    irreps.any(|other| other == irrep || other == irrep.inverse())
+                };
                 let blocks = auxiliary.blocks().iter().filter(has_products);
                 let n_needed: usize = blocks.map(|block| block.functions().len()).sum();
                 warning = dependence_warning(n_needed - factors.n_vectors());

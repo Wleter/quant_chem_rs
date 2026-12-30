@@ -267,11 +267,7 @@ impl BlockPairIntegrals {
     /// Panics if `empty` has the orbitals of an irrep, but not their conjugates.
     pub(crate) fn zeros(exchange: Exchange, empty: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let pairs = PairSpace::new(exchange, empty);
-        let conjugate = |&(irrep, _): &(Irrep, usize)| {
-            let position = empty.blocks().iter().position(|&(other, _)| other == irrep.inverse());
-            position.expect("the conjugates of all orbitals are in the space")
-        };
-        let conjugates = empty.blocks().iter().map(conjugate).collect();
+        let conjugates = conjugate_irreps(empty);
         let mut len = 0;
         let starts = pairs.products.iter().map(|&(_, n_pairs)| {
             let start = len;
@@ -628,6 +624,19 @@ impl BlockLadder {
     }
 }
 
+/// Returns for each irrep of `space` the position of its inverse, that of the conjugate orbitals.
+///
+/// # Panics
+///
+/// Panics if the space has the orbitals of an irrep, but not their conjugates.
+fn conjugate_irreps(space: &IndexSpace) -> Vec<usize> {
+    let conjugate = |&(irrep, _): &(Irrep, usize)| {
+        let position = space.blocks().iter().position(|&(other, _)| other == irrep.inverse());
+        position.expect("the conjugates of all orbitals are in the space")
+    };
+    space.blocks().iter().map(conjugate).collect()
+}
+
 /// Computes `(ac|bd)` for all pairs `b ≥ d` of the orbitals `ket`, with `a` and `c` from each set
 /// of `bras`. All sets have to be [arranged](BlockSource::arranged).
 ///
@@ -745,7 +754,9 @@ fn for_each_block_pair(
 /// are the vectors for all pairs of the orbitals of a set, with the space of these orbitals.
 ///
 /// The integrals are computed for one orbital `b` and all `d` of an irrep at a time, or for fewer
-/// `d` if they don't fit in `budget`.
+/// `d` if they don't fit in `budget`. If the sets have the conjugates of all orbitals, those for a
+/// pair `bd` with an angular momentum `M` about the axis are also those for the pair of the
+/// conjugates, with `−M`, and are computed once.
 pub(crate) fn for_each_factor_pair(
     (ket, ket_space): (&TransformedVectors, &IndexSpace),
     bras: &[(&TransformedVectors, &IndexSpace)],
@@ -757,6 +768,8 @@ pub(crate) fn for_each_factor_pair(
     let db_pairs = OrderedPairs::new([ket_space, ket_space]);
     for (index, &(bra, bra_space)) in bras.iter().enumerate() {
         let ac_pairs = OrderedPairs::new([bra_space, bra_space]);
+        let conjugates =
+            (ket.is_self_conjugate() && bra.is_self_conjugate()).then(|| [ket_space, bra_space].map(conjugate_irreps));
         let max_pairs = ac_pairs.products.values().map(|pairs| pairs.len).max().unwrap_or(0);
         if max_pairs * max_len == 0 {
             continue;
@@ -768,9 +781,13 @@ pub(crate) fn for_each_factor_pair(
 
         for (b_irrep, &(irrep_b, n_b)) in irreps.iter().enumerate() {
             for (d_irrep, &(irrep_d, n_d)) in irreps[..=b_irrep].iter().enumerate() {
-                // The product for the pairs db, which is also that for ac because the orbitals are
-                // real.
+                // The product for the pairs db is also that for ac, because the integrals are
+                // over the conjugates of b and d.
                 let product = irrep_d * irrep_b;
+                let conjugates = conjugates.as_ref().filter(|_| product != product.inverse());
+                if conjugates.is_some() && product > product.inverse() {
+                    continue;
+                }
                 let Some(ProductPairs { len: n_ac, parts }) = ac_pairs.products.get(&product) else {
                     continue;
                 };
@@ -787,6 +804,12 @@ pub(crate) fn for_each_factor_pair(
                                 let n_elements = ac_pairs.dims[0][a] * ac_pairs.dims[1][c];
                                 let matrix = &values[start..][..n_elements];
                                 add(index, (b_irrep, b), (d_irrep, d), [a, c], matrix);
+                                if let Some([ket, bra]) = conjugates {
+                                    // (ac|b̄d̄) = (āc̄|bd). The order of b and d is that of their
+                                    // conjugates too: irreps are sorted by |m| first, and b and d
+                                    // don't have opposite m here.
+                                    add(index, (ket[b_irrep], b), (ket[d_irrep], d), [bra[a], bra[c]], matrix);
+                                }
                             }
                         }
                     }
@@ -878,12 +901,14 @@ mod tests {
 
     #[test]
     fn test_sum_over_axial_orbitals_vs_plain_contraction() {
-        for_each_linear_molecule(|name, [axial, _], CorrelatedOrbitals { occupied, empty }| {
-            let arranged = CorrelatedOrbitals {
-                occupied: axial.arranged(occupied),
-                empty: axial.arranged(empty),
-            };
-            check_arranged(name, axial, &arranged, [&arranged.occupied, &arranged.empty]);
+        for_each_linear_molecule(|name, [axial, _, factors], CorrelatedOrbitals { occupied, empty }| {
+            for eri in [axial, factors] {
+                let arranged = CorrelatedOrbitals {
+                    occupied: eri.arranged(occupied),
+                    empty: eri.arranged(empty),
+                };
+                check_arranged(name, eri, &arranged, [&arranged.occupied, &arranged.empty]);
+            }
         });
     }
 
@@ -894,9 +919,10 @@ mod tests {
             for &blocks in sources {
                 let expected = BlockLadder::new(blocks, empty, &unlimited).unwrap();
                 let stored: usize = expected.integrals.iter().map(|integrals| integrals.values.len()).sum();
-                // From too little memory to that for the largest parts.
+                // From too little memory to that for the largest parts. With few orbitals the
+                // vectors take several times the memory of the integrals.
                 let [mut n_failed, mut n_computed] = [0; 2];
-                for numbers in (stored..7 * stored).step_by(stored / 10 + 1) {
+                for numbers in (stored..12 * stored).step_by(stored / 10 + 1) {
                     let budget = MemoryBudget::new(8 * numbers);
                     let Ok(ladder) = BlockLadder::new(blocks, empty, &budget) else {
                         n_failed += 1;
@@ -916,7 +942,9 @@ mod tests {
         };
         for_each_symmetry(|name, [blocks, _, factors], orbitals| check(name, &[blocks, factors], &orbitals.empty));
         // The parts separate the orbitals of m and −m.
-        for_each_linear_molecule(|name, [axial, _], orbitals| check(name, &[axial], &axial.arranged(&orbitals.empty)));
+        for_each_linear_molecule(|name, [axial, _, factors], orbitals| {
+            check(name, &[axial, factors], &axial.arranged(&orbitals.empty));
+        });
     }
 
     #[test]

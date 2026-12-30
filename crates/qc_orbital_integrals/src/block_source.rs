@@ -57,9 +57,9 @@ impl<'a> BlockSource<'a> {
     ///
     /// - For [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks) over real functions,
     ///   the same orbitals with the irreps of real functions, sorted by them.
-    /// - For [`Blocks`](Self::Blocks) over functions with a definite angular momentum, orbitals
-    ///   that have one too, sorted by irrep. Those with `m` and `−m` take the place of the two
-    ///   orbitals of a `Λ > 0` pair (see [`OrbitalSet`](OrbitalSet#orbitals-in-tensors)).
+    /// - For both over functions with a definite angular momentum, orbitals that have one too,
+    ///   sorted by irrep. Those with `m` and `−m` take the place of the two orbitals of a `Λ > 0`
+    ///   pair (see [`OrbitalSet`](OrbitalSet#orbitals-in-tensors)).
     /// - For [`Plain`](Self::Plain), the same orbitals in the same order, all with
     ///   [`Irrep::IDENTITY`].
     ///
@@ -74,12 +74,23 @@ impl<'a> BlockSource<'a> {
     #[must_use]
     pub fn arranged(self, orbitals: &OrbitalSet) -> OrbitalSet {
         match self {
-            Self::Blocks(eri) if !eri.has_real_functions() => orbitals.over_axial_functions(),
-            Self::Blocks(_) | Self::FactorBlocks(_) => orbitals.over_real_functions(),
             Self::Plain(_) => OrbitalSet {
                 irreps: vec![Irrep::IDENTITY; orbitals.len()],
                 ..orbitals.clone()
             },
+            _ if self.has_real_functions() => orbitals.over_real_functions(),
+            _ => orbitals.over_axial_functions(),
+        }
+    }
+
+    /// Returns whether the integrals are over real functions, not over those with a [definite
+    /// angular momentum](EriBlocks#functions-with-a-definite-angular-momentum) about the axis of a
+    /// linear molecule.
+    pub fn has_real_functions(self) -> bool {
+        match self {
+            Self::Blocks(eri) => eri.has_real_functions(),
+            Self::FactorBlocks(factors) => factors.has_real_functions(),
+            Self::Plain(_) => true,
         }
     }
 

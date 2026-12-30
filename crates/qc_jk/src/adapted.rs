@@ -91,13 +91,6 @@ impl AdaptedFunctions {
     /// # Panics
     ///
     /// Panics if `density` is not a symmetric matrix over the basis functions.
-    pub(crate) fn density(&self, density: MatrixRef<'_>) -> BlockDensity {
-        let density = self.transformed_density(density);
-        let largest = density.max_abs();
-        BlockDensity::new(density, &self.irreps, largest)
-    }
-
-    /// As [`density`](Self::density), without looking for irreps that are not connected.
     pub(crate) fn transformed_density(&self, density: MatrixRef<'_>) -> Matrix {
         transformed(&symmetrised(density, self.rows.len()), &self.rows)
     }

@@ -126,8 +126,8 @@ fn bench_jk_builders(c: &mut Criterion) {
 
 /// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
 /// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`), each also
-/// with the vectors of a Cholesky decomposition. For linear molecules also with integrals over
-/// functions with a definite angular momentum (`axial`).
+/// with the vectors of a Cholesky decomposition. For linear molecules also with both over functions
+/// with a definite angular momentum (`axial`).
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -165,6 +165,8 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     if matches!(symmetry, Symmetry::Linear(_)) {
         let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
         builders.push(("axial", Box::new(BlockJk::new(axial))));
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+        builders.push(("vectors/axial", Box::new(FactorizedBlockJk::new(factors))));
     }
     let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
     group.sample_size(20);

@@ -285,7 +285,7 @@ impl<'a> EriBlocks<'a> {
     /// This is so for [`compute`](Self::compute), and for [`compute_axial`](Self::compute_axial) if
     /// no function has an angular momentum about an axis of the molecule.
     pub fn has_real_functions(&self) -> bool {
-        self.irreps().iter().all(|&(irrep, _)| irrep == irrep.inverse())
+        self.pairs.has_real_functions()
     }
 
     /// Returns `(pq|rs)`, without complex conjugation, for any order of the indices, 0 if it
@@ -381,7 +381,7 @@ fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         STO_3G,
@@ -414,7 +414,7 @@ mod tests {
         interleaved_basis,
     };
 
-    const KINDS: [FunctionKind; 2] = [FunctionKind::Real, FunctionKind::Axial];
+    pub(crate) const KINDS: [FunctionKind; 2] = [FunctionKind::Real, FunctionKind::Axial];
 
     /// Returns the label of each function of `adapted`.
     fn labels(adapted: &SymmetryAdaptedBasis<'_>) -> Vec<SymmetryLabel> {
@@ -433,7 +433,7 @@ mod tests {
 
     /// Returns the real and the imaginary part of the coefficients of the functions
     /// `χ_±m = (c ± i s)/√2` in the adapted functions.
-    fn axial_transform(adapted: &SymmetryAdaptedBasis<'_>) -> [Matrix; 2] {
+    pub(crate) fn axial_transform(adapted: &SymmetryAdaptedBasis<'_>) -> [Matrix; 2] {
         let labels = labels(adapted);
         let n = labels.len();
         let [mut re, mut im] = [Matrix::zeros(n, n), Matrix::zeros(n, n)];

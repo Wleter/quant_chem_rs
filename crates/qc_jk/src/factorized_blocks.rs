@@ -16,19 +16,18 @@ use qc_matrix::{
 };
 use qc_shell::AoBasis;
 
-use crate::adapted::{
-    AdaptedFunctions,
-    BlockDensity,
+use crate::adapted::BlockDensity;
+use crate::axial::{
+    AxialFunctions,
+    Part,
 };
 use crate::factorized::{
     BATCH_SIZE,
+    NEGLIGIBLE_OCCUPATION,
     SignedTerms,
     by_density,
+    diagonalised,
     signed_terms,
-};
-use crate::symmetric::{
-    packed_over,
-    unpack_over,
 };
 use crate::{
     Jk,
@@ -39,6 +38,8 @@ use crate::{
 /// A [`JkBuilder`] for integrals in the form `(pq|rs) ≈ Σ_P L_pq,P L_rs,P` over symmetry-adapted
 /// functions, held as [`EriFactorBlocks`].
 ///
+/// The vectors can be over [real functions](EriFactorBlocks::cholesky) or, for linear molecules, over
+/// those with a [definite angular momentum](EriFactorBlocks::cholesky_axial) about the axis.
 /// Densities and matrices refer to the functions of the basis, as for every builder, and a density
 /// can be any symmetric matrix. The matrices are those of a [`FactorizedJk`](crate::FactorizedJk)
 /// with the same approximate integrals. If the density has the symmetry of the molecule, as in the
@@ -61,6 +62,12 @@ use crate::{
 ///   `D̃ = Σ_a ± c_a c_aᵀ`. The terms are the scaled eigenvectors of the blocks of `D̃` between which
 ///   it has no elements, normally one for each irrep. For a term and a vector with one irrep each,
 ///   `X_pa,P` vanishes for all functions `p` but those of a single irrep.
+///
+/// For functions with a definite angular momentum, the density becomes a Hermitian matrix
+/// `Z = X + iY`, as in a `BlockJk`. Its parts are contracted separately, and there is no `Y` if the
+/// density has the symmetry of the molecule. The antisymmetric `Y` is written as `Σ_a c_a d_aᵀ`
+/// with different vectors `c_a` and `d_a`. The contributions to `K̃` of the vectors that are not
+/// stored, those for angular momenta `−M`, are copied from those for `M`.
 ///
 /// # Panics
 ///
@@ -107,7 +114,7 @@ use crate::{
 #[derive(Debug)]
 pub struct FactorizedBlockJk<'a> {
     factors: EriFactorBlocks<'a>,
-    functions: AdaptedFunctions,
+    functions: AxialFunctions,
     /// The pairs of functions of each block of vectors.
     pairs: Vec<Vec<(usize, usize)>>,
 }
@@ -115,8 +122,11 @@ pub struct FactorizedBlockJk<'a> {
 impl<'a> FactorizedBlockJk<'a> {
     /// Creates a builder that uses the integrals given by `factors`.
     pub fn new(factors: EriFactorBlocks<'a>) -> Self {
-        let functions = AdaptedFunctions::new(factors.adapted_basis(), factors.irreps());
-        let pairs = factors.blocks().map(|block| functions.pairs(block.pair_blocks)).collect();
+        let functions = AxialFunctions::new(factors.adapted_basis(), factors.irreps());
+        let pairs = factors
+            .blocks()
+            .map(|block| functions.adapted.pairs(block.pair_blocks))
+            .collect();
         Self {
             factors,
             functions,
@@ -136,89 +146,116 @@ impl JkBuilder for FactorizedBlockJk<'_> {
     }
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
-        let densities: Vec<BlockDensity> = densities.iter().map(|&density| self.functions.density(density)).collect();
-        let over_basis = |matrices: Vec<Matrix>| -> Vec<Matrix> {
-            let matrices = matrices.iter();
-            matrices.map(|matrix| self.functions.matrix(matrix)).collect()
-        };
-        let coulomb = request.includes_j().then(|| over_basis(self.coulomb(&densities)));
-        let exchange = request.includes_k().then(|| over_basis(self.exchange(&densities)));
+        let parts = self.functions.densities(densities);
+        let over_basis = |matrices| self.functions.matrices(&parts, matrices);
+        let coulomb = request.includes_j().then(|| over_basis(self.coulomb(&parts.parts)));
+        let exchange = request.includes_k().then(|| over_basis(self.exchange(&parts.parts)));
         by_density(densities.len(), coulomb, exchange)
     }
 }
 
 impl FactorizedBlockJk<'_> {
-    /// Returns the Coulomb matrix of each density over the adapted functions.
-    fn coulomb(&self, densities: &[BlockDensity]) -> Vec<Matrix> {
+    /// Returns the Coulomb matrix of each part of a density over the functions of the vectors.
+    fn coulomb(&self, densities: &[(Part, BlockDensity)]) -> Vec<Matrix> {
         let n = self.basis().n_functions();
         let mut coulomb = vec![Matrix::zeros(n, n); densities.len()];
         for (block, pairs) in self.factors.blocks().zip(&self.pairs) {
             let is_needed = |density: &BlockDensity| {
                 let mut pair_blocks = block.pair_blocks.iter();
-                pair_blocks.any(|pairs| density.connects[pairs.p][pairs.q])
+                pair_blocks.any(|pairs| self.functions.is_needed_for_coulomb(density, pairs))
             };
-            let needed: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d])).collect();
+            let needed: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d].1)).collect();
             if needed.is_empty() || block.vectors.ncols() == 0 {
                 continue;
             }
             // One column per density, so that all of them are done with one pass over the vectors.
             let packed = needed
                 .iter()
-                .flat_map(|&d| packed_over(&densities[d].matrix, pairs.iter().copied()));
+                .flat_map(|&d| self.functions.packed_density(&densities[d].1.matrix, pairs));
             let packed = Matrix::from_column_major(block.n_pairs, needed.len(), packed.collect());
             let sums = block.vectors * (block.vectors.transpose() * packed);
             for (&d, sums) in needed.iter().zip(sums.as_slice().chunks_exact(block.n_pairs)) {
-                unpack_over(sums, pairs, &mut coulomb[d]);
+                self.functions.unpack(densities[d].0, sums, pairs, &mut coulomb[d]);
             }
         }
         coulomb
     }
 
-    /// Returns the exchange matrix of each density over the adapted functions.
-    fn exchange(&self, densities: &[BlockDensity]) -> Vec<Matrix> {
+    /// Returns the exchange matrix of each part of a density over the functions of the vectors.
+    fn exchange(&self, densities: &[(Part, BlockDensity)]) -> Vec<Matrix> {
         let n = self.basis().n_functions();
-        let irreps = &self.functions.irreps;
-        let densities: Vec<Vec<BlockTerms>> = densities.iter().map(|density| BlockTerms::new(density, irreps)).collect();
+        let irreps = &self.functions.adapted.irreps;
+        let terms = densities
+            .iter()
+            .map(|(part, density)| BlockTerms::new(*part, density, irreps));
+        let terms: Vec<Vec<BlockTerms>> = terms.collect();
         let mut exchange = vec![Matrix::zeros(n, n); densities.len()];
         let mut is_needed = vec![false; irreps.len()];
-        for (irrep, _) in densities.iter().flatten().flat_map(|terms| &terms.vectors) {
-            is_needed[*irrep] = true;
+        for terms in terms.iter().flatten() {
+            for (irrep, _) in terms.vectors.iter().chain(terms.partners.iter().flatten()) {
+                is_needed[*irrep] = true;
+            }
         }
 
         let (mut unpacked, mut half) = (Vec::new(), Vec::new());
         for block in self.factors.blocks() {
+            // At the end the contributions of the conjugates of all functions are added. Vectors
+            // with M = 0 have the pairs of these already, so they count half before.
+            let has_conjugate_pairs = block.irrep == block.irrep.inverse();
+            let weight = if has_conjugate_pairs && !self.functions.is_real() {
+                0.5
+            } else {
+                1.0
+            };
             let rectangles = Rectangles::new(&block, irreps, &is_needed);
             for start in (0..block.vectors.ncols()).step_by(BATCH_SIZE) {
                 let batch = start..(start + BATCH_SIZE).min(block.vectors.ncols());
                 let n_vectors = batch.len();
                 rectangles.unpack(&block, batch, &mut unpacked);
-                for (terms, exchange) in densities.iter().zip(&mut exchange) {
+                let unpacked = UnpackedVectors {
+                    rectangles: &rectangles,
+                    values: &unpacked,
+                    n_vectors,
+                    irreps,
+                };
+                for (terms, exchange) in terms.iter().zip(&mut exchange) {
                     for terms in terms {
-                        terms.add_exchange(&rectangles, &unpacked, n_vectors, irreps, &mut half, exchange);
+                        terms.add_exchange(weight, &unpacked, &mut half, exchange);
                     }
                 }
             }
         }
+        if self.functions.is_real() {
+            return exchange;
+        }
+        let exchange = exchange.iter().zip(densities);
         exchange
+            .map(|(exchange, &(part, _))| self.functions.with_conjugate(part, exchange))
+            .collect()
     }
 }
 
-/// Terms of one sign in `D̃ = Σ_a ± c_a c_aᵀ`, with elements in the same irreps.
+/// Terms `± Σ_a c_a d_aᵀ` of a matrix `D̃`, with elements in the same irreps.
 struct BlockTerms {
     /// 1 or −1.
     sign: f64,
-    /// For each irrep in which the `c_a` have elements, these as the columns of a matrix. It is a
-    /// single one unless the density has elements between irreps.
-    vectors: Vec<(usize, Matrix)>,
+    /// The `c_a`.
+    vectors: IrrepParts,
+    /// The `d_a` if they are not the `c_a` themselves, which they are for a symmetric matrix.
+    partners: Option<IrrepParts>,
 }
 
+/// Vectors as the columns of a matrix for each irrep in which they have elements. It is a single
+/// one unless the density has elements between irreps.
+type IrrepParts = Vec<(usize, Matrix)>;
+
 impl BlockTerms {
-    /// Returns all terms of `density`.
+    /// Returns all terms of the given `part` of a density.
     ///
     /// # Panics
     ///
     /// Panics if the density has infinite or NaN elements.
-    fn new(density: &BlockDensity, irreps: &[Range<usize>]) -> Vec<Self> {
+    fn new(part: Part, density: &BlockDensity, irreps: &[Range<usize>]) -> Vec<Self> {
         let sets = connected_irreps(&density.connects);
         let blocks = sets.iter().map(|set| {
             let functions: Vec<usize> = set.iter().flat_map(|&irrep| irreps[irrep].clone()).collect();
@@ -226,84 +263,162 @@ impl BlockTerms {
                 density.matrix[(functions[i], functions[j])]
             })
         });
-        let terms = signed_terms(&blocks.collect::<Vec<_>>());
-        let terms = terms.into_iter().zip(&sets).flat_map(|(terms, set)| {
-            terms.into_iter().map(move |SignedTerms { sign, vectors }| {
-                let mut start = 0;
-                let vectors = set.iter().map(|&irrep| {
-                    let first = start;
-                    start += irreps[irrep].len();
-                    let part = Matrix::from_fn(start - first, vectors.ncols(), |i, a| vectors[(first + i, a)]);
-                    (irrep, part)
+        let blocks: Vec<Matrix> = blocks.collect();
+        let divided = |set: &[usize], vectors: &Matrix| -> IrrepParts {
+            let mut start = 0;
+            let parts = set.iter().map(|&irrep| {
+                let first = start;
+                start += irreps[irrep].len();
+                let part = Matrix::from_fn(start - first, vectors.ncols(), |i, a| vectors[(first + i, a)]);
+                (irrep, part)
+            });
+            parts.collect()
+        };
+        match part {
+            Part::Real => {
+                let terms = signed_terms(&blocks).into_iter().zip(&sets);
+                let terms = terms.flat_map(|(terms, set)| {
+                    terms.into_iter().map(|SignedTerms { sign, vectors }| Self {
+                        sign,
+                        vectors: divided(set, &vectors),
+                        partners: None,
+                    })
                 });
-                Self {
-                    sign,
-                    vectors: vectors.collect(),
-                }
-            })
-        });
-        terms.collect()
-    }
-
-    /// Adds the contributions of these terms and of the vectors `L_P` in `unpacked` to `exchange`.
-    /// `half` is scratch space.
-    fn add_exchange(
-        &self,
-        rectangles: &Rectangles,
-        unpacked: &[f64],
-        n_vectors: usize,
-        irreps: &[Range<usize>],
-        half: &mut Vec<f64>,
-        exchange: &mut Matrix,
-    ) {
-        let mut parts: Vec<(Range<usize>, Matrix)> = Vec::new();
-        for (r, c) in &self.vectors {
-            // Without it, no function has the irrep of the X_pa,P.
-            let Some(rectangle) = &rectangles.of_irrep[*r] else {
-                continue;
-            };
-            let p = irreps[rectangle.other].clone();
-            let (n_p, n_r, n_terms) = (p.len(), c.nrows(), c.ncols());
-            let vectors = &unpacked[n_vectors * rectangle.start..][..n_vectors * n_p * n_r];
-            half.resize(n_terms * n_vectors * n_p, 0.0);
-            // X_pa,P with the rows aP, in any order, and the columns p.
-            let x = if rectangle.is_first {
-                MatrixMut::from_column_major_slice(half, n_terms, n_vectors * n_p).copy_from_product(
-                    c.transpose(),
-                    MatrixRef::from_column_major_slice(vectors, n_r, n_vectors * n_p),
-                );
-                MatrixRef::from_column_major_slice(half, n_terms * n_vectors, n_p)
-            } else {
-                MatrixMut::from_column_major_slice(half, n_p * n_vectors, n_terms)
-                    .copy_from_product(MatrixRef::from_column_major_slice(vectors, n_p * n_vectors, n_r), c.as_ref());
-                MatrixRef::from_row_major_slice(half, n_vectors * n_terms, n_p)
-            };
-            if self.vectors.len() == 1 {
-                exchange.submatrix_mut(p.start, p.start, n_p, n_p).add_gram(self.sign, x);
-            } else {
-                // The products of different parts need the same order of the rows, a before P.
-                let ordered = Matrix::from_fn(n_terms * n_vectors, n_p, |row, p| {
-                    let (a, vector) = (row % n_terms, row / n_terms);
-                    x[(if rectangle.is_first { row } else { vector + n_vectors * a }, p)]
+                terms.collect()
+            }
+            Part::Imaginary => {
+                let terms = blocks.iter().zip(&sets).map(|(block, set)| {
+                    let [vectors, partners] = antisymmetric_terms(block);
+                    Self {
+                        sign: 1.0,
+                        vectors: divided(set, &vectors),
+                        partners: Some(divided(set, &partners)),
+                    }
                 });
-                parts.push((p, ordered));
+                terms.collect()
             }
         }
-        for (index, (p, x)) in parts.iter().enumerate() {
-            exchange
-                .submatrix_mut(p.start, p.start, p.len(), p.len())
-                .add_gram(self.sign, x.as_ref());
-            for (q, y) in &parts[..index] {
-                let product = x.transpose() * y;
-                for (j, q) in q.clone().enumerate() {
-                    for (i, p) in p.clone().enumerate() {
-                        let value = self.sign * product[(i, j)];
-                        exchange[(p, q)] += value;
-                        exchange[(q, p)] += value;
+    }
+
+    /// Adds `weight` times the contributions of these terms and of the vectors `L_P` in `unpacked`
+    /// to `exchange`. `half` is scratch space.
+    fn add_exchange(&self, weight: f64, unpacked: &UnpackedVectors<'_>, half: &mut Vec<f64>, exchange: &mut Matrix) {
+        let factor = weight * self.sign;
+        if let (None, [(irrep, vectors)]) = (&self.partners, self.vectors.as_slice()) {
+            if let Some((p, x)) = unpacked.transform(*irrep, vectors, half) {
+                exchange.submatrix_mut(p.start, p.start, p.len(), p.len()).add_gram(factor, x);
+            }
+            return;
+        }
+        // The products of different parts need the same order of the rows.
+        let mut transformed = |parts: &IrrepParts| -> Vec<(Range<usize>, Matrix)> {
+            let parts = parts.iter();
+            parts
+                .filter_map(|(irrep, vectors)| unpacked.transform_in_order(*irrep, vectors, half))
+                .collect()
+        };
+        let x = transformed(&self.vectors);
+        let Some(partners) = &self.partners else {
+            for (index, (p, x_p)) in x.iter().enumerate() {
+                exchange
+                    .submatrix_mut(p.start, p.start, p.len(), p.len())
+                    .add_gram(factor, x_p.as_ref());
+                for (q, x_q) in &x[..index] {
+                    let product = x_p.transpose() * x_q;
+                    for (j, q) in q.clone().enumerate() {
+                        for (i, p) in p.clone().enumerate() {
+                            let value = factor * product[(i, j)];
+                            exchange[(p, q)] += value;
+                            exchange[(q, p)] += value;
+                        }
                     }
                 }
             }
+            return;
+        };
+        let y = transformed(partners);
+        for (p, x_p) in &x {
+            for (q, y_q) in &y {
+                exchange.submatrix_mut(p.start, q.start, p.len(), q.len()).add_product(
+                    factor,
+                    x_p.transpose(),
+                    y_q.as_ref(),
+                );
+            }
         }
+    }
+}
+
+/// Returns the vectors `c_a` and `d_a` in `Y = Σ_a c_a d_aᵀ` for an antisymmetric matrix `Y`, not
+/// more than twice as many as the rank of the density of which `Y` is the imaginary part, apart
+/// from rounding errors.
+///
+/// The `d_a` are eigenvectors of `YᵀY`, which are orthonormal, and `c_a = Y d_a`. Those with
+/// `Y d_a = 0` are left out.
+///
+/// # Panics
+///
+/// Panics if `Y` has infinite or NaN elements.
+fn antisymmetric_terms(matrix: &Matrix) -> [Matrix; 2] {
+    let partners = diagonalised(&(matrix.transpose() * matrix)).vectors;
+    let vectors = matrix * &partners;
+    let norms = (0..vectors.ncols()).map(|a| {
+        let column = vectors.columns(a..a + 1);
+        (0..column.nrows()).map(|i| column[(i, 0)].powi(2)).sum::<f64>().sqrt()
+    });
+    let norms: Vec<f64> = norms.collect();
+    let largest = norms.iter().copied().fold(0.0, f64::max);
+    let needed: Vec<usize> = (0..norms.len())
+        .filter(|&a| norms[a] > NEGLIGIBLE_OCCUPATION * largest)
+        .collect();
+    [vectors, partners].map(|all| Matrix::from_fn(all.nrows(), needed.len(), |i, a| all[(i, needed[a])]))
+}
+
+/// The vectors `L_P` of one irrep and one batch as matrices.
+struct UnpackedVectors<'a> {
+    rectangles: &'a Rectangles,
+    /// The elements from [`Rectangles::unpack`].
+    values: &'a [f64],
+    n_vectors: usize,
+    /// The functions of each irrep.
+    irreps: &'a [Range<usize>],
+}
+
+impl UnpackedVectors<'_> {
+    /// Returns `X_pa,P = Σ_r L_pr,P c_ra` for the vectors `c_a` with elements in the irrep `r`,
+    /// with the rows `aP` in any order and the columns `p`, and the functions `p`. They belong to a
+    /// single irrep, and there is `None` if no function has it. The elements are written to `half`.
+    fn transform<'h>(&self, r: usize, c: &Matrix, half: &'h mut Vec<f64>) -> Option<(Range<usize>, MatrixRef<'h>)> {
+        let n_vectors = self.n_vectors;
+        let rectangle = self.rectangles.of_irrep[r].as_ref()?;
+        let p = self.irreps[rectangle.other].clone();
+        let (n_p, n_r, n_terms) = (p.len(), c.nrows(), c.ncols());
+        let vectors = &self.values[n_vectors * rectangle.start..][..n_vectors * n_p * n_r];
+        half.resize(n_terms * n_vectors * n_p, 0.0);
+        let x = if rectangle.is_first {
+            MatrixMut::from_column_major_slice(half, n_terms, n_vectors * n_p).copy_from_product(
+                c.transpose(),
+                MatrixRef::from_column_major_slice(vectors, n_r, n_vectors * n_p),
+            );
+            MatrixRef::from_column_major_slice(half, n_terms * n_vectors, n_p)
+        } else {
+            MatrixMut::from_column_major_slice(half, n_p * n_vectors, n_terms)
+                .copy_from_product(MatrixRef::from_column_major_slice(vectors, n_p * n_vectors, n_r), c.as_ref());
+            MatrixRef::from_row_major_slice(half, n_vectors * n_terms, n_p)
+        };
+        Some((p, x))
+    }
+
+    /// As [`transform`](Self::transform), with `a` running before `P` in the rows.
+    fn transform_in_order(&self, r: usize, c: &Matrix, half: &mut Vec<f64>) -> Option<(Range<usize>, Matrix)> {
+        let is_first = self.rectangles.of_irrep[r].as_ref()?.is_first;
+        let (n_vectors, n_terms) = (self.n_vectors, c.ncols());
+        let (p, x) = self.transform(r, c, half)?;
+        let ordered = Matrix::from_fn(n_terms * n_vectors, p.len(), |row, p| {
+            let (a, vector) = (row % n_terms, row / n_terms);
+            x[(if is_first { row } else { vector + n_vectors * a }, p)]
+        });
+        Some((p, ordered))
     }
 }
 
@@ -444,6 +559,13 @@ mod tests {
         InCoreJk,
     };
 
+    /// As [`with_builder`], for vectors over functions with a definite angular momentum.
+    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut FactorizedBlockJk<'_>)) {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        check(&mut FactorizedBlockJk::new(factors));
+    }
+
     /// Calls `check` with the builder of vectors over `basis` with `symmetry`, which reproduce the
     /// integrals nearly to rounding errors.
     fn with_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut FactorizedBlockJk<'_>)) {
@@ -452,9 +574,9 @@ mod tests {
         check(&mut FactorizedBlockJk::new(factors));
     }
 
-    /// Returns densities over the basis functions with their names: those without and with a
-    /// definite irrep, definite ones with few orbitals in some of the irreps, one with elements
-    /// between only two irreps, and zeros.
+    /// Returns densities over the basis functions with their names, for vectors over real
+    /// functions: those without and with a definite irrep, definite ones with few orbitals in some
+    /// of the irreps, one with elements between only two irreps, and zeros.
     fn all_densities(factors: &EriFactorBlocks<'_>) -> Vec<(String, Matrix)> {
         let (adapted, irreps) = (factors.adapted_basis(), factors.irreps());
         let u = adapted.transform();
@@ -497,15 +619,19 @@ mod tests {
         densities
     }
 
-    /// Compares every request for all densities at once with `reference`.
-    fn check(name: &str, builder: &mut FactorizedBlockJk<'_>, reference: &mut dyn JkBuilder, tolerance: f64) {
-        let densities = all_densities(builder.factors());
+    /// Compares every request for all `densities` at once with `reference`.
+    fn check(
+        name: &str,
+        builder: &mut FactorizedBlockJk<'_>,
+        reference: &mut dyn JkBuilder,
+        densities: &[(String, Matrix)],
+    ) {
         let views: Vec<MatrixRef<'_>> = densities.iter().map(|(_, density)| density.as_ref()).collect();
         let expected = reference.build(&views, JkRequest::JK);
         for request in [JkRequest::J, JkRequest::K, JkRequest::JK] {
             let built = builder.build(&views, request);
             assert_eq!(built.len(), densities.len());
-            for ((jk, expected), (density, _)) in built.iter().zip(&expected).zip(&densities) {
+            for ((jk, expected), (density, _)) in built.iter().zip(&expected).zip(densities) {
                 for (matrix, expected, is_requested) in [
                     (&jk.j, &expected.j, request.includes_j()),
                     (&jk.k, &expected.k, request.includes_k()),
@@ -513,7 +639,7 @@ mod tests {
                     assert_eq!(matrix.is_some(), is_requested, "{name} {request:?}");
                     if let (Some(matrix), Some(expected)) = (matrix, expected) {
                         assert_eq!(matrix, &matrix.transpose().to_owned(), "{name} {request:?}, {density}");
-                        assert_approx_eq!(abs mat => matrix, expected, tolerance, "{name} {request:?}, {density}");
+                        assert_approx_eq!(abs mat => matrix, expected, 1e-12, "{name} {request:?}, {density}");
                     }
                 }
             }
@@ -524,7 +650,16 @@ mod tests {
         let mut reference = InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap());
         with_builder(basis, symmetry, |builder| {
             assert_eq!(builder.factors().irreps().len(), n_irreps, "{name}");
-            check(name, builder, &mut reference, 1e-12);
+            let densities = all_densities(builder.factors());
+            check(name, builder, &mut reference, &densities);
+            // The same densities, some of them odd under the reflections that contain the axis.
+            with_axial_builder(basis, symmetry, |builder| {
+                assert_eq!(
+                    builder.factors().has_real_functions(),
+                    !matches!(symmetry, Symmetry::Linear(_))
+                );
+                check(&format!("{name}, axial"), builder, &mut reference, &densities);
+            });
         });
     }
 
@@ -584,9 +719,22 @@ mod tests {
                 let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
                 let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
                 let name = format!("{kind:?}, {symmetry:?}");
-                check(&name, &mut FactorizedBlockJk::new(factors), &mut plain, 1e-12);
+                let densities = all_densities(&factors);
+                check(&name, &mut FactorizedBlockJk::new(factors), &mut plain, &densities);
             }
         }
+
+        // Functions with a definite angular momentum, both for the basis and the fit.
+        let oxygen = molecule(&O2, 0, 1);
+        let auxiliary = ao_basis(&oxygen, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let basis = ao_basis(&oxygen, STO_3G, ShellKind::Spherical);
+        let mut plain = FactorizedJk::new(EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap());
+        let symmetry = Symmetry::detect(&oxygen, &basis);
+        let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
+        let densities = all_densities(&EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap());
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+        assert!(!factors.has_real_functions());
+        check("O2, axial", &mut FactorizedBlockJk::new(factors), &mut plain, &densities);
     }
 
     #[test]

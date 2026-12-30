@@ -146,6 +146,10 @@ fn bench_symmetry(c: &mut Criterion) {
             group.bench_function(format!("{name}/exact/axial"), |b| {
                 b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
             });
+            let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+            group.bench_function(format!("{name}/vectors/axial"), |b| {
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+            });
         }
     }
     group.finish();

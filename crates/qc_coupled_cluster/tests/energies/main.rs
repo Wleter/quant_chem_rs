@@ -504,21 +504,46 @@ fn test_orbitals_with_angular_momentum() {
         // From the same orbitals, so that only the integrals differ.
         let solution = rhf(&system, &mut axial, &ScfSettings::new(TIGHT_SCF)).unwrap();
         let plain = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        // The energies with fitted integrals don't depend on the symmetry either.
+        let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
+        let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
+        let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap();
+        let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+        assert!(!factors.has_real_functions(), "{name}");
         for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
             for selection in [CoreSelection::None, CoreSelection::Standard] {
                 let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
                 let solve = |eri: BlockSource<'_>| rhf_ccsd(&solution, &core, eri, &TIGHT, &budget).unwrap();
-                let (computed, expected) = (solve(axial.eri().into()), solve((&plain).into()));
                 let case = format!("{name}, {selection:?}, {separation:?}");
-                assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
-                assert_approx_eq!(abs => computed.t1_diagnostic, expected.t1_diagnostic, 1e-11, "{case}");
-                assert_eq!(computed.n_iterations, expected.n_iterations, "{case}");
+                let [computed, _] = [
+                    (axial.eri().into(), (&plain).into(), "exact"),
+                    ((&factors).into(), (&plain_factors).into(), "fitted"),
+                ]
+                .map(|(axial, plain, form)| {
+                    let (computed, expected) = (solve(axial), solve(plain));
+                    let case = format!("{case}, {form}");
+                    assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
+                    assert_approx_eq!(abs => computed.t1_diagnostic, expected.t1_diagnostic, 1e-11, "{case}");
+                    assert_eq!(computed.n_iterations, expected.n_iterations, "{case}");
+                    computed
+                });
                 if selection == CoreSelection::None && kind == ShellKind::Spherical {
                     reference.check(&case, (solution.energy, computed));
                 }
             }
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "need integrals over real functions")]
+fn test_open_shell_with_vectors_with_angular_momentum_panics() {
+    let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
+    let symmetry = Symmetry::detect(&molecule, &basis);
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-4, &MemoryBudget::unlimited()).unwrap();
+    with_vectors_in_blocks(Method::RohfRestricted, &molecule, factors);
 }
 
 #[test]
@@ -744,6 +769,7 @@ fn test_fitted_vectors_in_blocks() {
 fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
     for (method, reference) in [
         (Method::Rhf, &H2O_CC_PVDZ),
+        (Method::Rhf, &N2_CC_PVDZ),
         (Method::RohfRestricted, &RCCSD_CH2),
         (Method::Uhf, &CH2_CC_PVDZ),
         (Method::Rohf, &ROHF_CH2_CC_PVDZ),
@@ -752,10 +778,16 @@ fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
         for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             for threshold in [1e-4, 1e-6, 1e-8] {
-                let factors = EriFactorBlocks::cholesky(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
-                let (_, ccsd) = with_vectors_in_blocks(method, &molecule, factors);
-                let case = format!("{method:?}, {threshold:e}, {symmetry:?}");
-                assert_approx_eq!(abs => ccsd.correlation_energy, reference.correlation, threshold, "{case}");
+                // The errors of the energies are close to the threshold, but not bounded by it. For
+                // N2 those over functions with a definite angular momentum are slightly larger.
+                let kinds = [EriFactorBlocks::cholesky, EriFactorBlocks::cholesky_axial];
+                for (compute, factor) in kinds.into_iter().zip([1.0, 2.0]) {
+                    let factors = compute(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+                    let real = factors.has_real_functions();
+                    let (_, ccsd) = with_vectors_in_blocks(method, &molecule, factors);
+                    let case = format!("{method:?}, {threshold:e}, {symmetry:?}, real functions: {real}");
+                    assert_approx_eq!(abs => ccsd.correlation_energy, reference.correlation, factor * threshold, "{case}");
+                }
             }
         }
     }

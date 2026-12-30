@@ -23,6 +23,7 @@ use crate::block_half_transform::{
     OrbitalPairs,
     PackedPairs,
     Workspace,
+    for_each_matrix,
 };
 use crate::transform::{
     BATCH_SIZE,
@@ -40,6 +41,15 @@ use crate::transform::{
 ///
 /// The orbitals have to be sorted by irrep, as for a
 /// [`BlockHalfTransformed`](crate::BlockHalfTransformed#orbitals).
+///
+/// # Complex orbitals
+///
+/// If the vectors are over [functions with a definite angular
+/// momentum](EriFactorBlocks#functions-with-a-definite-angular-momentum) `m`, so are those over
+/// orbitals, and the integrals are `(pq|r̄s̄) ≈ Σ_P B_pq,P B_rs,P` with the conjugates of `r` and
+/// `s`, as for a [`BlockHalfTransformed`](crate::BlockHalfTransformed#complex-orbitals). The sets don't
+/// need to have the conjugates of their orbitals. If both have them, with the same coefficients,
+/// the vectors for pairs whose `m` add up to `−M` are those for `M`, and are stored once.
 ///
 /// # Examples
 ///
@@ -92,7 +102,7 @@ use crate::transform::{
 #[derive(Debug)]
 pub struct TransformedVectors {
     orbitals: OrbitalPairs,
-    /// The vectors of each irrep, in the order of the [`EriFactorBlocks`].
+    /// The vectors for each product of irreps, in the order of the [`EriFactorBlocks`].
     blocks: Vec<TransformedBlock>,
     /// `B_pq,P` with `P` running fastest, then the pair `pq` in the order of the rows of a
     /// [`BlockTensor`].
@@ -100,10 +110,10 @@ pub struct TransformedVectors {
     _reservation: MemoryReservation,
 }
 
-/// Where the vectors of one irrep are.
+/// Where the vectors for the pairs with one product of irreps are.
 #[derive(Debug)]
 struct TransformedBlock {
-    /// The irrep of the vectors, the product of those of `p` and `q`.
+    /// The product of the irreps of `p` and `q`.
     irrep: Irrep,
     n_vectors: usize,
     /// The positions in [`TransformedVectors::values`].
@@ -116,7 +126,8 @@ impl TransformedVectors {
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the result doesn't fit in `budget`. For each irrep it has the
-    /// number of vectors times that of pairs of orbitals. The work is not split to fit.
+    /// number of vectors times that of pairs of orbitals, where an irrep and its inverse count once
+    /// if the sets have the conjugates of all their orbitals. The work is not split to fit.
     ///
     /// # Panics
     ///
@@ -130,21 +141,30 @@ impl TransformedVectors {
         let inverse = factors.adapted_basis().inverse_transform();
         let orbitals = OrbitalPairs::new(factors.irreps(), &inverse, orbitals);
         let mut len = 0;
-        let blocks = factors.blocks().map(|block| {
-            let (start, n_vectors) = (len, block.vectors.ncols());
-            len += n_vectors * orbitals.n_pairs(block.irrep);
-            TransformedBlock {
-                irrep: block.irrep,
-                n_vectors,
-                range: start..len,
+        let mut blocks = Vec::new();
+        for block in factors.blocks() {
+            let inverse = block.irrep.inverse();
+            let needs_inverse = inverse != block.irrep && !orbitals.is_self_conjugate();
+            for irrep in [block.irrep].into_iter().chain(needs_inverse.then_some(inverse)) {
+                let (start, n_vectors) = (len, block.vectors.ncols());
+                len += n_vectors * orbitals.n_pairs(irrep);
+                blocks.push(TransformedBlock {
+                    irrep,
+                    n_vectors,
+                    range: start..len,
+                });
             }
-        });
-        let blocks: Vec<TransformedBlock> = blocks.collect();
+        }
         let (mut values, reservation) = budget.filled_vec(len, 0.0, "transformed vectors")?;
         let mut workspace = Workspace::default();
-        for (block, TransformedBlock { n_vectors, range, .. }) in factors.blocks().zip(&blocks) {
-            let transformed = &mut values[range.clone()];
-            transform_vectors(&block, 0..*n_vectors, &orbitals, &mut workspace, transformed);
+        for block in &blocks {
+            let source = VectorsOfProduct::new(factors, block.irrep);
+            source.transform(
+                0..block.n_vectors,
+                &orbitals,
+                &mut workspace,
+                &mut values[block.range.clone()],
+            );
         }
         Ok(Self {
             orbitals,
@@ -155,7 +175,7 @@ impl TransformedVectors {
     }
 
     /// Returns the integrals `(pq|rs)` with the pairs `pq` of these vectors as rows and the pairs
-    /// `rs` of `ket` as columns.
+    /// `rs` of `ket` as columns, `(pq|r̄s̄)` for [complex orbitals](#complex-orbitals).
     ///
     /// If `ket` is `self`, this takes half the operations.
     ///
@@ -168,16 +188,20 @@ impl TransformedVectors {
     /// Panics if both are not from the same [`EriFactorBlocks`], as far as their numbers of vectors
     /// differ.
     pub fn integrals(&self, ket: &Self, budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
-        let (rows, columns) = (self.orbitals.spaces(), ket.orbitals.spaces());
-        let mut integrals = BlockTensor::zeros(&rows, &columns, budget, "transformed integrals")?;
-        for (product, matrix) in integrals.matrices_mut() {
-            let bra = self.of_product(product);
+        let columns = ket.orbitals.spaces().map(|space| space.inverse());
+        let mut integrals = BlockTensor::zeros(&self.orbitals.spaces(), &columns, budget, "transformed integrals")?;
+        for_each_matrix(&mut integrals, [&self.orbitals, &ket.orbitals], |product, n_rows, matrix| {
+            let n_columns = matrix.len() / n_rows;
             if std::ptr::eq(self, ket) {
-                matrix.add_gram(1.0, bra);
+                // If the vectors for the inverse product are not stored, its matrix is a copy.
+                let stored = self.of_product(product);
+                let vectors = MatrixRef::from_column_major_slice(stored.values, stored.n_vectors, n_rows);
+                MatrixMut::from_column_major_slice(matrix, n_rows, n_columns).add_gram(1.0, vectors);
             } else {
-                matrix.add_product(1.0, bra.transpose(), ket.of_product(product));
+                self.write_columns(ket, product, 0..n_columns, matrix);
             }
-        }
+            Ok(())
+        })?;
         Ok(integrals)
     }
 
@@ -195,58 +219,115 @@ impl TransformedVectors {
             columns.start <= columns.end && columns.end <= n_columns,
             "the pairs {columns:?} are not among the {n_columns} pairs of orbitals"
         );
-        let (n_rows, n_columns) = (self.orbitals.n_pairs(product), columns.len());
-        let target = MatrixMut::from_column_major_slice(target, n_rows, n_columns);
-        if n_rows * n_columns > 0 {
-            let (n_vectors, values) = ket.block(product);
-            let values = &values[n_vectors * columns.start..n_vectors * columns.end];
-            let ket = MatrixRef::from_column_major_slice(values, n_vectors, n_columns);
-            target.copy_from_product(self.of_product(product).transpose(), ket);
+        let n_rows = self.orbitals.n_pairs(product);
+        let mut target = MatrixMut::from_column_major_slice(target, n_rows, columns.len());
+        if n_rows * columns.len() == 0 {
+            return;
+        }
+        let (bra, ket) = (self.of_product(product), ket.of_product(product));
+        for &[ket_stored, ket_pair, ket_len] in &ket.pairs {
+            let part = columns.start.max(ket_pair)..columns.end.min(ket_pair + ket_len);
+            if part.is_empty() {
+                continue;
+            }
+            let ket = ket.vectors(ket_stored + part.start - ket_pair, part.len());
+            for &[bra_stored, bra_pair, bra_len] in bra.pairs.iter().filter(|[.., len]| *len > 0) {
+                target
+                    .reborrow()
+                    .into_submatrix(bra_pair, part.start - columns.start, bra_len, part.len())
+                    .copy_from_product(bra.vectors(bra_stored, bra_len).transpose(), ket);
+            }
         }
     }
 
-    /// Returns the matrix with the vectors `P` as rows and the pairs of orbitals with the given
-    /// `product` of irreps as columns. There must be at least one pair.
-    fn of_product(&self, product: Irrep) -> MatrixRef<'_> {
-        let (n_vectors, values) = self.block(product);
-        MatrixRef::from_column_major_slice(values, n_vectors, self.orbitals.n_pairs(product))
+    /// Returns whether the vectors for a product of irreps are also those for the inverse product,
+    /// because both sets have the conjugates of all their orbitals with the same coefficients. For
+    /// real orbitals this is always so.
+    pub fn is_self_conjugate(&self) -> bool {
+        self.orbitals.is_self_conjugate()
     }
 
-    /// Returns the number of vectors and the elements of [`of_product`](Self::of_product).
-    fn block(&self, product: Irrep) -> (usize, &[f64]) {
-        // The functions are real, so both pairs of an integral have the same product, and the
-        // vectors have its irrep.
-        let block = self.blocks.iter().find(|block| block.irrep == product);
-        let block = block.expect("the orbitals have irreps of functions");
-        (block.n_vectors, &self.values[block.range.clone()])
+    /// Returns the vectors for the pairs of orbitals whose irreps have the given `product`. There
+    /// must be at least one pair.
+    fn of_product(&self, product: Irrep) -> StoredVectors<'_> {
+        let find = |product: Irrep| self.blocks.iter().find(|block| block.irrep == product);
+        let (block, pairs) = if let Some(block) = find(product) {
+            (block, vec![[0, 0, self.orbitals.n_pairs(product)]])
+        } else {
+            let inverse = product.inverse();
+            let block = find(inverse).expect("the orbitals have irreps of functions");
+            (block, self.orbitals.conjugate_pairs(inverse))
+        };
+        StoredVectors {
+            n_vectors: block.n_vectors,
+            values: &self.values[block.range.clone()],
+            pairs,
+        }
     }
 }
 
-/// Writes `B_xy,P` for the given `vectors` `P` of `block` and the pairs `xy` of `orbitals` to
-/// `transformed`, with `P` running fastest.
-fn transform_vectors(
-    block: &EriFactorBlock<'_>,
-    vectors: Range<usize>,
-    orbitals: &OrbitalPairs,
-    workspace: &mut Workspace,
-    transformed: &mut [f64],
-) {
-    if transformed.is_empty() {
-        return;
+/// The vectors `B_pq,P` for one product of the irreps of `p` and `q`, as they are stored.
+struct StoredVectors<'a> {
+    n_vectors: usize,
+    /// The elements with `P` running fastest, then the stored pair.
+    values: &'a [f64],
+    /// Which stored pairs are for which pairs `pq`: the first of some consecutive stored ones, the
+    /// first pair among those with this product, and their number.
+    pairs: Vec<[usize; 3]>,
+}
+
+impl<'a> StoredVectors<'a> {
+    /// Returns the matrix with the vectors `P` as rows and the `len` stored pairs from `start` on
+    /// as columns.
+    fn vectors(&self, start: usize, len: usize) -> MatrixRef<'a> {
+        let values = &self.values[self.n_vectors * start..][..self.n_vectors * len];
+        MatrixRef::from_column_major_slice(values, self.n_vectors, len)
     }
-    let n_pairs = block.n_pairs;
-    let functions = PackedPairs {
-        blocks: block.pair_blocks,
-        n_pairs,
-        is_conjugated: false,
-    };
-    let packed = &block.as_slice()[n_pairs * vectors.start..n_pairs * vectors.end];
-    for (batch, packed) in packed.chunks(n_pairs * BATCH_SIZE).enumerate() {
-        let start = batch * BATCH_SIZE;
-        let rows = start..start + packed.len() / n_pairs;
-        orbitals.transform(packed, functions, workspace, |block| {
-            block.copy_to_rows(transformed, vectors.len(), rows.clone());
-        });
+}
+
+/// The vectors over functions from which those for the pairs of orbitals with one product of irreps
+/// are made.
+struct VectorsOfProduct<'a> {
+    block: EriFactorBlock<'a>,
+    /// Whether the block has the inverse of the product, so that its elements are taken for the
+    /// conjugates of its functions.
+    is_conjugated: bool,
+}
+
+impl<'a> VectorsOfProduct<'a> {
+    /// `product` has to be that of the irreps of two functions of `factors`.
+    fn new(factors: &'a EriFactorBlocks<'_>, product: Irrep) -> Self {
+        let find = |irrep: Irrep| factors.blocks().find(|block| block.irrep == irrep);
+        let (block, is_conjugated) = match find(product) {
+            Some(block) => (Some(block), false),
+            None => (find(product.inverse()), true),
+        };
+        Self {
+            block: block.expect("the orbitals have irreps of functions"),
+            is_conjugated,
+        }
+    }
+
+    /// Writes `B_xy,P` for the given `vectors` `P` and the pairs `xy` of `orbitals` to
+    /// `transformed`, with `P` running fastest.
+    fn transform(&self, vectors: Range<usize>, orbitals: &OrbitalPairs, workspace: &mut Workspace, transformed: &mut [f64]) {
+        if transformed.is_empty() {
+            return;
+        }
+        let n_pairs = self.block.n_pairs;
+        let functions = PackedPairs {
+            blocks: self.block.pair_blocks,
+            n_pairs,
+            is_conjugated: self.is_conjugated,
+        };
+        let packed = &self.block.as_slice()[n_pairs * vectors.start..n_pairs * vectors.end];
+        for (batch, packed) in packed.chunks(n_pairs * BATCH_SIZE).enumerate() {
+            let start = batch * BATCH_SIZE;
+            let rows = start..start + packed.len() / n_pairs;
+            orbitals.transform(packed, functions, workspace, |block| {
+                block.copy_to_rows(transformed, vectors.len(), rows.clone());
+            });
+        }
     }
 }
 
@@ -264,14 +345,14 @@ pub(crate) fn transform_factors(
     let bra = OrbitalPairs::new(factors.irreps(), &inverse, [p, q]);
     let same_pairs = std::ptr::eq(p, r) && std::ptr::eq(q, s);
     let ket = (!same_pairs).then(|| OrbitalPairs::new(factors.irreps(), &inverse, [r, s]));
-    let columns = ket.as_ref().unwrap_or(&bra).spaces();
+    let ket_pairs = ket.as_ref().unwrap_or(&bra);
+    let columns = ket_pairs.spaces().map(|space| space.inverse());
     let mut integrals = BlockTensor::zeros(&bra.spaces(), &columns, budget, "transformed integrals")?;
     let mut workspace = Workspace::default();
-    for (product, mut matrix) in integrals.matrices_mut() {
-        // The functions are real, so both pairs of an integral have the same product.
-        let block = factors.blocks().find(|block| block.irrep == product);
-        let block = block.expect("the orbitals have irreps of functions");
-        let (n_pq, n_rs, n_vectors) = (matrix.nrows(), matrix.ncols(), block.vectors.ncols());
+    for_each_matrix(&mut integrals, [&bra, ket_pairs], |product, n_pq, matrix| {
+        let source = VectorsOfProduct::new(factors, product);
+        let (n_rs, n_vectors) = (matrix.len() / n_pq, source.block.vectors.ncols());
+        let mut matrix = MatrixMut::from_column_major_slice(matrix, n_pq, n_rs);
         let per_vector = if same_pairs { n_pq } else { n_pq + n_rs };
         let part = part_size(budget, per_vector, n_vectors);
         let (mut transformed, _reservation) = budget.filled_vec(per_vector * part, 0.0, "transformed vectors")?;
@@ -279,16 +360,17 @@ pub(crate) fn transform_factors(
             let vectors = start..(start + part).min(n_vectors);
             let n_part = vectors.len();
             let (left, right) = transformed[..per_vector * n_part].split_at_mut(n_pq * n_part);
-            transform_vectors(&block, vectors.clone(), &bra, &mut workspace, left);
+            source.transform(vectors.clone(), &bra, &mut workspace, left);
             let left = MatrixRef::from_column_major_slice(left, n_part, n_pq);
             if let Some(ket) = &ket {
-                transform_vectors(&block, vectors, ket, &mut workspace, right);
+                source.transform(vectors, ket, &mut workspace, right);
                 let right = MatrixRef::from_column_major_slice(right, n_part, n_rs);
                 matrix.reborrow().add_product(1.0, left.transpose(), right);
             } else {
                 matrix.reborrow().add_gram(1.0, left);
             }
         }
-    }
+        Ok(())
+    })?;
     Ok(integrals)
 }
