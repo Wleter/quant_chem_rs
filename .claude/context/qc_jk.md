@@ -1,4 +1,4 @@
-<!-- synced: 125f794 -->
+<!-- synced: cb5444c -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -16,7 +16,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `in_core` — `InCoreJk<'a>`, owns an `EriTensor<'a>` (readable through `eri()`); its basis is the
   tensor's, which borrows it.
 - `in_core_blocks` — `BlockJk<'a>` (M14.4), owns `EriBlocks<'a>` (`eri()`); used for exact Hartree–Fock without correlation. `InCoreJk` stays as reference (D61).
-- `factorized` — `FactorizedJk<'a>` (F19), owns `EriFactors<'a>` (`factors()`), whatever method made them. Used by open-shell CCSD until M14.8 and M14.9.
+- `factorized` — `FactorizedJk<'a>` (F19), owns `EriFactors<'a>` (`factors()`), whatever method made them. Used by CCSD over spin orbitals until M14.9.
 - `factorized_blocks` — `FactorizedBlockJk<'a>` (M14.7b), owns `EriFactorBlocks<'a>` (`factors()`), for everything else with vectors.
 - `adapted` (private) — `AdaptedFunctions`: densities to blocks of irreps, J and K back, negligible blocks; shared by both builders in blocks.
 - `symmetric` (private) — symmetry check of densities, packing over pairs; shared by both builders. `test_utils` (cfg(test)).

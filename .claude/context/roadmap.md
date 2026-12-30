@@ -178,7 +178,8 @@ Comes before M12.
      `EriFactorBlocks`; He–H2 Cholesky 99 → 60, fitting 40 → 29 ms, memory about 1/2 to 1/7; no independent review (it was interrupted), checked by the main session.
   7b. [x] J/K and transformation to orbitals from these vectors, used by Hartree–Fock, MP2 and RHF CCSD. (done: 125f794)
      Whole RHF CCSD of He–H2 with Cholesky vectors 690 → 273 ms. At 1e-6, Cholesky energies with and without symmetry differ by up to 2.6e-6 Eₕ (N2, on both sides of the exact one).
-  8. [ ] RCCSD.
+  8. [x] RCCSD. (done: cb5444c)
+     `rohf_rccsd` takes any `BlockSource`; the dense `Ladder` and `spatial` are gone. With 5 iterations H–H2 623 → 270 ms, O2 123 → 86 ms; two waters without symmetry 0.92, one 1.06 of the time before (within the noise).
   9. [ ] UHF and ROHF-UCCSD.
   10. [ ] Only symmetry-unique shell quartets for molecules with g/u.
 
