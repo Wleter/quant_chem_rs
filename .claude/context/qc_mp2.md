@@ -1,11 +1,11 @@
-<!-- synced: 125f794 -->
+<!-- synced: 8836b44 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
 (same-spin, opposite-spin and singles parts; singles only for ROHF).
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
-`qc_molecule`, `qc_operator`, `qc_shell`, `qc_symmetry`, `criterion`) · **Used by:** `qc_calculation`
+**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
+`qc_molecule`, `qc_operator`, `qc_shell`, `criterion`) · **Used by:** `qc_calculation`
 
 ## Modules
 
@@ -22,6 +22,10 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
   (0.002 cm⁻¹); tests to 1e-9 need 1e-9 or tighter.
 - With `EriBlocks` and a tight budget the occupied orbitals `j` of `(ia|jb)` are taken in parts (`(ib|ja)` has the same `j`); the least is one `j` with all `b`, more than the plain transformation needs. If all fit, pass
   the orbital sets themselves, not copies: `transform` of vectors recognises equal pairs by address (a copy made Cholesky MP2 1.8 times slower, only the benchmark shows it).
+- Orbitals with `m` (M15.5): the tensor is `(ia|j̄b̄)`; its squares give the opposite-spin part as before, but the exchange partner is `(ib̄|j̄a)`, the sub-block `[i, b̄, j, ā]`, not `[i, b, j, a]`. This needs
+  the same radial parts for `±m`; with different ones (D68, M15.10) the exchange is another class of integrals. The singles use the real orbitals.
+- `arranged` panics if the energies of a pair differ by more than 1e-6 Eₕ. Not reachable from input files as far as seen: N2, O2, C2 (RHF, UHF, ROHF; 1.8–12 bohr) differ by ≤ 1.1e-14 at default thresholds, scans have one
+  symmetry for all points. A library caller can start a linear system from a density without axial symmetry.
 - Possible: for UHF the half-transformed integrals of `jβ bβ` are computed twice (ββ and αβ).
 - No check for a small gap: near-degenerate orbitals give a huge energy, exactly degenerate ones a non-finite one (documented).
 - Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
@@ -36,10 +40,13 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - ROHF: Li cc-pVTZ, CH2, O2 (also D∞h), OH cc-pVDZ vs. PySCF `ROMP2`, all three parts (1e-9), all electrons and 1s frozen both ways; OH fitted; closed shell = RHF.
 - Crawford project 4 (H2O STO-3G, −0.049149636120): checked in the script with PySCF's basis copy, 1e-10; the fixture has more digits.
 - Blocks vs. plain from the same orbitals (1e-12): H2O, OH, O2 (8 irreps), one block; UHF, ROHF, RHF; cores none, canonical, rotated. Parts by the budget (1e-14), down to one `j`.
+- Orbitals with `m` vs. plain from the same orbitals (1e-12): tilted N2 (both kinds), CO, tilted triplet O2; UHF, ROHF, RHF; three cores; parts by the budget down to one `j`, which separate `m` from `−m` (1e-13).
 - Vectors in blocks (M14.7b): fitted as above, one block and with symmetry; Cholesky both spin parts within the threshold of the exact ones.
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
+
+Parities → `m` (M15.5), RHF, exact, 2026-12-30, load 3–6, lowest median of 3 runs, µs: He2 aug-cc-pVTZ 464 → 325, N2 cc-pVDZ 304 → 238. Real functions as fast as at debffd0 (0.92–0.94, within the spread). The gain is smaller than that of the transformation alone; not profiled, probably the many small sub-blocks of the energy sum.
 
 M14.7b, criterion, vectors only (Cholesky 1e-6), 2026-12-30, load 2–4, `EriFactors` / `EriFactorBlocks`: He–H2 2.89 / 1.50 ms, He2 0.89 / 0.15, N2 0.45 / 0.15; one block: 1 water RHF 0.248 / 0.252, UHF 0.833 / 0.885, 3 waters 23.4 / 19.6 and 92 / 70 ms.
 

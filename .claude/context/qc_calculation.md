@@ -1,4 +1,4 @@
-<!-- synced: 4b2cff5 -->
+<!-- synced: 8836b44 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -16,7 +16,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
-  Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. `EriBlocks::compute_axial` for Hartree–Fock without correlation (M15.3), `compute` with it until the correlated methods take `m`. The plain `EriTensor` and `EriFactors` are not used here.
+  Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. `EriBlocks::compute_axial` for Hartree–Fock and MP2 (M15.5), `compute` where `Correlation::needs_real_functions` until the correlated methods take `m`. The plain `EriTensor` and `EriFactors` are not used here.
   HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
