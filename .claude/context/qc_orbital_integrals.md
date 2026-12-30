@@ -1,4 +1,4 @@
-<!-- synced: a5b409d -->
+<!-- synced: b75496b -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -29,6 +29,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   One-electron matrices as `Cᵀ F C` are then right within an irrep only; between `m` and `−m` they are not zero.
 - Tensors over such orbitals are `(pq|r̄s̄)`, columns with inverse spaces. `BlockHalfTransformed` doesn't need the conjugates in the sets (D68, sets lacking some). If the sets have them with exactly equal coefficients
   (`is_self_conjugate`), `±M` is stored once in the first half, and in the second half `−M` is copied from `M`. Mixed cases (only bra or only ket) work too.
+  `OrbitalSet::conjugated` gives the set of the conjugates, sorted by irrep: same coefficients, inverse irreps (M15.8).
 - `TransformedVectors` and `transform_factors` over `χ_m` (M15.7): `B_pq,P` for `M` and `−M`; stored once if the sets are self-conjugate, then `of_product(−M)` gives the stored vectors with the places of the conjugate pairs
   (`StoredVectors::pairs`). Otherwise both are transformed from the vectors for `M`. `for_each_matrix` computes the matrices with `M ≥ 0` and copies the others, for exact integrals and vectors.
 

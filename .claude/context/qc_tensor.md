@@ -1,4 +1,4 @@
-<!-- synced: 316576d -->
+<!-- synced: b75496b -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
@@ -31,8 +31,8 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
     out whether the orders fit (always if at most one shared index has several irreps), `Usage` whether to use a tensor as stored, conjugated or copied, with the fewest copied elements.
   - Columns with inverse spaces (rows `[v, v]`, columns `[v.inverse(), v.inverse()]`) make all contractions fit without copies. For real functions `inverse()` changes nothing, so always write it.
   - `Use::Conjugated` relies on elements that don't change under `m → −m` of all indices (a documented, unchecked requirement): a transposed factor sums over the other kind of functions.
-  - For D68 (different orbitals for `±m`): a tensor of real numbers keeps its elements if functions and conjugates are exchanged in all its indices, so `Conjugated` stays right with `S` and `S.inverse()` as the spaces
-    of functions and conjugates. But the orbital `−m` is then not the conjugate of `m`, and matching by irreps would take it for that. `IndexSpace` needs a mark for it, in M15.8.
+  - D68 (different orbitals for `±m`): a tensor of real numbers keeps its elements if functions and conjugates are exchanged in all its indices. The caller says with `LabelledBlocks::conjugated_if` that a view stands for that, and gives
+    spaces that are then exactly inverse; the matching by irreps, which would take `−m` for the conjugate of `m`, has nothing left to decide. So `IndexSpace` needs no mark. Used by the spin-orbital CCSD.
 - A sum over one index of a tensor divided into pairs needs copies if more than two indices have several irreps. For the first index of a large tensor choose the division `(d|akc)`.
 
 ## Verification
