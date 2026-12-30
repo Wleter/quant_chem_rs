@@ -14,7 +14,6 @@ use qc_iteration::{
 use qc_matrix::{
     EigenError,
     Matrix,
-    MatrixRef,
 };
 use qc_operator::{
     OperatorMatrix,
@@ -23,7 +22,6 @@ use qc_operator::{
 use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
-    EriSource,
     FrozenCore,
     FrozenCoreError,
     RestrictedOpenOrbitals,
@@ -37,6 +35,7 @@ use thiserror::Error;
 use crate::closed_shell::ClosedShellEquations;
 use crate::equations::CcsdEquations;
 use crate::restricted_open_shell::RestrictedOpenShellEquations;
+use crate::spatial_blocks::to_matrix;
 use crate::spin_tensor::SpinTensor;
 
 /// When the CCSD iterations stop.
@@ -296,7 +295,9 @@ pub fn rhf_ccsd<'a>(
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.
 ///
 /// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
-/// integrals over the basis functions of `reference`.
+/// integrals over the basis functions of `reference`. If they are in symmetry blocks, it has to be
+/// the same symmetry as that of `reference`, and no quantity has elements that vanish by symmetry,
+/// as in [`rhf_ccsd`].
 ///
 /// The iterations and the accuracy are those of [`rhf_ccsd`]. The equations are those of Stanton,
 /// Gauss, Watts and Bartlett (<https://doi.org/10.1063/1.460620>) over spin orbitals, with separate
@@ -309,17 +310,22 @@ pub fn rhf_ccsd<'a>(
 /// about a ninth as many more while they are computed. The DIIS history has up to three blocks of
 /// `t_ij^ab` for each of the two sets of amplitudes per iteration.
 ///
+/// Symmetry blocks divide all of these by about the number of irreps. The integrals over three
+/// empty orbitals, `4 n_occ n_empty³` numbers for `n_occ` occupied orbitals of each spin, are then
+/// stored in several orders, as `14 n_occ n_empty³` numbers before the division.
+///
 /// # Errors
 ///
 /// The same as for [`rhf_ccsd`].
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
-    eri: impl Into<EriSource<'a>>,
+    eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
@@ -340,8 +346,9 @@ pub fn uhf_ccsd<'a>(
 ///
 /// The orbitals of `core` are left out of the closed orbitals (see
 /// [`CorrelatedOrbitals::semicanonical`]), so they are the same for both spins. `eri` must have the
-/// integrals over the basis functions of `reference`. For a closed shell the energy is that of
-/// [`rhf_ccsd`]. Method, accuracy, time and memory are otherwise those of [`uhf_ccsd`].
+/// integrals over the basis functions of `reference`, in symmetry blocks only for the same symmetry
+/// as that of `reference`. For a closed shell the energy is that of [`rhf_ccsd`]. Method, accuracy,
+/// time and memory are otherwise those of [`uhf_ccsd`].
 ///
 /// # Errors
 ///
@@ -349,11 +356,12 @@ pub fn uhf_ccsd<'a>(
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn rohf_ccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
-    eri: impl Into<EriSource<'a>>,
+    eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
@@ -364,7 +372,7 @@ pub fn rohf_ccsd<'a>(
     let solution = solve(&equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
     Ok(CcsdResult {
-        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, [&alpha, &beta], &overlap),
+        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, equations.orbitals(), &overlap),
         ..solution.result(&equations)
     })
 }
@@ -432,32 +440,26 @@ pub fn rohf_rccsd<'a>(
 
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].
 ///
-/// `orbitals` are those of spin up and spin down, which may differ within the closed, open and
-/// empty ones, and `overlap` is the overlap matrix of the basis functions. The closed orbitals are
-/// those occupied by spin down, the orbitals empty for both spins those empty for spin up. The
-/// amplitudes of the other spin are projected on them, and what the projection leaves out belongs
-/// to the open orbitals.
+/// `orbitals` are those of spin up and spin down in the order of `singles`, which may differ within
+/// the closed, open and empty ones, and `overlap` is the overlap matrix of the basis functions. The
+/// closed orbitals are those occupied by spin down, the orbitals empty for both spins those empty
+/// for spin up. The amplitudes of the other spin are projected on them, and what the projection
+/// leaves out belongs to the open orbitals.
 fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
     let [alpha, beta] = orbitals;
     let n_electrons = alpha.occupied.len() + beta.occupied.len();
     if n_electrons == 0 {
         return 0.0;
     }
-    let [t_alpha, t_beta] = [0, 1].map(|spin| {
-        let block = &singles.blocks[spin];
-        MatrixRef::from_column_major_slice(&block.values, block.dims[0], block.dims[1])
-    });
-    let square = |matrix: MatrixRef<'_>| {
-        let matrix = matrix.to_owned();
-        matrix.elementwise_dot(&matrix)
-    };
+    let [t_alpha, t_beta] = [0, 1].map(|spin| to_matrix(&singles.blocks[spin].tensor));
+    let square = |matrix: &Matrix| matrix.elementwise_dot(matrix);
     let closed = beta.occupied.coefficients.transpose() * overlap * &alpha.occupied.coefficients;
     let empty = beta.empty.coefficients.transpose() * overlap * &alpha.empty.coefficients;
-    let closed_alpha = closed * t_alpha;
-    let empty_beta = t_beta * empty;
-    let from_open = square(t_alpha) - square(closed_alpha.as_ref());
-    let to_open = square(t_beta) - square(empty_beta.as_ref());
-    let sum = square((closed_alpha + empty_beta).as_ref()) + 2.0 * (from_open + to_open);
+    let closed_alpha = closed * &t_alpha;
+    let empty_beta = &t_beta * empty;
+    let from_open = square(&t_alpha) - square(&closed_alpha);
+    let to_open = square(&t_beta) - square(&empty_beta);
+    let sum = square(&(closed_alpha + empty_beta)) + 2.0 * (from_open + to_open);
     0.5 * (sum / n_electrons as f64).sqrt()
 }
 

@@ -152,6 +152,11 @@ impl BlockTensor {
         })
     }
 
+    /// Returns the values of each index, for the indices of the rows first.
+    pub fn spaces(&self) -> impl Iterator<Item = &IndexSpace> {
+        self.layout.spaces()
+    }
+
     /// Returns the number of elements of a tensor with the given indices, without making it.
     pub fn size(rows: &[IndexSpace], columns: &[IndexSpace]) -> usize {
         Layout::new(rows.to_vec(), columns.to_vec()).len()

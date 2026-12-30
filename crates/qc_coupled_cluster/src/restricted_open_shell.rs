@@ -663,7 +663,7 @@ mod tests {
     use crate::spatial_blocks::tests::for_each_symmetry;
     use crate::spin_tensor::tests::irregular;
     use crate::spin_tensor::{
-        OrbitalCounts,
+        SpinSpaces,
         SpinSum,
         SpinTensor,
     };
@@ -692,16 +692,16 @@ mod tests {
         equations: &CcsdEquations<'a>,
         amplitudes: &Amplitudes<'a>,
         focks: [&Matrix; 2],
-        counts: OrbitalCounts,
+        spaces: &SpinSpaces,
     ) -> Amplitudes<'a> {
         let mut residuals = equations.numerators(amplitudes).unwrap();
         // The elements of the Fock matrices that `equations` takes to be orbital energies.
         let [f_oo, f_vv] = ["mi", "ae"].map(|labels| equations.fock_elements(labels, focks).unwrap());
         let (t1, t2) = (&amplitudes.singles, &amplitudes.doubles);
-        let mut singles = SpinSum::new("ia", counts, amplitudes.budget).unwrap();
+        let mut singles = SpinSum::new("ia", spaces, amplitudes.budget).unwrap();
         singles.add_product("", 1.0, (t1, "ie"), (&f_vv, "ae")).unwrap();
         singles.add_product("", -1.0, (t1, "ma"), (&f_oo, "mi")).unwrap();
-        let mut doubles = SpinSum::new("ijab", counts, amplitudes.budget).unwrap();
+        let mut doubles = SpinSum::new("ijab", spaces, amplitudes.budget).unwrap();
         doubles.add_product("ab", 1.0, (t2, "ijae"), (&f_vv, "be")).unwrap();
         doubles.add_product("ij", -1.0, (t2, "mjab"), (&f_oo, "mi")).unwrap();
         residuals.add_scaled(
@@ -724,7 +724,7 @@ mod tests {
         let block = |spins: &[Spin], tensor: &SpinTensor, index: usize| {
             let mut result = equations.spaces.tensor_of_spins(spins, |_, _| ()).unwrap();
             assert_eq!(tensor.blocks[index].spins[..spins.len()], *spins);
-            result.as_mut_slice().copy_from_slice(&tensor.blocks[index].values);
+            result.as_mut_slice().copy_from_slice(tensor.blocks[index].tensor.as_slice());
             result
         };
         RestrictedOpenAmplitudes {
@@ -768,13 +768,10 @@ mod tests {
             };
 
             // Without the restriction, which the equations don't make use of.
-            let counts = OrbitalCounts {
-                occupied: [numbers[0] + numbers[1], numbers[0]],
-                empty: [numbers[2], numbers[1] + numbers[2]],
-            };
+            let spaces = SpinSpaces::new([alpha, beta]);
             let over_spin_orbitals = Amplitudes {
-                singles: irregular("ia", counts, 0.7),
-                doubles: irregular("ijab", counts, 1.2),
+                singles: irregular("ia", &spaces, 0.7),
+                doubles: irregular("ijab", &spaces, 1.2),
                 budget: &budget,
             };
             let amplitudes = in_one_block(&equations, &over_spin_orbitals);
@@ -784,7 +781,7 @@ mod tests {
             );
             assert_approx_eq!(abs => amplitudes.norm(), over_spin_orbitals.norm(), 1e-13, "{numbers:?}");
             let (singles, doubles) = equations.residuals(&amplitudes).unwrap();
-            let expected = residuals_over_spin_orbitals(&reference, &over_spin_orbitals, focks, counts);
+            let expected = residuals_over_spin_orbitals(&reference, &over_spin_orbitals, focks, &spaces);
             compare(&equations.step(&singles, &doubles).unwrap(), &step(&expected), "all terms");
             compare(
                 &equations.first_order_amplitudes().unwrap(),

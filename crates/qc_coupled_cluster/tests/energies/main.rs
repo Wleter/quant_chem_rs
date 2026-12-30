@@ -352,7 +352,7 @@ fn test_frozen_core_vs_pyscf() {
 }
 
 /// The Hartree–Fock energy and the CCSD solutions for each of the `cores`, all tightly converged,
-/// with the integrals `eri` of `jk`. `method` is one with integrals in symmetry blocks.
+/// with the integrals `eri` of `jk`.
 fn solve_in_blocks<J: JkBuilder>(
     method: Method,
     system: &ScfSystem<'_>,
@@ -373,7 +373,17 @@ fn solve_in_blocks<J: JkBuilder>(
             let ccsd = |core| rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
             cores.iter().map(|core| (result.energy, ccsd(core))).collect()
         }
-        Method::Uhf | Method::Rohf => unreachable!("{method:?} takes integrals over the basis functions"),
+        Method::Uhf => {
+            let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+            let ccsd = |core| uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            cores.iter().map(|core| (reference.energy, ccsd(core))).collect()
+        }
+        Method::Rohf => {
+            let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
+            let reference = result.with_fock_matrices(system, jk);
+            let ccsd = |core| rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            cores.iter().map(|core| (result.energy, ccsd(core))).collect()
+        }
     }
 }
 
@@ -475,7 +485,47 @@ fn test_symmetry_blocks_of_a_weak_complex() {
     let atoms = atoms.map(|(symbol, r)| (if symbol == "He" { "H" } else { symbol }, r));
     let (molecule, basis) = system(&atoms, 2, CC_PVDZ_H_HE);
     let symmetry = Symmetry::detect(&molecule, &basis);
-    check_blocks("H–H2", Method::RohfRestricted, &molecule, &basis, &symmetry, 2);
+    for method in [Method::Uhf, Method::Rohf, Method::RohfRestricted] {
+        check_blocks(&format!("H–H2, {method:?}"), method, &molecule, &basis, &symmetry, 2);
+    }
+}
+
+#[test]
+fn test_symmetry_blocks_over_spin_orbitals_vs_pyscf() {
+    for (method, references, frozen) in [
+        (
+            Method::Uhf,
+            [&OH_CC_PVDZ, &CH2_CC_PVDZ, &O2_CC_PVDZ],
+            [Some([&FROZEN_OH_CANONICAL, &FROZEN_OH_ROTATED]), None],
+        ),
+        (
+            Method::Rohf,
+            [&ROHF_OH_CC_PVDZ, &ROHF_CH2_CC_PVDZ, &ROHF_O2_CC_PVDZ],
+            [
+                Some([&FROZEN_ROHF_OH_CANONICAL, &FROZEN_ROHF_OH_ROTATED]),
+                Some([&FROZEN_ROHF_CH2_CANONICAL, &FROZEN_ROHF_CH2_ROTATED]),
+            ],
+        ),
+    ] {
+        let [oh, ch2, o2] = references;
+        for (name, reference, frozen, n_irreps) in
+            [("OH", oh, frozen[0], 2), ("CH2", ch2, frozen[1], 2), ("O2", o2, None, 8)]
+        {
+            let name = format!("{name}, {method:?}");
+            let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+            let symmetry = if oh.atoms == reference.atoms {
+                plane_of_pi_orbital()
+            } else {
+                Symmetry::detect(&molecule, &basis)
+            };
+            let [all, canonical, rotated] = check_blocks(&name, method, &molecule, &basis, &symmetry, n_irreps);
+            reference.check(&name, all);
+            if let Some(references) = frozen {
+                references[0].check(&format!("{name}, canonical core"), canonical);
+                references[1].check(&format!("{name}, rotated core"), rotated);
+            }
+        }
+    }
 }
 
 #[test]
@@ -577,38 +627,45 @@ fn with_vectors_in_blocks(method: Method, molecule: &Molecule, factors: EriFacto
 #[test]
 fn test_fitted_vectors_in_blocks() {
     let budget = MemoryBudget::unlimited();
-    let fitted = |molecule: &Molecule, basis: &AoBasis, auxiliary: &AoBasis, symmetry: &Symmetry| {
+    let fitted = |method, molecule: &Molecule, basis: &AoBasis, auxiliary: &AoBasis, symmetry: &Symmetry| {
         let [adapted, auxiliary] = [basis, auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
         let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
-        let is_closed_shell = molecule.multiplicity() == 1;
-        let method = if is_closed_shell {
-            Method::Rhf
-        } else {
-            Method::RohfRestricted
-        };
         with_vectors_in_blocks(method, molecule, factors)
     };
     let (water, basis) = H2O_FITTED.system(CC_PVDZ);
     let jkfit = ao_basis(&water, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
     for symmetry in [Symmetry::detect(&water, &basis), Symmetry::None] {
-        H2O_FITTED.check(&format!("{symmetry:?}"), fitted(&water, &basis, &jkfit, &symmetry));
+        H2O_FITTED.check(
+            &format!("{symmetry:?}"),
+            fitted(Method::Rhf, &water, &basis, &jkfit, &symmetry),
+        );
+    }
+    for (method, reference) in [(Method::Uhf, &OH_FITTED), (Method::Rohf, &ROHF_OH_FITTED)] {
+        let (hydroxyl, basis) = reference.system(CC_PVDZ);
+        let jkfit = ao_basis(&hydroxyl, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+        let computed = fitted(method, &hydroxyl, &basis, &jkfit, &plane_of_pi_orbital());
+        reference.check(&format!("{method:?}"), computed);
     }
 
     // The symmetry doesn't change the fitted integrals, so neither the energies.
-    for (name, atoms, multiplicity, basis_json) in [
+    for (name, method, atoms, multiplicity, basis_json) in [
         (
             "N2",
+            Method::Rhf,
             [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])].as_slice(),
             1,
             CC_PVDZ_HCNO,
         ),
         (
             "He-H2",
+            Method::Rhf,
             &[("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
             1,
             CC_PVDZ_H_HE,
         ),
-        ("CH2", RCCSD_CH2.atoms, 3, CC_PVDZ_HCNO),
+        ("CH2", Method::RohfRestricted, RCCSD_CH2.atoms, 3, CC_PVDZ_HCNO),
+        ("CH2", Method::Uhf, RCCSD_CH2.atoms, 3, CC_PVDZ_HCNO),
+        ("CH2", Method::Rohf, RCCSD_CH2.atoms, 3, CC_PVDZ_HCNO),
     ] {
         let (molecule, basis) = system(atoms, multiplicity, basis_json);
         let auxiliary = BasisSet::from_bse_json(basis_json)
@@ -617,7 +674,7 @@ fn test_fitted_vectors_in_blocks() {
             .ao_basis(&molecule)
             .unwrap();
         let [blocks, one_block] = [Symmetry::detect(&molecule, &basis), Symmetry::None]
-            .map(|symmetry| fitted(&molecule, &basis, &auxiliary, &symmetry));
+            .map(|symmetry| fitted(method, &molecule, &basis, &auxiliary, &symmetry));
         assert_approx_eq!(abs => blocks.0, one_block.0, 1e-10, "{name}");
         assert_approx_eq!(abs => blocks.1.correlation_energy, one_block.1.correlation_energy, 1e-10, "{name}");
         assert_eq!(blocks.1.n_iterations, one_block.1.n_iterations, "{name}");
@@ -626,7 +683,12 @@ fn test_fitted_vectors_in_blocks() {
 
 #[test]
 fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
-    for (method, reference) in [(Method::Rhf, &H2O_CC_PVDZ), (Method::RohfRestricted, &RCCSD_CH2)] {
+    for (method, reference) in [
+        (Method::Rhf, &H2O_CC_PVDZ),
+        (Method::RohfRestricted, &RCCSD_CH2),
+        (Method::Uhf, &CH2_CC_PVDZ),
+        (Method::Rohf, &ROHF_CH2_CC_PVDZ),
+    ] {
         let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
         for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);

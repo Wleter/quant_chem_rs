@@ -69,19 +69,7 @@ impl<'a> OrbitalSpaces<'a> {
     /// columns are the orbitals for which the two `labels` stand, sorted by irrep.
     pub(crate) fn tensor_from_matrix(&self, labels: &str, matrix: &Matrix) -> Result<BlockTensor, MemoryError> {
         let mut tensor = self.tensor(labels)?;
-        // The numbers of orbitals before those of each irrep.
-        let starts = |label: Option<char>| -> Vec<usize> {
-            let space = match label.map(Space::of) {
-                Some(Space::Occupied) => &self.occupied,
-                Some(Space::Empty) => &self.empty,
-                None => panic!("a matrix has two indices"),
-            };
-            let blocks = space.blocks().iter();
-            blocks
-                .scan(0, |start, &(_, dim)| Some(std::mem::replace(start, *start + dim)))
-                .collect()
-        };
-        let [rows, columns] = [labels.chars().next(), labels.chars().last()].map(starts);
+        let [rows, columns] = starts_of_irreps(&tensor);
         tensor.for_each_sub_block_mut(|block| {
             let (row, column) = (rows[block.irreps[0]], columns[block.irreps[1]]);
             for q in 0..block.dims[1] {
@@ -130,6 +118,36 @@ impl<'a> OrbitalSpaces<'a> {
             }
         });
     }
+}
+
+/// Returns the number of orbitals before those of each irrep, for the rows and for the columns of a
+/// tensor with two indices.
+fn starts_of_irreps(tensor: &BlockTensor) -> [Vec<usize>; 2] {
+    let starts = tensor.spaces().map(|space| {
+        let blocks = space.blocks().iter();
+        blocks
+            .scan(0, |start, &(_, dim)| Some(std::mem::replace(start, *start + dim)))
+            .collect()
+    });
+    let starts: Vec<Vec<usize>> = starts.collect();
+    starts.try_into().expect("the tensor has two indices")
+}
+
+/// Returns a tensor with one index for the rows and one for the columns as a matrix, with the zeros
+/// between orbitals of different irreps.
+pub(crate) fn to_matrix(tensor: &BlockTensor) -> Matrix {
+    let dims: Vec<usize> = tensor.spaces().map(IndexSpace::dim).collect();
+    let [rows, columns] = starts_of_irreps(tensor);
+    let mut matrix = Matrix::zeros(dims[0], dims[1]);
+    for block in tensor.sub_blocks() {
+        let (row, column) = (rows[block.irreps[0]], columns[block.irreps[1]]);
+        for q in 0..block.dims[1] {
+            for p in 0..block.dims[0] {
+                matrix[(row + p, column + q)] = block.values[p * block.strides[0] + q * block.strides[1]];
+            }
+        }
+    }
+    matrix
 }
 
 /// Divides the elements of `tensor` by the energies of the occupied orbitals minus those of the

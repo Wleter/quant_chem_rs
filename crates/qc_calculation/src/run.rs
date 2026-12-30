@@ -282,12 +282,8 @@ impl ResolvedInput {
         };
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
-        let is_closed_shell = matches!(self.method(), Method::Rhf { .. });
-        let is_over_spin_orbitals = self
-            .correlation()
-            .is_some_and(|correlation| correlation.is_over_spin_orbitals(is_closed_shell));
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals().compute(&adapted, is_over_spin_orbitals, self.memory())
+            self.integrals().compute(&adapted, self.memory())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);
@@ -1313,34 +1309,24 @@ pub(crate) mod tests {
             assert_eq!((exact.storage, exact.n_vectors), (IntegralStorage::Exact, None), "{extra}");
             assert_eq!(exact.memory_bytes, 8 * n_elements, "{extra}");
         }
-        // The variant RCCSD for open shells too. Of 19 functions 14 are a′ and 5 are a″.
+        // For open shells too. Of 19 functions 14 are a′ and 5 are a″.
         let rccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd', variant: 'rohf_rccsd' }";
         let exact = run(&rohf_input(OH, 2, rccsd)).integrals.unwrap();
         assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
-        // Coupled cluster over spin orbitals is without symmetry: 190 pairs of 19 functions.
         let ccsd = "symmetry: { plane: 'xz' }, correlation: { method: 'ccsd' }";
-        let exact = run(&uhf_input(OH, 2, ccsd)).integrals.unwrap();
-        assert_eq!(exact.memory_bytes, 8 * 190 * 191 / 2);
-        for storage in ["cholesky", "density_fitting"] {
-            let extra = format!("{ccsd}, integrals: {{ storage: '{storage}' }}");
-            let vectors = run(&uhf_input(OH, 2, &extra)).integrals.unwrap();
-            assert_eq!(vectors.memory_bytes, 8 * 190 * vectors.n_vectors.unwrap(), "{storage}");
+        for input in [uhf_input(OH, 2, ccsd), rohf_input(OH, 2, ccsd)] {
+            let exact = run(&input).integrals.unwrap();
+            assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
         }
     }
 
     #[test]
     fn test_exact_integrals_memory_error() {
         let memory = "memory: [1, 'KiB']";
-        // The second one has its integrals without symmetry.
-        for input in [
-            input(H2O, "cc-pvdz_h_o", memory),
-            uhf_input(OH, 2, &format!("{memory}, correlation: {{ method: 'ccsd' }}")),
-        ] {
-            let output = run(&input);
-            assert_eq!((output.status, &output.integrals), (Status::Failed, &None));
-            let error = output.error.unwrap();
-            assert!(error.contains("electron-repulsion tensor"), "{error}");
-        }
+        let output = run(&input(H2O, "cc-pvdz_h_o", memory));
+        assert_eq!((output.status, &output.integrals), (Status::Failed, &None));
+        let error = output.error.unwrap();
+        assert!(error.contains("electron-repulsion tensor"), "{error}");
     }
 
     #[test]
@@ -1386,6 +1372,8 @@ pub(crate) mod tests {
             ("O2", uhf_input(O2, 3, tight), "symmetry: 'detect'", mp2),
             ("OH, ROHF", rohf_input(OH, 2, tight), plane, mp2),
             ("OH, RCCSD", rohf_input(OH, 2, tight), plane, &rccsd),
+            ("OH, UHF-CCSD", uhf_input(OH, 2, tight), plane, ccsd),
+            ("OH, ROHF-CCSD", rohf_input(OH, 2, tight), plane, ccsd),
         ] {
             for (integrals, tolerance) in [
                 ("integrals: { storage: 'density_fitting' }", 1e-10),

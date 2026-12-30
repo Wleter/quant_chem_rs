@@ -445,16 +445,16 @@ mod tests {
         let mut result = equations.first_order_amplitudes().unwrap();
         // Without symmetry the only block has the order of a dense tensor.
         for block in &mut result.singles.blocks {
-            block.values.copy_from_slice(amplitudes.singles.as_slice());
+            block.tensor.as_mut_slice().copy_from_slice(amplitudes.singles.as_slice());
         }
         let dims = four(&amplitudes.doubles.sub_blocks().next().unwrap().dims);
         for block in &mut result.doubles.blocks {
-            block.values.fill(0.0);
+            block.tensor.as_mut_slice().fill(0.0);
             let source = |labels| Labelled::new(amplitudes.doubles.as_slice(), &dims, labels);
-            let target = LabelledMut::new(&mut block.values, &block.dims, "ijab");
+            let target = LabelledMut::new(block.tensor.as_mut_slice(), &dims, "ijab");
             add_permuted(target, 1.0, source("ijab"));
             if block.spins[0] == block.spins[1] {
-                let target = LabelledMut::new(&mut block.values, &block.dims, "ijab");
+                let target = LabelledMut::new(block.tensor.as_mut_slice(), &dims, "ijab");
                 add_permuted(target, -1.0, source("ijba"));
             }
         }
@@ -491,7 +491,8 @@ mod tests {
                 for (computed, expected) in [(&updated.singles, &expected.singles), (&updated.doubles, &expected.doubles)] {
                     assert_eq!(computed.blocks[0].spins[0], Spin::Alpha);
                     for (computed, expected) in computed.blocks.iter().zip(&expected.blocks) {
-                        assert_approx_eq!(abs iter => computed.values, expected.values, 1e-13, "{n_occupied}, {name}");
+                        let [computed, expected] = [computed, expected].map(|block| block.tensor.as_slice());
+                        assert_approx_eq!(abs iter => computed, expected, 1e-13, "{n_occupied}, {name}");
                     }
                 }
             }

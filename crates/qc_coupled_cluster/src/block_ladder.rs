@@ -31,7 +31,7 @@ use crate::ladder::{
     PURPOSE,
     SUM_PURPOSE,
     both_orders,
-    for_each_pair,
+    for_each_plain_pair,
 };
 
 /// An orbital as the position of its irrep in [`IndexSpace::blocks`], and its number among the
@@ -41,10 +41,10 @@ pub(crate) type Orbital = (usize, usize);
 /// The order of the pairs `pq` of orbitals of one space, each stored only once.
 ///
 /// Pairs with the same product of irreps are numbered together. Those with `p` and `q` of different
-/// irreps are the full rectangle for `p` in the later irrep, for both kinds of [`Exchange`], and
-/// those of the same irrep are its [pairs](Exchange::pairs). In both, `p` runs fastest.
+/// irreps are the full rectangle for `p` in the later irrep, for both kinds of [`Exchange`]. Those
+/// of the same irrep are the pairs from [`Exchange::first`] on. In both, `p` runs fastest.
 #[derive(Debug)]
-struct PairSpace {
+pub(crate) struct PairSpace {
     exchange: Exchange,
     /// The number of orbitals of each irrep.
     dims: Vec<usize>,
@@ -56,7 +56,7 @@ struct PairSpace {
 }
 
 impl PairSpace {
-    fn new(exchange: Exchange, space: &IndexSpace) -> Self {
+    pub(crate) fn new(exchange: Exchange, space: &IndexSpace) -> Self {
         let mut products: Vec<(Irrep, usize)> = Vec::new();
         let mut blocks = Vec::with_capacity(space.blocks().len());
         for (p, &(irrep_p, n_p)) in space.blocks().iter().enumerate() {
@@ -106,7 +106,7 @@ impl PairSpace {
     }
 
     /// Returns the stored pairs `pq` whose irreps have the given product, in their order.
-    fn pairs(&self, product: Irrep) -> Vec<(Orbital, Orbital)> {
+    pub(crate) fn pairs(&self, product: Irrep) -> Vec<(Orbital, Orbital)> {
         let mut pairs = Vec::new();
         for (p_irrep, row) in self.blocks.iter().enumerate() {
             for (q_irrep, &(index, _)) in row.iter().enumerate() {
@@ -123,12 +123,12 @@ impl PairSpace {
     }
 }
 
-/// The order of all pairs `pq` of orbitals of one space, each in both orders, in the rows or
-/// columns of a [`BlockTensor`].
+/// The order of all pairs `pq` of orbitals of two spaces in the rows or columns of a
+/// [`BlockTensor`]. If both spaces are the same, each pair occurs in both orders.
 #[derive(Debug)]
-struct OrderedPairs {
-    /// The number of orbitals of each irrep.
-    dims: Vec<usize>,
+pub(crate) struct OrderedPairs {
+    /// The numbers of orbitals `p` and `q` of each irrep.
+    dims: [Vec<usize>; 2],
     /// The pairs for each product of their irreps.
     products: BTreeMap<Irrep, ProductPairs>,
     /// For each irrep of `p` and each irrep of `q`, the first pair among those with the same
@@ -147,12 +147,12 @@ struct ProductPairs {
 }
 
 impl OrderedPairs {
-    fn new(space: &IndexSpace) -> Self {
-        let irreps = space.blocks();
+    pub(crate) fn new(spaces: [&IndexSpace; 2]) -> Self {
+        let [p_irreps, q_irreps] = spaces.map(IndexSpace::blocks);
         let mut products: BTreeMap<Irrep, ProductPairs> = BTreeMap::new();
-        let mut starts = vec![vec![0; irreps.len()]; irreps.len()];
-        for (q, &(irrep_q, n_q)) in irreps.iter().enumerate() {
-            for (p, &(irrep_p, n_p)) in irreps.iter().enumerate() {
+        let mut starts = vec![vec![0; q_irreps.len()]; p_irreps.len()];
+        for (q, &(irrep_q, n_q)) in q_irreps.iter().enumerate() {
+            for (p, &(irrep_p, n_p)) in p_irreps.iter().enumerate() {
                 let pairs = products.entry(irrep_p * irrep_q).or_default();
                 pairs.parts.push(([p, q], pairs.len));
                 starts[p][q] = pairs.len;
@@ -160,22 +160,22 @@ impl OrderedPairs {
             }
         }
         Self {
-            dims: irreps.iter().map(|&(_, dim)| dim).collect(),
+            dims: [p_irreps, q_irreps].map(|irreps| irreps.iter().map(|&(_, dim)| dim).collect()),
             products,
             starts,
         }
     }
 
     /// Returns the position of `pq` among the pairs with the same product of irreps.
-    fn position(&self, p: Orbital, q: Orbital) -> usize {
-        self.starts[p.0][q.0] + p.1 + self.dims[p.0] * q.1
+    pub(crate) fn position(&self, p: Orbital, q: Orbital) -> usize {
+        self.starts[p.0][q.0] + p.1 + self.dims[0][p.0] * q.1
     }
 
     /// Returns all pairs whose irreps have the given product.
-    fn pairs(&self, product: Irrep) -> impl Iterator<Item = (Orbital, Orbital)> {
+    pub(crate) fn pairs(&self, product: Irrep) -> impl Iterator<Item = (Orbital, Orbital)> {
         let parts = self.products.get(&product).into_iter().flat_map(|pairs| &pairs.parts);
         parts.flat_map(|&([p_irrep, q_irrep], _)| {
-            let (n_p, n_q) = (self.dims[p_irrep], self.dims[q_irrep]);
+            let (n_p, n_q) = (self.dims[0][p_irrep], self.dims[1][q_irrep]);
             (0..n_q).flat_map(move |q| (0..n_p).map(move |p| ((p_irrep, p), (q_irrep, q))))
         })
     }
@@ -187,7 +187,7 @@ impl OrderedPairs {
 /// The pairs `ij` of all of them have the same product of irreps. The vectors have one entry for
 /// each tensor.
 #[derive(Debug)]
-struct PairSums {
+pub(crate) struct PairSums {
     n_rows: usize,
     sources: Vec<Vec<PairTerm>>,
     targets: Vec<Vec<PairTerm>>,
@@ -203,7 +203,7 @@ struct PairTerm {
 }
 
 impl PairSums {
-    fn new(n_tensors: usize) -> Self {
+    pub(crate) fn new(n_tensors: usize) -> Self {
         let none = || (0..n_tensors).map(|_| Vec::new()).collect();
         Self {
             n_rows: 0,
@@ -214,7 +214,7 @@ impl PairSums {
 
     /// Adds a sum. Both the amplitudes and what it is added to are given by the index of a tensor,
     /// the position of `ij` in it, and a factor.
-    fn push(&mut self, sources: &[(usize, usize, f64)], targets: &[(usize, usize, f64)]) {
+    pub(crate) fn push(&mut self, sources: &[(usize, usize, f64)], targets: &[(usize, usize, f64)]) {
         let row = self.n_rows;
         for (all, terms) in [(&mut self.sources, sources), (&mut self.targets, targets)] {
             for &(tensor, ij, factor) in terms {
@@ -227,7 +227,7 @@ impl PairSums {
 
 /// Returns the positions of the elements of `tensor` whose rows have the given irrep, and the
 /// number of these rows.
-fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usize>, usize) {
+pub(crate) fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usize>, usize) {
     let mut start = 0;
     for (other, matrix) in tensor.matrices() {
         let end = start + matrix.nrows() * matrix.ncols();
@@ -242,7 +242,7 @@ fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usize>, usize)
 /// The combinations `(ac|bd) + (ad|bc)` or `(ac|bd) − (ad|bc)` of integrals over real empty
 /// orbitals.
 #[derive(Debug)]
-struct BlockPairIntegrals {
+pub(crate) struct BlockPairIntegrals {
     /// The pairs `ab`, and also `cd`.
     pairs: PairSpace,
     /// The first element of the matrix for each product of irreps in [`PairSpace::products`].
@@ -255,7 +255,7 @@ struct BlockPairIntegrals {
 
 impl BlockPairIntegrals {
     /// Returns zeros, to which the integrals are added by [`add`](Self::add).
-    fn zeros(exchange: Exchange, empty: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub(crate) fn zeros(exchange: Exchange, empty: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let pairs = PairSpace::new(exchange, empty);
         let mut len = 0;
         let starts = pairs.products.iter().map(|&(_, n_pairs)| {
@@ -273,10 +273,16 @@ impl BlockPairIntegrals {
         })
     }
 
+    /// Returns the stored integrals, one matrix after the other.
+    #[cfg(test)]
+    pub(crate) fn as_slice(&self) -> &[f64] {
+        &self.values
+    }
+
     /// Adds the integrals `(ac|bd)` for one pair `b ≥ d` and the irreps of `a` and `c` to the
     /// combinations in which they occur. The element of `matrix` in row `a` and column `c` is
     /// `(ac|bd)`.
-    fn add(&mut self, b: Orbital, d: Orbital, [a_irrep, c_irrep]: [usize; 2], matrix: &[f64]) {
+    pub(crate) fn add(&mut self, b: Orbital, d: Orbital, [a_irrep, c_irrep]: [usize; 2], matrix: &[f64]) {
         let (pairs, n_a) = (&self.pairs, self.pairs.dims[a_irrep]);
         for (b, d) in both_orders(b, d) {
             if a_irrep < b.0 {
@@ -314,7 +320,7 @@ impl BlockPairIntegrals {
     /// `z_r` is a combination of `taus`. `rows` returns the sums for a product of the irreps of
     /// `ij`. All tensors have the same indices in the order `ij|ab`, and `columns` is the order of
     /// the pairs of empty orbitals in them.
-    fn add_sums(
+    pub(crate) fn add_sums(
         &self,
         columns: &OrderedPairs,
         rows: impl Fn(Irrep) -> PairSums,
@@ -425,21 +431,9 @@ impl BlockLadder {
     pub(crate) fn new(eri: BlockSource<'_>, empty: &OrbitalSet, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let space = IndexSpace::from_irreps(&empty.irreps);
         let mut ladder = Self::zeros(&space, budget)?;
-        let add = |b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]| ladder.add(b, d, ac, matrix);
-        match eri {
-            BlockSource::Blocks(eri) => for_each_block_pair(eri, empty, &space, budget, add)?,
-            BlockSource::FactorBlocks(factors) => {
-                let vectors = TransformedVectors::new(factors, [empty, empty], budget)?;
-                for_each_factor_pair(&vectors, &space, budget, add)?;
-            }
-            // All orbitals have the same irrep.
-            BlockSource::Plain(eri) => {
-                let (coefficients, mut add) = (&empty.coefficients, add);
-                for_each_pair(eri, coefficients, &[coefficients], budget, |_, b, d, matrix| {
-                    add((0, b), (0, d), [0, 0], matrix);
-                })?;
-            }
-        }
+        for_each_pair(eri, empty, &[empty], budget, |_, b, d, ac, matrix| {
+            ladder.add(b, d, ac, matrix)
+        })?;
         Ok(ladder)
     }
 
@@ -451,7 +445,8 @@ impl BlockLadder {
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let mut ladder = Self::zeros(space, budget)?;
-        for_each_factor_pair(vectors, space, budget, |b, d, ac, matrix| ladder.add(b, d, ac, matrix))?;
+        let ket = (vectors, space);
+        for_each_factor_pair(ket, &[ket], budget, |_, b, d, ac, matrix| ladder.add(b, d, ac, matrix))?;
         Ok(ladder)
     }
 
@@ -459,7 +454,7 @@ impl BlockLadder {
         let zeros = |exchange| BlockPairIntegrals::zeros(exchange, space, budget);
         Ok(Self {
             integrals: [zeros(Exchange::Symmetric)?, zeros(Exchange::Antisymmetric)?],
-            columns: OrderedPairs::new(space),
+            columns: OrderedPairs::new([space, space]),
         })
     }
 
@@ -482,7 +477,7 @@ impl BlockLadder {
         occupied: &IndexSpace,
         budget: &MemoryBudget,
     ) -> Result<(), MemoryError> {
-        let ordered = OrderedPairs::new(occupied);
+        let ordered = OrderedPairs::new([occupied, occupied]);
         for integrals in &self.integrals {
             // The sums X_ij^ab for i ≥ j are enough, because X_ji^ba = X_ij^ab. For i = j the
             // antisymmetric part is zero.
@@ -541,7 +536,7 @@ impl BlockLadder {
         let is_open = |(irrep, a): Orbital| a < n_open[irrep];
         let has_open = |a: Orbital, b: Orbital| is_open(a) || is_open(b);
         let without_open = |a: Orbital, b: Orbital| !has_open(a, b);
-        let ordered = OrderedPairs::new(occupied);
+        let ordered = OrderedPairs::new([occupied, occupied]);
         let both = |(i, j): (Orbital, Orbital)| [ordered.position(i, j), ordered.position(j, i)];
         // An open orbital comes first in a pair with a closed one.
         let open_first = |(i, j): (Orbital, Orbital)| if is_closed(j) { (i, j) } else { (j, i) };
@@ -613,28 +608,74 @@ impl BlockLadder {
     }
 }
 
-/// Computes `(ac|bd)` over the `empty` orbitals for all pairs `b ≥ d`.
+/// Computes `(ac|bd)` for all pairs `b ≥ d` of the orbitals `ket`, with `a` and `c` from each set
+/// of `bras`. All sets have to be [arranged](BlockSource::arranged).
 ///
-/// `add` is called with `b`, `d`, the irreps of `a` and `c`, and the matrix of the integrals, whose
-/// element in row `a` and column `c` is `(ac|bd)`.
+/// `add` is called with the index of the set, `b`, `d`, the irreps of `a` and `c`, and the matrix
+/// of the integrals, whose element in row `a` and column `c` is `(ac|bd)`. It is not called where
+/// there are no orbitals.
 ///
-/// The integrals are computed for a third of the orbitals `d` at a time, or for fewer if they don't
-/// fit in `budget`.
+/// Exact integrals are computed for a third of the orbitals `d` at a time, those from vectors in
+/// parts that need little memory beside the vectors. If the intermediate quantities don't fit in
+/// `budget`, it is done for fewer orbitals at a time. Only vectors in symmetry blocks have to fit
+/// for all pairs of orbitals.
+pub(crate) fn for_each_pair(
+    eri: BlockSource<'_>,
+    ket: &OrbitalSet,
+    bras: &[&OrbitalSet],
+    budget: &MemoryBudget,
+    mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
+) -> Result<(), MemoryError> {
+    match eri {
+        BlockSource::Blocks(eri) => for_each_block_pair(eri, ket, bras, budget, add),
+        BlockSource::FactorBlocks(factors) => {
+            let with_vectors = |set: &OrbitalSet| {
+                let vectors = TransformedVectors::new(factors, [set, set], budget)?;
+                Ok::<_, MemoryError>((vectors, IndexSpace::from_irreps(&set.irreps)))
+            };
+            let (ket_vectors, ket_space) = with_vectors(ket)?;
+            // The vectors for `ket` are also those of the same set among the bras.
+            let others = bras
+                .iter()
+                .map(|bra| (!std::ptr::eq(*bra, ket)).then(|| with_vectors(bra)).transpose());
+            let others: Vec<_> = others.collect::<Result<_, _>>()?;
+            let bras: Vec<_> = others
+                .iter()
+                .map(|other| match other {
+                    Some((vectors, space)) => (vectors, space),
+                    None => (&ket_vectors, &ket_space),
+                })
+                .collect();
+            for_each_factor_pair((&ket_vectors, &ket_space), &bras, budget, add)
+        }
+        // All orbitals have the same irrep.
+        BlockSource::Plain(eri) => {
+            let bras: Vec<_> = bras.iter().map(|bra| &bra.coefficients).collect();
+            for_each_plain_pair(eri, &ket.coefficients, &bras, budget, |bra, b, d, matrix| {
+                add(bra, (0, b), (0, d), [0, 0], matrix);
+            })
+        }
+    }
+}
+
+/// Does the same as [`for_each_pair`] for exact integrals in symmetry blocks.
 fn for_each_block_pair(
     eri: &EriBlocks<'_>,
-    empty: &OrbitalSet,
-    space: &IndexSpace,
+    ket: &OrbitalSet,
+    bras: &[&OrbitalSet],
     budget: &MemoryBudget,
-    mut add: impl FnMut(Orbital, Orbital, [usize; 2], &[f64]),
+    mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
-    let n = empty.len();
-    let orbitals: Vec<Orbital> = space
+    let n = ket.len();
+    let ket_space = IndexSpace::from_irreps(&ket.irreps);
+    let bra_spaces: Vec<IndexSpace> = bras.iter().map(|bra| IndexSpace::from_irreps(&bra.irreps)).collect();
+    let orbitals: Vec<Orbital> = ket_space
         .blocks()
         .iter()
         .enumerate()
         .flat_map(|(irrep, &(_, dim))| (0..dim).map(move |number| (irrep, number)))
         .collect();
-    let part = |range: Range<usize>| empty.select(&range.collect::<Vec<_>>());
+    let part = |range: Range<usize>| ket.select(&range.collect::<Vec<_>>());
     let mut start = 0;
     while start < n {
         // (ac|bd) = (ac|db) for these d and b ≥ d.
@@ -642,31 +683,36 @@ fn for_each_block_pair(
         let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
         let fits = |len: &usize| {
             let d_set = part(start..start + len);
-            let ket = [&d_set, &b_set].map(|set| IndexSpace::from_irreps(&set.irreps));
+            let db = [&d_set, &b_set].map(|set| IndexSpace::from_irreps(&set.irreps));
             let half = BlockHalfTransformed::size(eri, [&d_set, &b_set]);
-            half + BlockTensor::size(&[space.clone(), space.clone()], &ket) <= available
+            let integrals = bra_spaces
+                .iter()
+                .map(|bra| BlockTensor::size(&[bra.clone(), bra.clone()], &db));
+            half + integrals.max().unwrap_or(0) <= available
         };
         let max_len = n.div_ceil(MIN_PARTS).min(n - start);
         // If not even a single orbital fits, the transformation returns the error.
         let len = (1..=max_len).rev().find(fits).unwrap_or(1);
         let d_set = part(start..start + len);
         let half = BlockHalfTransformed::new(eri, [&d_set, &b_set], budget)?;
-        let integrals = half.transform([empty, empty], budget)?;
-        drop(half);
 
         // The orbitals d and b of each irrep, which are some of `orbitals`.
         let by_irrep = |range: Range<usize>| -> Vec<&[Orbital]> {
             orbitals[range].chunk_by(|(irrep, _), (next, _)| irrep == next).collect()
         };
         let (d_orbitals, b_orbitals) = (by_irrep(start..start + len), by_irrep(start..n));
-        for block in integrals.sub_blocks() {
-            let [a_irrep, c_irrep, d_irrep, b_irrep] = four(&block.irreps);
-            // The first two indices are the rows, so the elements for each pair bd are contiguous.
-            let n_elements = block.dims[0] * block.dims[1];
-            for (b_index, &b) in b_orbitals[b_irrep].iter().enumerate() {
-                for (d_index, &d) in d_orbitals[d_irrep].iter().enumerate().filter(|&(_, &d)| d <= b) {
-                    let position = d_index * block.strides[2] + b_index * block.strides[3];
-                    add(b, d, [a_irrep, c_irrep], &block.values[position..][..n_elements]);
+        for (index, bra) in bras.iter().enumerate() {
+            let integrals = half.transform([bra, bra], budget)?;
+            for block in integrals.sub_blocks() {
+                let [a_irrep, c_irrep, d_irrep, b_irrep] = four(&block.irreps);
+                // The first two indices are the rows, so the elements for each pair bd are
+                // contiguous.
+                let n_elements = block.dims[0] * block.dims[1];
+                for (b_index, &b) in b_orbitals[b_irrep].iter().enumerate() {
+                    for (d_index, &d) in d_orbitals[d_irrep].iter().enumerate().filter(|&(_, &d)| d <= b) {
+                        let position = d_index * block.strides[2] + b_index * block.strides[3];
+                        add(index, b, d, [a_irrep, c_irrep], &block.values[position..][..n_elements]);
+                    }
                 }
             }
         }
@@ -675,52 +721,53 @@ fn for_each_block_pair(
     Ok(())
 }
 
-/// Computes `(ac|bd)` for all pairs `b ≥ d` from the `vectors` for all pairs of empty orbitals,
-/// otherwise like [`for_each_block_pair`].
+/// Does the same as [`for_each_pair`] with vectors in symmetry blocks. `ket` and each of the `bras`
+/// are the vectors for all pairs of the orbitals of a set, with the space of these orbitals.
 ///
 /// The integrals are computed for one orbital `b` and all `d` of an irrep at a time, or for fewer
 /// `d` if they don't fit in `budget`.
-fn for_each_factor_pair(
-    vectors: &TransformedVectors,
-    space: &IndexSpace,
+pub(crate) fn for_each_factor_pair(
+    (ket, ket_space): (&TransformedVectors, &IndexSpace),
+    bras: &[(&TransformedVectors, &IndexSpace)],
     budget: &MemoryBudget,
-    mut add: impl FnMut(Orbital, Orbital, [usize; 2], &[f64]),
+    mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
-    // The pairs ac, which are also the pairs db.
-    let irreps = space.blocks();
-    let OrderedPairs { products, starts, .. } = OrderedPairs::new(space);
-    let max_pairs = products.values().map(|pairs| pairs.len).max().unwrap_or(0);
+    let irreps = ket_space.blocks();
     let max_len = irreps.iter().map(|&(_, n_d)| n_d).max().unwrap_or(0);
-    if max_pairs == 0 {
-        return Ok(());
-    }
-    let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
-    // If not even a single orbital fits, the reservation returns the error.
-    let max_len = (available / max_pairs).clamp(1, max_len);
-    let (mut values, _reservation) = budget.filled_vec(max_pairs * max_len, 0.0, PURPOSE)?;
+    let db_pairs = OrderedPairs::new([ket_space, ket_space]);
+    for (index, &(bra, bra_space)) in bras.iter().enumerate() {
+        let ac_pairs = OrderedPairs::new([bra_space, bra_space]);
+        let max_pairs = ac_pairs.products.values().map(|pairs| pairs.len).max().unwrap_or(0);
+        if max_pairs * max_len == 0 {
+            continue;
+        }
+        let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
+        // If not even a single orbital fits, the reservation returns the error.
+        let max_len = (available / max_pairs).clamp(1, max_len);
+        let (mut values, _reservation) = budget.filled_vec(max_pairs * max_len, 0.0, PURPOSE)?;
 
-    for (b_irrep, &(irrep_b, n_b)) in irreps.iter().enumerate() {
-        for (d_irrep, &(irrep_d, n_d)) in irreps[..=b_irrep].iter().enumerate() {
-            // The product for the pairs db, which is also that for ac because the orbitals are
-            // real.
-            let product = irrep_d * irrep_b;
-            let first_db = starts[d_irrep][b_irrep];
-            let ProductPairs {
-                len: n_ac,
-                parts: ac_parts,
-            } = &products[&product];
-            for b in 0..n_b {
-                let n_d_of_b = if d_irrep == b_irrep { b + 1 } else { n_d };
-                for start in (0..n_d_of_b).step_by(max_len) {
-                    let d_part = start..(start + max_len).min(n_d_of_b);
-                    let values = &mut values[..n_ac * d_part.len()];
-                    let first = first_db + n_d * b;
-                    let columns = first + d_part.start..first + d_part.end;
-                    vectors.write_columns(vectors, product, columns, values);
-                    for (d, values) in d_part.zip(values.chunks_exact(*n_ac)) {
-                        for &([a, c], start) in ac_parts {
-                            let n_elements = irreps[a].1 * irreps[c].1;
-                            add((b_irrep, b), (d_irrep, d), [a, c], &values[start..][..n_elements]);
+        for (b_irrep, &(irrep_b, n_b)) in irreps.iter().enumerate() {
+            for (d_irrep, &(irrep_d, n_d)) in irreps[..=b_irrep].iter().enumerate() {
+                // The product for the pairs db, which is also that for ac because the orbitals are
+                // real.
+                let product = irrep_d * irrep_b;
+                let Some(ProductPairs { len: n_ac, parts }) = ac_pairs.products.get(&product) else {
+                    continue;
+                };
+                for b in 0..n_b {
+                    let n_d_of_b = if d_irrep == b_irrep { b + 1 } else { n_d };
+                    for start in (0..n_d_of_b).step_by(max_len) {
+                        let d_part = start..(start + max_len).min(n_d_of_b);
+                        let values = &mut values[..n_ac * d_part.len()];
+                        let first = db_pairs.position((d_irrep, 0), (b_irrep, b));
+                        let columns = first + d_part.start..first + d_part.end;
+                        bra.write_columns(ket, product, columns, values);
+                        for (d, values) in d_part.zip(values.chunks_exact(*n_ac)) {
+                            for &([a, c], start) in parts {
+                                let n_elements = ac_pairs.dims[0][a] * ac_pairs.dims[1][c];
+                                let matrix = &values[start..][..n_elements];
+                                add(index, (b_irrep, b), (d_irrep, d), [a, c], matrix);
+                            }
                         }
                     }
                 }

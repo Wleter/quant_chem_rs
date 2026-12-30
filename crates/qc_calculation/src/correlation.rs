@@ -393,16 +393,6 @@ impl Correlation {
         Ok(core)
     }
 
-    /// Returns whether the method is CCSD over spin orbitals, which takes the integrals over the
-    /// basis functions: all variants for open shells but RCCSD. `is_closed_shell` tells whether the
-    /// reference is a solution of `"rhf"`.
-    pub(crate) fn is_over_spin_orbitals(&self, is_closed_shell: bool) -> bool {
-        match &self.method {
-            MethodSettings::Mp2 => false,
-            MethodSettings::Ccsd { variant, .. } => !is_closed_shell && *variant != Some(CcsdVariant::RohfRccsd),
-        }
-    }
-
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
     /// over the basis functions, within the memory `budget`. Returns it in Eₕ with its details.
     pub(crate) fn energy(
@@ -418,11 +408,11 @@ impl Correlation {
         match &self.method {
             MethodSettings::Mp2 => {
                 let energy = finite(match reference {
-                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.blocks(), budget)?,
-                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.blocks(), budget)?,
+                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.source(), budget)?,
+                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.source(), budget)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
-                        rohf_mp2(&reference, core, integrals.blocks(), budget)?
+                        rohf_mp2(&reference, core, integrals.source(), budget)?
                     }
                 })?;
                 let summary = CorrelationSummary {
@@ -439,13 +429,13 @@ impl Correlation {
                     t1_diagnostic,
                     n_iterations,
                 } = match reference {
-                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.blocks(), settings, budget)?,
-                    Reference::Uhf(result) => uhf_ccsd(result, core, integrals.eri(), settings, budget)?,
+                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.source(), settings, budget)?,
+                    Reference::Uhf(result) => uhf_ccsd(result, core, integrals.source(), settings, budget)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
                         match variant.expect("the defaults are filled in") {
-                            CcsdVariant::RohfUccsd => rohf_ccsd(&reference, core, integrals.eri(), settings, budget)?,
-                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.blocks(), settings, budget)?,
+                            CcsdVariant::RohfUccsd => rohf_ccsd(&reference, core, integrals.source(), settings, budget)?,
+                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.source(), settings, budget)?,
                         }
                     }
                 };

@@ -2,7 +2,7 @@
 //! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
 //! in symmetry blocks with the same ones in one block. For closed shells with 2 and 8 irreps these
 //! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
-//! and for open shells with 2 (H–H₂) and 8 irreps (O₂), by RCCSD, exact ones.
+//! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -249,6 +249,9 @@ fn bench_symmetry(c: &mut Criterion) {
                 let settings = settings(max_iterations);
                 group.bench_function(format!("{name}/{part}/{form}"), |b| {
                     b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                });
+                group.bench_function(format!("{name}/{part}/spin_orbitals/{form}"), |b| {
+                    b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
                 });
             }
         }

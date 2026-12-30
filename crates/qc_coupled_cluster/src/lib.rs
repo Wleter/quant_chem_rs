@@ -9,10 +9,8 @@
 //!   possible.
 //!
 //! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons. The integrals
-//! over basis functions are exact or products of vectors, see
-//! [`EriSource`](qc_orbital_integrals::EriSource). For [`rhf_ccsd`] and [`rohf_rccsd`], both can also
-//! be in symmetry blocks (see [`BlockSource`](qc_orbital_integrals::BlockSource)), and then all
-//! tensors are.
+//! are exact or products of vectors. Both can be in symmetry blocks, and then all tensors are, see
+//! [`BlockSource`](qc_orbital_integrals::BlockSource).
 //!
 //! The wave function is `exp(T₁ + T₂)` applied to the Hartree–Fock determinant. `T₁` excites single
 //! electrons with the amplitudes `t_i^a`, and `T₂` pairs of electrons with the amplitudes
@@ -31,7 +29,7 @@
 //! For the other open shells they are written over spin orbitals with antisymmetrised integrals in
 //! physicists' notation, `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)`. `P(ij)` antisymmetrises,
 //! `P(ij) X_ij = X_ij − X_ji`. Only the blocks of the tensors with different combinations of spins
-//! are stored.
+//! are stored, each without the elements that vanish by symmetry.
 
 mod block_ladder;
 mod ccsd;

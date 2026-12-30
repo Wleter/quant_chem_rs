@@ -7,6 +7,7 @@ use qc_integral::{
     EriTensor,
 };
 use qc_matrix::Matrix;
+use qc_shell::AoBasis;
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -41,7 +42,16 @@ pub enum BlockSource<'a> {
     Plain(EriSource<'a>),
 }
 
-impl BlockSource<'_> {
+impl<'a> BlockSource<'a> {
+    /// Returns the basis on whose functions the integrals are based.
+    pub fn basis(self) -> &'a AoBasis {
+        match self {
+            Self::Blocks(eri) => eri.adapted_basis().basis(),
+            Self::FactorBlocks(factors) => factors.adapted_basis().basis(),
+            Self::Plain(eri) => eri.basis(),
+        }
+    }
+
     /// Returns `orbitals` in the form that [`transform`](Self::transform) needs: sorted by irrep
     /// for [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks), and in the same order
     /// but all with [`Irrep::IDENTITY`] for [`Plain`](Self::Plain).

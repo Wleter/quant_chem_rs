@@ -22,15 +22,10 @@ use qc_integral::{
 use qc_jk::{
     BlockJk,
     FactorizedBlockJk,
-    FactorizedJk,
-    InCoreJk,
     JkBuilder,
 };
 use qc_molecule::Molecule;
-use qc_orbital_integrals::{
-    BlockSource,
-    EriSource,
-};
+use qc_orbital_integrals::BlockSource;
 use qc_shell::AoBasis;
 use qc_symmetry::{
     Block,
@@ -85,8 +80,7 @@ pub struct IntegralsInput {
 #[serde(rename_all = "snake_case")]
 pub enum IntegralStorage {
     /// The integrals themselves, about `N⁴/8` numbers for `N` basis functions. Only those that
-    /// don't vanish by symmetry are stored, down to an eighth of them, except for CCSD of `"uhf"`
-    /// and the variant `"rohf_uccsd"`.
+    /// don't vanish by symmetry are stored, down to an eighth of them.
     #[default]
     Exact,
     /// A Cholesky decomposition, which approximates the integrals to a given accuracy with fewer
@@ -257,11 +251,11 @@ impl AuxiliaryBasisInput {
 /// the [`AoBasis`] of its functions on the atoms of a molecule.
 #[derive(Clone, Debug)]
 pub(crate) enum Integrals<A> {
-    /// The integrals themselves, see [`EriBlocks::compute`] and [`EriTensor::compute`].
+    /// The integrals themselves, see [`EriBlocks::compute`].
     Exact { schwarz_threshold: f64 },
-    /// See [`EriFactorBlocks::cholesky`] and [`EriFactors::cholesky`].
+    /// See [`EriFactorBlocks::cholesky`].
     Cholesky { threshold: f64 },
-    /// See [`EriFactorBlocks::density_fitting`] and [`EriFactors::density_fitting`].
+    /// See [`EriFactorBlocks::density_fitting`].
     DensityFitting { auxiliary: A },
 }
 
@@ -281,129 +275,83 @@ impl Integrals<BasisSet> {
 impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
-    /// They are held in the symmetry blocks of `adapted`, unless coupled cluster over spin orbitals
-    /// is to follow (`for_spin_orbitals`), which takes them over the basis functions.
+    /// They are held in the symmetry blocks of `adapted`.
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        for_spin_orbitals: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
-        let basis = adapted.basis();
         let exact = |elements: &[f64]| IntegralsSummary {
             storage: IntegralStorage::Exact,
             memory_bytes: size_of_val(elements),
             n_vectors: None,
             n_auxiliary_functions: None,
         };
-        let factorized = |storage, n_elements: usize, n_vectors, n_auxiliary| IntegralsSummary {
-            storage,
-            memory_bytes: n_elements * size_of::<f64>(),
-            n_vectors: Some(n_vectors),
-            n_auxiliary_functions: n_auxiliary,
-        };
-        let plain = |storage, factors: EriFactors<'a>, n_auxiliary| {
-            let summary = factorized(storage, factors.as_slice().len(), factors.n_vectors(), n_auxiliary);
-            (ComputedIntegrals::Factorized(FactorizedJk::new(factors)), summary)
-        };
-        let in_blocks = |storage, factors: EriFactorBlocks<'a>, n_auxiliary| {
-            let n_elements = factors.blocks().map(|block| block.as_slice().len()).sum();
-            let summary = factorized(storage, n_elements, factors.n_vectors(), n_auxiliary);
+        let factorized = |storage, factors: EriFactorBlocks<'a>, n_auxiliary_functions| {
+            let n_elements: usize = factors.blocks().map(|block| block.as_slice().len()).sum();
+            let summary = IntegralsSummary {
+                storage,
+                memory_bytes: n_elements * size_of::<f64>(),
+                n_vectors: Some(factors.n_vectors()),
+                n_auxiliary_functions,
+            };
             let jk = Box::new(FactorizedBlockJk::new(factors));
-            (ComputedIntegrals::FactorBlocks(jk), summary)
+            (ComputedIntegrals::Factorized(jk), summary)
         };
         let mut warning = None;
         let (integrals, summary) = match self {
-            &Self::Exact { schwarz_threshold } if for_spin_orbitals => {
-                let eri = EriTensor::compute(basis, schwarz_threshold, budget)?;
-                let summary = exact(eri.as_slice());
-                (ComputedIntegrals::Exact(InCoreJk::new(eri)), summary)
-            }
             &Self::Exact { schwarz_threshold } => {
                 let eri = EriBlocks::compute(adapted, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
-                (ComputedIntegrals::Blocks(Box::new(BlockJk::new(eri))), summary)
+                (ComputedIntegrals::Exact(Box::new(BlockJk::new(eri))), summary)
             }
             &Self::Cholesky { threshold } => {
-                let storage = IntegralStorage::Cholesky;
-                if for_spin_orbitals {
-                    plain(storage, EriFactors::cholesky(basis, threshold, budget)?, None)
-                } else {
-                    in_blocks(storage, EriFactorBlocks::cholesky(adapted, threshold, budget)?, None)
-                }
+                let factors = EriFactorBlocks::cholesky(adapted, threshold, budget)?;
+                factorized(IntegralStorage::Cholesky, factors, None)
             }
             Self::DensityFitting { auxiliary } => {
-                let (storage, n_auxiliary) = (IntegralStorage::DensityFitting, Some(auxiliary.n_functions()));
-                if for_spin_orbitals {
-                    let factors = EriFactors::density_fitting(basis, auxiliary, budget)?;
-                    warning = dependence_warning(auxiliary.n_functions() - factors.n_vectors());
-                    plain(storage, factors, n_auxiliary)
-                } else {
-                    let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
-                    let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?;
-                    // Those with the irrep of no product of two functions are left out too, which
-                    // changes nothing.
-                    let has_products =
-                        |block: &&Block| factors.blocks().any(|vectors| vectors.irrep == block.label().irrep());
-                    let blocks = auxiliary.blocks().iter().filter(has_products);
-                    let n_needed: usize = blocks.map(|block| block.functions().len()).sum();
-                    warning = dependence_warning(n_needed - factors.n_vectors());
-                    in_blocks(storage, factors, n_auxiliary)
-                }
+                let n_auxiliary = auxiliary.n_functions();
+                let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
+                let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, budget)?;
+                // Those with the irrep of no product of two functions are left out too, which
+                // changes nothing.
+                let has_products = |block: &&Block| factors.blocks().any(|vectors| vectors.irrep == block.label().irrep());
+                let blocks = auxiliary.blocks().iter().filter(has_products);
+                let n_needed: usize = blocks.map(|block| block.functions().len()).sum();
+                warning = dependence_warning(n_needed - factors.n_vectors());
+                factorized(IntegralStorage::DensityFitting, factors, Some(n_auxiliary))
             }
         };
         Ok((integrals, summary, warning))
     }
 }
 
-/// The electron-repulsion integrals in memory.
+/// The electron-repulsion integrals in memory, over symmetry-adapted functions and in symmetry
+/// blocks.
 #[derive(Debug)]
 pub(crate) enum ComputedIntegrals<'a> {
-    /// Over the basis functions.
-    Exact(InCoreJk<'a>),
-    /// Over symmetry-adapted functions, in symmetry blocks.
-    Blocks(Box<BlockJk<'a>>),
-    /// Vectors over the basis functions.
-    Factorized(FactorizedJk<'a>),
-    /// Vectors over symmetry-adapted functions, in symmetry blocks.
-    FactorBlocks(Box<FactorizedBlockJk<'a>>),
+    /// The integrals themselves.
+    Exact(Box<BlockJk<'a>>),
+    /// Vectors whose products approximate them.
+    Factorized(Box<FactorizedBlockJk<'a>>),
 }
 
 impl<'a> ComputedIntegrals<'a> {
     /// Returns the builder of Coulomb and exchange matrices from the integrals.
     pub(crate) fn jk(&mut self) -> &mut (dyn JkBuilder + 'a) {
         match self {
-            Self::Exact(jk) => jk,
-            Self::Blocks(jk) => jk.as_mut(),
-            Self::Factorized(jk) => jk,
-            Self::FactorBlocks(jk) => jk.as_mut(),
+            Self::Exact(jk) => jk.as_mut(),
+            Self::Factorized(jk) => jk.as_mut(),
         }
     }
 
-    /// Returns the integrals for MP2 and for coupled cluster over spatial orbitals.
-    pub(crate) fn blocks(&self) -> BlockSource<'_> {
-        match self {
-            Self::Exact(jk) => jk.eri().into(),
-            Self::Blocks(jk) => jk.eri().into(),
-            Self::Factorized(jk) => jk.factors().into(),
-            Self::FactorBlocks(jk) => jk.factors().into(),
-        }
-    }
-
-    /// Returns the integrals for coupled cluster over spin orbitals.
-    ///
-    /// # Panics
-    ///
-    /// Panics if they were not computed for it, see [`Integrals::compute`].
-    pub(crate) fn eri(&self) -> EriSource<'_> {
+    /// Returns the integrals for correlated methods.
+    pub(crate) fn source(&self) -> BlockSource<'_> {
         match self {
             Self::Exact(jk) => jk.eri().into(),
             Self::Factorized(jk) => jk.factors().into(),
-            Self::Blocks(_) | Self::FactorBlocks(_) => {
-                panic!("the integrals were not computed for coupled cluster over spin orbitals")
-            }
         }
     }
 }
@@ -627,7 +575,7 @@ mod tests {
             for (shells, expected) in [(&single, None), (&double, Some(n_dropped))] {
                 let auxiliary = AoBasis::new(shells.clone());
                 let (_, summary, warning) = Integrals::DensityFitting { auxiliary }
-                    .compute(&adapted, false, &MemoryBudget::unlimited())
+                    .compute(&adapted, &MemoryBudget::unlimited())
                     .unwrap();
                 assert_eq!(
                     (summary.n_vectors, summary.n_auxiliary_functions),
