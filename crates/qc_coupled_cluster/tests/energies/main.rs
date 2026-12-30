@@ -547,16 +547,59 @@ fn test_open_shell_with_vectors_with_angular_momentum_panics() {
 }
 
 #[test]
-#[should_panic(expected = "need integrals over real functions")]
-fn test_open_shell_with_angular_momentum_panics() {
-    let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
+fn test_open_shell_orbitals_with_angular_momentum() {
+    // Along (1, 2, 2) and off the origin, with the distance of the references.
+    let atoms = [
+        ("O", [0.4, -0.7, 0.2]),
+        ("O", [0.4 + 2.282 / 3.0, 4.564 / 3.0 - 0.7, 0.2 + 4.564 / 3.0]),
+    ];
+    let (molecule, basis) = system(&atoms, 3, CC_PVDZ_HCNO);
     let symmetry = Symmetry::detect(&molecule, &basis);
+    let budget = MemoryBudget::unlimited();
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let budget = MemoryBudget::unlimited();
-    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
-    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let _ = uhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &budget);
+    let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+    let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
+    let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
+    let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
+    // The energies with fitted integrals don't depend on the symmetry either.
+    let real = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+    let real_factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+    let axial_factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+    let cores = [
+        (CoreSelection::None, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Canonical),
+        (CoreSelection::Standard, CoreSeparation::Rotated),
+    ]
+    .map(|(selection, separation)| FrozenCore::new(&system, &selection, separation, &budget).unwrap());
+    // From the same orbitals, so that only the integrals differ.
+    let unrestricted = uhf(&system, &mut axial, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let restricted = rohf(&system, &mut axial, &RohfSettings::new(TIGHT_SCF)).unwrap();
+    let restricted = restricted.with_fock_matrices(&system, &mut axial);
+    let forms: [(&str, BlockSource<'_>, BlockSource<'_>); 2] = [
+        ("exact", axial.eri().into(), (&real).into()),
+        ("fitted", (&axial_factors).into(), (&real_factors).into()),
+    ];
+    for (method, reference, energy) in [
+        (Method::Uhf, &O2_CC_PVDZ, unrestricted.energy),
+        (Method::Rohf, &ROHF_O2_CC_PVDZ, restricted.result.energy),
+    ] {
+        for (number, core) in cores.iter().enumerate() {
+            for (form, axial, real) in forms {
+                let [computed, expected] = [axial, real].map(|eri| match method {
+                    Method::Uhf => uhf_ccsd(&unrestricted, core, eri, &TIGHT, &budget).unwrap(),
+                    _ => rohf_ccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
+                });
+                let case = format!("{method:?}, {form}, core {number}");
+                assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
+                assert_approx_eq!(abs => computed.t1_diagnostic, expected.t1_diagnostic, 1e-11, "{case}");
+                assert_eq!(computed.n_iterations, expected.n_iterations, "{case}");
+                if (number, form) == (0, "exact") {
+                    reference.check(&case, (energy, computed));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -773,6 +816,7 @@ fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
         (Method::RohfRestricted, &RCCSD_CH2),
         (Method::Uhf, &CH2_CC_PVDZ),
         (Method::Rohf, &ROHF_CH2_CC_PVDZ),
+        (Method::Uhf, &O2_CC_PVDZ),
     ] {
         let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
         for symmetry in [Symmetry::detect(&molecule, &basis), Symmetry::None] {

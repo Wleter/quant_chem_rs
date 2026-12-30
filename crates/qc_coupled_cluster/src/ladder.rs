@@ -163,6 +163,9 @@ pub(crate) fn for_each_plain_pair(
 ///   integrals.
 ///
 /// Both separate by the product of the irreps of `a` and `b`, which is that of `e` and `f` too.
+///
+/// Complex orbitals with different coefficients for `m` and `−m` need as many integrals, because
+/// all of these are equal to their complex conjugates.
 #[derive(Debug)]
 pub(crate) struct OpenShellLadder {
     /// The integrals for two electrons with spin up and for two with spin down.
@@ -208,45 +211,41 @@ impl SameSpinIntegrals {
     }
 }
 
-/// The integrals `(ae|bf)` with `a`, `e` of spin up and `b`, `f` of spin down.
+/// The integrals `(ae|bf)` with `a`, `e` of spin up and `b`, `f` of spin down, `(eā|fb̄)` for
+/// complex orbitals.
 #[derive(Debug)]
 struct OppositeSpinIntegrals {
     /// The empty orbitals of spin up and of spin down.
     empty: [IndexSpace; 2],
     /// The order of the pairs `ab`, and also `ef`.
     pairs: OrderedPairs,
-    /// The integrals in the order `ef|ab`.
+    /// The integrals in the order `ef|ab`, the conjugates of `a` and `b` as columns.
     values: BlockTensor,
 }
 
 impl OppositeSpinIntegrals {
     fn zeros(empty: [&IndexSpace; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let pairs = OrderedPairs::new(empty);
+        let conjugates = empty.map(IndexSpace::inverse);
         let empty = empty.map(IndexSpace::clone);
         Ok(Self {
-            values: BlockTensor::zeros(&empty, &empty, budget, PURPOSE)?,
+            values: BlockTensor::zeros(&empty, &conjugates, budget, PURPOSE)?,
             pairs,
             empty,
         })
     }
 
-    /// Stores the integrals `(ae|bf)` for one pair `b ≥ f` and the irreps of `a` and `e`, and those
-    /// for the pair in the other order. The element of `matrix` in row `e` and column `a` is
-    /// `(ea|bf) = (ae|bf)`.
-    fn set(&mut self, b: Orbital, f: Orbital, [e_irrep, a_irrep]: [usize; 2], matrix: &[f64]) {
+    /// Stores the integrals `(eā|fb̄)` for one pair `fb` and the irreps of `e` and `a`, which are
+    /// the elements of `matrix` in row `e` and column `a`. For real orbitals they are `(ae|bf)`.
+    fn set(&mut self, f: Orbital, b: Orbital, [e_irrep, a_irrep]: [usize; 2], matrix: &[f64]) {
         let [irreps_alpha, irreps_beta] = self.empty.each_ref().map(IndexSpace::blocks);
-        let (irrep_a, n_e) = (irreps_alpha[a_irrep].0, irreps_alpha[e_irrep].1);
-        for (b, f) in both_orders(b, f) {
-            // The rows ef have the inverse of the product for the columns ab, and the orbitals are
-            // real.
-            let product = irrep_a * irreps_beta[b.0].0;
-            let (range, n_pairs) = matrix_positions(&self.values, product);
-            let first_e = self.pairs.position((e_irrep, 0), f);
-            let first_a = self.pairs.position((a_irrep, 0), b);
-            let values = &mut self.values.as_mut_slice()[range];
-            for (a, column) in matrix.chunks_exact(n_e).enumerate() {
-                values[n_pairs * (first_a + a) + first_e..][..n_e].copy_from_slice(column);
-            }
+        let (irrep_e, n_e) = irreps_alpha[e_irrep];
+        let (range, n_pairs) = matrix_positions(&self.values, irrep_e * irreps_beta[f.0].0);
+        let first_e = self.pairs.position((e_irrep, 0), f);
+        let first_a = self.pairs.position((a_irrep, 0), b);
+        let values = &mut self.values.as_mut_slice()[range];
+        for (a, column) in matrix.chunks_exact(n_e).enumerate() {
+            values[n_pairs * (first_a + a) + first_e..][..n_e].copy_from_slice(column);
         }
     }
 }
@@ -261,29 +260,30 @@ impl OpenShellLadder {
         let [alpha, beta] = empty;
         let spaces = empty.map(|set| IndexSpace::from_irreps(&set.irreps));
         let mut ladder = Self::zeros(spaces.each_ref(), budget)?;
-        for_each_pair(eri, alpha, &[alpha], budget, |_, b, f, ae, matrix| {
-            ladder.same_spin[0].integrals.add(b, f, ae, matrix);
+        for_each_pair(eri, alpha, &[alpha], budget, |_, b, d, ac, matrix| {
+            ladder.same_spin[0].integrals.add(b, d, ac, matrix);
         })?;
-        // The integrals with b and f of spin down share the transformation of this pair.
-        for_each_pair(eri, beta, &[alpha, beta], budget, |spin, b, f, ae, matrix| {
-            ladder.add_with_beta(spin, b, f, ae, matrix);
+        // The integrals with b and d of spin down share the transformation of this pair.
+        for_each_pair(eri, beta, &[alpha, beta], budget, |spin, b, d, ac, matrix| {
+            ladder.add_with_beta(spin, b, d, ac, matrix);
         })?;
         Ok(ladder)
     }
 
-    /// Computes the integrals from the vectors for all pairs of empty orbitals of spin up and of
-    /// spin down, given with the spaces of these orbitals. See [`new`](Self::new) for the memory.
+    /// Computes the integrals from the [vectors](crate::block_ladder::conjugate_pair_vectors) for all pairs of empty
+    /// orbitals of spin up and of spin down, given with the spaces of these orbitals. See
+    /// [`new`](Self::new) for the memory.
     pub(crate) fn from_vectors(
         vectors: [(&TransformedVectors, &IndexSpace); 2],
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let [alpha, beta] = vectors;
         let mut ladder = Self::zeros([alpha.1, beta.1], budget)?;
-        for_each_factor_pair(alpha, &[alpha], budget, |_, b, f, ae, matrix| {
-            ladder.same_spin[0].integrals.add(b, f, ae, matrix);
+        for_each_factor_pair(alpha, &[alpha], budget, |_, b, d, ac, matrix| {
+            ladder.same_spin[0].integrals.add(b, d, ac, matrix);
         })?;
-        for_each_factor_pair(beta, &[alpha, beta], budget, |spin, b, f, ae, matrix| {
-            ladder.add_with_beta(spin, b, f, ae, matrix);
+        for_each_factor_pair(beta, &[alpha, beta], budget, |spin, b, d, ac, matrix| {
+            ladder.add_with_beta(spin, b, d, ac, matrix);
         })?;
         Ok(ladder)
     }
@@ -299,13 +299,13 @@ impl OpenShellLadder {
         })
     }
 
-    /// Adds the integrals `(ae|bf)` for `b` and `f` of spin down, and `a` and `e` of spin up for
+    /// Adds the integrals `(ac̄|bd̄)` for `b` and `d` of spin down, and `a` and `c` of spin up for
     /// `spin = 0` or down for `spin = 1`.
-    fn add_with_beta(&mut self, spin: usize, b: Orbital, f: Orbital, ae: [usize; 2], matrix: &[f64]) {
+    fn add_with_beta(&mut self, spin: usize, b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]) {
         if spin == 0 {
-            self.opposite_spin.set(b, f, ae, matrix);
+            self.opposite_spin.set(b, d, ac, matrix);
         } else {
-            self.same_spin[1].integrals.add(b, f, ae, matrix);
+            self.same_spin[1].integrals.add(b, d, ac, matrix);
         }
     }
 
@@ -351,7 +351,10 @@ mod tests {
         orbital_set,
     };
     use crate::integrals::tests::antisymmetrized;
-    use crate::spatial_blocks::tests::for_each_symmetry;
+    use crate::spatial_blocks::tests::{
+        for_each_linear_molecule,
+        for_each_symmetry,
+    };
     use crate::spin_tensor::tests::{
         irregular,
         without_symmetry,
@@ -450,11 +453,9 @@ mod tests {
     #[test]
     fn test_integrals_in_blocks_in_parts() {
         let unlimited = MemoryBudget::unlimited();
-        for_each_symmetry(|name, [blocks, _, factors], CorrelatedOrbitals { empty, .. }| {
-            // Other orbitals for spin down, with other numbers in each irrep.
-            let beta = empty.select(&(0..empty.len()).filter(|p| p % 3 != 0).collect::<Vec<_>>());
-            for eri in [blocks, factors] {
-                let expected = OpenShellLadder::new(eri, [empty, &beta], &unlimited).unwrap();
+        let check = |name: &str, sources: [BlockSource<'_>; 2], [empty, beta]: [&OrbitalSet; 2]| {
+            for eri in sources {
+                let expected = OpenShellLadder::new(eri, [empty, beta], &unlimited).unwrap();
                 let stored = expected
                     .same_spin
                     .iter()
@@ -466,7 +467,7 @@ mod tests {
                 let [mut n_failed, mut n_computed] = [0; 2];
                 for numbers in (stored..30 * stored).step_by(stored / 4 + 1) {
                     let budget = MemoryBudget::new(8 * numbers);
-                    let Ok(ladder) = OpenShellLadder::new(eri, [empty, &beta], &budget) else {
+                    let Ok(ladder) = OpenShellLadder::new(eri, [empty, beta], &budget) else {
                         n_failed += 1;
                         continue;
                     };
@@ -479,6 +480,19 @@ mod tests {
                     "{name}: {n_failed} failed, {n_computed} computed"
                 );
             }
+        };
+        // Other orbitals for spin down, with other numbers in each irrep.
+        let some = |set: &OrbitalSet| set.select(&(0..set.len()).filter(|p| p % 3 != 0).collect::<Vec<_>>());
+        for_each_symmetry(|name, [blocks, _, factors], CorrelatedOrbitals { empty, .. }| {
+            check(name, [blocks, factors], [empty, &some(empty)]);
+        });
+        for_each_linear_molecule(|name, [axial, _, factors], CorrelatedOrbitals { empty, .. }| {
+            let empty = axial.arranged(empty);
+            check(name, [axial, factors], [&empty, &empty]);
+            // Without the conjugates of some orbitals.
+            assert!(!some(&empty).is_self_conjugate());
+            check(name, [axial, factors], [&empty, &some(&empty)]);
+            check(name, [axial, factors], [&some(&empty), &empty]);
         });
     }
 }

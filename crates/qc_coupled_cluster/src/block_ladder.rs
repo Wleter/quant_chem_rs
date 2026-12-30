@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use qc_integral::EriBlocks;
+use qc_integral::{
+    EriBlocks,
+    EriFactorBlocks,
+};
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
@@ -243,14 +246,13 @@ pub(crate) fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usi
 ///
 /// Orbitals with a definite angular momentum need the conjugates of `c` and `d`, `(ac̄|bd̄) ±
 /// (ad̄|bc̄)`, because these integrals are summed with amplitudes over `c` and `d`. The irreps of `a`
-/// and `b` then have the same product as those of `c` and `d`, and the matrices are symmetric like
-/// those over real orbitals.
+/// and `b` then have the same product as those of `c` and `d`. The matrices are symmetric like
+/// those over real orbitals, because the integrals are real and so equal to their complex
+/// conjugates.
 #[derive(Debug)]
 pub(crate) struct BlockPairIntegrals {
     /// The pairs `ab`, and also `cd`.
     pairs: PairSpace,
-    /// For each irrep the position of its inverse, that of the conjugate orbitals.
-    conjugates: Vec<usize>,
     /// The first element of the matrix for each product of irreps in [`PairSpace::products`].
     starts: Vec<usize>,
     /// Symmetric matrices with the pairs `ab` as rows and `cd` as columns, whose irreps have the
@@ -261,13 +263,8 @@ pub(crate) struct BlockPairIntegrals {
 
 impl BlockPairIntegrals {
     /// Returns zeros, to which the integrals are added by [`add`](Self::add).
-    ///
-    /// # Panics
-    ///
-    /// Panics if `empty` has the orbitals of an irrep, but not their conjugates.
     pub(crate) fn zeros(exchange: Exchange, empty: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let pairs = PairSpace::new(exchange, empty);
-        let conjugates = conjugate_irreps(empty);
         let mut len = 0;
         let starts = pairs.products.iter().map(|&(_, n_pairs)| {
             let start = len;
@@ -278,7 +275,6 @@ impl BlockPairIntegrals {
         let (values, reservation) = budget.filled_vec(len, 0.0, PURPOSE)?;
         Ok(Self {
             pairs,
-            conjugates,
             starts,
             values,
             _reservation: reservation,
@@ -291,39 +287,34 @@ impl BlockPairIntegrals {
         &self.values
     }
 
-    /// Adds the integrals `(ac|bd)` for one pair `b ≥ d` and the irreps of `a` and `c` to the
-    /// combinations in which they occur. The element of `matrix` in row `a` and column `c` is
-    /// `(ac|b̄d̄)` with the conjugates of `b` and `d`, which is `(ac|bd)` for real orbitals.
+    /// Adds the integrals `(ac̄|bd̄)` for one pair `bd` and the irreps of `a` and `c` to the
+    /// combinations in which they occur. They are the elements of `matrix` in row `a` and column
+    /// `c`. The integrals for all pairs `bd`, in both orders, have to be added.
     pub(crate) fn add(&mut self, b: Orbital, d: Orbital, [a_irrep, c_irrep]: [usize; 2], matrix: &[f64]) {
         let (pairs, n_a) = (&self.pairs, self.pairs.dims[a_irrep]);
-        // (ac|b̄d̄) is stored for the orbitals a, b̄, and for c̄, d, whose conjugates it is over.
-        let c_irrep = self.conjugates[c_irrep];
-        for (b, d) in both_orders(b, d) {
-            let b = (self.conjugates[b.0], b.1);
-            if a_irrep < b.0 {
-                continue;
+        if a_irrep < b.0 {
+            return;
+        }
+        // The elements a of a column of `matrix` belong to pairs ab with the same b.
+        let (ab, first) = pairs.positions(a_irrep, b);
+        let product = pairs.blocks[a_irrep][b.0].0;
+        let n_pairs = pairs.products[product].1;
+        let stored = &mut self.values[self.starts[product]..][..n_pairs * n_pairs];
+        let mut add = |cd: usize, column: &[f64], factor: f64| {
+            let stored = &mut stored[n_pairs * cd..][ab.clone()];
+            for (value, integral) in stored.iter_mut().zip(&column[first..]) {
+                *value += factor * integral;
             }
-            // The elements a of a column of `matrix` belong to pairs ab with the same b.
-            let (ab, first) = pairs.positions(a_irrep, b);
-            let product = pairs.blocks[a_irrep][b.0].0;
-            let n_pairs = pairs.products[product].1;
-            let stored = &mut self.values[self.starts[product]..][..n_pairs * n_pairs];
-            let mut add = |cd: usize, column: &[f64], factor: f64| {
-                let stored = &mut stored[n_pairs * cd..][ab.clone()];
-                for (value, integral) in stored.iter_mut().zip(&column[first..]) {
-                    *value += factor * integral;
-                }
-            };
-            for (c, column) in matrix.chunks_exact(n_a).enumerate() {
-                let c = (c_irrep, c);
-                // (ac|bd) in the combinations with ab and cd
-                if pairs.is_stored(c, d) {
-                    add(pairs.position(c, d), column, 1.0);
-                }
-                // and in those with ab and dc, where it is the second term.
-                if pairs.is_stored(d, c) {
-                    add(pairs.position(d, c), column, pairs.exchange.sign());
-                }
+        };
+        for (c, column) in matrix.chunks_exact(n_a).enumerate() {
+            let c = (c_irrep, c);
+            // (ac|bd) in the combinations with ab and cd
+            if pairs.is_stored(c, d) {
+                add(pairs.position(c, d), column, 1.0);
+            }
+            // and in those with ab and dc, where it is the second term.
+            if pairs.is_stored(d, c) {
+                add(pairs.position(d, c), column, pairs.exchange.sign());
             }
         }
     }
@@ -453,8 +444,8 @@ impl BlockLadder {
         Ok(ladder)
     }
 
-    /// Computes the integrals from `vectors` for all pairs of the empty orbitals, whose irreps are
-    /// those of `space`. See [`new`](Self::new) for the memory.
+    /// Computes the integrals from `vectors` for all pairs of the empty orbitals, a
+    /// self-conjugate set whose irreps are those of `space`. See [`new`](Self::new) for the memory.
     pub(crate) fn from_vectors(
         vectors: &TransformedVectors,
         space: &IndexSpace,
@@ -474,7 +465,7 @@ impl BlockLadder {
         })
     }
 
-    /// Adds what the integrals `(ac|bd)` for one pair `b ≥ d` give to both combinations, see
+    /// Adds what the integrals `(ac̄|bd̄)` for one pair `bd` give to both combinations, see
     /// [`BlockPairIntegrals::add`].
     fn add(&mut self, b: Orbital, d: Orbital, ac: [usize; 2], matrix: &[f64]) {
         for integrals in &mut self.integrals {
@@ -624,25 +615,119 @@ impl BlockLadder {
     }
 }
 
-/// Returns for each irrep of `space` the position of its inverse, that of the conjugate orbitals.
+/// Returns for each irrep of `space` the position of its inverse in `conjugates`, that of the
+/// conjugate orbitals.
 ///
 /// # Panics
 ///
-/// Panics if the space has the orbitals of an irrep, but not their conjugates.
-fn conjugate_irreps(space: &IndexSpace) -> Vec<usize> {
+/// Panics if `conjugates` doesn't have the conjugates of all orbitals.
+fn conjugate_irreps(space: &IndexSpace, conjugates: &IndexSpace) -> Vec<usize> {
     let conjugate = |&(irrep, _): &(Irrep, usize)| {
-        let position = space.blocks().iter().position(|&(other, _)| other == irrep.inverse());
+        let position = conjugates.blocks().iter().position(|&(other, _)| other == irrep.inverse());
         position.expect("the conjugates of all orbitals are in the space")
     };
     space.blocks().iter().map(conjugate).collect()
 }
 
-/// Computes `(ac|bd)` for all pairs `b ≥ d` of the orbitals `ket`, with `a` and `c` from each set
-/// of `bras`. All sets have to be [arranged](BlockSource::arranged).
+/// Returns the space of the conjugates of the orbitals of `space`, with the irreps in ascending
+/// order.
+fn conjugate_space(space: &IndexSpace) -> IndexSpace {
+    let irreps = space.blocks().iter();
+    let irreps: Vec<Irrep> = irreps
+        .flat_map(|&(irrep, dim)| std::iter::repeat_n(irrep.inverse(), dim))
+        .collect();
+    IndexSpace::from_irreps(&irreps)
+}
+
+/// Passes on the integrals `(ac̄|bd̄)` for the pairs `bd` in both orders, from those computed for
+/// one order.
+///
+/// The transformations give integrals `(pq|r̄s̄)`, where `p`, `q`, `r` and `s` are from given sets.
+/// There are two ways to get `(ac̄|bd̄)` from them:
+///
+/// - If the sets have the conjugates of all their orbitals, with the same coefficients, all four
+///   are from these sets. `(pq|r̄s̄)` is the integral for `c = q̄`, and both for `b = r̄`, `d = s` and
+///   for `b = s̄`, `d = r`.
+/// - Otherwise `q` and `r` are from the sets of the conjugate orbitals, so `(pq|r̄s̄)` is the
+///   integral for `c = q̄`, `b = r̄` and `d = s`. Its complex conjugate `(ca̅|db̅)` is that for the
+///   other order of `b` and `d`, with `a` and `c` exchanged.
+#[derive(Debug)]
+struct BothOrders {
+    /// For each irrep of `q` the position of that of `q̄` among the irreps of `c`.
+    bra_conjugates: Vec<usize>,
+    /// For each irrep of `b` the position of that of `b̄`. Used in the first case only.
+    ket_conjugates: Vec<usize>,
+    /// Memory for a transposed matrix, in the second case only.
+    transposed: Option<(Vec<f64>, MemoryReservation)>,
+}
+
+impl BothOrders {
+    /// Prepares the integrals with `a` and `c` in the space `bra`, and `b` and `d` in `ket`.
+    fn new([bra, ket]: [&IndexSpace; 2], self_conjugate: bool, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+        let transposed = if self_conjugate {
+            None
+        } else {
+            let largest = bra.blocks().iter().map(|&(_, dim)| dim).max().unwrap_or(0);
+            Some(budget.filled_vec(largest * largest, 0.0, PURPOSE)?)
+        };
+        let (bra_conjugates, ket_conjugates) = if self_conjugate {
+            (conjugate_irreps(bra, bra), conjugate_irreps(ket, ket))
+        } else {
+            (conjugate_irreps(&conjugate_space(bra), bra), Vec::new())
+        };
+        Ok(Self {
+            bra_conjugates,
+            ket_conjugates,
+            transposed,
+        })
+    }
+
+    /// Calls `add` with `b`, `d`, the irreps of `a` and `c`, and the matrix of the integrals
+    /// `(ac̄|bd̄)`, for both orders of a pair.
+    ///
+    /// `matrix` has `n_p` rows `p` and the columns `q`, with the given irreps. `pair` has two
+    /// orbitals of the space of `b` and `d`: `r` and `s` in the first case, and `r̄` and `s` in the
+    /// second one. Each pair must be given in one order only.
+    fn pass_on(
+        &mut self,
+        pair: [Orbital; 2],
+        [p_irrep, q_irrep]: [usize; 2],
+        n_p: usize,
+        matrix: &[f64],
+        mut add: impl FnMut(Orbital, Orbital, [usize; 2], &[f64]),
+    ) {
+        let (a_irrep, c_irrep) = (p_irrep, self.bra_conjugates[q_irrep]);
+        if let Some((transposed, _)) = &mut self.transposed {
+            let [b, d] = pair;
+            add(b, d, [a_irrep, c_irrep], matrix);
+            if b != d {
+                let n_q = matrix.len() / n_p;
+                let transposed = &mut transposed[..matrix.len()];
+                for (q, column) in matrix.chunks_exact(n_p).enumerate() {
+                    for (p, value) in column.iter().enumerate() {
+                        transposed[q + n_q * p] = *value;
+                    }
+                }
+                add(d, b, [c_irrep, a_irrep], transposed);
+            }
+        } else {
+            let [r, s] = pair;
+            for (r, s) in both_orders(r, s) {
+                add((self.ket_conjugates[r.0], r.1), s, [a_irrep, c_irrep], matrix);
+            }
+        }
+    }
+}
+
+/// Computes `(ac̄|bd̄)` for all pairs `bd` of the orbitals `ket`, in both orders, with `a` and `c`
+/// from each set of `bras`. All sets have to be [arranged](BlockSource::arranged).
 ///
 /// `add` is called with the index of the set, `b`, `d`, the irreps of `a` and `c`, and the matrix
-/// of the integrals, whose element in row `a` and column `c` is `(ac|b̄d̄)` with the conjugates of
-/// `b` and `d`, which is `(ac|bd)` for real orbitals. It is not called where there are no orbitals.
+/// of the integrals with the rows `a` and the columns `c`. `c̄` and `d̄` are the complex conjugates,
+/// the orbitals themselves if they are real. `add` is not called where there are no orbitals.
+///
+/// The sets don't need to have the conjugates of their orbitals. If all have them, with the same
+/// coefficients, more parts of the transformation are shared.
 ///
 /// Exact integrals are computed for a third of the orbitals `d` at a time, those from vectors in
 /// parts that need little memory beside the vectors. If the intermediate quantities don't fit in
@@ -659,7 +744,7 @@ pub(crate) fn for_each_pair(
         BlockSource::Blocks(eri) => for_each_block_pair(eri, ket, bras, budget, add),
         BlockSource::FactorBlocks(factors) => {
             let with_vectors = |set: &OrbitalSet| {
-                let vectors = TransformedVectors::new(factors, [set, set], budget)?;
+                let vectors = conjugate_pair_vectors(factors, set, budget)?;
                 Ok::<_, MemoryError>((vectors, IndexSpace::from_irreps(&set.irreps)))
             };
             let (ket_vectors, ket_space) = with_vectors(ket)?;
@@ -677,13 +762,29 @@ pub(crate) fn for_each_pair(
                 .collect();
             for_each_factor_pair((&ket_vectors, &ket_space), &bras, budget, add)
         }
-        // All orbitals have the same irrep.
+        // All orbitals are real and have the same irrep.
         BlockSource::Plain(eri) => {
             let bras: Vec<_> = bras.iter().map(|bra| &bra.coefficients).collect();
             for_each_plain_pair(eri, &ket.coefficients, &bras, budget, |bra, b, d, matrix| {
-                add(bra, (0, b), (0, d), [0, 0], matrix);
+                for (b, d) in both_orders((0, b), (0, d)) {
+                    add(bra, b, d, [0, 0], matrix);
+                }
             })
         }
+    }
+}
+
+/// Returns the vectors for all pairs `pq̄` of the orbitals of `set`, whose second one is a complex
+/// conjugate, as [`for_each_factor_pair`] needs them.
+pub(crate) fn conjugate_pair_vectors(
+    factors: &EriFactorBlocks<'_>,
+    set: &OrbitalSet,
+    budget: &MemoryBudget,
+) -> Result<TransformedVectors, MemoryError> {
+    if set.is_self_conjugate() {
+        TransformedVectors::new(factors, [set, set], budget)
+    } else {
+        TransformedVectors::new(factors, [set, &set.conjugated()], budget)
     }
 }
 
@@ -696,8 +797,27 @@ fn for_each_block_pair(
     mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
     let n = ket.len();
-    let ket_space = IndexSpace::from_irreps(&ket.irreps);
-    let bra_spaces: Vec<IndexSpace> = bras.iter().map(|bra| IndexSpace::from_irreps(&bra.irreps)).collect();
+    let self_conjugate = ket.is_self_conjugate() && bras.iter().all(|bra| bra.is_self_conjugate());
+    // The sets of q in the integrals (pq|r̄s̄), see `BothOrders`, where p is from `bras`.
+    let conjugated: Vec<OrbitalSet> = if self_conjugate {
+        Vec::new()
+    } else {
+        bras.iter().map(|bra| bra.conjugated()).collect()
+    };
+    let bras: Vec<[&OrbitalSet; 2]> = bras
+        .iter()
+        .enumerate()
+        .map(|(index, &bra)| [bra, conjugated.get(index).unwrap_or(bra)])
+        .collect();
+    let space = |set: &OrbitalSet| IndexSpace::from_irreps(&set.irreps);
+    let ket_space = space(ket);
+    let both_orders = bras
+        .iter()
+        .map(|[bra, _]| BothOrders::new([&space(bra), &ket_space], self_conjugate, budget));
+    let mut both_orders = both_orders.collect::<Result<Vec<_>, _>>()?;
+    let bra_spaces: Vec<[IndexSpace; 2]> = bras.iter().map(|bra| bra.map(space)).collect();
+
+    // The orbitals s, and r or its conjugate.
     let orbitals: Vec<Orbital> = ket_space
         .blocks()
         .iter()
@@ -707,40 +827,54 @@ fn for_each_block_pair(
     let part = |range: Range<usize>| ket.select(&range.collect::<Vec<_>>());
     let mut start = 0;
     while start < n {
-        // (ac|b̄d̄) = (ac|d̄b̄) for these d and b ≥ d.
-        let b_set = part(start..n);
+        // Every pair has its first orbital in this part or in an earlier one.
+        let mut r_set = part(start..n);
+        if !self_conjugate {
+            r_set = r_set.conjugated();
+        }
+        let r_space = space(&r_set);
         let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
         let fits = |len: &usize| {
-            let d_set = part(start..start + len);
-            let db = [&d_set, &b_set].map(|set| IndexSpace::from_irreps(&set.irreps).inverse());
-            let half = BlockHalfTransformed::size(eri, [&d_set, &b_set]);
-            let integrals = bra_spaces
-                .iter()
-                .map(|bra| BlockTensor::size(&[bra.clone(), bra.clone()], &db));
+            let s_set = part(start..start + len);
+            let columns = [&space(&s_set), &r_space].map(IndexSpace::inverse);
+            let half = BlockHalfTransformed::size(eri, [&s_set, &r_set]);
+            let integrals = bra_spaces.iter().map(|rows| BlockTensor::size(rows, &columns));
             half + integrals.max().unwrap_or(0) <= available
         };
         let max_len = n.div_ceil(MIN_PARTS).min(n - start);
         // If not even a single orbital fits, the transformation returns the error.
         let len = (1..=max_len).rev().find(fits).unwrap_or(1);
-        let d_set = part(start..start + len);
-        let half = BlockHalfTransformed::new(eri, [&d_set, &b_set], budget)?;
+        let s_set = part(start..start + len);
+        // (pq|r̄s̄) = (pq|s̄r̄)
+        let half = BlockHalfTransformed::new(eri, [&s_set, &r_set], budget)?;
 
-        // The orbitals d and b of each irrep, which are some of `orbitals`.
+        // The orbitals of each irrep of a set, which are some of `orbitals`.
         let by_irrep = |range: Range<usize>| -> Vec<&[Orbital]> {
             orbitals[range].chunk_by(|(irrep, _), (next, _)| irrep == next).collect()
         };
-        let (d_orbitals, b_orbitals) = (by_irrep(start..start + len), by_irrep(start..n));
-        for (index, bra) in bras.iter().enumerate() {
-            let integrals = half.transform([bra, bra], budget)?;
+        let s_orbitals = by_irrep(start..start + len);
+        let r_orbitals = by_irrep(start..n);
+        // The position in `r_orbitals` for each irrep of r, whose conjugates they are if the sets
+        // are not self-conjugate.
+        let r_irreps: Vec<usize> = if self_conjugate {
+            (0..r_orbitals.len()).collect()
+        } else {
+            conjugate_irreps(&r_space, &space(&part(start..n)))
+        };
+        for (index, (&bra, both_orders)) in bras.iter().zip(&mut both_orders).enumerate() {
+            let integrals = half.transform(bra, budget)?;
             for block in integrals.sub_blocks() {
-                let [a_irrep, c_irrep, d_irrep, b_irrep] = four(&block.irreps);
-                // The first two indices are the rows, so the elements for each pair bd are
+                let [p_irrep, q_irrep, s_irrep, r_irrep] = four(&block.irreps);
+                // The first two indices are the rows, so the elements for each pair sr are
                 // contiguous.
                 let n_elements = block.dims[0] * block.dims[1];
-                for (b_index, &b) in b_orbitals[b_irrep].iter().enumerate() {
-                    for (d_index, &d) in d_orbitals[d_irrep].iter().enumerate().filter(|&(_, &d)| d <= b) {
-                        let position = d_index * block.strides[2] + b_index * block.strides[3];
-                        add(index, b, d, [a_irrep, c_irrep], &block.values[position..][..n_elements]);
+                for (r_index, &r) in r_orbitals[r_irreps[r_irrep]].iter().enumerate() {
+                    for (s_index, &s) in s_orbitals[s_irrep].iter().enumerate().filter(|&(_, &s)| s <= r) {
+                        let position = s_index * block.strides[2] + r_index * block.strides[3];
+                        let matrix = &block.values[position..][..n_elements];
+                        both_orders.pass_on([r, s], [p_irrep, q_irrep], block.dims[0], matrix, |b, d, ac, matrix| {
+                            add(index, b, d, ac, matrix);
+                        });
                     }
                 }
             }
@@ -751,12 +885,13 @@ fn for_each_block_pair(
 }
 
 /// Does the same as [`for_each_pair`] with vectors in symmetry blocks. `ket` and each of the `bras`
-/// are the vectors for all pairs of the orbitals of a set, with the space of these orbitals.
+/// are the [vectors](conjugate_pair_vectors) for all pairs of the orbitals of a set, with the space
+/// of these orbitals.
 ///
-/// The integrals are computed for one orbital `b` and all `d` of an irrep at a time, or for fewer
-/// `d` if they don't fit in `budget`. If the sets have the conjugates of all orbitals, those for a
-/// pair `bd` with an angular momentum `M` about the axis are also those for the pair of the
-/// conjugates, with `−M`, and are computed once.
+/// The integrals are computed for one orbital `r` and all `s` of an irrep at a time, or for fewer
+/// `s` if they don't fit in `budget`. If the sets have the conjugates of all orbitals, those for a
+/// pair with an angular momentum `M` about the axis are also those for the pair of the conjugates,
+/// with `−M`, and are computed once.
 pub(crate) fn for_each_factor_pair(
     (ket, ket_space): (&TransformedVectors, &IndexSpace),
     bras: &[(&TransformedVectors, &IndexSpace)],
@@ -764,51 +899,72 @@ pub(crate) fn for_each_factor_pair(
     mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
     let irreps = ket_space.blocks();
-    let max_len = irreps.iter().map(|&(_, n_d)| n_d).max().unwrap_or(0);
-    let db_pairs = OrderedPairs::new([ket_space, ket_space]);
+    let max_len = irreps.iter().map(|&(_, dim)| dim).max().unwrap_or(0);
     for (index, &(bra, bra_space)) in bras.iter().enumerate() {
-        let ac_pairs = OrderedPairs::new([bra_space, bra_space]);
-        let conjugates =
-            (ket.is_self_conjugate() && bra.is_self_conjugate()).then(|| [ket_space, bra_space].map(conjugate_irreps));
-        let max_pairs = ac_pairs.products.values().map(|pairs| pairs.len).max().unwrap_or(0);
+        let self_conjugate = ket.is_self_conjugate() && bra.is_self_conjugate();
+        // The spaces of r and q in the integrals (pq|r̄s̄), see `BothOrders`.
+        let [r_space, q_space] = [ket_space, bra_space].map(|space| {
+            if self_conjugate {
+                space.clone()
+            } else {
+                conjugate_space(space)
+            }
+        });
+        let sr_pairs = OrderedPairs::new([ket_space, &r_space]);
+        let pq_pairs = OrderedPairs::new([bra_space, &q_space]);
+        let max_pairs = pq_pairs.products.values().map(|pairs| pairs.len).max().unwrap_or(0);
         if max_pairs * max_len == 0 {
             continue;
         }
+        let mut both_orders = BothOrders::new([bra_space, ket_space], self_conjugate, budget)?;
         let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
         // If not even a single orbital fits, the reservation returns the error.
         let max_len = (available / max_pairs).clamp(1, max_len);
         let (mut values, _reservation) = budget.filled_vec(max_pairs * max_len, 0.0, PURPOSE)?;
+        // For each irrep of `ket_space` the position in `r_space` of the irrep of r, whose
+        // conjugate is in `ket_space` if the sets are not self-conjugate.
+        let r_irreps: Vec<usize> = if self_conjugate {
+            (0..irreps.len()).collect()
+        } else {
+            conjugate_irreps(ket_space, &r_space)
+        };
 
-        for (b_irrep, &(irrep_b, n_b)) in irreps.iter().enumerate() {
-            for (d_irrep, &(irrep_d, n_d)) in irreps[..=b_irrep].iter().enumerate() {
-                // The product for the pairs db is also that for ac, because the integrals are
-                // over the conjugates of b and d.
-                let product = irrep_d * irrep_b;
+        let conjugates = self_conjugate.then(|| [ket_space, bra_space].map(|space| conjugate_irreps(space, space)));
+
+        for (last_irrep, &(_, n_last)) in irreps.iter().enumerate() {
+            let r_irrep = r_irreps[last_irrep];
+            for (s_irrep, &(irrep_s, n_s)) in irreps[..=last_irrep].iter().enumerate() {
+                // The product for the pairs sr is also that for pq, because the integrals are over
+                // the conjugates of r and s.
+                let product = irrep_s * r_space.blocks()[r_irrep].0;
                 let conjugates = conjugates.as_ref().filter(|_| product != product.inverse());
                 if conjugates.is_some() && product > product.inverse() {
                     continue;
                 }
-                let Some(ProductPairs { len: n_ac, parts }) = ac_pairs.products.get(&product) else {
+                let Some(ProductPairs { len: n_pq, parts }) = pq_pairs.products.get(&product) else {
                     continue;
                 };
-                for b in 0..n_b {
-                    let n_d_of_b = if d_irrep == b_irrep { b + 1 } else { n_d };
-                    for start in (0..n_d_of_b).step_by(max_len) {
-                        let d_part = start..(start + max_len).min(n_d_of_b);
-                        let values = &mut values[..n_ac * d_part.len()];
-                        let first = db_pairs.position((d_irrep, 0), (b_irrep, b));
-                        let columns = first + d_part.start..first + d_part.end;
+                for r in 0..n_last {
+                    let n_s_of_r = if s_irrep == last_irrep { r + 1 } else { n_s };
+                    for start in (0..n_s_of_r).step_by(max_len) {
+                        let s_part = start..(start + max_len).min(n_s_of_r);
+                        let values = &mut values[..n_pq * s_part.len()];
+                        let first = sr_pairs.position((s_irrep, 0), (r_irrep, r));
+                        let columns = first + s_part.start..first + s_part.end;
                         bra.write_columns(ket, product, columns, values);
-                        for (d, values) in d_part.zip(values.chunks_exact(*n_ac)) {
-                            for &([a, c], start) in parts {
-                                let n_elements = ac_pairs.dims[0][a] * ac_pairs.dims[1][c];
-                                let matrix = &values[start..][..n_elements];
-                                add(index, (b_irrep, b), (d_irrep, d), [a, c], matrix);
+                        for (s, values) in s_part.zip(values.chunks_exact(*n_pq)) {
+                            for &([p, q], start) in parts {
+                                let n_p = pq_pairs.dims[0][p];
+                                let matrix = &values[start..][..n_p * pq_pairs.dims[1][q]];
+                                let mut pass_on = |rs, pq| {
+                                    both_orders.pass_on(rs, pq, n_p, matrix, |b, d, ac, matrix| {
+                                        add(index, b, d, ac, matrix);
+                                    });
+                                };
+                                pass_on([(last_irrep, r), (s_irrep, s)], [p, q]);
                                 if let Some([ket, bra]) = conjugates {
-                                    // (ac|b̄d̄) = (āc̄|bd). The order of b and d is that of their
-                                    // conjugates too: irreps are sorted by |m| first, and b and d
-                                    // don't have opposite m here.
-                                    add(index, (ket[b_irrep], b), (ket[d_irrep], d), [bra[a], bra[c]], matrix);
+                                    // (pq|r̄s̄) = (p̄q̄|rs)
+                                    pass_on([(ket[last_irrep], r), (ket[s_irrep], s)], [bra[p], bra[q]]);
                                 }
                             }
                         }

@@ -2,8 +2,8 @@
 //! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
 //! in symmetry blocks with the same ones in one block. For closed shells with 2 and 8 irreps these
 //! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
-//! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear closed shells `axial`
-//! are exact integrals over functions with a definite angular momentum about the axis.
+//! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear molecules `axial`
+//! are integrals over functions with a definite angular momentum about the axis.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -275,6 +275,15 @@ fn bench_symmetry(c: &mut Criterion) {
                 group.bench_function(format!("{name}/{part}/spin_orbitals/{form}"), |b| {
                     b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
                 });
+            }
+            if matches!(symmetry, Symmetry::Linear(_)) {
+                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+                for (part, max_iterations) in PARTS {
+                    let settings = settings(max_iterations);
+                    group.bench_function(format!("{name}/{part}/spin_orbitals/axial"), |b| {
+                        b.iter(|| rohf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                    });
+                }
             }
         }
     }

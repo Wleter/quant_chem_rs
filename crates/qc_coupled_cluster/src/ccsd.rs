@@ -24,6 +24,7 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
+    OrbitalSet,
     RestrictedOpenOrbitals,
 };
 use qc_utils::memory::{
@@ -325,9 +326,7 @@ pub fn rhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
-/// an angular momentum about the axis of a linear molecule
-/// ([`BlockSource::has_real_functions`]).
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
@@ -363,9 +362,7 @@ pub fn uhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
-/// an angular momentum about the axis of a linear molecule
-/// ([`BlockSource::has_real_functions`]).
+/// is in symmetry blocks and the orbitals don't have its symmetry.
 pub fn rohf_ccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -455,6 +452,9 @@ pub fn rohf_rccsd<'a>(
 /// closed orbitals are those occupied by spin down, the orbitals empty for both spins those empty
 /// for spin up. The amplitudes of the other spin are projected on them, and what the projection
 /// leaves out belongs to the open orbitals.
+///
+/// Orbitals with different irreps have no overlap. For those with the angular momenta `m` and `−m`
+/// this doesn't follow from the coefficients, which are the same.
 fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
     let [alpha, beta] = orbitals;
     let n_electrons = alpha.occupied.len() + beta.occupied.len();
@@ -463,8 +463,13 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
     }
     let [t_alpha, t_beta] = [0, 1].map(|spin| to_matrix(&singles.blocks[spin].tensor));
     let square = |matrix: &Matrix| matrix.elementwise_dot(matrix);
-    let closed = beta.occupied.coefficients.transpose() * overlap * &alpha.occupied.coefficients;
-    let empty = beta.empty.coefficients.transpose() * overlap * &alpha.empty.coefficients;
+    let overlaps = |bra: &OrbitalSet, ket: &OrbitalSet| {
+        let all = bra.coefficients.transpose() * overlap * &ket.coefficients;
+        let overlap = |p, q| if bra.irreps[p] == ket.irreps[q] { all[(p, q)] } else { 0.0 };
+        Matrix::from_fn(bra.len(), ket.len(), overlap)
+    };
+    let closed = overlaps(&beta.occupied, &alpha.occupied);
+    let empty = overlaps(&beta.empty, &alpha.empty);
     let closed_alpha = closed * &t_alpha;
     let empty_beta = &t_beta * empty;
     let from_open = square(&t_alpha) - square(&closed_alpha);
@@ -477,7 +482,7 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
 pub(crate) fn assert_real_functions(eri: BlockSource<'_>) {
     assert!(
         eri.has_real_functions(),
-        "the CCSD equations of open shells need integrals over real functions"
+        "the equations of RCCSD need integrals over real functions"
     );
 }
 

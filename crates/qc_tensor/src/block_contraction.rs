@@ -56,7 +56,7 @@ pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: La
         );
         let target_space = space(target.layout, &target.axes, axis);
         let source_space = space(source.layout, &source.axes, axis);
-        check_irreps(axis, target_space.has_same_irreps(source_space, false));
+        check_irreps(axis, target_space.has_same_irreps(source_space, source.conjugated));
     }
     add_reordered(target, factor, source);
 }
@@ -88,19 +88,23 @@ fn irrep_positions(
     positions: &[usize],
 ) -> Option<Vec<Vec<usize>>> {
     let source_spaces: Vec<&IndexSpace> = source.layout.spaces().collect();
+    let source_is_conjugated = source.conjugated;
     let spaces = || {
         target
             .layout
             .spaces()
             .zip(positions.iter().map(|&position| source_spaces[position]))
     };
-    if spaces().all(|(target, source)| target.has_same_order(source, false)) {
+    if spaces().all(|(target, source)| target.has_same_order(source, source_is_conjugated)) {
         return None;
     }
     let of_axis = |(target, source): (&IndexSpace, &IndexSpace)| {
         let irreps = source.blocks().iter();
         irreps
-            .map(|&(irrep, _)| target.position(irrep).expect("both spaces have the same irreps"))
+            .map(|&(irrep, _)| {
+                let position = target.position(invert_if(source_is_conjugated, irrep));
+                position.expect("both spaces have the same irreps")
+            })
             .collect()
     };
     Some(spaces().map(of_axis).collect())
@@ -118,10 +122,16 @@ fn irrep_positions(
 /// the [inverse](Irrep::inverse) irrep and the same number within this irrep. So the functions of `m`
 /// and of `−m` have to be in the same order.
 ///
-/// All three tensors must not change if every function is replaced by its conjugate, i.e. the
-/// elements for the irreps `g₁, g₂, …` and for their inverses are equal, which is not checked. This
-/// is so for real integrals and amplitudes if conjugate orbitals have the same coefficients. For
-/// real functions it says nothing, because they are their own conjugates.
+/// If the irreps of the shared indices are not in the same order in all tensors, these must not
+/// change if every function is replaced by its conjugate, i.e. the elements for the irreps `g₁, g₂,
+/// …` and for their inverses are equal, which is not checked. This is so for real integrals and
+/// amplitudes if conjugate orbitals have the same coefficients. For real functions it says nothing,
+/// because they are their own conjugates.
+///
+/// Orbitals `m` and `−m` with different coefficients are not conjugate to each other. The spaces of
+/// an index then have to be equal in a factor and in `target`, and [inverse](IndexSpace::inverse) to
+/// each other in the two factors, also in the order of the irreps. A factor that has the conjugates
+/// in all of its indices is used by [`LabelledBlocks::conjugated_if`].
 ///
 /// # Method
 ///
@@ -193,16 +203,21 @@ pub fn add_block_contraction(
     budget: &MemoryBudget,
 ) -> Result<(), MemoryError> {
     let pairs = [
-        ((a.layout, a.axes.as_slice()), (b.layout, b.axes.as_slice()), true),
-        ((a.layout, &a.axes), (target.layout, &target.axes), false),
-        ((b.layout, &b.axes), (target.layout, &target.axes), false),
+        (
+            (a.layout, a.axes.as_slice()),
+            (b.layout, b.axes.as_slice()),
+            a.conjugated == b.conjugated,
+        ),
+        ((a.layout, &a.axes), (target.layout, &target.axes), a.conjugated),
+        ((b.layout, &b.axes), (target.layout, &target.axes), b.conjugated),
     ];
     // This is always so for real functions, where the comparison would take a noticeable part of
     // the time of a small contraction.
     let fit_as_stored = pairs
         .iter()
-        .all(|&(first, second, summed)| shared_spaces(first, second).all(|(_, x, y)| x.has_same_order(y, summed)));
-    let shared = (!fit_as_stored).then(|| pairs.map(|(first, second, summed)| SharedIndices::new(first, second, summed)));
+        .all(|&(first, second, inverted)| shared_spaces(first, second).all(|(_, x, y)| x.has_same_order(y, inverted)));
+    let shared =
+        (!fit_as_stored).then(|| pairs.map(|(first, second, inverted)| SharedIndices::new(first, second, inverted)));
     let sizes = [a.values.len(), b.values.len(), target.values.len()];
     let usage = |product: &MatrixProduct| {
         let MatrixProduct {
@@ -239,8 +254,8 @@ pub fn add_block_contraction(
 
     // The spaces of a group in one of the two tensors that have it, in a copy of the other one. If
     // both are copied, either will do.
-    let of_left = |group, inverted| spaces(left.layout, &left.axes, group, inverted);
-    let of_right = |group, inverted| spaces(right.layout, &right.axes, group, inverted);
+    let of_left = |group, inverted| spaces(left.layout, &left.axes, group, inverted != left.conjugated);
+    let of_right = |group, inverted| spaces(right.layout, &right.axes, group, inverted != right.conjugated);
     let of_target = |group, inverted| spaces(target.layout, &target.axes, group, inverted);
     let copied_left = (left_use == Use::Copied).then(|| {
         let rows = match target_use.conjugated() {
@@ -292,6 +307,7 @@ pub fn add_block_contraction(
             values: &values,
             layout: &layout,
             axes: [rows.as_slice(), columns].concat(),
+            conjugated: false,
         };
         add_reordered(target, factor, source);
     } else {
@@ -386,18 +402,19 @@ struct SharedIndices {
 }
 
 impl SharedIndices {
-    /// Compares the indices that both tensors have, given by their layouts and axes.
+    /// Compares the indices that both tensors have, given by their layouts and axes. The irreps of
+    /// the second one are taken as their inverses if `inverted`, as for a summed index.
     ///
     /// # Panics
     ///
     /// Panics if the irreps are not the same for the tensors as they are.
-    fn new(first: (&Layout, &[Axis]), second: (&Layout, &[Axis]), summed: bool) -> Self {
+    fn new(first: (&Layout, &[Axis]), second: (&Layout, &[Axis]), inverted: bool) -> Self {
         let common: Vec<(&Axis, &IndexSpace, &IndexSpace)> = shared_spaces(first, second).collect();
         for &(axis, first, second) in &common {
-            check_irreps(axis, first.has_same_irreps(second, summed));
+            check_irreps(axis, first.has_same_irreps(second, inverted));
         }
         let all = |compare: fn(&IndexSpace, &IndexSpace, bool) -> bool| {
-            [summed, !summed].map(|inverted| common.iter().all(|&(_, first, second)| compare(first, second, inverted)))
+            [inverted, !inverted].map(|inverted| common.iter().all(|&(_, first, second)| compare(first, second, inverted)))
         };
         let same_irreps = all(IndexSpace::has_same_irreps);
         // If only one index has several irreps, each product comes from one of them.
@@ -480,8 +497,10 @@ struct Operand<'a> {
 
 impl<'a> Operand<'a> {
     /// Returns `tensor` with the given indices as rows and columns, which must be a division of its
-    /// indices or the transpose of one.
+    /// indices or the transpose of one. If `conjugated`, its elements are taken for the conjugates
+    /// of all its functions.
     fn direct(tensor: LabelledBlocks<'a>, conjugated: bool, rows: &[Axis], columns: &[Axis]) -> Self {
+        let conjugated = conjugated != tensor.conjugated;
         let transposed = !is_divided(tensor.layout, &tensor.axes, rows, columns);
         let (first, second) = if transposed { (columns, rows) } else { (rows, columns) };
         Self {
@@ -1134,6 +1153,171 @@ mod tests {
                     add_block_permuted(target.labelled_mut(&labels), -2.0, source.labelled("ijab"));
                     assert!(target.as_slice() == expected, "{labels}, {n_rows}, {way} {target_way}");
                 }
+            }
+        }
+    }
+
+    /// Returns the element of a tensor over functions of which none is the conjugate of another
+    /// one, like [`axial_element`]. Each index also has whether it stands for a conjugate.
+    fn element_without_partners(seed: usize, indices: &[(IndexValue, bool)]) -> f64 {
+        let irreps = indices.iter().map(|&((_, irrep, _), conjugate)| invert_if(conjugate, irrep));
+        if irreps.fold(Irrep::IDENTITY, |product, irrep| product * irrep) != Irrep::IDENTITY {
+            return 0.0;
+        }
+        let irreps = axial_irreps();
+        let mut sorted = indices.to_vec();
+        sorted.sort_unstable_by_key(|&((label, ..), _)| label);
+        // The same number for the conjugates of all functions, but not for other changes of `m`.
+        let hash = |inverted| {
+            let hash = sorted.iter().fold(seed, |hash, &((_, irrep, n), conjugate)| {
+                let index = 20 * n + 2 * irreps.iter().position(|&other| other == irrep).unwrap();
+                let index = index + usize::from(conjugate != inverted);
+                (hash * 31 + index * index + 7 * index + 3) % 1009
+            });
+            (hash % 19) as f64 - 9.0
+        };
+        hash(false) + hash(true)
+    }
+
+    /// Returns the tensor of [`element_without_partners`], where the indices in `conjugates` stand
+    /// for conjugates.
+    fn tensor_without_partners(seed: usize, labels: &str, n_rows: usize, all: &Spaces, conjugates: &str) -> BlockTensor {
+        let functions = of_labels(labels, all);
+        let is_conjugate: Vec<bool> = labels.chars().map(|label| conjugates.contains(label)).collect();
+        let spaces = functions.iter().zip(&is_conjugate);
+        let spaces: Vec<IndexSpace> = spaces
+            .map(|(space, &conjugate)| if conjugate { space.inverse() } else { space.clone() })
+            .collect();
+        let (rows, columns) = spaces.split_at(n_rows);
+        let mut tensor = BlockTensor::zeros(rows, columns, &MemoryBudget::unlimited(), "test").unwrap();
+        let values: Vec<Vec<IndexValue>> = labels.chars().zip(&functions).map(|(l, space)| values(l, space)).collect();
+        for_each_element(&mut tensor, [rows, columns], |indices, value| {
+            // A conjugate has the position of its function.
+            let indices = indices.iter().zip(&values).zip(&is_conjugate);
+            let indices: Vec<_> = indices.map(|((&i, values), &conjugate)| (values[i], conjugate)).collect();
+            *value = element_without_partners(seed, &indices);
+        });
+        tensor
+    }
+
+    #[test]
+    fn test_sums_without_conjugate_partners() {
+        // As many functions with m as with −m, some of them alone.
+        let (occupied, empty) = (axial_space(&[1, 1, 1]), axial_space(&[1, 2, 1, 0, 1]));
+        let label = |label| (label, if "ijk".contains(label) { &occupied } else { &empty }.clone());
+        let all: Vec<(char, IndexSpace)> = "ijkabef".chars().map(label).collect();
+        let budget = MemoryBudget::unlimited();
+        // With the indices of the target that stand for conjugates, those of `a` that are summed as
+        // conjugates, and the numbers of row indices.
+        for ([target, a, b], external, in_a, n_rows) in [
+            (["ijab", "ijef", "efab"], "ab", "ef", [2, 2, 2]),
+            (["iajb", "iake", "kejb"], "ab", "e", [2, 2, 2]),
+            (["ia", "ke", "ikae"], "a", "k", [1, 1, 2]),
+            (["ijab", "ijae", "be"], "ab", "", [2, 2, 1]),
+            (["ijab", "ijae", "be"], "ab", "e", [1, 3, 0]),
+            (["ijab", "ia", "jb"], "ab", "", [2, 1, 1]),
+        ] {
+            let summed: Vec<char> = a.chars().filter(|&label| b.contains(label)).collect();
+            let in_b: String = summed.iter().filter(|label| !in_a.contains(**label)).collect();
+            let sums = summed.iter().fold(vec![vec![]], |sums: Vec<Vec<IndexValue>>, &label| {
+                let values = values(label, &of_labels(&label.to_string(), &all)[0]);
+                let with = |sum: Vec<IndexValue>| {
+                    let values = values.iter();
+                    values
+                        .map(move |&value| [sum.as_slice(), &[value]].concat())
+                        .collect::<Vec<_>>()
+                };
+                sums.into_iter().flat_map(with).collect()
+            });
+            // Σ a · b for given values of the indices of the target.
+            let direct_sum = |indices: &[IndexValue]| -> f64 {
+                let factor = |seed, labels: &str, conjugates: &str, sum: &[IndexValue]| {
+                    let indices = indices.iter().filter(|(label, ..)| labels.contains(*label));
+                    let indices = indices.chain(sum).map(|&value| {
+                        let is_conjugate = external.contains(value.0) || conjugates.contains(value.0);
+                        (value, is_conjugate)
+                    });
+                    element_without_partners(seed, &indices.collect::<Vec<_>>())
+                };
+                sums.iter()
+                    .map(|sum| factor(1, a, in_a, sum) * factor(2, b, &in_b, sum))
+                    .sum()
+            };
+            // Each factor as it is and with the conjugates of all its functions.
+            let factors = |seed, labels: &str, n_rows, conjugates: &str| -> Vec<(String, bool, BlockTensor)> {
+                let conjugates: String = labels
+                    .chars()
+                    .filter(|&label| external.contains(label) || conjugates.contains(label))
+                    .collect();
+                let others: String = labels.chars().filter(|&label| !conjugates.contains(label)).collect();
+                let orders = permutations(labels).into_iter();
+                orders
+                    .flat_map(|labels| {
+                        [(false, &conjugates), (true, &others)].map(|(conjugated, conjugates)| {
+                            let tensor = tensor_without_partners(seed, &labels, n_rows, &all, conjugates);
+                            (labels.clone(), conjugated, tensor)
+                        })
+                    })
+                    .collect()
+            };
+            let (a_tensors, b_tensors) = (factors(1, a, n_rows[1], in_a), factors(2, b, n_rows[2], &in_b));
+            for labels in permutations(target) {
+                let start = tensor_without_partners(3, &labels, n_rows[0], &all, external);
+                let mut expected = start.try_clone(&budget, "test").unwrap();
+                let spaces: Vec<IndexSpace> = start.spaces().cloned().collect();
+                let functions = of_labels(&labels, &all);
+                let values: Vec<Vec<IndexValue>> = labels
+                    .chars()
+                    .zip(&functions)
+                    .map(|(label, space)| values(label, space))
+                    .collect();
+                for_each_element(
+                    &mut expected,
+                    [&spaces[..n_rows[0]], &spaces[n_rows[0]..]],
+                    |indices, value| {
+                        let indices: Vec<IndexValue> = indices.iter().zip(&values).map(|(&i, values)| values[i]).collect();
+                        *value -= 2.0 * direct_sum(&indices);
+                    },
+                );
+                for (a_labels, a_conjugated, a) in &a_tensors {
+                    for (b_labels, b_conjugated, b) in &b_tensors {
+                        let mut result = start.try_clone(&budget, "test").unwrap();
+                        add_block_contraction(
+                            result.labelled_mut(&labels),
+                            -2.0,
+                            a.labelled(a_labels).conjugated_if(*a_conjugated),
+                            b.labelled(b_labels).conjugated_if(*b_conjugated),
+                            &budget,
+                        )
+                        .unwrap();
+                        assert!(
+                            result.as_slice() == expected.as_slice(),
+                            "{labels} = {a_labels} ({a_conjugated}) * {b_labels} ({b_conjugated}), rows {n_rows:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_permutations_of_conjugates() {
+        let (occupied, empty) = (axial_space(&[1, 1, 1]), axial_space(&[1, 2, 1, 0, 1]));
+        let label = |label| (label, if "ij".contains(label) { &occupied } else { &empty }.clone());
+        let all: Vec<(char, IndexSpace)> = "ijab".chars().map(label).collect();
+        let source = tensor_without_partners(1, "ijab", 2, &all, "ij");
+        for labels in permutations("ijab") {
+            for n_rows in 0..=4 {
+                let mut target = tensor_without_partners(2, &labels, n_rows, &all, "ab");
+                let added = tensor_without_partners(1, &labels, n_rows, &all, "ab");
+                let start = target.as_slice().iter().zip(added.as_slice());
+                let expected: Vec<f64> = start.map(|(x, y)| x - 2.0 * y).collect();
+                add_block_permuted(
+                    target.labelled_mut(&labels),
+                    -2.0,
+                    source.labelled("ijab").conjugated_if(true),
+                );
+                assert!(target.as_slice() == expected, "{labels}, {n_rows}");
             }
         }
     }

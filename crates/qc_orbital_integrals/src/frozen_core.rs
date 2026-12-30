@@ -351,9 +351,20 @@ impl OrbitalSet {
         }
     }
 
+    /// Returns the complex conjugates of these [orbitals over the functions of
+    /// integrals](Self#orbitals-in-tensors), sorted by irrep.
+    ///
+    /// They have the same coefficients and the [inverse](Irrep::inverse) irreps. For a
+    /// [self-conjugate](Self::is_self_conjugate) set the result is the set itself.
+    #[must_use]
+    pub fn conjugated(&self) -> Self {
+        let irreps = self.irreps.iter().map(|irrep| irrep.inverse()).collect();
+        Self { irreps, ..self.clone() }.sorted_by_irrep()
+    }
+
     /// Returns whether the set has the complex conjugate of each orbital, at the same place among
     /// the orbitals of its irrep. For real functions this is always so.
-    pub(crate) fn is_self_conjugate(&self) -> bool {
+    pub fn is_self_conjugate(&self) -> bool {
         let by_irrep = self.by_irrep();
         let n = self.coefficients.nrows();
         let column = |i: usize| &self.coefficients.as_slice()[i * n..][..n];

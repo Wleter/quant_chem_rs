@@ -114,6 +114,19 @@ pub(crate) struct SpinBlock {
 ///
 /// Every block is a [`BlockTensor`], so only the elements allowed by the irreps of the orbitals are
 /// stored.
+///
+/// # Complex orbitals
+///
+/// Orbitals with a definite angular momentum about the axis of a linear molecule are complex, but
+/// all elements are real. In integrals `⟨pq‖rs⟩` the orbitals of the bra are complex conjugates and
+/// those of the ket are not, and the amplitudes `t_ij^ab` are like `⟨ij‖ab⟩`. As real numbers, the
+/// elements are also those with bra and ket exchanged, so here the indices of the bra stand for the
+/// orbitals and those of the ket for their conjugates, whose spaces are
+/// [inverse](IndexSpace::inverse).
+///
+/// In the equations over spin orbitals an index that is summed over always joins an orbital and its
+/// conjugate, after the complex conjugate of one of the factors is taken where that is needed (see
+/// [`SpinSum`]). So the orbitals `m` and `−m` can be different ones, not conjugate to each other.
 #[derive(Debug)]
 pub(crate) struct SpinTensor {
     spaces: Vec<Space>,
@@ -187,8 +200,11 @@ impl SpinTensor {
             if n_beta(bra) != n_beta(ket) || tensor.find(&names, &spins).is_some() {
                 continue;
             }
-            let indices = tensor.storage.iter();
-            let indices: Vec<IndexSpace> = indices.map(|&k| orbitals.get(tensor.spaces[k], spins[k]).clone()).collect();
+            let space = |&k: &usize| {
+                let space = orbitals.get(tensor.spaces[k], spins[k]);
+                if k < rank / 2 { space.clone() } else { space.inverse() }
+            };
+            let indices: Vec<IndexSpace> = tensor.storage.iter().map(space).collect();
             let (rows, columns) = indices.split_at(n_rows);
             let block = BlockTensor::zeros(rows, columns, budget, PURPOSE)?;
             tensor.blocks.push(SpinBlock { spins, tensor: block });
@@ -361,6 +377,11 @@ fn orders(rank: usize, exchanged: impl Fn(usize) -> bool) -> Vec<(f64, Vec<usize
 ///
 /// In blocks where both indices of such a pair have the same spin, the permutations of all terms
 /// are done together at the end, by [`finish`](Self::finish), so that each product is computed once.
+///
+/// If an index is in the bra of a term and in the ket of the sum, or in the bras or the kets of
+/// both factors of a product, all orbitals of a factor are replaced by their
+/// [conjugates](SpinTensor#complex-orbitals). One choice has to fit all indices, as it does in any
+/// equation that holds for complex orbitals. This is checked for real ones too.
 #[derive(Debug)]
 pub(crate) struct SpinSum<'a> {
     labels: Vec<char>,
@@ -409,8 +430,16 @@ impl<'a> SpinSum<'a> {
 
     /// Adds `factor` times `source`, whose indices have the names `labels`, antisymmetrised over
     /// `permuted`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if only some of the indices are on the same side, bra or ket, in both tensors.
     pub(crate) fn add(&mut self, permuted: &str, factor: f64, source: &SpinTensor, labels: &str) {
         let source_labels: Vec<char> = labels.chars().collect();
+        let conjugated = [false, true]
+            .into_iter()
+            .find(|&conjugated| are_joined(&self.labels, &source_labels, conjugated));
+        let conjugated = conjugated.expect("the term is not one of complex orbitals");
         for block in 0..self.tensor.blocks.len() {
             for (weight, labels) in self.permutations(block, permuted) {
                 let target = &self.tensor.blocks[block];
@@ -420,7 +449,8 @@ impl<'a> SpinSum<'a> {
                     .collect();
                 if let Some((sign, view)) = source.find(&source_labels, &spins) {
                     let target = self.tensor.block_mut(block, &labels);
-                    add_block_permuted(target, factor * weight * sign, source.labelled(&view));
+                    let source = source.labelled(&view).conjugated_if(conjugated);
+                    add_block_permuted(target, factor * weight * sign, source);
                 }
             }
         }
@@ -490,6 +520,10 @@ impl<'a> SpinSum<'a> {
     ///
     /// Combinations of spins that give the same product, such as `e` and `f` with the spins `αβ`
     /// and `βα` in `Σ_ef τ_ij^ef ⟨ab‖ef⟩`, are computed once.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no choice of conjugate factors that fits all indices.
     pub(crate) fn add_product(
         &mut self,
         permuted: &str,
@@ -499,6 +533,14 @@ impl<'a> SpinSum<'a> {
     ) -> Result<(), MemoryError> {
         let a_labels: Vec<char> = a_labels.chars().collect();
         let b_labels: Vec<char> = b_labels.chars().collect();
+        let choices = [[false, false], [false, true], [true, false], [true, true]];
+        let conjugated = choices.into_iter().find(|&[a, b]| {
+            are_joined(&self.labels, &a_labels, a)
+                && are_joined(&self.labels, &b_labels, b)
+                // One factor has a summed index in the bra, the other one in the ket.
+                && are_joined(&a_labels, &b_labels, a == b)
+        });
+        let [a_conjugated, b_conjugated] = conjugated.expect("the product is not one of complex orbitals");
         let summed: Vec<char> = a_labels
             .iter()
             .filter(|label| !self.labels.contains(label))
@@ -549,8 +591,8 @@ impl<'a> SpinSum<'a> {
                 add_block_contraction(
                     self.tensor.block_mut(block, &product.labels),
                     product.factor,
-                    a.labelled(&product.a),
-                    b.labelled(&product.b),
+                    a.labelled(&product.a).conjugated_if(a_conjugated),
+                    b.labelled(&product.b).conjugated_if(b_conjugated),
                     self.budget,
                 )?;
             }
@@ -665,6 +707,14 @@ fn antisymmetrize(tensor: &mut BlockTensor, pair: usize) {
             }
         }
     }
+}
+
+/// Returns whether the indices that two tensors share are all on the same side, bra or ket, in
+/// both, or all on different sides if `exchanged`.
+fn are_joined(first: &[char], second: &[char], exchanged: bool) -> bool {
+    first.iter().enumerate().all(|(k, &label)| {
+        position(second, label).is_none_or(|other| ((k < first.len() / 2) == (other < second.len() / 2)) != exchanged)
+    })
 }
 
 /// Returns the position of the first of `labels` for which `is_wanted` returns `true`.
@@ -984,6 +1034,17 @@ pub(crate) mod tests {
             assert!(expected.abs() > 1e-4);
             assert!((a.dot(&b) - expected).abs() < 1e-15);
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "the product is not one of complex orbitals")]
+    fn test_product_that_mixes_bra_and_ket_panics() {
+        // The index a is in the bra of the integrals and in the ket of the sum, i in both bras.
+        let budget = MemoryBudget::unlimited();
+        let integrals = irregular("mbej", &spaces(), 0.3);
+        let singles = irregular("ia", &spaces(), 1.1);
+        let mut sum = SpinSum::new("ijab", &spaces(), &budget).unwrap();
+        let _ = sum.add_product("", 1.0, (&integrals, "iaej"), (&singles, "be"));
     }
 
     #[test]

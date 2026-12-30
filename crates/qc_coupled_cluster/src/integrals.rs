@@ -21,6 +21,7 @@ use qc_utils::memory::{
     MemoryError,
 };
 
+use crate::block_ladder::conjugate_pair_vectors;
 use crate::ladder::OpenShellLadder;
 use crate::spin_tensor::{
     Space,
@@ -34,7 +35,7 @@ use crate::spin_tensor::{
 /// The integrals `⟨pq‖rs⟩` of the CCSD equations, named by the kinds of the orbitals `p`, `q`, `r`
 /// and `s`: `o` for occupied, `v` for empty (virtual) ones.
 ///
-/// Real orbitals give `⟨pq‖rs⟩ = ⟨rs‖pq⟩`, so the integrals with bra and ket exchanged are not
+/// All integrals are real, so `⟨pq‖rs⟩ = ⟨rs‖pq⟩`, and those with bra and ket exchanged are not
 /// stored. Of the large integrals `⟨ef‖mb⟩`, the order with the two empty orbitals first is stored:
 /// the equations sum over these, and such sums are fastest over the first indices.
 #[derive(Debug)]
@@ -75,13 +76,14 @@ impl Integrals {
         let mut classes = IntegralClasses::new(eri, orbitals, budget);
         let vvvv = if let BlockSource::FactorBlocks(factors) = eri {
             // Other integrals need the vectors for the pairs of empty orbitals too.
-            let vv = orbitals.map(|orbitals| TransformedVectors::new(factors, [&orbitals.empty; 2], budget));
+            let vv = orbitals.map(|orbitals| conjugate_pair_vectors(factors, &orbitals.empty, budget));
             let [alpha, beta] = vv;
             let (alpha, beta) = (alpha?, beta?);
             let [alpha_space, beta_space] = &spaces.empty;
             let vvvv = OpenShellLadder::from_vectors([(&alpha, alpha_space), (&beta, beta_space)], budget)?;
             for (spin, vectors) in [(Spin::Alpha, alpha), (Spin::Beta, beta)] {
-                classes.vectors.insert(([Space::Empty; 2], spin), vectors);
+                let pair = classes.pair_sets(([Space::Empty; 2], spin), Conjugated::Second);
+                classes.vectors.insert(pair, vectors);
             }
             vvvv
         } else {
@@ -140,13 +142,28 @@ impl Integrals {
 /// The kinds and the spin of the two orbitals of a pair `pq` in the integrals `(pq|rs)`.
 type OrbitalPair = ([Space; 2], Spin);
 
+/// The orbital of a pair in chemists' notation that is a complex conjugate. The other one is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Conjugated {
+    First,
+    Second,
+}
+
+/// Two sets of orbitals: those of an [`OrbitalPair`], and which of them are replaced by their
+/// conjugates. `None` if the conjugates are in the same sets.
+type PairSets = (OrbitalPair, Option<Conjugated>);
+
 /// Integrals `(pq|rs)` in chemists' notation with certain kinds of orbitals in both pairs.
 ///
 /// At least one orbital of the pair `rs` is occupied, and it is transformed first.
+///
+/// For complex orbitals one orbital of each pair is a conjugate, `s` and either `q` or `p`. If the
+/// conjugate of each orbital is in the same set, with the same coefficients, both cases are the
+/// same integrals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct IntegralClass {
     rs: OrbitalPair,
-    pq: OrbitalPair,
+    pq: PairSets,
 }
 
 /// Computes the integrals of several [classes](IntegralClass), which share parts of the
@@ -155,28 +172,57 @@ struct IntegralClasses<'a> {
     eri: BlockSource<'a>,
     /// The orbitals of spin up and of spin down.
     orbitals: [&'a CorrelatedOrbitals; 2],
+    /// The conjugates of the orbitals of each spin. `None` if they are the same sets.
+    conjugates: [Option<CorrelatedOrbitals>; 2],
     /// Vectors in symmetry blocks that are already transformed to pairs of orbitals.
-    vectors: BTreeMap<OrbitalPair, TransformedVectors>,
+    vectors: BTreeMap<PairSets, TransformedVectors>,
     budget: &'a MemoryBudget,
 }
 
 impl<'a> IntegralClasses<'a> {
     fn new(eri: BlockSource<'a>, orbitals: [&'a CorrelatedOrbitals; 2], budget: &'a MemoryBudget) -> Self {
+        let conjugates = orbitals.map(|CorrelatedOrbitals { occupied, empty }| {
+            let self_conjugate = occupied.is_self_conjugate() && empty.is_self_conjugate();
+            (!self_conjugate).then(|| CorrelatedOrbitals {
+                occupied: occupied.conjugated(),
+                empty: empty.conjugated(),
+            })
+        });
         Self {
             eri,
             orbitals,
+            conjugates,
             vectors: BTreeMap::new(),
             budget,
         }
     }
 
+    /// Returns the sets for a pair of which one orbital is a conjugate.
+    fn pair_sets(&self, pair: OrbitalPair, conjugated: Conjugated) -> PairSets {
+        (pair, self.conjugates[pair.1 as usize].is_some().then_some(conjugated))
+    }
+
     /// Returns the sets of the two orbitals of a pair.
-    fn sets(&self, (spaces, spin): OrbitalPair) -> [&'a OrbitalSet; 2] {
-        spaces.map(|space| orbital_set(self.orbitals[spin as usize], space))
+    fn sets(&self, ((spaces, spin), conjugated): PairSets) -> [&OrbitalSet; 2] {
+        let set = |space, is_conjugated: bool| {
+            let conjugates = self.conjugates[spin as usize].as_ref().filter(|_| is_conjugated);
+            orbital_set(conjugates.unwrap_or(self.orbitals[spin as usize]), space)
+        };
+        [
+            set(spaces[0], conjugated == Some(Conjugated::First)),
+            set(spaces[1], conjugated == Some(Conjugated::Second)),
+        ]
+    }
+
+    /// Returns the sets for the pair `rs` of a class. The integrals from them are over the
+    /// conjugates of these orbitals, so that `s` is the conjugate one.
+    fn rs_sets(&self, class: IntegralClass) -> PairSets {
+        self.pair_sets(class.rs, Conjugated::First)
     }
 
     /// Calls `f` with the integrals of each class, which have the pairs `pq` as rows and `rs` as
-    /// columns. Classes for which a spin has no occupied orbitals can be left out.
+    /// columns. The spaces of the conjugate orbitals are [inverse](IndexSpace::inverse), up to the
+    /// order of the irreps. Classes for which a spin has no occupied orbitals can be left out.
     fn for_each(
         mut self,
         mut classes: Vec<IntegralClass>,
@@ -187,21 +233,22 @@ impl<'a> IntegralClasses<'a> {
             BlockSource::Blocks(eri) => {
                 classes.sort_unstable();
                 for classes in classes.chunk_by(|class, next| class.rs == next.rs) {
-                    let half = BlockHalfTransformed::new(eri, self.sets(classes[0].rs), budget)?;
+                    let half = BlockHalfTransformed::new(eri, self.sets(self.rs_sets(classes[0])), budget)?;
                     for &class in classes {
                         f(class, &half.transform(self.sets(class.pq), budget)?);
                     }
                 }
             }
             BlockSource::FactorBlocks(factors) => {
-                for pair in classes.iter().flat_map(|class| [class.pq, class.rs]) {
+                let pairs: Vec<PairSets> = classes.iter().flat_map(|&class| [class.pq, self.rs_sets(class)]).collect();
+                for pair in pairs {
                     if !self.vectors.contains_key(&pair) {
                         let vectors = TransformedVectors::new(factors, self.sets(pair), budget)?;
                         self.vectors.insert(pair, vectors);
                     }
                 }
                 for class in classes {
-                    let [pq, rs] = [class.pq, class.rs].map(|pair| &self.vectors[&pair]);
+                    let [pq, rs] = [class.pq, self.rs_sets(class)].map(|pair| &self.vectors[&pair]);
                     f(class, &pq.integrals(rs, budget)?);
                 }
             }
@@ -226,8 +273,8 @@ impl<'a> IntegralClasses<'a> {
                                 Space::Occupied => 0..n_occupied * n_occupied,
                                 Space::Empty => n_occupied * n_occupied..n_occupied * (n_occupied + n_empty),
                             };
-                            let [rows, columns] =
-                                [bra, self.sets(class.rs)].map(|sets| sets.map(|set| IndexSpace::from_irreps(&set.irreps)));
+                            let [rows, columns] = [bra, self.sets(self.rs_sets(class))]
+                                .map(|sets| sets.map(|set| IndexSpace::from_irreps(&set.irreps)));
                             let mut integrals = BlockTensor::zeros(&rows, &columns, budget, "transformed integrals")?;
                             of_bra.compute(pairs, integrals.as_mut_slice());
                             f(class, &integrals);
@@ -249,9 +296,16 @@ struct Use {
     names: Vec<char>,
     /// The names of the indices, in the order of the integrals.
     labels: String,
+    /// Whether the complex conjugates of the integrals are added, which are the same numbers for
+    /// the conjugates of all orbitals.
+    conjugated: bool,
 }
 
 /// Adds `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` to `tensors`, given with the names of their indices.
+///
+/// For complex orbitals `(pr|qs)` stands for `(p̄r|q̄s)`, since those of the bra are conjugates.
+/// `tensors` have the numbers for the conjugates of all orbitals, with `r` and `s` as conjugates
+/// (see [`SpinTensor`](SpinTensor#complex-orbitals)).
 ///
 /// In each term, at least one of the two pairs of orbitals must have an occupied one. Integrals in
 /// chemists' notation that occur several times, in different blocks of spins or as both terms of
@@ -276,12 +330,25 @@ fn add_antisymmetrized(tensors: &mut [(&str, &mut SpinTensor)], classes: Integra
                 let [first, other] = pairs;
                 assert_eq!(space(first[0]), Space::Occupied, "integrals over empty orbitals only");
                 let [rs, pq] = [first, other].map(|pair| (pair.map(space), spins[pair[0]]));
+                // The indices of the bra come first. The second orbital of `first` is the conjugate
+                // one in the integrals of a class, and has to be in the ket of the tensor.
+                let is_bra = |k: usize| k < 2;
+                let conjugated = !is_bra(first[0]);
+                let same_side = is_bra(first[0]) == is_bra(other[0]);
+                let mut other = other;
+                let mut pq = classes.pair_sets(pq, if same_side { Conjugated::Second } else { Conjugated::First });
+                if pq.1 == Some(Conjugated::First) && space(other[0]) == space(other[1]) {
+                    // With p and q exchanged, the integrals are those of another class.
+                    other.swap(0, 1);
+                    pq.1 = Some(Conjugated::Second);
+                }
                 uses.entry(IntegralClass { rs, pq }).or_default().push(Use {
                     tensor: index,
                     block,
                     sign,
                     names: names.clone(),
                     labels: other.iter().chain(&first).map(|&k| names[k]).collect(),
+                    conjugated,
                 });
             }
         }
@@ -293,10 +360,11 @@ fn add_antisymmetrized(tensors: &mut [(&str, &mut SpinTensor)], classes: Integra
             sign,
             names,
             labels,
+            conjugated,
         } in &uses[&class]
         {
             let target = tensors[*tensor].1.block_mut(*block, names);
-            add_block_permuted(target, *sign, integrals.labelled(labels));
+            add_block_permuted(target, *sign, integrals.labelled(labels).conjugated_if(*conjugated));
         }
     })
 }

@@ -223,6 +223,7 @@ impl BlockTensor {
             values: &self.values,
             axes: axes(&self.layout, labels),
             layout: &self.layout,
+            conjugated: false,
         }
     }
 
@@ -285,6 +286,27 @@ pub struct LabelledBlocks<'a> {
     pub(crate) values: &'a [f64],
     pub(crate) layout: &'a Layout,
     pub(crate) axes: Vec<Axis>,
+    /// Whether the indices stand for the conjugates of the functions in `layout`.
+    pub(crate) conjugated: bool,
+}
+
+impl LabelledBlocks<'_> {
+    /// Returns the view in which every index stands for the complex conjugates of its functions if
+    /// `conjugated`, and the unchanged one otherwise.
+    ///
+    /// The elements stay the same, because the complex conjugate of a real number is the number
+    /// itself. Every space becomes its [`inverse`](IndexSpace::inverse).
+    ///
+    /// This is needed for a sum over functions that both factors have as functions, or both as
+    /// conjugates, if the conjugate of a function `m` is not the function `−m` of the same index.
+    /// It also saves the search for an order without copies if it is.
+    #[must_use]
+    pub fn conjugated_if(self, conjugated: bool) -> Self {
+        Self {
+            conjugated: self.conjugated != conjugated,
+            ..self
+        }
+    }
 }
 
 /// A borrowed [`BlockTensor`] that can be modified, otherwise like [`LabelledBlocks`]. It is made

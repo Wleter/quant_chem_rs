@@ -51,10 +51,7 @@ use unit_systems::{
     units_converter,
 };
 
-use crate::input::{
-    Method,
-    MethodInput,
-};
+use crate::input::MethodInput;
 use crate::integrals::ComputedIntegrals;
 
 /// The `correlation` section of an input file: how the correlation energy is computed from the
@@ -384,12 +381,10 @@ impl Correlation {
     }
 
     /// Returns whether the method needs integrals over real functions, not over those with an
-    /// angular momentum about the axis of a linear molecule, for a solution of `reference`.
-    pub(crate) fn needs_real_functions(&self, reference: &Method) -> bool {
-        match self.method {
-            MethodSettings::Mp2 => false,
-            MethodSettings::Ccsd { .. } => !matches!(reference, Method::Rhf { .. }),
-        }
+    /// angular momentum about the axis of a linear molecule.
+    pub(crate) fn needs_real_functions(&self) -> bool {
+        let variant = Some(CcsdVariant::RohfRccsd);
+        matches!(self.method, MethodSettings::Ccsd { variant: other, .. } if other == variant)
     }
 
     /// Computes the frozen core of the molecule of `system`, and logs its size beside that of the
