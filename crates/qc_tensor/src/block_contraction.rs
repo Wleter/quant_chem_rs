@@ -65,38 +65,18 @@ pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: La
 fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>) {
     // The indices of `target` as positions in `source`.
     let positions: Vec<usize> = target.axes.iter().map(|axis| position(&source.axes, axis)).collect();
-    let dims: Vec<&[(Irrep, usize)]> = target.layout.spaces().map(IndexSpace::blocks).collect();
-    let target_positions = irrep_positions(&target, &source, &positions);
-    let (mut target_strides, mut source_strides) = (Vec::new(), Vec::new());
-    let (mut target_irreps, mut loops) = (Vec::new(), Vec::new());
-    source.layout.for_each_sub_block(|source_irreps| {
-        target_irreps.clear();
-        target_irreps.extend(positions.iter().map(|&position| source_irreps[position]));
-        if let Some(target_positions) = &target_positions {
-            for (irrep, of_axis) in target_irreps.iter_mut().zip(target_positions) {
-                *irrep = of_axis[*irrep];
-            }
-        }
-        let target_start = target.layout.locate(&target_irreps, &mut target_strides);
-        let source_start = source.layout.locate(source_irreps, &mut source_strides);
-        loops.clear();
-        for (axis, &position) in positions.iter().enumerate() {
-            let dim = dims[axis][target_irreps[axis]].1;
-            if dim != 1 {
-                loops.push(Loop {
-                    dim,
-                    target_stride: target_strides[axis],
-                    source_stride: source_strides[position],
-                });
-            }
-        }
+    let irreps = irrep_positions(&target, &source, &positions);
+    let add = |target_start: usize, source_start: usize, loops: &[Loop]| {
         add_strided(
             &mut target.values[target_start..],
             factor,
             &source.values[source_start..],
-            &loops,
+            loops,
         );
-    });
+    };
+    target
+        .layout
+        .for_each_common_sub_block(source.layout, &positions, irreps.as_deref(), add);
 }
 
 /// Returns for each index of `target` the positions of the irreps of `source` in the space of

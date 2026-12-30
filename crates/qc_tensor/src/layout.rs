@@ -5,6 +5,7 @@ use std::ops::Range;
 use qc_symmetry::Irrep;
 
 use crate::IndexSpace;
+use crate::permutation::Loop;
 
 /// The order of the elements of a [`BlockTensor`](crate::BlockTensor), whose documentation
 /// describes it.
@@ -126,6 +127,62 @@ impl Group {
     }
 }
 
+/// What [`Layout::for_each_common_sub_block`] needs for each of the [`Group::combinations`] of the
+/// rows or of the columns of the source.
+#[derive(Debug)]
+struct CombinationTable {
+    n_indices: usize,
+    /// The number of values of each index and the distance between neighbours in units of rows or
+    /// columns, one combination after the other.
+    loops: Vec<(usize, usize)>,
+    /// What each combination adds to the numbers of those of the rows and of the columns in the
+    /// other layout.
+    numbers: Vec<[usize; 2]>,
+}
+
+impl CombinationTable {
+    /// `weights` has for each index of `group` the factors of the position of its irrep in the
+    /// numbers of the combinations in the other layout, and `irreps` these positions for those in
+    /// `group`, or `None` if they are the same.
+    fn new(group: &Group, weights: &[[usize; 2]], irreps: &[Option<&[usize]>]) -> Self {
+        let (n_indices, n_combinations) = (group.spaces.len(), group.combinations.len());
+        let mut loops = Vec::with_capacity(n_indices * n_combinations);
+        let mut numbers = Vec::with_capacity(n_combinations);
+        let mut current = vec![0; n_indices];
+        for _ in 0..n_combinations {
+            let (mut stride, mut number) = (1, [0; 2]);
+            for (index, (space, &irrep)) in group.spaces.iter().zip(&current).enumerate() {
+                let dim = space.blocks()[irrep].1;
+                loops.push((dim, stride));
+                stride *= dim;
+                let irrep = irreps[index].map_or(irrep, |irreps| irreps[irrep]);
+                for (number, weight) in number.iter_mut().zip(weights[index]) {
+                    *number += weight * irrep;
+                }
+            }
+            numbers.push(number);
+            // The next combination, where the irrep of the first index runs fastest.
+            for (irrep, space) in current.iter_mut().zip(&group.spaces) {
+                *irrep += 1;
+                if *irrep < space.blocks().len() {
+                    break;
+                }
+                *irrep = 0;
+            }
+        }
+        Self {
+            n_indices,
+            loops,
+            numbers,
+        }
+    }
+
+    /// Returns the number of values and the distance between neighbours of each index.
+    fn loops(&self, combination: usize) -> &[(usize, usize)] {
+        &self.loops[combination * self.n_indices..][..self.n_indices]
+    }
+}
+
 impl Layout {
     pub(crate) fn new(rows: Vec<IndexSpace>, columns: Vec<IndexSpace>) -> Self {
         let (rows, columns) = (Group::new(rows), Group::new(columns));
@@ -188,14 +245,82 @@ impl Layout {
         })
     }
 
-    /// Calls `f` with each sub-block of [`sub_blocks`](Self::sub_blocks), without allocating memory
-    /// for each.
-    pub(crate) fn for_each_sub_block(&self, mut f: impl FnMut(&[usize])) {
-        let mut irreps = Vec::with_capacity(self.rows.spaces.len() + self.columns.spaces.len());
-        for combination in self.combinations() {
-            irreps.clear();
-            self.decompose(combination, &mut irreps);
-            f(&irreps);
+    /// Calls `f` for each sub-block of a tensor with the layout `source` and the same sub-block of
+    /// one with this layout, whose indices are those of `source` at `positions`.
+    ///
+    /// The arguments are the positions of the first element in this layout and in `source`, and the
+    /// loops over the indices with more than one value, in the order of this layout.
+    ///
+    /// `irreps` has for each index of this layout the positions of the irreps of `source` in its
+    /// space. `None` means that they are the same.
+    pub(crate) fn for_each_common_sub_block(
+        &self,
+        source: &Self,
+        positions: &[usize],
+        irreps: Option<&[Vec<usize>]>,
+        mut f: impl FnMut(usize, usize, &[Loop]),
+    ) {
+        // The irreps of the rows and of the columns of `source` contribute separately to the
+        // numbers of the combinations in this layout, so these are sums of two table entries.
+        let n_source_rows = source.n_row_indices();
+        let mut weights = vec![[0; 2]; positions.len()];
+        let mut irreps_of = vec![None; positions.len()];
+        let mut n_combinations = [1; 2];
+        for (index, (space, &position)) in self.spaces().zip(positions).enumerate() {
+            let group = usize::from(index >= self.n_row_indices());
+            weights[position][group] = n_combinations[group];
+            n_combinations[group] *= space.blocks().len();
+            irreps_of[position] = irreps.map(|irreps| irreps[index].as_slice());
+        }
+        let rows = CombinationTable::new(&source.rows, &weights[..n_source_rows], &irreps_of[..n_source_rows]);
+        let columns = CombinationTable::new(&source.columns, &weights[n_source_rows..], &irreps_of[n_source_rows..]);
+        let mut matrix_of_rows = vec![None; self.rows.irreps.len()];
+        for matrix in &self.matrices {
+            matrix_of_rows[matrix.groups[0]] = Some(matrix);
+        }
+
+        let mut loops = Vec::with_capacity(positions.len());
+        for source_matrix in &source.matrices {
+            let [row_irrep, column_irrep] = source_matrix.groups;
+            for &column in &source.columns.irreps[column_irrep].combinations {
+                let (column_start, column_loops) = (source.columns.combinations[column].start, columns.loops(column));
+                for &row in &source.rows.irreps[row_irrep].combinations {
+                    let row_loops = rows.loops(row);
+                    let [target_row, target_column] =
+                        [0, 1].map(|group| rows.numbers[row][group] + columns.numbers[column][group]);
+                    let target_row = self.rows.combinations[target_row];
+                    let target_column = self.columns.combinations[target_column];
+                    let matrix = matrix_of_rows[target_row.irrep].expect("both layouts have the same sub-blocks");
+
+                    loops.clear();
+                    let mut target_stride = 1;
+                    for (index, &position) in positions.iter().enumerate() {
+                        if index == self.n_row_indices() {
+                            target_stride = matrix.n_rows;
+                        }
+                        let (dim, source_stride) = match position.checked_sub(n_source_rows) {
+                            None => row_loops[position],
+                            Some(position) => {
+                                let (dim, stride) = column_loops[position];
+                                (dim, stride * source_matrix.n_rows)
+                            }
+                        };
+                        if dim != 1 {
+                            loops.push(Loop {
+                                dim,
+                                target_stride,
+                                source_stride,
+                            });
+                        }
+                        target_stride *= dim;
+                    }
+                    f(
+                        matrix.start + target_row.start + matrix.n_rows * target_column.start,
+                        source_matrix.start + source.rows.combinations[row].start + source_matrix.n_rows * column_start,
+                        &loops,
+                    );
+                }
+            }
         }
     }
 
