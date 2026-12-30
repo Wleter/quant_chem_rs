@@ -1,4 +1,4 @@
-<!-- synced: d8f8267 -->
+<!-- synced: 89c6875 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -88,7 +88,10 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
   `add_block` adds `Cᵀ B C`. Order: functions by irrep, pairs by product of irreps, then by irrep of `p`; rectangles `q` fastest, triangles if both irreps are equal. One irrep = order of `EriTensor`.
   The inversion gives a quartet and its image the same part of every integral that doesn't vanish, so one of them counts twice (`PairImages::quartet_count`, M14.10), at most half of the quartets saved. Pairs whose
   image is cut into other groups have none and count once. No other operation of a linear or planar molecule moves a shell.
-  Storing only `p ≥ q` stays right for `m`, because integrals are without conjugation (D64).
+- `EriBlocks::compute_axial` (M15.2, D64): over `χ_±m = (c ± i s)/√2`, `χ_m` with the index of `c`, `χ_−m` with that of `s` (as `SymmetryLabel::axial_irrep`), everything else shared (`FunctionKind`). The triangle element of `pq`, `rs`
+  is `[pq|r̄s̄]`; only products with `M ≥ 0` (`product <= product.inverse()`, no special case for real functions), `FunctionPairs::position` is `None` for `M < 0`. `PairMap` has `R` (`M = 0`) or `√2 R`, the real part of the product.
+  For `M = 0` the imaginary part vanishes as a function though not by its coefficients, because `c` and `s` have the same radial part. Not used: the kernel still computes products `cs`, which enter nothing; for `M = 0` the pairs
+  `(m_a, −m_b)` and `(−m_a, m_b)` are equal and both stored. Vectors (`EriFactorBlocks`) use `FunctionKind::Real` until M15.7.
 - `EriFactorBlocks`: with an inversion centre, several pairs of groups share adapted pairs. A `PairSet` has all that do (found from the targets of the `PairMap`s, so also if the groups of the two atoms are cut
   differently) and is the unit of candidates, negligible test (largest residual diagonal of the adapted pairs of the set, per product `g`) and fitting batches. Cholesky: candidate sets by the largest diagonal
   over all `g`, `BATCH_COLUMNS` counts all `g`, the smallest pivot is relative to the largest diagonal of each `g`. As a ket for functions of one irrep, a member and its image under the inversion give equal integrals, so
@@ -143,6 +146,7 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   bytes and releases them on drop, one byte short gives `ExceedsBudget`.
 - `EriBlocks` (τ = 0) vs. `EriTensor` transformed with `U`, all elements, below 2e-14 (tested): N2, tilted N2 and CO, H2O (plane, none), cc-pVDZ, both kinds; CO2, tilted HNO, two atoms up to f with groups that have no image, spherical. Zero by symmetry
   exactly. Counts of quartets by hand for two s shells, their sum = all quartets. Documented order; one irrep equals `EriTensor` to 1e-15; screening errors below 4τ on two H2 far apart; budget exact.
+- `compute_axial` on the same systems (10 irreps D∞h, 5 C∞v, 14 with f): vs. `EriTensor` transformed with the complex coefficients, all elements and imaginary parts below 2e-14 (tested); order, triangles, screening as above.
 - `EriFactors::cholesky` vs. `EriTensor` (τ = 0), every element below the threshold: two atoms with s, p, d and general contractions 2.5 and 14 bohr
   apart, 1e-2 to 1e-11; mixed kinds up to g, 1e-3 to 1e-9; repeated functions add no vectors; budget exact.
 - `EriFactorBlocks::cholesky` vs. `EriBlocks` (τ = 0), every element below the threshold, residual diagonals above −0.008 of it (tested −0.1): two atoms up to d, 2.5 and 14 bohr apart (8 irreps, 1e-2 to 1e-10),
@@ -223,6 +227,7 @@ slower (20 and 160 ms), see the todo entry on faer's threads. Not profiled. Poss
 | He2 aug-cc-pVTZ | 17.7 / 18.2 / 11.2 | 4.7 → 0.62 |
 | N2 cc-pVDZ | 12.8 / 13.8 / 8.8 | 0.66 → 0.09 |
 
+`compute_axial` (2026-12-30, same machine, load 5–7), real / axial: He2 12.4–12.8 / 12.4–13.3 ms, 0.625 → 0.300 MB; N2 9.8–10.9 / 10.5–10.6 ms, 0.092 → 0.047 MB.
 He2 and N2 from 2026-12-30, load 3–5 (M14.10); with all quartets their blocks took 19.0 and 14.0 ms. In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
 frame, where they are the standard ones; not done.
 

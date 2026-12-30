@@ -1,4 +1,4 @@
-<!-- synced: feea22b -->
+<!-- synced: 89c6875 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -22,7 +22,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   accepts ASCII aliases (`a'`, `a''`, `sigma_g`, `pi_ux`, `lambda7`; name, then `_` and the rest), `ParseSymmetryLabelError`; used for the
   occupation keys of the input.
 - `irrep` — `Irrep`, the sign changes of real functions (`Λ` odd, y component, u; or a″) as bits, `SymmetryLabel::irrep`, product `*` and `inverse` (D57). Fewer than labels: σg and δgx are the same.
-  `Irrep::axial(m, parity)` for functions `exp(imφ)` (M15.1, D64), made nowhere outside tests and benchmarks yet; order `|m|`, g/u, `m` before `−m`. Irreps of the two kinds must not be mixed (not checked).
+  `Irrep::axial(m, parity)` for functions `exp(imφ)` (M15.1, D64), from labels by `SymmetryLabel::axial_irrep` (x → `+Λ`, y → `−Λ`, others as `irrep`), used by `EriBlocks::compute_axial`; order `|m|`, g/u, `m` before `−m`. Irreps of the two kinds must not be mixed (not checked).
   `inverse` negates `m`, so it is the identity map for real functions only: always use it. Only this type may know that the product is an xor.
 - `input` — `SymmetryInput::{Detect (default), None, Plane(PlaneInput)}`; `{ plane: "xz" }` is the plane
   through atom 1 parallel to a coordinate plane, an error (`NotInPlane`) if another atom is off it.
@@ -59,6 +59,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 
 ## Verification
 
+- `axial_irrep`: labels of all kinds by hand.
 - `Irrep::axial`: selection rule against sums over angles for three functions, `|m| ≤ 3`, g/u; inverse, order.
 - `Irrep`: products of `cos mφ`, `sin mφ` against the labels of their sums, `m ≤ 5`, all parities; zero integrals are tested in `qc_orbital_integrals`.
 - Labels: parse ∘ display = id for all label kinds up to Λ = 12; ASCII aliases for every letter;
