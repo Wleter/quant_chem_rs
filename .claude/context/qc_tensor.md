@@ -1,4 +1,4 @@
-<!-- synced: 1e012e8 -->
+<!-- synced: feea22b -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
@@ -25,14 +25,21 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
 - `Tensor4` and `BlockTensor` are not `Clone` (memory budget).
 - Blocks: only totally symmetric tensors. The indices are divided into rows and columns at any place (`(ij|ab)`, `(d|akc)`, also none), one matrix per irrep of the rows. Orbitals have to be
   sorted by irrep. With one irrep the order is that of `Tensor4`, whatever the division.
-- Nothing here assumes that an irrep is its own inverse (D57): row and column irreps are inverse to each other, and a summed index has inverse spaces in the two factors
-  (`IndexSpace::inverse`). Only tested with real irreps, where the inverse is the irrep itself.
+- Irreps with `m` (M15.1, D64): in a sum `m` meets `−m`; indices are matched by irrep (`has_same_irreps`), so the order of the irreps may differ between tensors. `IndexSpace::inverse` keeps the
+  positions, so it is the space of the conjugates in the same order, no longer ascending.
+  - Trap: a pair `(e, f)` meets `(−e, −f)`, which for a total `m = 0` is another position in the same matrix. Matching only the irreps of the matrices would give wrong numbers silently. `SharedIndices` finds
+    out whether the orders fit (always if at most one shared index has several irreps), `Usage` whether to use a tensor as stored, conjugated or copied, with the fewest copied elements.
+  - Columns with inverse spaces (rows `[v, v]`, columns `[v.inverse(), v.inverse()]`) make all contractions fit without copies. For real functions `inverse()` changes nothing, so always write it.
+  - `Use::Conjugated` relies on elements that don't change under `m → −m` of all indices (a documented, unchecked requirement): a transposed factor sums over the other kind of functions.
+  - For D68 (different orbitals for `±m`): a tensor of real numbers keeps its elements if functions and conjugates are exchanged in all its indices, so `Conjugated` stays right with `S` and `S.inverse()` as the spaces
+    of functions and conjugates. But the orbital `−m` is then not the conjugate of `m`, and matching by irreps would take it for that. `IndexSpace` needs a mark for it, in M15.8.
 - A sum over one index of a tensor divided into pairs needs copies if more than two indices have several irreps. For the first index of a large tensor choose the division `(d|akc)`.
 
 ## Verification
 
 - All orders of all indices of all three tensors against direct sums, exact with small integers, for sums over 0 to 4 indices; all orders of `add_permuted` with dimensions
   around the tile size; number of copies through the memory budget.
+- Irreps with `m`: conjugation-symmetric tensors against direct sums, exact, all orders of the indices, three orders of the irreps, sums over 0, 1, 2 and 4 indices, spaces with only `+m`; no copies with inverse columns.
 - Blocks: against the dense functions, exact, for all orders with 1, 2, 4 and 8 irreps, irreps without values and several divisions; stored order against the documented one.
 
 ## Performance
@@ -47,6 +54,16 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
 | `id,dakc`, pairs | 0.72 → 2.0 ms (0.33 → 0.68 in another run) | 107 → 172 µs | 1.3 → 0.93 ms |
 | `id,dakc`, divided `(d\|akc)` | 1.1 → 0.13 ms | 89 → 35 µs | 1.3 → 0.27 ms |
 | `iajc,bc` | 121 → 33 µs | 26 → 29 µs | 0.49 → 0.38 ms |
+
+Parities → `m` (`axial`), M15.1, 2026-12-30, load 6–8, µs, columns inverse:
+
+| | ladder | ring | ring, three copies | `id,dakc` divided | `iajc,bc` | permutation |
+|---|---|---|---|---|---|---|
+| He2 aug-cc-pVTZ | 66 → 42 | 4.9 → 4.1 | 32 → 42 | 18 → 19 | 20 → 22 | 6.5 → 7.8 |
+| N2 cc-pVTZ | 517 → 240 | 62 → 35 | 462 → 418 | 220 → 205 | 292 → 264 | 126 → 109 |
+
+The analysis of the orders (`SharedIndices`) takes about 0.9 µs per contraction, 20 % of the He2 ring, so it is skipped if all orders fit as stored, always so for real functions: no slower than d8f8267.
+With `m` it is not skipped if a factor is used transposed. Copies gain little or lose with many small blocks: avoid them in the equations.
 
 Dense tensors:
 

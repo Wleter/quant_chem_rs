@@ -118,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), next, not started; before M12 |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increment 1 of 10 done; before M12 |
 
 ---
 
@@ -141,7 +141,7 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
    Verification: He2 or Ar2 interaction energies vs. literature.
 
 ### M15 Symmetry blocks by `m` for linear molecules (F18) — agreed 2026-12-30; D57 B, D64–D68
-Next milestone (author), before M12. Not started.
+Current milestone (author), before M12.
 - **Goal:** the same energies for linear molecules with smaller blocks than the parities of M14, for exact integrals, vectors, MP2 and all CCSD codes; exact `Λ` in the amplitudes. Planar molecules and those
   without symmetry keep their blocks, by the same code with `m = 0`. New input only for D66. Left out: `Ω`, general groups, (T).
 - **Idea (D64):** `χ_±m = (c_m ± i s_m)/√2` from the cosine and sine type functions, `χ_0` real, so `χ_m* = χ_−m`. All tensors are without conjugation, `[pq|rs] = ∫∫ p q r s / r₁₂`, amplitudes likewise. They are the present
@@ -158,7 +158,7 @@ Next milestone (author), before M12. Not started.
   | CO aug-cc-pVTZ | 4 → 7 | 2.43 | 2.99 | 1.92 | 3.04 | 2.89 |
 - **Shared and changed:**
   - `Irrep`: `m` beside the signs (then only g/u); products add `m`, `inverse` negates it. Order by `|m|`, so that the identity stays first. `SymmetryLabel::irrep` of a real function stays; `πux` alone has no `m`.
-  - `qc_tensor`: a summed block is matched with that of the inverse irrep, not with the one at the same position (`check_space`, `IndexSpace::inverse`). Orbitals of `m` and `−m` have to be in the same order.
+  - `qc_tensor`: a summed block is matched with that of the inverse irrep, not with the one at the same position (done; for pairs the order within a matrix matters too, `qc_tensor.md`). Orbitals of `m` and `−m` have to be in the same order.
   - `EriBlocks`, `EriFactorBlocks`: same kernel and packing `p ≥ q`. A product `χ_p χ_q` with `M ≠ 0` has a real part `R` (from `cc` and `ss`) and an imaginary one `I` (`cs`, `sc`), and `(R|R') = (I|I')`, so
     `[pq|r̄s̄] = 2 (R|R')`: `PairMap` needs only `R`, with factors `√2` (`M = 0`: `R` is all, factor 1). Triangles for `M ≥ 0` between pairs `pq` and the conjugates of `rs`. The counts of M14.10 stay valid.
   - `BlockJk`, `FactorizedBlockJk`: SCF matrices stay real, the block of `±m` is that of the x functions. Densities without axial symmetry (stability analysis) are split into the parts even and odd under the reflection; each is
@@ -171,7 +171,7 @@ Next milestone (author), before M12. Not started.
 - **Verification:** against `EriTensor` transformed, plane and no symmetry (1e-10 Eₕ, Cholesky within its threshold, D62), PySCF (1e-9); tilted molecules, both kinds of functions, ³Σ⁻ states with a half-filled pair (O2).
   Benchmarks He2, N2, CO, in small and large basis sets; He–H2 and water must not get slower.
 - **Increments** (calculations switch from parities to `m` for a method when it is finished, as in M14):
-  1. [ ] `Irrep` with `m`; conjugate blocks in the contractions of `qc_tensor`.
+  1. [x] `Irrep` with `m`; conjugate blocks in the contractions of `qc_tensor`. Tensors over orbitals: columns with `IndexSpace::inverse`, else pairs don't fit without copies (`qc_tensor.md`). (done: feea22b)
   2. [ ] `EriBlocks` over `χ_m`.
   3. [ ] J/K from them, any symmetric density.
   4. [ ] Orbitals with `m`, frozen core, transformation to orbitals.

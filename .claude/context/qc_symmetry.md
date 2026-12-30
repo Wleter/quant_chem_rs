@@ -1,4 +1,4 @@
-<!-- synced: 125f794 -->
+<!-- synced: feea22b -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -22,7 +22,8 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
   accepts ASCII aliases (`a'`, `a''`, `sigma_g`, `pi_ux`, `lambda7`; name, then `_` and the rest), `ParseSymmetryLabelError`; used for the
   occupation keys of the input.
 - `irrep` — `Irrep`, the sign changes of real functions (`Λ` odd, y component, u; or a″) as bits, `SymmetryLabel::irrep`, product `*` and `inverse` (D57). Fewer than labels: σg and δgx are the same.
-  `inverse` is the identity map now, but use it: with `m` of complex orbitals it won't be. Only this type may know that the product is an xor.
+  `Irrep::axial(m, parity)` for functions `exp(imφ)` (M15.1, D64), made nowhere outside tests and benchmarks yet; order `|m|`, g/u, `m` before `−m`. Irreps of the two kinds must not be mixed (not checked).
+  `inverse` negates `m`, so it is the identity map for real functions only: always use it. Only this type may know that the product is an xor.
 - `input` — `SymmetryInput::{Detect (default), None, Plane(PlaneInput)}`; `{ plane: "xz" }` is the plane
   through atom 1 parallel to a coordinate plane, an error (`NotInPlane`) if another atom is off it.
   `choice_by_type` keeps the paths of schema violations (text or object).
@@ -58,6 +59,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 
 ## Verification
 
+- `Irrep::axial`: selection rule against sums over angles for three functions, `|m| ≤ 3`, g/u; inverse, order.
 - `Irrep`: products of `cos mφ`, `sin mφ` against the labels of their sums, `m ≤ 5`, all parities; zero integrals are tested in `qc_orbital_integrals`.
 - Labels: parse ∘ display = id for all label kinds up to Λ = 12; ASCII aliases for every letter;
   rejected forms (`σx`, `Λ1`, `Λ07`, `σ_g`, `sigmag`, `pix`, `Sigma_g`, trailing text). `SymmetryInput`: water STO-3G detect → planar, none; enum error.
