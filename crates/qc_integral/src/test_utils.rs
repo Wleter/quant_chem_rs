@@ -84,3 +84,20 @@ impl EriTensorSystem {
         self.shells.iter().map(ShellData::shell).collect()
     }
 }
+
+/// Along z. Like the other molecules here, with positions in bohr for
+/// `qc_basis::test_utils::molecule`.
+pub(crate) const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
+/// Off the origin and along (1, 2, 2).
+pub(crate) const N2_TILTED: [(&str, [f64; 3]); 2] = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
+pub(crate) const CO2: [(&str, [f64; 3]); 3] = [("O", [0.0, 0.0, -2.2]), ("C", [0.0; 3]), ("O", [0.0, 0.0, 2.2])];
+pub(crate) const CO_TILTED: [(&str, [f64; 3]); 2] = [("C", [0.4, -0.7, 0.2]), ("O", [1.1, 0.7, 1.6])];
+/// In the plane x = 0.
+pub(crate) const H2O: [(&str, [f64; 3]); 3] = [
+    ("O", [0.0, 0.0, 0.2217]),
+    ("H", [0.0, 1.4309, -0.8867]),
+    ("H", [0.0, -1.4309, -0.8867]),
+];
+/// In no coordinate plane.
+pub(crate) const HNO_TILTED: [(&str, [f64; 3]); 3] =
+    [("H", [1.5, 1.2, 0.3]), ("N", [0.0, 0.0, 0.0]), ("O", [-0.6, 0.9, 2.0])];

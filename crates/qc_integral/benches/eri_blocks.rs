@@ -1,5 +1,7 @@
 //! `EriBlocks::compute` with the symmetry of small molecules (`blocks`) beside
-//! `EriTensor::compute` (`plain`), both with the default screening.
+//! `EriTensor::compute` (`plain`), both with the default screening. The same for the vectors of
+//! `EriFactorBlocks` and `EriFactors`: `cholesky` with the default threshold, `fitting` with the
+//! generated auxiliary basis (AutoAux). Their numbers and memory are printed.
 //!
 //! Run with `cargo bench -p qc_integral --bench eri_blocks`.
 
@@ -11,6 +13,7 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
+use qc_basis::BasisSet;
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
     ao_basis,
@@ -18,6 +21,8 @@ use qc_basis::test_utils::{
 };
 use qc_integral::{
     EriBlocks,
+    EriFactorBlocks,
+    EriFactors,
     EriTensor,
 };
 use qc_shell::ShellKind;
@@ -85,5 +90,55 @@ fn bench_eri_blocks(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, bench_eri_blocks);
+/// Water, without symmetry in this benchmark.
+const WATER: System = (
+    "H2O_cc-pVDZ",
+    &[
+        ("O", [0.0, 0.0, 0.2217]),
+        ("H", [0.0, 1.4309, -0.8867]),
+        ("H", [0.0, -1.4309, -0.8867]),
+    ],
+    CC_PVDZ_HCNO,
+);
+
+fn bench_eri_factor_blocks(c: &mut Criterion) {
+    const THRESHOLD: f64 = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
+    let budget = MemoryBudget::unlimited();
+    let print = |name: &str, kind: &str, n_vectors: usize| {
+        println!("{name} {kind}: {n_vectors} vectors, {:.3} MB", budget.used() as f64 / 1e6);
+    };
+    for (name, atoms, basis_set) in SYSTEMS.into_iter().chain([WATER]) {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
+        let generated = BasisSet::from_bse_json(basis_set).unwrap().autoaux();
+        let auxiliary = generated.ao_basis(&molecule).unwrap();
+        let mut group = c.benchmark_group(name);
+        group
+            .sample_size(10)
+            .warm_up_time(Duration::from_millis(200))
+            .measurement_time(Duration::from_secs(1));
+
+        let cholesky = || EriFactors::cholesky(black_box(&basis), THRESHOLD, &budget).unwrap();
+        let fitting = || EriFactors::density_fitting(black_box(&basis), &auxiliary, &budget).unwrap();
+        print(name, "cholesky/plain", cholesky().n_vectors());
+        print(name, "fitting/plain", fitting().n_vectors());
+        group.bench_function("cholesky/plain", |bencher| bencher.iter(cholesky));
+        group.bench_function("fitting/plain", |bencher| bencher.iter(fitting));
+        for (kind, symmetry) in [("one_block", Symmetry::None), ("blocks", Symmetry::detect(&molecule, &basis))] {
+            if name == WATER.0 && kind == "blocks" {
+                continue;
+            }
+            let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
+            let cholesky = || EriFactorBlocks::cholesky(black_box(&adapted), THRESHOLD, &budget).unwrap();
+            let fitting = || EriFactorBlocks::density_fitting(black_box(&adapted), &auxiliary, &budget).unwrap();
+            print(name, &format!("cholesky/{kind}"), cholesky().n_vectors());
+            print(name, &format!("fitting/{kind}"), fitting().n_vectors());
+            group.bench_function(format!("cholesky/{kind}"), |bencher| bencher.iter(cholesky));
+            group.bench_function(format!("fitting/{kind}"), |bencher| bencher.iter(fitting));
+        }
+        group.finish();
+    }
+}
+
+criterion_group!(benches, bench_eri_blocks, bench_eri_factor_blocks);
 criterion_main!(benches);

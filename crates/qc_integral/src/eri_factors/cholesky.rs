@@ -25,20 +25,20 @@ use crate::screened_pairs::{
 ///
 /// The error of a neglected integral grows in the later steps by up to `1/√SPAN`, so it stays
 /// below the threshold.
-const SCREENING_FACTOR: f64 = 1e-2;
+pub(crate) const SCREENING_FACTOR: f64 = 1e-2;
 
 /// Smallest accepted pivot, relative to the largest diagonal element at the start of a batch.
 ///
 /// Each shell pair with a pivot costs the integrals with all other pairs. Smaller values take more
 /// pivots from the same shell pairs, but these are further from the best ones, which gives more
 /// vectors: 1 % more than with `1e-2` for three water molecules in cc-pVDZ.
-const SPAN: f64 = 1e-3;
+pub(crate) const SPAN: f64 = 1e-3;
 
 /// Number of columns after which no further shell pair is added to a batch.
-const BATCH_COLUMNS: usize = 64;
+pub(crate) const BATCH_COLUMNS: usize = 64;
 
 /// What the budget is asked for.
-const PURPOSE: &str = "Cholesky vectors of the electron-repulsion integrals";
+pub(crate) const PURPOSE: &str = "Cholesky vectors of the electron-repulsion integrals";
 
 /// Returns the Cholesky vectors over the packed function pairs of `basis`, one after another, that
 /// leave every diagonal element with an error below `threshold`.
@@ -199,7 +199,7 @@ fn integral_columns(
 
 /// Subtracts `Σ_P L_ij,P L_kl,P` with the `vectors` `L_P` from `residual`, whose columns belong to
 /// the function pairs `kl` with the rows `columns`.
-fn subtract_vectors(residual: &mut Matrix, vectors: &[f64], columns: &[usize]) {
+pub(crate) fn subtract_vectors(residual: &mut Matrix, vectors: &[f64], columns: &[usize]) {
     let n_rows = residual.nrows();
     let vectors = MatrixRef::from_column_major_slice(vectors, n_rows, vectors.len() / n_rows);
     let at_columns = Matrix::from_fn(vectors.ncols(), columns.len(), |p, c| vectors[(columns[c], p)]);
@@ -209,7 +209,7 @@ fn subtract_vectors(residual: &mut Matrix, vectors: &[f64], columns: &[usize]) {
 /// Decomposes the `residual` columns, which belong to the rows `columns`, as long as there is a
 /// pivot of at least `smallest_pivot` among them. Returns the new vectors one after another and
 /// subtracts their squares from `diagonal`.
-fn factorise(mut residual: Matrix, columns: &[usize], diagonal: &mut [f64], smallest_pivot: f64) -> Vec<f64> {
+pub(crate) fn factorise(mut residual: Matrix, columns: &[usize], diagonal: &mut [f64], smallest_pivot: f64) -> Vec<f64> {
     let n_rows = residual.nrows();
     let mut open: Vec<usize> = (0..columns.len()).collect();
     let mut vectors = Vec::new();

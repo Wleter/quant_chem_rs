@@ -10,8 +10,8 @@ use qc_utils::memory::{
 
 use crate::eri_tensor::triangle_len;
 
-mod cholesky;
-mod density_fitting;
+pub(crate) mod cholesky;
+pub(crate) mod density_fitting;
 
 pub use density_fitting::DensityFittingError;
 
@@ -231,7 +231,7 @@ impl<'a> EriFactors<'a> {
 }
 
 #[cfg(test)]
-mod test_utils {
+pub(crate) mod test_utils {
     use qc_matrix::Matrix;
     use qc_shell::{
         Shell,
@@ -242,13 +242,13 @@ mod test_utils {
     use crate::EriTensor;
     use crate::eri_tensor::symmetric_index;
 
-    pub(super) fn shell(center: [f64; 3], l: usize, exponents: &[f64], coefficients: &[f64]) -> Shell {
+    pub(crate) fn shell(center: [f64; 3], l: usize, exponents: &[f64], coefficients: &[f64]) -> Shell {
         Shell::new(center, l, ShellKind::Spherical, exponents.to_vec(), coefficients.to_vec()).unwrap()
     }
 
     /// Two atoms with general contractions, polarisation and diffuse functions, `distance` bohr
     /// apart.
-    pub(super) fn diatomic(distance: f64) -> AoBasis {
+    pub(crate) fn diatomic(distance: f64) -> AoBasis {
         [[0.0; 3], [0.3, 0.0, distance]]
             .into_iter()
             .flat_map(|center| {
@@ -261,6 +261,15 @@ mod test_utils {
                     shell(center, 2, &[0.9], &[1.0]),
                 ]
             })
+            .collect()
+    }
+
+    /// Even-tempered Cartesian shells up to d on the atoms of [`diatomic`], `n` exponents each.
+    pub(crate) fn even_tempered(distance: f64, n: i32) -> AoBasis {
+        [[0.0; 3], [0.3, 0.0, distance]]
+            .into_iter()
+            .flat_map(|center| (0..=2).flat_map(move |l| (0..n).map(move |k| (center, l, 0.15 * 2.5_f64.powi(k)))))
+            .map(|(center, l, exponent)| Shell::new(center, l, ShellKind::Cartesian, vec![exponent], vec![1.0]).unwrap())
             .collect()
     }
 

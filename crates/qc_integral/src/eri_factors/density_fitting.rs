@@ -37,7 +37,11 @@ use crate::shell_pair::ShellPair;
 /// basis sets are larger, e.g. at least 1e-6 for water in def2-universal-jkfit.
 const LINEAR_DEPENDENCE_THRESHOLD: f64 = 1e-10;
 
-/// Error returned by [`EriFactors::density_fitting`](crate::EriFactors::density_fitting).
+/// What the budget is asked for.
+pub(crate) const PURPOSE: &str = "density-fitting vectors";
+
+/// Error returned by [`EriFactors::density_fitting`](crate::EriFactors::density_fitting) and
+/// [`EriFactorBlocks::density_fitting`](crate::EriFactorBlocks::density_fitting).
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum DensityFittingError {
     /// The vectors don't fit in the memory budget or can't be allocated.
@@ -68,7 +72,7 @@ pub(super) fn fit(
     let n_rows = triangle_len(basis.n_functions());
     let n_vectors = transformation.ncols();
     let len = n_rows.saturating_mul(n_vectors);
-    let (mut vectors, reservation) = budget.filled_vec(len, 0.0, "density-fitting vectors")?;
+    let (mut vectors, reservation) = budget.filled_vec(len, 0.0, PURPOSE)?;
 
     let pairs = ScreenedPairs::new(basis, PRIMITIVE_THRESHOLD_FACTOR * THRESHOLD);
     let pairs = pairs.pairs();
@@ -100,7 +104,7 @@ pub(super) fn fit(
 /// Each one is treated as its product with the constant function 1, so `(ij|Q)` and `(P|Q)` are
 /// four-centre integrals of the [`EriKernel`].
 #[derive(Debug)]
-struct AuxiliaryIntegrals {
+pub(crate) struct AuxiliaryIntegrals {
     kernel: EriKernel,
     /// The groups of auxiliary functions, each with the index of its first function.
     groups: Vec<(usize, ShellPair)>,
@@ -110,23 +114,29 @@ struct AuxiliaryIntegrals {
 impl AuxiliaryIntegrals {
     /// Prepares the functions of `auxiliary` for integrals with products of functions of `basis`.
     fn new(basis: &AoBasis, auxiliary: &AoBasis) -> Self {
-        let max_l = |basis: &AoBasis| basis.shells().iter().map(|shell| shell.l()).max().unwrap_or(0);
-        let groups = ShellGroup::split(auxiliary.shells());
+        Self::from_groups(basis, &ShellGroup::split(auxiliary.shells()))
+    }
+
+    /// Prepares the functions of `groups`, numbered one group after the other, for integrals with
+    /// products of functions of `basis`.
+    pub(crate) fn from_groups(basis: &AoBasis, groups: &[ShellGroup]) -> Self {
+        let max_l = basis.shells().iter().map(|shell| shell.l()).max().unwrap_or(0);
+        let max_auxiliary_l = groups.iter().map(ShellGroup::l).max().unwrap_or(0);
         let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
         Self {
-            kernel: EriKernel::new(max_l(auxiliary).max(2 * max_l(basis))),
+            kernel: EriKernel::new(max_auxiliary_l.max(2 * max_l)),
             groups: offsets
                 .into_iter()
-                .zip(&groups)
+                .zip(groups)
                 .map(|(offset, group)| (offset, ShellPair::new(group, &ShellGroup::one(group.center()))))
                 .collect(),
-            n_functions: auxiliary.n_functions(),
+            n_functions: groups.iter().map(ShellGroup::n_functions).sum(),
         }
     }
 
     /// Calls `store(position, q, value)` for the integral of every product in `pair`, at `position`
     /// in it, with every auxiliary function `q`.
-    fn for_each(&mut self, pair: &ShellPair, mut store: impl FnMut(usize, usize, f64)) {
+    pub(crate) fn for_each(&mut self, pair: &ShellPair, mut store: impl FnMut(usize, usize, f64)) {
         let n_products = pair.n_functions();
         for (start, group) in &self.groups {
             let n_group = group.n_functions();
@@ -149,7 +159,7 @@ impl AuxiliaryIntegrals {
     }
 
     /// Returns the matrix `(P|Q)`.
-    fn metric(&mut self) -> Matrix {
+    pub(crate) fn metric(&mut self) -> Matrix {
         let mut metric = Matrix::zeros(self.n_functions, self.n_functions);
         for (i, (p_start, p)) in self.groups.iter().enumerate() {
             for (q_start, q) in &self.groups[..=i] {
@@ -171,7 +181,7 @@ impl AuxiliaryIntegrals {
 ///
 /// Eigenvectors with eigenvalues below [`LINEAR_DEPENDENCE_THRESHOLD`] are left out. They are the
 /// combinations of auxiliary functions that nearly vanish.
-fn inverse_square_root(metric: &Matrix) -> Result<Matrix, EigenError> {
+pub(crate) fn inverse_square_root(metric: &Matrix) -> Result<Matrix, EigenError> {
     let n = metric.nrows();
     let scale: Vec<f64> = (0..n).map(|p| metric[(p, p)].sqrt().recip()).collect();
     let scaled = Matrix::from_fn(n, n, |p, q| scale[p] * metric[(p, q)] * scale[q]);
@@ -206,6 +216,7 @@ mod tests {
     use crate::eri_factors::test_utils::{
         diatomic,
         errors,
+        even_tempered,
         shell,
     };
     use crate::test_utils::ShellData;
@@ -239,15 +250,6 @@ mod tests {
 
     fn integrals(factors: &EriFactors<'_>) -> Matrix {
         factors.vectors() * factors.vectors().transpose()
-    }
-
-    /// Even-tempered Cartesian shells up to d on the atoms of [`diatomic`], `n` exponents each.
-    fn even_tempered(distance: f64, n: i32) -> AoBasis {
-        [[0.0; 3], [0.3, 0.0, distance]]
-            .into_iter()
-            .flat_map(|center| (0..=2).flat_map(move |l| (0..n).map(move |k| (center, l, 0.15 * 2.5_f64.powi(k)))))
-            .map(|(center, l, exponent)| Shell::new(center, l, ShellKind::Cartesian, vec![exponent], vec![1.0]).unwrap())
-            .collect()
     }
 
     #[test]

@@ -5,7 +5,6 @@ use qc_symmetry::{
     Irrep,
     SymmetryAdaptedBasis,
 };
-use qc_tensor::IndexSpace;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -17,11 +16,13 @@ use crate::eri_tensor::{
     symmetric_index,
     triangle_len,
 };
-use crate::screened_pairs::{
-    ScreenedPair,
-    ScreenedPairs,
+use crate::screened_pairs::ScreenedPairs;
+use crate::symmetry_pairs::{
+    FunctionPairs,
+    PairBlock,
+    PairMap,
+    adapted_groups,
 };
-use crate::shell_group::ShellGroup;
 
 /// The electron-repulsion integrals `(pq|rs)` (chemists' notation) over the functions of a
 /// [`SymmetryAdaptedBasis`], without those that vanish by symmetry.
@@ -34,9 +35,10 @@ use crate::shell_group::ShellGroup;
 /// # Order of the elements
 ///
 /// The functions are sorted by their irreps, keeping the order of the adapted basis within an irrep
-/// (see [`IndexSpace::from_irreps`]). Only pairs `pq` with `p ≥ q` in this order are stored, sorted
-/// by the product of their irreps, then by the irrep of `p`. Those with the same irreps of `p` and
-/// `q` follow each other with `q` running fastest, up to `p` if both irreps are the same.
+/// (see [`IndexSpace::from_irreps`](qc_tensor::IndexSpace::from_irreps)). Only pairs `pq` with
+/// `p ≥ q` in this order are stored, sorted by the product of their irreps, then by the irrep of
+/// `p`. Those with the same irreps of `p` and `q` follow each other with `q` running fastest, up to
+/// `p` if both irreps are the same.
 ///
 /// The integrals between the pairs with the same product are the lower triangle of a symmetric
 /// matrix, one row after the other. The triangles of the products follow each other in
@@ -211,195 +213,6 @@ pub struct EriTriangle<'a> {
     pub values: &'a [f64],
 }
 
-/// The pairs `pq` of functions with given irreps, consecutive in an [`EriTriangle`].
-///
-/// `q` runs fastest, over all functions of its irrep, or only up to `p` if both irreps are the
-/// same.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PairBlock {
-    /// The index of the irrep of `p` in [`EriBlocks::irreps`].
-    pub p: usize,
-    /// The index of the irrep of `q`, at most that of `p`.
-    pub q: usize,
-    /// The index of the first pair within the triangle.
-    pub start: usize,
-}
-
-/// Returns the groups of shells with the functions that [`SymmetryAdaptedBasis::shell_functions`]
-/// has for them.
-fn adapted_groups(adapted: &SymmetryAdaptedBasis<'_>) -> Vec<ShellGroup> {
-    let mut shell = 0;
-    ShellGroup::split(adapted.basis().shells())
-        .into_iter()
-        .map(|group| {
-            // The shells of a group have the same angular momentum and kind, so also the same
-            // functions.
-            let functions = adapted.shell_functions(shell);
-            shell += group.contractions().len();
-            group.with_functions(functions)
-        })
-        .collect()
-}
-
-/// The pairs of symmetry-adapted functions in the order in which integrals are stored.
-#[derive(Debug)]
-struct FunctionPairs {
-    /// The position of each adapted function: the index of its irrep in the space of all functions,
-    /// and its index within the irrep.
-    functions: Vec<[usize; 2]>,
-    /// The irreps with the indices of their adapted functions.
-    irreps: Vec<(Irrep, Vec<usize>)>,
-    /// For the irreps of `p` and `q`, `p`'s being the later one, the position of the first pair.
-    starts: Vec<Vec<PairPosition>>,
-    /// The pairs of irreps for each product of irreps.
-    blocks: Vec<Vec<PairBlock>>,
-    /// The number of pairs for each product of irreps.
-    n_pairs: Vec<usize>,
-}
-
-/// Where a pair of functions is stored.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct PairPosition {
-    /// The index of the product of the irreps.
-    product: usize,
-    /// The index among the pairs with the same product.
-    index: usize,
-}
-
-impl FunctionPairs {
-    fn new(adapted: &SymmetryAdaptedBasis<'_>) -> Self {
-        let blocks = adapted.blocks().iter();
-        let irreps: Vec<Irrep> = blocks
-            .flat_map(|block| block.functions().map(|_| block.label().irrep()))
-            .collect();
-        let space = IndexSpace::from_irreps(&irreps);
-        let mut members: Vec<(Irrep, Vec<usize>)> = space
-            .blocks()
-            .iter()
-            .map(|&(irrep, dim)| (irrep, Vec::with_capacity(dim)))
-            .collect();
-        let functions = irreps
-            .iter()
-            .enumerate()
-            .map(|(function, irrep)| {
-                let block = members.iter().position(|(other, _)| other == irrep);
-                let block = block.expect("the space has all irreps");
-                let functions = &mut members[block].1;
-                functions.push(function);
-                [block, functions.len() - 1]
-            })
-            .collect();
-
-        let mut products: Vec<Irrep> = Vec::new();
-        for &(p, _) in space.blocks() {
-            products.extend(space.blocks().iter().map(|&(q, _)| p * q));
-        }
-        products.sort_unstable();
-        products.dedup();
-        let product_index = |irrep: Irrep| products.binary_search(&irrep).expect("a product of two irreps");
-        let mut n_pairs = vec![0; products.len()];
-        let mut blocks = vec![Vec::new(); products.len()];
-        let mut starts = Vec::new();
-        for (p, &(irrep_p, n_p)) in space.blocks().iter().enumerate() {
-            let row = space.blocks()[..=p].iter().enumerate().map(|(q, &(irrep_q, n_q))| {
-                let product = product_index(irrep_p * irrep_q);
-                let index = n_pairs[product];
-                blocks[product].push(PairBlock { p, q, start: index });
-                n_pairs[product] += if p == q { triangle_len(n_p) } else { n_p * n_q };
-                PairPosition { product, index }
-            });
-            starts.push(row.collect());
-        }
-        Self {
-            functions,
-            irreps: members,
-            starts,
-            blocks,
-            n_pairs,
-        }
-    }
-
-    /// Returns the position of the pair of the adapted functions `p` and `q` in either order.
-    fn position(&self, p: usize, q: usize) -> PairPosition {
-        let (p, q) = (self.functions[p], self.functions[q]);
-        let ([block_p, p], [block_q, q]) = if p >= q { (p, q) } else { (q, p) };
-        let start = self.starts[block_p][block_q];
-        let index = if block_p == block_q {
-            symmetric_index(p, q)
-        } else {
-            p * self.irreps[block_q].1.len() + q
-        };
-        PairPosition {
-            product: start.product,
-            index: start.index + index,
-        }
-    }
-
-    /// Returns whether the adapted function `p` comes before `q` in the order of the storage.
-    fn is_before(&self, p: usize, q: usize) -> bool {
-        self.functions[p] < self.functions[q]
-    }
-}
-
-/// How the products of the functions of a pair of shell groups enter those of the adapted
-/// functions, for each product of irreps.
-#[derive(Debug)]
-struct PairMap {
-    entries: Vec<Vec<PairEntry>>,
-    n_functions: usize,
-}
-
-/// One product of adapted functions that contains a product of shell functions.
-#[derive(Clone, Copy, Debug)]
-struct PairEntry {
-    /// The index of the product of the shell functions in the integrals of the kernel.
-    source: usize,
-    /// The index of the pair of adapted functions among those with the same product of irreps.
-    target: usize,
-    factor: f64,
-}
-
-impl PairMap {
-    fn new(pair: &ScreenedPair, adapted: &SymmetryAdaptedBasis<'_>, pairs: &FunctionPairs) -> Self {
-        let [a, b] = pair.functions();
-        let mut entries = vec![Vec::new(); pairs.n_pairs.len()];
-        let mut targets: Vec<(PairPosition, f64)> = Vec::new();
-        let products = a.clone().flat_map(|i| b.clone().map(move |j| (i, j)));
-        for (source, (i, j)) in products.enumerate() {
-            targets.clear();
-            for &(p, factor_p) in adapted.contributions(i) {
-                for &(q, factor_q) in adapted.contributions(j) {
-                    // The groups a and b stand for b and a too, so a stored product pq contains
-                    // both φ_i φ_j and φ_j φ_i. If the groups are the same, both products are in
-                    // the block, and each is only counted in its own order.
-                    let factor = if a != b {
-                        if p == q { 2.0 } else { 1.0 }
-                    } else if pairs.is_before(p, q) {
-                        continue;
-                    } else {
-                        1.0
-                    };
-                    targets.push((pairs.position(p, q), factor * factor_p * factor_q));
-                }
-            }
-            // For two functions that the inversion maps onto each other, gu and ug are the same
-            // stored product with opposite signs.
-            targets.sort_unstable_by_key(|&(position, _)| position);
-            for equal in targets.chunk_by(|x, y| x.0 == y.0) {
-                let factor: f64 = equal.iter().map(|(_, factor)| factor).sum();
-                if factor != 0.0 {
-                    let PairPosition { product, index: target } = equal[0].0;
-                    entries[product].push(PairEntry { source, target, factor });
-                }
-            }
-        }
-        Self {
-            entries,
-            n_functions: a.len() * b.len(),
-        }
-    }
-}
-
 /// Adds the integrals between two pairs of shell groups to the elements that contain them.
 ///
 /// `block` has a row for each product of functions of the first pair and a column for each one of
@@ -440,19 +253,14 @@ mod tests {
 
     use super::*;
     use crate::EriTensor;
-
-    const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
-    /// Off the origin and along (1, 2, 2).
-    const N2_TILTED: [(&str, [f64; 3]); 2] = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
-    const CO2: [(&str, [f64; 3]); 3] = [("O", [0.0, 0.0, -2.2]), ("C", [0.0; 3]), ("O", [0.0, 0.0, 2.2])];
-    const CO_TILTED: [(&str, [f64; 3]); 2] = [("C", [0.4, -0.7, 0.2]), ("O", [1.1, 0.7, 1.6])];
-    const H2O: [(&str, [f64; 3]); 3] = [
-        ("O", [0.0, 0.0, 0.2217]),
-        ("H", [0.0, 1.4309, -0.8867]),
-        ("H", [0.0, -1.4309, -0.8867]),
-    ];
-    /// In no coordinate plane.
-    const HNO_TILTED: [(&str, [f64; 3]); 3] = [("H", [1.5, 1.2, 0.3]), ("N", [0.0, 0.0, 0.0]), ("O", [-0.6, 0.9, 2.0])];
+    use crate::test_utils::{
+        CO_TILTED,
+        CO2,
+        H2O,
+        HNO_TILTED,
+        N2,
+        N2_TILTED,
+    };
 
     /// Returns `Σ_ijkl U_ip U_jq U_kr U_ls (ij|kl)` for all indices, the first one running fastest,
     /// from the integrals over basis functions.
