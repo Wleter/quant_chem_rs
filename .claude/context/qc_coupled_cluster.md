@@ -1,4 +1,4 @@
-<!-- synced: 076f586 -->
+<!-- synced: be44141 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -54,8 +54,9 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   sorted orbitals `d` at a time, `b ≥ d`, then the whole `(ac|db)` of the part is in memory (dense: only that for one `b`), so the scratch is up to twice as large. Vectors in blocks: `(ac|bd)` for one `b` and all `d` of an irrep from `TransformedVectors` over `vv`, which `BlockIntegrals` makes once for the ladder and the other classes (`M V²` numbers beside the results, not split by the budget). `Plain` sources use `for_each_plain_pair` of `ladder`.
 - `BlockIntegrals`: `(bd|kc)` in three orders with several irreps (D63): `bdk|c` (`vvov_by_last`), `d|bkc` (`vvov_by_first`), `cd|kb`; the second is left out if the empty orbitals have one irrep, because it is then the first one.
   From blocks there are two half transformations, `ov` and `oo`, since the orbitals of a set have to be sorted by irrep; from plain integrals one, as below.
-- No contraction of `closed_shell` copies `o V³` integrals. No order is for sums over a pair `kd`: these are traces (`add_trace`) of `X_acki = t_i^d (ac|kd)` and of `Y`, in `F_bc`. `u_ki^cd (ad|kc)` of the singles is a trace of
-  `τ_ij^cd (kc|bd)` (the first part of `Z` that is computed), which also has the part of `t_i^c F_ac` with `(ac|kd)`, so the singles are made before that part is added to `F_ac`. RCCSD still copies for `N_kc,id (ad|kc)` (todo list).
+- No contraction of `closed_shell` and `restricted_open_shell` copies `o V³` integrals. No order is for sums over a pair `kd`: these are traces (`add_trace`) of `X_acki = t_i^d (ac|kd)` and of `Y`, in `F_bc`. `u_ki^cd (ad|kc)` of the singles is a trace of
+  `τ_ij^cd (kc|bd)` (the first part of `Z` that is computed), which also has the part of `t_i^c F_ac` with `(ac|kd)`, so the singles are made before that part is added to `F_ac`.
+  RCCSD likewise, with a trace for each spin of `kc`; it keeps the four `τ_ij^cd (kc|bd)` (`ladders`, `o³V` numbers each) until the doubles, without the factor 1/2 for equal spins.
 - `add_trace` matches the summed index by inverse irreps, so it is right with `m` also if both occurrences are rows or both columns.
 - `BlockIntegrals` from plain integrals: all classes but `vvvv` share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
   need no reordered copies. Quantities with two occupied and two empty orbitals are in the order `iajb` as matrices over pairs (`PairAmplitudes`).
@@ -106,6 +107,8 @@ both builds in turns, fastest of 4–5 rounds; setup unchanged (0.97–1.06):
 | RHF, `m`: He2 aug-cc-pVTZ; N2 cc-pVDZ; N2 aug-cc-pVTZ | 1.09 → 1.02; 2.58 → 2.42; 14.15 → 11.22 ms |
 | RCCSD: H–H2 plane, aug-cc-pVTZ; O2 cc-pVDZ | 17.9 → 15.3; 12.7 → 12.3 ms |
 | 2 waters, cc-pVDZ, no symmetry: RHF; RCCSD | 32.2 → 32.0; 117 → 119 ms |
+
+Then RCCSD without the copy for `N_kc,id (ad|kc)`, against 076f586, same method, fastest of 3 rounds, load 5–10: H–H2 18.3 → 9.0, O2 12.6 → 12.1, 1 water 5.14 → 5.30, 2 waters 124 → 125 ms; setup unchanged (0.96–1.04).
 
 `bench_compare.sh` was too noisy for this (one round on an idle machine changed all ratios by 0.8, unchanged setups too).
 

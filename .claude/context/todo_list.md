@@ -41,8 +41,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
-- [ ] **qc_coupled_cluster** `src/restricted_open_shell.rs` (`singles`) — in blocks, `N_kc,id (ad|kc)` copies `o V³` integrals and the summed amplitudes in every iteration, for each spin. As in `closed_shell`,
-  it could be a trace of the products `τ_ij^cd (kc|bd)` that `halves_of_doubles` computes anyway for each pair of spins; these would have to be made before `singles` and kept. (found: c713095)
 - [ ] **qc_tensor** `src/layout.rs` (`Layout::locate`), `src/block_contraction.rs` (`decompose`) — finding the sub-blocks costs as much as copying them in CCSD iterations with many small ones
   (N2 cc-pVDZ, He2; profile of M15.6). (found: 0f72195)
 - [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
