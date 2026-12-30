@@ -1,7 +1,8 @@
 //! `rhf_mp2` and `uhf_mp2` for clusters of water molecules in cc-pVDZ, with exact integrals and
 //! with the vectors of a Cholesky decomposition, plain (`cholesky`) and as a single symmetry block
 //! (`cholesky_one_block`). `mp2_symmetry` compares all forms of the integrals for molecules with 2
-//! and 8 irreps.
+//! and 8 irreps, for linear ones also integrals over functions with a definite angular momentum
+//! about the axis (`axial`).
 //!
 //! Run with `cargo bench -p qc_mp2 --bench mp2`.
 
@@ -140,6 +141,12 @@ fn bench_symmetry(c: &mut Criterion) {
         group.bench_function(format!("{name}/exact/blocks"), |b| {
             b.iter(|| rhf_mp2(black_box(&reference), &core, &blocks, &budget).unwrap())
         });
+        if matches!(symmetry, Symmetry::Linear(_)) {
+            let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+            group.bench_function(format!("{name}/exact/axial"), |b| {
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
+            });
+        }
     }
     group.finish();
 }

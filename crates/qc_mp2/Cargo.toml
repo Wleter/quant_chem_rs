@@ -7,6 +7,7 @@ edition.workspace = true
 qc_hartree_fock.workspace = true
 qc_matrix.workspace = true
 qc_orbital_integrals.workspace = true
+qc_symmetry.workspace = true
 qc_tensor.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
 thiserror.workspace = true
@@ -20,7 +21,6 @@ qc_molecule.workspace = true
 qc_operator.workspace = true
 qc_scf.workspace = true
 qc_shell.workspace = true
-qc_symmetry.workspace = true
 
 [[bench]]
 name = "mp2"

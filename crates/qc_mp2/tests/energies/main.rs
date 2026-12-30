@@ -44,6 +44,7 @@ use qc_mp2::{
 };
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::{
+    BlockSource,
     CoreSelection,
     CoreSeparation,
     FrozenCore,
@@ -534,6 +535,65 @@ fn test_blocks_vs_plain_integrals() {
                 let plain = rhf_mp2(&restricted, &core, &plain_factors, &budget).unwrap();
                 let blocks = rhf_mp2(&restricted, &core, &factors, &budget).unwrap();
                 check_parts(&format!("{name}, fitted"), blocks, all_parts(plain), 1e-10);
+            }
+        }
+    }
+}
+
+#[test]
+fn test_orbitals_with_angular_momentum_vs_plain_integrals() {
+    let all_parts = |energy: Mp2Energy| [energy.same_spin, energy.opposite_spin, energy.singles];
+    // Off the origin and along (1, 2, 2).
+    let [a, b] = [[0.4, -0.7, 0.2], [1.1, 0.7, 1.6]];
+    for (name, atoms, multiplicity, kind) in [
+        ("N2", [("N", a), ("N", b)], 1, ShellKind::Spherical),
+        ("N2, Cartesian", [("N", a), ("N", b)], 1, ShellKind::Cartesian),
+        ("CO", [("C", [0.0; 3]), ("O", [0.0, 0.0, 2.1])], 1, ShellKind::Spherical),
+        // Both electrons of a half-filled π pair have spin up.
+        ("O2", [("O", a), ("O", b)], 3, ShellKind::Spherical),
+    ] {
+        let molecule = molecule(&atoms, 0, multiplicity);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, kind);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        let (system, mut plain) = setup(&molecule, &basis, &symmetry);
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let unlimited = MemoryBudget::unlimited();
+        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited).unwrap());
+        assert!(!axial.eri().has_real_functions(), "{name}");
+
+        // From the same orbitals, so that only the integrals differ.
+        let unrestricted = uhf(&system, &mut axial, &UhfSettings::new(TIGHT)).unwrap();
+        let restricted_open = rohf(&system, &mut axial, &RohfSettings::new(TIGHT)).unwrap();
+        let restricted_open = restricted_open.with_fock_matrices(&system, &mut plain);
+        let restricted = (multiplicity == 1).then(|| rhf(&system, &mut axial, &ScfSettings::new(TIGHT)).unwrap());
+        for core in cores(&system) {
+            let solve = |eri: BlockSource<'_>, budget: &MemoryBudget| {
+                let mut energies = vec![
+                    uhf_mp2(&unrestricted, &core, eri, budget)?,
+                    rohf_mp2(&restricted_open, &core, eri, budget)?,
+                ];
+                if let Some(restricted) = &restricted {
+                    energies.push(rhf_mp2(restricted, &core, eri, budget)?);
+                }
+                Ok::<_, Mp2Error>(energies)
+            };
+            let expected = solve(plain.eri().into(), &unlimited).unwrap();
+            let computed = solve(axial.eri().into(), &unlimited).unwrap();
+            for (&computed, &expected) in computed.iter().zip(&expected) {
+                check_parts(name, computed, all_parts(expected), 1e-12);
+            }
+
+            // In smaller and smaller parts, which separate the orbitals of m and −m, until not even
+            // a single orbital fits.
+            let limits = (0..).map(|k| (1 << 22) >> k);
+            let in_parts: Vec<_> = limits
+                .map_while(|limit| solve(axial.eri().into(), &MemoryBudget::new(limit)).ok())
+                .collect();
+            assert!(in_parts.len() > 3, "{name}");
+            for energies in in_parts {
+                for (energy, &computed) in energies.into_iter().zip(&computed) {
+                    check_parts(name, energy, all_parts(computed), 1e-13);
+                }
             }
         }
     }

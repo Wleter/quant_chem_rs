@@ -70,7 +70,10 @@ use qc_scf::{
 use qc_symmetry::SymmetryAdaptedBasis;
 
 use self::stability::StabilityReport;
-use crate::correlation::Reference;
+use crate::correlation::{
+    Correlation,
+    Reference,
+};
 use crate::output::error_text;
 use crate::{
     AtomicCharges,
@@ -283,8 +286,8 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals()
-                .compute(&adapted, self.correlation().is_some(), self.memory())
+            let over_real_functions = self.correlation().is_some_and(Correlation::needs_real_functions);
+            self.integrals().compute(&adapted, over_real_functions, self.memory())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);
@@ -1319,10 +1322,11 @@ pub(crate) mod tests {
             let exact = run(&input).integrals.unwrap();
             assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
         }
-        // For linear molecules, Hartree–Fock alone needs only integrals over functions with a
+        // For linear molecules, Hartree–Fock and MP2 use the fewer integrals over functions with a
         // definite angular momentum.
         let memory = |extra| run(&input(N2, "cc-pvdz_h_c_n_o", extra)).integrals.unwrap().memory_bytes as f64;
-        let ratio = memory("") / memory("correlation: { method: 'mp2' }");
+        assert_eq!(memory("correlation: { method: 'mp2' }"), memory(""));
+        let ratio = memory("") / memory("correlation: { method: 'ccsd' }");
         assert!((0.4..0.6).contains(&ratio), "{ratio}");
     }
 

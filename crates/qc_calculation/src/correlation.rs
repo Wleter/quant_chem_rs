@@ -380,6 +380,15 @@ impl Correlation {
         }
     }
 
+    /// Returns whether the method needs exact integrals over real functions, not over those with an
+    /// angular momentum about the axis of a linear molecule.
+    pub(crate) fn needs_real_functions(&self) -> bool {
+        match self.method {
+            MethodSettings::Mp2 => false,
+            MethodSettings::Ccsd { .. } => true,
+        }
+    }
+
     /// Computes the frozen core of the molecule of `system`, and logs its size beside that of the
     /// standard core.
     pub(crate) fn frozen_core(&self, system: &ScfSystem<'_>, budget: &MemoryBudget) -> Result<FrozenCore, FrozenCoreError> {

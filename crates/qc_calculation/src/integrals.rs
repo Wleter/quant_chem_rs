@@ -276,16 +276,15 @@ impl Integrals<AoBasis> {
     /// Computes the integrals over the functions of `adapted` within the memory `budget`.
     ///
     /// They are held in the symmetry blocks of `adapted`. The integrals themselves are over
-    /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules
-    /// if only Hartree–Fock uses them, which takes about half the memory. If they are also
-    /// `for_correlation`, they are over [real functions](EriBlocks::compute), which the
-    /// transformation to orbitals needs.
+    /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules,
+    /// which takes about half the memory of [real functions](EriBlocks::compute). The latter are
+    /// used if `over_real_functions`, for methods that need them.
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
-        for_correlation: bool,
+        over_real_functions: bool,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
         let exact = |elements: &[f64]| IntegralsSummary {
@@ -308,7 +307,7 @@ impl Integrals<AoBasis> {
         let mut warning = None;
         let (integrals, summary) = match self {
             &Self::Exact { schwarz_threshold } => {
-                let eri = if for_correlation {
+                let eri = if over_real_functions {
                     EriBlocks::compute(adapted, schwarz_threshold, budget)?
                 } else {
                     EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?

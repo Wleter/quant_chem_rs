@@ -17,6 +17,7 @@ use qc_orbital_integrals::{
     FrozenCoreError,
     OrbitalSet,
 };
+use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
@@ -369,7 +370,7 @@ fn sum_over_parts<const N: usize>(
                     let [i, a, j, b] = [&first.occupied, &first.empty, &occupied, &second.empty]
                         .map(|set| IndexSpace::from_irreps(&set.irreps));
                     let half = BlockHalfTransformed::size(eri, [&occupied, &second.empty]);
-                    half + BlockTensor::size(&[i, a], &[j, b]) <= available
+                    half + BlockTensor::size(&[i, a], &[j.inverse(), b.inverse()]) <= available
                 })
             };
             // If not even a single orbital fits, the transformation returns the error.
@@ -398,16 +399,22 @@ enum Spins {
 }
 
 /// Returns `½ Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D` for equal spins and `Σ_ijab (ia|jb)² / D` for
-/// opposite ones, given the `integrals` `(ia|jb)` over the `sets` of orbitals `i`, `a`, `j`, `b`.
+/// opposite ones, given the integrals over the `sets` of orbitals `i`, `a`, `j`, `b`.
+///
+/// `integrals` has the elements `(ia|j̄b̄)`, where a bar marks the complex conjugate. Real orbitals
+/// are their own conjugates. The conjugate of an orbital with the angular momentum `m` about the
+/// axis is the one with `−m` at the same position in its irrep, and has the same energy. As the
+/// sums run over both, `(ia|j̄b̄)` can take the place of `(ia|jb)`, and `(ib̄|j̄a)` that of `(ib|ja)`.
 fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins) -> f64 {
     // The orbital energies of each irrep.
     let energies = sets.map(OrbitalSet::energies_by_irrep);
+    let conjugates = conjugate_irreps(integrals.spaces().nth(1).expect("the integrals have four indices"));
     let mut sum = 0.0;
     for direct in integrals.sub_blocks() {
         let irreps = <[usize; 4]>::try_from(direct.irreps.as_slice()).expect("the integrals have four indices");
         let [i, a, j, b] = irreps;
-        // (ib|ja), with a and b in each other's place.
-        let exchange = (spins == Spins::Equal).then(|| integrals.sub_block(&[i, b, j, a]));
+        // (ib̄|j̄a), with a and b in each other's place.
+        let exchange = (spins == Spins::Equal).then(|| integrals.sub_block(&[i, conjugates[b], j, conjugates[a]]));
         let [energies_i, energies_a, energies_j, energies_b] = [0, 1, 2, 3].map(|x| energies[x][irreps[x]]);
         for (b, energy_b) in energies_b.iter().enumerate() {
             for (j, energy_j) in energies_j.iter().enumerate() {
@@ -429,6 +436,16 @@ fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins
         Spins::Equal => 0.5 * sum,
         Spins::Opposite => sum,
     }
+}
+
+/// Returns the position of the inverse of each irrep of `space`, which must have both.
+fn conjugate_irreps(space: &IndexSpace) -> Vec<usize> {
+    let blocks = space.blocks();
+    let position = |irrep: Irrep| blocks.iter().position(|&(other, _)| other == irrep);
+    blocks
+        .iter()
+        .map(|(irrep, _)| position(irrep.inverse()).expect("the set has the conjugate of each orbital"))
+        .collect()
 }
 
 /// Returns the elements of `block` for the given last three indices, from the first `i` on.
