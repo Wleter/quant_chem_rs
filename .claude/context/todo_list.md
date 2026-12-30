@@ -41,10 +41,10 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
-- [ ] **qc_coupled_cluster** `src/closed_shell.rs` — in blocks, two contractions copy `o V³` integrals in every iteration: `u_ki^cd (ad|kc)` (2.2 ms) and `t_i^d (ac|kd)` (1.0 ms) of 6–8 ms for He–H2 aug-cc-pVTZ.
-  The first is also the trace of `Σ_cd τ_ij^cd (kc|bd)`, which is computed anyway: `Σ_k (2 Z_kika − Z_ikka)` gives it together with the part of `t_i^c F_ac` with `(ac|kd)` integrals. The second needs `(ac|kd)` divided `ack|d`;
-  this order could replace `bd|kc` of D63, because the sum over `kd` in `F_bc` is the trace of the second contraction. No more memory.
-  With orbitals with `m` (M15.6) the copies are the main limit of the iterations: N2 cc-pVDZ and He2 are 9 and 22 % slower than with parities. Finding the sub-blocks (`Layout::locate`, `decompose` in `qc_tensor`) costs as much as copying them. (found: 0f72195)
+- [ ] **qc_coupled_cluster** `src/restricted_open_shell.rs` (`singles`) — in blocks, `N_kc,id (ad|kc)` copies `o V³` integrals and the summed amplitudes in every iteration, for each spin. As in `closed_shell`,
+  it could be a trace of the products `τ_ij^cd (kc|bd)` that `halves_of_doubles` computes anyway for each pair of spins; these would have to be made before `singles` and kept. (found: c713095)
+- [ ] **qc_tensor** `src/layout.rs` (`Layout::locate`), `src/block_contraction.rs` (`decompose`) — finding the sub-blocks costs as much as copying them in CCSD iterations with many small ones
+  (N2 cc-pVDZ, He2; profile of M15.6). (found: 0f72195)
 - [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
   no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 

@@ -1,4 +1,4 @@
-<!-- synced: c713095 -->
+<!-- synced: 076f586 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -52,9 +52,11 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   first, so parts repeat only the reading of the integrals. Pairs `ab` are stored with `a` running fastest for each `b`, so that `(ac|bd)` is added in contiguous runs.
 - `BlockLadder`: per product `g` of the irreps of `ab` and per sign one symmetric matrix. Pairs of irreps `A > B` are full rectangles in both, `A = B` the triangles; `a` runs fastest. Exact blocks: `BlockHalfTransformed` for a third of the
   sorted orbitals `d` at a time, `b ≥ d`, then the whole `(ac|db)` of the part is in memory (dense: only that for one `b`), so the scratch is up to twice as large. Vectors in blocks: `(ac|bd)` for one `b` and all `d` of an irrep from `TransformedVectors` over `vv`, which `BlockIntegrals` makes once for the ladder and the other classes (`M V²` numbers beside the results, not split by the budget). `Plain` sources use `for_each_plain_pair` of `ladder`.
-- `BlockIntegrals`: `(bd|kc)` in three orders with several irreps (D63): `bd|kc`, `d|bkc`, `cd|kb`; the second is left out if the empty orbitals have one irrep, because it is then the first one.
+- `BlockIntegrals`: `(bd|kc)` in three orders with several irreps (D63): `bdk|c` (`vvov_by_last`), `d|bkc` (`vvov_by_first`), `cd|kb`; the second is left out if the empty orbitals have one irrep, because it is then the first one.
   From blocks there are two half transformations, `ov` and `oo`, since the orbitals of a set have to be sorted by irrep; from plain integrals one, as below.
-- Two contractions with `o V³` integrals still copy them in blocks in every iteration: `t_i^d (ac|kd)` (sum over the empty orbital of the pair with `k`, no order of D63 has it) and `u_ki^cd (ad|kc)` (sum over `cdk`). See the todo list.
+- No contraction of `closed_shell` copies `o V³` integrals. No order is for sums over a pair `kd`: these are traces (`add_trace`) of `X_acki = t_i^d (ac|kd)` and of `Y`, in `F_bc`. `u_ki^cd (ad|kc)` of the singles is a trace of
+  `τ_ij^cd (kc|bd)` (the first part of `Z` that is computed), which also has the part of `t_i^c F_ac` with `(ac|kd)`, so the singles are made before that part is added to `F_ac`. RCCSD still copies for `N_kc,id (ad|kc)` (todo list).
+- `add_trace` matches the summed index by inverse irreps, so it is right with `m` also if both occurrences are rows or both columns.
 - `BlockIntegrals` from plain integrals: all classes but `vvvv` share one `HalfTransformed` with the pair (occupied, any). `vvov` and `ovov` are stored in two orders, so the contractions over them
   need no reordered copies. Quantities with two occupied and two empty orbitals are in the order `iajb` as matrices over pairs (`PairAmplitudes`).
 - `Y_iakc = t_i^d (ad|kc)` is used three times: in F_bc (trace), in D and as the term `t_i^c (ac|jb)`.
@@ -95,6 +97,18 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 ## Performance
 
+`(bd|kc)` as `bdk|c` and traces instead of two (closed shell) copies of `o V³` integrals, 1 thread, 2026-12-30, load 2–5, against c713095. One iteration = (setup + 5 iterations − setup) / 5, criterion with short measurements,
+both builds in turns, fastest of 4–5 rounds; setup unchanged (0.97–1.06):
+
+| System | Iteration |
+|---|---|
+| RHF: He–H2 plane, aug-cc-pVTZ | 7.67 → 4.13 ms |
+| RHF, `m`: He2 aug-cc-pVTZ; N2 cc-pVDZ; N2 aug-cc-pVTZ | 1.09 → 1.02; 2.58 → 2.42; 14.15 → 11.22 ms |
+| RCCSD: H–H2 plane, aug-cc-pVTZ; O2 cc-pVDZ | 17.9 → 15.3; 12.7 → 12.3 ms |
+| 2 waters, cc-pVDZ, no symmetry: RHF; RCCSD | 32.2 → 32.0; 117 → 119 ms |
+
+`bench_compare.sh` was too noisy for this (one round on an idle machine changed all ratios by 0.8, unchanged setups too).
+
 M15.6, RHF, exact, parities → `m`, 1 thread, 2026-12-30, load ~3. Setup: criterion; iteration (`updated`) and ladder: fastest of 25, two runs equal within 3 %; memory of all integrals:
 
 | System | Irreps | Setup | Iteration | of it ladder | Integrals |
@@ -104,7 +118,7 @@ M15.6, RHF, exact, parities → `m`, 1 thread, 2026-12-30, load ~3. Setup: crite
 | N2, aug-cc-pVTZ | 8 → 14 | 100 → 45 ms | 16.8 → 12.0 ms | 1.63 → 0.77 ms | 51.7 → 26.6 MB |
 
 Setup + 5 iterations: 12.8 → 11.2, 14.1 → 16.6, 198 → 137 ms. Profiles of these (SCF and integrals of the benchmark included): `add_strided`, `add_run` and finding the sub-blocks (`locate`, `for_each_sub_block`, `decompose`) take
-more than the matrix products, so the reordered copies limit the iterations, see the todo list.
+more than the matrix products, so the reordered copies limited the iterations; the two largest are gone since (table above).
 Real functions against 8836b44: He–H2, N2 0.97–1.00; H–H2 RCCSD and spin orbitals 1.02–1.13 in one comparison, best of three more runs of the latter 1.01–1.04, within the spread (up to 1.18).
 
 M14.9, `rohf_ccsd`, criterion, 1 thread, 2026-12-30, load 3–8, `EriBlocks` with one irrep → with those of the molecule:

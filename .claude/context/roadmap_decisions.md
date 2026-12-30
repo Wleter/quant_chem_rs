@@ -421,6 +421,7 @@ Each vector has an irrep. Errors of the integrals stay below the threshold, but 
 Rejected: vectors as before M14, which mix irreps, so no gain in memory. Density fitting gives the same result in blocks.
 ### D63 Orders of `(bd|kc)` in blocks — decided: three, unless there is a substantial downside (author, 2026-12-29)
 Divided `(d|akc)` for sums with `t_i^d`, by pairs for the sum over `kd` in `F_bc`, and `cdkb` for sums over `cd`: no copies in an iteration, for `o V³` more numbers (divided by the irreps).
+Over spatial orbitals the order by pairs became `bdk|c` (requested by the author, 2026-12-30): the sums over `kd` are traces of products that are needed anyway.
 Report memory and time in M14.6. The alternative was without the pair order.
 
 ### D64–D67 Blocks by `m` (M15) — decided (author, 2026-12-30)
