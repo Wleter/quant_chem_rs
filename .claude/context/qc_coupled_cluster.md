@@ -1,4 +1,4 @@
-<!-- synced: b75496b -->
+<!-- synced: c1b2bd0 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -24,13 +24,17 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 ## Conventions and invariants
 
 - Orbitals with `m` in `closed_shell` (M15.6, D64): `OrbitalSpaces::tensor` gives the columns inverse spaces, so `ij|ab` holds `t_ij^āb̄` at the position of `ab`; the equations are
-  unchanged. Traces, the exchange in `norm` and orbital energies go by position, because an orbital and its conjugate have the same one. Only `rohf_rccsd` still panics (`assert_real_functions`, until M15.9).
+  unchanged. Traces, the exchange in `norm` and orbital energies go by position, because an orbital and its conjugate have the same one.
 - Orbitals with `m` in `spin_tensor`/`equations` (M15.8, D68): written for different radial parts of `+m` and `−m`. In Stanton's equations the side (bra, ket) of an index says whether it is an orbital or its conjugate: bra indices of a
-  `SpinTensor` have the space `S`, ket indices `S.inverse()`, whatever the storage order. `SpinSum` finds from the names which factors to conjugate (`are_joined`) and panics if no choice fits, for real orbitals too, so a wrong term is noticed.
+  `SpinTensor` have the space `S`, ket indices `S.inverse()`, whatever the storage order. `SpinSum` finds from the names which factors to conjugate (`are_joined`) and panics if no choice fits, for real orbitals too, so mixed terms are noticed (not the wrong one of two integrals whose sides both fit).
   All spaces are then equal or exactly inverse: no copies.
 - `integrals` with `m`: one orbital of each chemists' pair is a conjugate, `s` in `rs`, `q` or `p` in `pq` (`Conjugated`). With equal `±m` (self-conjugate sets) both are the same class, otherwise only `(ov|ov)` splits in two.
 - `for_each_pair` gives `(ac̄|bd̄)` for both orders of `bd` (`BothOrders`): self-conjugate sets the same matrix twice, others a transposed one for the second order. `BlockPairIntegrals` stores `(ac̄|bd̄) ± (ad̄|bc̄)`, symmetric matrices. In `add_sums` the
   pairs `ij` have the same product of irreps as `ab`, not the inverse.
+- Orbitals with `m` in `restricted_open_shell` (M15.9, D68): names of indices have a star on conjugated orbitals (`"k*c|l*d"`), checked by the same `conjugated_factors` as in `SpinSum` (`OrbitalSpaces::add`, `add_permuted`, `add_trace`). With self-conjugate
+  sets (`OrbitalSpaces::self_conjugate`) the stars don't change anything: layout and work as for real functions. Otherwise they decide the spaces. `closed_shell` has no stars, its sets are always self-conjugate.
+  Two quantities split for different `±m`: `(ai|kc)` (`BlockIntegrals::voov`) from `(ia|kc)`, and `t_i^d (da|kc)` (`Dressed::y_exchanged`) from `Y`; else only the order of the labels matters (`(ki|bj)` in `Z`). `None` if shared.
+  Tested against `equations` for arbitrary orbitals and amplitudes, not yet with a Hartree–Fock solution (M15.10).
 - T₁ diagnostic of ROHF: `±m` have equal coefficients, so overlaps of orbitals with different irreps must be set to zero, they don't vanish as `Cᵀ S C`.
 - Vectors over `χ_m` (M15.7): `for_each_factor_pair` computes the products `M ≥ 0` if the sets are self-conjugate and calls `add` for the conjugate pair too. That is allowed because irreps are sorted by `|m|` first, so `b ≥ d` holds for the conjugates.
 - Possible: the parts of `d` in `for_each_block_pair` separate `m` from `−m`, so the first half of the transformation is not stored once for `±M`. Parts with both would save up to half of it.
@@ -144,6 +148,16 @@ M15.8, spin orbitals, exact, parities → `m`, 1 thread, 2026-12-30, load 5–10
 
 Same functions against a5b409d, small program with both builds in turns: ROHF H–H2 (setup), O2 with parities and in one block, RHF N2 with `m`: 0.98–1.06, within the spread. `bench_compare.sh` with 2 rounds had shown 1.0–1.28 for the same
 cases, from load alone; its filter doesn't skip the SCF and integrals of all other systems of a group, so it took 10 minutes.
+
+M15.9, RCCSD, exact, parities → `m`, measured in the same way, load 3–7:
+
+| System | Setup | Setup + 5 iterations | Memory |
+|---|---|---|---|
+| N2 (closed shell), aug-cc-pVTZ | 98 → 60 ms | 348 → 245 ms | 44.3 → 24.7 MB |
+| N2 (closed shell), cc-pVDZ | 2.97 → 2.96 ms | 37.2 → 41.3 ms | 0.61 → 0.47 MB |
+| O2, cc-pVDZ | 3.86 → 3.79 ms | 58.8 → 60.4 ms | 0.82 → 0.62 MB |
+
+Same functions against b75496b (H–H2, O2, N2, 1 water without symmetry; RCCSD and RHF): 0.98–1.05 for the fastest of two runs, RHF N2 with `m` equal in eight alternations.
 
 M14.9, `rohf_ccsd`, criterion, 1 thread, 2026-12-30, load 3–8, `EriBlocks` with one irrep → with those of the molecule:
 

@@ -118,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–8 of 10 done; before M12 |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–9 of 10 done; before M12 |
 
 ---
 
@@ -185,11 +185,11 @@ Current milestone (author), before M12.
      N2 aug-cc-pVTZ, RHF-CCSD with vectors, 5 iterations 163 → 101 ms. (done: a5b409d)
   8. [x] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals. (done: b75496b) N2 aug-cc-pVTZ, UHF, 5 iterations 828 → 460 ms, 149 → 83 MB; cc-pVDZ as fast as parities.
-  9. [ ] RCCSD, likewise.
+  9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
   10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
 
 ### High priority, to be designed (author, 2026-12-30)
-F40, reusable plans of tensor contractions for iterations and scan points (`roadmap_features.md`). Its place relative to M15.9 is not decided.
+F40, reusable plans of tensor contractions for iterations and scan points (`roadmap_features.md`). Its place relative to M15.10 is not decided.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry
