@@ -1,4 +1,4 @@
-<!-- synced: cb5444c -->
+<!-- synced: 4b2cff5 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -16,6 +16,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `in_core` — `InCoreJk<'a>`, owns an `EriTensor<'a>` (readable through `eri()`); its basis is the
   tensor's, which borrows it.
 - `in_core_blocks` — `BlockJk<'a>` (M14.4), owns `EriBlocks<'a>` (`eri()`); used for exact Hartree–Fock without correlation. `InCoreJk` stays as reference (D61).
+- `axial` (private) — `AxialFunctions`, used by `BlockJk` for every kind of functions: Hermitian densities and matrices over `χ_m`, their real and imaginary `Part`, conjugates.
 - `factorized` — `FactorizedJk<'a>` (F19), owns `EriFactors<'a>` (`factors()`), whatever method made them. Used by CCSD over spin orbitals until M14.9.
 - `factorized_blocks` — `FactorizedBlockJk<'a>` (M14.7b), owns `EriFactorBlocks<'a>` (`factors()`), for everything else with vectors.
 - `adapted` (private) — `AdaptedFunctions`: densities to blocks of irreps, J and K back, negligible blocks; shared by both builders in blocks.
@@ -34,6 +35,10 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `BlockJk`: the trait stays in basis functions, `D̃ = U⁻¹ D U⁻ᵀ`, `J = U⁻ᵀ J̃ U⁻¹` (`U` is not orthogonal for Cartesian shells) by sparse columns, `~N²`. Any symmetric density is right, also of another
   irrep (stability analysis) or without symmetry. Blocks of `D̃` between two irreps that are below 8 ε of its largest element are set to zero, and the integrals they would need are skipped: this is the gain,
   `1/n²` (J) and about `2/n²` (K) of the integrals for `n` irreps. NaN is never negligible. Both orders `pq`, `qp` are done in one pass over a row (`dot_axpy_twice`), so one block is not slower than `InCoreJk`.
+- `BlockJk` over `χ_m` (M15.3), formulas in the docs of `axial`: density `D = Σ Z_pq χ_p χ_q*`, matrix `L_pq = ∫ χ_p Ĵ χ_q*`. In these the stored `(pq|r̄s̄)` enters K exactly as `(pq|rs)` does for real functions, so the kernel is shared; J takes
+  `Z_r̄s` and gives `L_pq̄`. `Re Z` (symmetric, from cc and ss) and `Im Z` (antisymmetric, from cs) are contracted as separate densities; the latter is absent for axially symmetric ones. Triangles with `M ≠ 0` are stored once, so K of them is added
+  for the conjugate functions at the end; those with `M = 0` have both and count half before that. Not used: with `M = 0` a pair and its conjugate give the same contributions, both are computed.
+- SCF densities of N2 and O2 have elements between `m` and `−m` up to about 40 ε (x and y orbitals are diagonalised separately), above the 8 ε that are dropped, so a few more blocks are contracted. Only time.
 - J/K is serial (D15 not implemented). `N²` scratch is allocated per `build` and not tracked by the budget.
 
 - `FactorizedBlockJk`: J only from the vectors whose irrep connects two irreps of the density, normally those of the identity. K: the density is cut into the irreps it connects, each of these diagonalised on its own (`signed_terms`), so a density of mixed irreps
@@ -52,6 +57,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
   single builds.
 - `BlockJk` vs. `InCoreJk` (1e-13), random densities without symmetry and of each irrep, all requests: H2O, tilted HNO, CO, N2, tilted N2, O atom, O2 with a product of irreps no function has, no symmetry,
   Cartesian d and f. PySCF matrices of H2O (2e-13), direct sums over `EriBlocks::get` with Cartesian shells (1e-13). Energies and every lowest stability eigenvalue in `qc_hartree_fock/tests/symmetry_blocks.rs`.
+- `BlockJk` with `compute_axial` vs. `InCoreJk` (1e-13): the same systems and densities, among them those odd under the reflections. Conversions vs. complex coefficients (1e-14). Energies and stability as for the parities.
 - `FactorizedBlockJk` vs. `FactorizedJk` with the same vectors and vs. `InCoreJk` (1e-12, fails at 1e-13): the molecules and densities of `BlockJk`, all requests.
 - `FactorizedJk` vs. `InCoreJk` with Cholesky vectors at 1e-13 (tested 1e-10): definite, negative, indefinite of low and full rank, zero; vs. direct
   sums over the vectors at a coarse threshold (1e-13). Energies in `qc_hartree_fock/tests/compressed_integrals`.
@@ -72,6 +78,8 @@ that memory bandwidth limits it (not profiled). Not re-measured after R3, which 
 
 `BlockJk`, JK of one density with the symmetry of the molecule (2026-12-29, i7-9750H, 1 thread, load ~8), ms, `InCoreJk` / one block / blocks:
 He–H2 plane aug-cc-pVTZ 6.3 / 6.1 / 2.5, He2 aug-cc-pVTZ 2.2 / 1.4 / 0.19, N2 cc-pVDZ 0.30 / 0.27 / 0.067, H2O cc-pVDZ 0.21 / 0.17 / 0.10; s functions without symmetry, N = 6: 0.0049 / 0.0045, N = 100: 23.2 / 22.4.
+Integrals over `χ_m` (2026-12-30, i7-9750H, 1 thread, load ~4), JK, plain / parities / `m`: He2 aug-cc-pVTZ 1.23 / 0.169 / 0.147 ms, N2 cc-pVDZ 0.264 / 0.057 / 0.061 ms. The conversions of the density and the matrices matter here:
+element by element instead of over slices it was 0.235 and 0.088 ms. Planar and one block against the commit before: within the noise. The benchmark density has the full axial symmetry since then (orbitals per label).
 Whole SCF by the CLI, before → after M14.4 (median of 9): He–H2 53 → 26 ms, integrals 23.3 → 12.0 MB; He2 13.6 → 3.9 ms, 4.7 → 0.6 MB. The time of the integrals is unchanged.
 
 `FactorizedBlockJk`, JK of one density, Cholesky 1e-6 (2026-12-30, i7-9750H, 1 thread, load 2–4), ms, `FactorizedJk` / one block / blocks: He–H2 plane aug-cc-pVTZ 5.08 / 5.16 / 2.33, He2 aug-cc-pVTZ 1.22 / 1.24 / 0.24,
