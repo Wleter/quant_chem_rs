@@ -1,4 +1,4 @@
-<!-- synced: be44141 -->
+<!-- synced: 316576d -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -121,7 +121,7 @@ M15.6, RHF, exact, parities → `m`, 1 thread, 2026-12-30, load ~3. Setup: crite
 | N2, aug-cc-pVTZ | 8 → 14 | 100 → 45 ms | 16.8 → 12.0 ms | 1.63 → 0.77 ms | 51.7 → 26.6 MB |
 
 Setup + 5 iterations: 12.8 → 11.2, 14.1 → 16.6, 198 → 137 ms. Profiles of these (SCF and integrals of the benchmark included): `add_strided`, `add_run` and finding the sub-blocks (`locate`, `for_each_sub_block`, `decompose`) take
-more than the matrix products, so the reordered copies limited the iterations; the two largest are gone since (table above).
+more than the matrix products, so the reordered copies limited the iterations; the two largest are gone since (table above), and finding the sub-blocks is faster (`qc_tensor.md`).
 Real functions against 8836b44: He–H2, N2 0.97–1.00; H–H2 RCCSD and spin orbitals 1.02–1.13 in one comparison, best of three more runs of the latter 1.01–1.04, within the spread (up to 1.18).
 
 M14.9, `rohf_ccsd`, criterion, 1 thread, 2026-12-30, load 3–8, `EriBlocks` with one irrep → with those of the molecule:

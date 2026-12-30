@@ -1,4 +1,4 @@
-<!-- synced: feea22b -->
+<!-- synced: 316576d -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
@@ -13,7 +13,7 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
 - `contraction` — tries the possible orders of the three groups of indices and takes the matrix product with the fewest copied elements.
 - `permutation` — the only loop over elements: adds a reordered tensor, in tiles of 16 × 16. `add_strided` does it for any strides, used for each sub-block.
 - `index_space` — values of an index grouped by irrep; `from_irreps` takes `OrbitalSet::irreps`.
-- `layout` — positions of the elements of a `BlockTensor`; `can_be_divided` finds out whether another division into rows and columns has the same order.
+- `layout` — positions of the elements of a `BlockTensor`; `for_each_common_sub_block` walks two layouts together for reordered copies, with a small table per combination of row and of column irreps instead of `locate` for each sub-block; `can_be_divided` finds out whether another division into rows and columns has the same order.
 - `block_tensor`, `block_contraction` — the tensor with its views, and the two operations. The order of indices is chosen by the same `MatrixProduct::cheapest` as for dense tensors.
 
 ## Conventions and invariants
@@ -43,6 +43,10 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
 - Blocks: against the dense functions, exact, for all orders with 1, 2, 4 and 8 irreps, irreps without values and several divisions; stored order against the documented one.
 
 ## Performance
+
+Reordered copies with `for_each_common_sub_block`, 2026-12-30, against be44141, builds in turns, fastest of 4 (He2, N2 aug: 8) rounds, load 3–10: permutation He2 6.3 → 5.1, N2 cc-pVTZ 115 → 106 µs, ring with three copies 0.86–0.96, no copies 0.96–1.04.
+CCSD iterations: O2 RCCSD 12.8 → 10.1, `rohf_ccsd` 9.7 → 7.6 ms; N2 cc-pVDZ 2.34 → 2.13, He2 0.93 → 0.86, N2 aug-cc-pVTZ 11.9 → 10.5 ms; 1 water without symmetry 0.95.
+Profile of N2 cc-pVDZ, setup + 5 iterations with SCF: finding sub-blocks 15 → 6 %, copying 16 %, building layouts 5 %, allocation about 5 % (F40).
 
 `benches/block_contraction.rs`, random numbers, 1 thread, i7-9750H, 2026-12-29, load 8–17 (noise up to a factor of 2), one irrep → blocks:
 

@@ -41,13 +41,13 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
-- [ ] **qc_tensor** `src/layout.rs` (`Layout::locate`), `src/block_contraction.rs` (`decompose`) — finding the sub-blocks costs as much as copying them in CCSD iterations with many small ones
-  (N2 cc-pVDZ, He2; profile of M15.6). (found: 0f72195)
 - [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
   no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 
 ## Planned work (author's requests)
 
+- [ ] **qc_tensor** — high priority (author, 2026-12-30; roadmap F40): plans of contractions and reordered copies that are made once and reused, in all iterations and in further calculations with the same
+  spaces (scan points). (added: be44141)
 - [ ] **qc_matrix** — profile threads in matrix operations (author, 2026-12-26). They run on one thread for now (faer without its feature `rayon`), because faer's
   default of all threads was usually slower. Measured with 12 threads vs. one (i7-9750H, other load on the machine): SCF of Li2 cc-pVTZ (N = 60) 112–228 vs. 45–48 ms;
   He–H2 aug-cc-pVTZ (N = 69) 122–182 vs. 59–76 ms; fitting vectors of (H2O)3 cc-pVDZ 160 vs. 104 ms; `FactorizedJk` J+K 5, 95, 223 vs. 0.22, 2.7, 24 ms at N = 24, 50, 100.

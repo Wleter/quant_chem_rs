@@ -46,6 +46,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F37 | Other rules for generated auxiliary basis sets | Fitting errors controlled by a threshold (atomic Cholesky), or fewer functions; numbers in D30 | later | noted by the author (2026-12-26), not scheduled |
 | F38 | CCSD without integrals over four empty orbitals in memory | Basis sets from quintuple zeta on: ways C, D (vectors) and E (exact integrals) of D47, the best one picked by the numbers of orbitals. To ask before it: the input entry, and whether the default picks by memory and numbers of orbitals | later | wanted by the author, moved from M11.10 (2026-12-28), D47 |
 | F39 | Open-shell CCSD with purer spin | Wave function closer to a spin eigenfunction than in RCCSD. Spin equations of Szalay and Gauss (correct ⟨S²⟩ within a truncated space), or fully spin-adapted (<https://arxiv.org/abs/2111.04186>; published energies for tests in its table VII, long equations, probably generated) | later | found promising by the author (2026-12-28), D52; needs an own design |
+| F40 | Reusable plans of tensor contractions | Speed of CCSD iterations and of further calculations with the same orbital spaces, e.g. scans | recommended | high priority (author, 2026-12-30), not designed |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
@@ -81,3 +82,7 @@ Notes on the less obvious ones:
   `Cᵀ_old S C_new` with the previously occupied ones (Gilbert, Besley, Gill,
   <https://doi.org/10.1021/jp801738f>). Keeps a configuration where symmetry can't tell states
   apart; also the usual route to excited SCF states.
+- **F40** Every contraction in blocks chooses the order of its indices, builds layouts for its copies and finds the sub-blocks, though all this depends only on the spaces and the labels, not on the numbers. A plan would hold the
+  chosen order, the layouts and the list of positions and strides, and be made once for all iterations and for all calculations with the same numbers of orbitals per irrep (points of a scan). What it can save in a run of N2 cc-pVDZ
+  (SCF included, profile of 2026-12-30): layouts 5 %, finding sub-blocks 6 %, allocations about 5 %, against 16 % for copying. To be decided in its design: plans held by the equations, or a cache with spaces and labels as key;
+  who owns it across scan points; its memory (three numbers per index and sub-block); whether buffers of the copies are reused too.

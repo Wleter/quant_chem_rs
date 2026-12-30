@@ -180,12 +180,15 @@ Current milestone (author), before M12.
   5. [x] MP2: first complete energies. Used by MP2 calculations of all references with exact integrals; `Correlation::needs_real_functions` decides per method. (done: 8836b44)
   6. [x] Closed-shell CCSD with its ladder, exact integrals; used by RHF-CCSD calculations. (done: c713095) Now the author decides whether to continue, and D67. Parities → `m` (`qc_coupled_cluster.md`):
      N2 aug-cc-pVTZ integrals 51.7 → 26.6 MB, setup 100 → 45 ms, iteration 16.8 → 12.0 ms; N2 cc-pVDZ and He2 less memory, but iterations 9 and 22 % slower: many small sub-blocks to copy, products are a small part.
-     Then the two largest copies removed, also a gain for parities: iterations 6 % (N2 cc-pVDZ, He2) and 21 % (N2 aug-cc-pVTZ) faster. (done: 076f586)
+     Then the two largest copies removed, also a gain for parities: iterations 6 % (N2 cc-pVDZ, He2) and 21 % (N2 aug-cc-pVTZ) faster (done: 076f586), then sub-blocks found faster in `qc_tensor`: another 9, 7 and 12 %, O2 with parities 21 %. (done: 316576d)
   7. [ ] Cholesky and fitted vectors, their J/K and transformation.
   8. [ ] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals.
   9. [ ] RCCSD, likewise.
   10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
+
+### High priority, to be designed (author, 2026-12-30)
+F40, reusable plans of tensor contractions for iterations and scan points (`roadmap_features.md`). Its place relative to M15.7 is not decided.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry
