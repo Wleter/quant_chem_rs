@@ -215,3 +215,41 @@ threads, restart from the amplitudes of the previous scan point.
   becomes generic over a private trait of the two kinds of equations (`first_order_amplitudes`, `energy`, `updated`).
 - **Verification:** new amplitudes for irregular ones against the spin-orbital code (1e-13), energies vs. PySCF (1e-9) as now, frozen core and vectors, H2 = full CI, memory
   budget. Benchmarks `ccsd_water` and a new one for He–H2 aug-cc-pVTZ before and after each increment.
+
+### M14 Symmetry for speed (F18) — agreed 2026-12-29; D57–D63
+All planned increments done 2026-12-30.
+- **Goal:** the same energies with less time and memory for linear and planar molecules, with the symmetry the SCF already uses. No new input entry (`symmetry: "none"` gives one block, by the
+  same code). Left out: general groups (todo), (T). MP2 was added on 2026-12-29 (D60).
+- **Idea:** every orbital has an irrep, a number of up to three bits; that of a product is the xor. `(pq|rs)` and `t_ij^ab` vanish unless the four numbers xor to 0. A tensor is stored
+  as one matrix per irrep of the pair (row pair × column pair), so a contraction over a pair is one product per irrep; reordered copies run over the blocks of single indices.
+- **Probe:** `quant_chem_rs_testing/m11_17/` (numpy, products only), 2026-12-29.
+- **Verification:** detected symmetry = none (1e-10) and PySCF (1e-9) for RHF, UHF, ROHF, both variants, frozen core both ways; block tensors against `Tensor4` for irregular numbers, also empty
+  irreps; tilted molecules. Benchmarks He–H2, H–H2 with a plane, N2; water without symmetry must not get slower.
+- **Unique shell quartets:** every operation of a plane or an axis leaves all atoms in place, only inversion moves them. So quartets are saved only for molecules with g/u (at most half); for
+  He–H2 the ERI time stays, and J/K in blocks is the gain in the SCF.
+- **Increments** (400-line guide; the first gain for CCSD comes with 6):
+  1. [x] Irrep type in `qc_symmetry`, irreps kept in the correlated orbitals, rotations per irrep. (done: 2361886)
+     Coefficients, energies and irreps of a kind of orbitals are now one `OrbitalSet`.
+  2. [x] Block tensor and its contractions in `qc_tensor`. (done: cf52852)
+     The division into rows and columns is free, not only pair × pair, because a sum over one index of a tensor of pairs needs copies (slower than without symmetry for He–H2).
+  3. [x] Exact integrals over symmetry-adapted functions, stored in blocks. (done: c370d4d)
+     `EriBlocks` in `qc_integral`, computed directly, without a transformation; same time as `EriTensor`, memory 1/2 to 1/8.
+  4. [x] J/K from these blocks, so that the SCF doesn't need the plain tensor. (done: 995e95a)
+     `BlockJk`, for any symmetric density; calculations with correlation keep the plain tensor until 5b–9.
+  5. [x] Transformation to orbitals in blocks. (done: dc3a310)
+     `BlockHalfTransformed`, both halves 1.9 times (2 irreps) to 9 times (8 irreps) faster than plain; not used yet.
+  5b. [x] MP2 from integrals in blocks (D60): RHF, UHF, ROHF. (done: 0f72195)
+     Vectors go through the same energy code as one block until 7.
+  6. [x] Closed-shell CCSD with its ladder. `vvov` in three orders (D63). (done: 846f1e6)
+     CCSD step He–H2 495 → 250 ms, He2 90 → 16 ms, without symmetry 490 → 518 and 86 → 97 ms (slower); integrals 91 → 49 and 18 → 2.6 MB, of which the third `vvov` order is 2.5 MB for He–H2.
+  7. [x] Cholesky (decomposed per irrep, D62) and fitted vectors in blocks. (done: 0d8f0e8)
+     `EriFactorBlocks`; He–H2 Cholesky 99 → 60, fitting 40 → 29 ms, memory about 1/2 to 1/7; no independent review (it was interrupted), checked by the main session.
+  7b. [x] J/K and transformation to orbitals from these vectors, used by Hartree–Fock, MP2 and RHF CCSD. (done: 125f794)
+     Whole RHF CCSD of He–H2 with Cholesky vectors 690 → 273 ms. At 1e-6, Cholesky energies with and without symmetry differ by up to 2.6e-6 Eₕ (N2, on both sides of the exact one).
+  8. [x] RCCSD. (done: cb5444c)
+     `rohf_rccsd` takes any `BlockSource`; the dense `Ladder` and `spatial` are gone. With 5 iterations H–H2 623 → 270 ms, O2 123 → 86 ms; two waters without symmetry 0.92, one 1.06 of the time before (within the noise).
+  9. [x] UHF and ROHF-UCCSD. (done: 1e012e8)
+     `SpinTensor` has a `BlockTensor` per combination of spins; calculations never use the plain integrals any more. With 5 iterations H–H2 1142 → 465 ms, O2 150 → 55 ms; without symmetry 0.88–0.97 of the time before.
+     `⟨ef‖mb⟩` in three orders as in D63, which halves an iteration of H–H2 (30 → 15 ms) for 146 → 166 MB of integrals (one block: 286 MB).
+  10. [x] Only symmetry-unique shell quartets for molecules with g/u. (done: hash in the status table of `roadmap.md`)
+     In `EriBlocks`: He2 19.0 → 11.2, N2 14.0 → 8.8 ms. The vectors (7) already left out equivalent pairs of shells.

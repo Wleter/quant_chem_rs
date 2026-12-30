@@ -1,4 +1,4 @@
-<!-- synced: 125f794 -->
+<!-- synced: d8f8267 -->
 # qc_integral
 
 Molecular integrals over contracted Gaussian shells by the McMurchie–Davidson method (roadmap
@@ -37,7 +37,7 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
   the generated auxiliary basis of increment 3 only has to make an `AoBasis`).
 - `eri_factor_blocks` — `EriFactorBlocks` (M14.7): the vectors of `EriFactors` over symmetry-adapted functions, a matrix per product of irreps (`blocks()`, `EriFactorBlock`), pairs in the order of `EriBlocks`.
   `eri_factor_blocks/{cholesky,density_fitting}` use `factorise`, `subtract_vectors`, the constants, `AuxiliaryIntegrals` and `inverse_square_root` of `eri_factors/`. Used by `qc_jk::FactorizedBlockJk` and `qc_orbital_integrals`.
-- `symmetry_pairs` (private) — order of the pairs of adapted functions (`FunctionPairs`, `PairBlock`, `functions_by_irrep`), and how pairs of shell groups enter them (`adapted_groups`, `PairMap`, `PairSet`).
+- `symmetry_pairs` (private) — `PairImages` (which pairs of groups the inversion exchanges, how often a quartet counts), order of the pairs of adapted functions (`FunctionPairs`, `PairBlock`, `functions_by_irrep`), and how pairs of shell groups enter them (`adapted_groups`, `PairMap`, `PairSet`).
   Used by `eri_blocks` and `eri_factor_blocks`.
 - `screened_pairs` (private) — `ScreenedPairs`: all pairs of groups with Schwarz bounds, negligible primitives dropped, and the kernel; shared by
   all four integral types.
@@ -86,6 +86,8 @@ instead, `gaussian_potential` (`c |r − C|^n exp(−ζ|r − C|²)`) for `qc_co
 - `EriBlocks`: the functions of each shell with definite irreps (`SymmetryAdaptedBasis::shell_functions`) go into the Hermite expansions through `ShellGroup::with_functions`, so the kernel
   computes integrals over them directly. Only the inversion mixes shells: `PairMap` has, for each pair of groups, the sparse map from products of shell functions to stored products, and
   `add_block` adds `Cᵀ B C`. Order: functions by irrep, pairs by product of irreps, then by irrep of `p`; rectangles `q` fastest, triangles if both irreps are equal. One irrep = order of `EriTensor`.
+  The inversion gives a quartet and its image the same part of every integral that doesn't vanish, so one of them counts twice (`PairImages::quartet_count`, M14.10), at most half of the quartets saved. Pairs whose
+  image is cut into other groups have none and count once. No other operation of a linear or planar molecule moves a shell.
   Storing only `p ≥ q` relies on real functions, to be redone for `m` (D57).
 - `EriFactorBlocks`: with an inversion centre, several pairs of groups share adapted pairs. A `PairSet` has all that do (found from the targets of the `PairMap`s, so also if the groups of the two atoms are cut
   differently) and is the unit of candidates, negligible test (largest residual diagonal of the adapted pairs of the set, per product `g`) and fitting batches. Cholesky: candidate sets by the largest diagonal
@@ -139,8 +141,8 @@ absolute (`assert_approx_eq!(abs mat => …)`; cancellation in small elements).
   elements at τ = 1e-12/1e-6/1e-3, each dropped element below τ, the others within
   0.05 τ of the unscreened ones (primitive cutoff); budget holds exactly the tensor
   bytes and releases them on drop, one byte short gives `ExceedsBudget`.
-- `EriBlocks` (τ = 0) vs. `EriTensor` transformed with `U`, all elements, below 2e-14 (tested): N2, tilted N2 and CO, H2O (plane, none), cc-pVDZ, both kinds; CO2, tilted HNO spherical. Zero by symmetry
-  exactly. Documented order; one irrep equals `EriTensor` to 1e-15; screening errors below 4τ on two H2 far apart; budget exact.
+- `EriBlocks` (τ = 0) vs. `EriTensor` transformed with `U`, all elements, below 2e-14 (tested): N2, tilted N2 and CO, H2O (plane, none), cc-pVDZ, both kinds; CO2, tilted HNO, two atoms up to f with groups that have no image, spherical. Zero by symmetry
+  exactly. Counts of quartets by hand for two s shells, their sum = all quartets. Documented order; one irrep equals `EriTensor` to 1e-15; screening errors below 4τ on two H2 far apart; budget exact.
 - `EriFactors::cholesky` vs. `EriTensor` (τ = 0), every element below the threshold: two atoms with s, p, d and general contractions 2.5 and 14 bohr
   apart, 1e-2 to 1e-11; mixed kinds up to g, 1e-3 to 1e-9; repeated functions add no vectors; budget exact.
 - `EriFactorBlocks::cholesky` vs. `EriBlocks` (τ = 0), every element below the threshold, residual diagonals above −0.008 of it (tested −0.1): two atoms up to d, 2.5 and 14 bohr apart (8 irreps, 1e-2 to 1e-10),
@@ -218,10 +220,10 @@ slower (20 and 160 ms), see the todo entry on faer's threads. Not profiled. Poss
 |---|---|---|
 | He–H2 aug-cc-pVTZ, coordinate plane | 72 / 76 / 71 | 23.3 → 12.0 |
 | the same, tilted plane | 73 / 81 / 88 | 23.3 → 12.0 |
-| He2 aug-cc-pVTZ | 17.7 / 17.4 / 19.5 | 4.7 → 0.62 |
-| N2 cc-pVDZ | 12.7 / 13.7 / 13.5 | 0.66 → 0.09 |
+| He2 aug-cc-pVTZ | 17.7 / 18.2 / 11.2 | 4.7 → 0.62 |
+| N2 cc-pVDZ | 12.8 / 13.8 / 8.8 | 0.66 → 0.09 |
 
-All quartets are still computed (M14.10 saves up to half with g/u). In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
+He2 and N2 from 2026-12-30, load 3–5 (M14.10); with all quartets their blocks took 19.0 and 14.0 ms. In a tilted frame the shell functions have more Cartesian components, so longer expansions. Possible: compute in the coordinates of the
 frame, where they are the standard ones; not done.
 
 `EriFactorBlocks` (`benches/eri_blocks.rs`, 2026-12-29, i7-9750H, 1 thread, load 4–8, best median of several runs, single runs differ by up to 25 %), `EriFactors` / one block / with symmetry in ms, number of

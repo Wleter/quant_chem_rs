@@ -1,9 +1,9 @@
-<!-- synced: 1e012e8 -->
+<!-- synced: d8f8267 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1–M8 and M10 are done, M11 (CCSD) in progress: RHF, UHF and ROHF, optionally with MP2 or CCSD, single points and scans through
+built from single-point energies. M1–M8, M10, M11 (CCSD) and M14 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2 or CCSD, single points and scans through
 `qc_cli`, with stability analysis, dipole moment and charges. Principles, decisions, features and
 milestones are in `roadmap.md`.
 

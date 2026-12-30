@@ -44,6 +44,8 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **qc_coupled_cluster** `src/closed_shell.rs` — in blocks, two contractions copy `o V³` integrals in every iteration: `u_ki^cd (ad|kc)` (2.2 ms) and `t_i^d (ac|kd)` (1.0 ms) of 6–8 ms for He–H2 aug-cc-pVTZ.
   The first is also the trace of `Σ_cd τ_ij^cd (kc|bd)`, which is computed anyway: `Σ_k (2 Z_kika − Z_ikka)` gives it together with the part of `t_i^c F_ac` with `(ac|kd)` integrals. The second needs `(ac|kd)` divided `ack|d`;
   this order could replace `bd|kc` of D63, because the sum over `kd` in `F_bc` is the trace of the second contraction. No more memory. (found: 0f72195)
+- [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
+  no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 
 ## Planned work (author's requests)
 
@@ -53,10 +55,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   Products and eigensolver measured on an idle machine 2026-12-27, results in roadmap D15. Left: a full SCF, the Coulomb build and `InCoreJk`; then a size limit
   for threads in `qc_matrix`, as part of the selectable level of parallelism (D15, M9). (added: 1cd1005)
 
-- [ ] **HIGH PRIORITY, workspace** — use symmetry for speed (author, 2026-12-16; roadmap D13, F18):
-  only symmetry-unique shell quartets, symmetry-blocked J/K, integral transformation and CC
-  amplitudes. M5 uses symmetry for orbital labels and occupations only. Consider it when designing
-  M9–M11, above all the tensor storage (D14). (added: a309e41)
 - [ ] **HIGH PRIORITY, workspace** — symmetry blocks by `m` of complex orbitals `e^{imφ}` for linear molecules (author, 2026-12-29; roadmap D57 B), after M14. About half the
   ladder operations and memory of the parities, exact `Λ` in correlated states, needed for `Ω`. (added: 4bca9e8)
 - [ ] **workspace** — general point groups (D2h subgroups) for molecules beyond diatomics and
