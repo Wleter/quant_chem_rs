@@ -15,6 +15,7 @@ use crate::CcsdError;
 use crate::ccsd::{
     CcsdAmplitudes,
     Equations,
+    assert_real_functions,
 };
 use crate::integrals::Integrals;
 use crate::spatial_blocks::OrbitalSpaces;
@@ -173,6 +174,7 @@ impl<'a> CcsdEquations<'a> {
     }
 
     fn new(orbitals: [&CorrelatedOrbitals; 2], eri: BlockSource<'_>, budget: &'a MemoryBudget) -> Result<Self, MemoryError> {
+        assert_real_functions(eri);
         let orbitals = orbitals.map(|orbitals| CorrelatedOrbitals {
             occupied: eri.arranged(&orbitals.occupied),
             empty: eri.arranged(&orbitals.empty),

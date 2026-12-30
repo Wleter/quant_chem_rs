@@ -9,6 +9,9 @@
 //! their elements that don't vanish by symmetry are stored. The order of the indices of a tensor is
 //! given by their names, with a bar between those of the rows and those of the columns (see
 //! [`BlockTensor`]).
+//!
+//! The equations are written for real orbitals. For those with a definite angular momentum about
+//! the axis of a linear molecule they are the same, see [`spatial_blocks`](crate::spatial_blocks).
 
 use qc_iteration::DiisVector;
 use qc_orbital_integrals::{
@@ -416,6 +419,7 @@ mod tests {
         CcsdEquations,
     };
     use crate::spatial_blocks::tests::{
+        for_each_linear_molecule,
         for_each_symmetry,
         irregular_doubles,
     };
@@ -497,6 +501,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_axial_orbitals_vs_one_block() {
+        let budget = MemoryBudget::unlimited();
+        for_each_linear_molecule(|name, sources, orbitals| {
+            // The amplitudes over other orbitals are different, but not these numbers. Every term
+            // of the equations enters them, because the orbitals are irregular.
+            let [axial, expected] = sources.map(|eri| {
+                let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
+                let mut amplitudes = equations.first_order_amplitudes().unwrap();
+                let mut numbers = Vec::new();
+                for _ in 0..4 {
+                    numbers.extend([
+                        equations.energy(&amplitudes).unwrap(),
+                        amplitudes.norm(),
+                        amplitudes.singles_norm(),
+                    ]);
+                    amplitudes = equations.updated(&amplitudes).unwrap();
+                }
+                numbers
+            });
+            assert!(expected[3..].iter().all(|x| x.abs() > 1e-3), "{name}: {expected:?}");
+            assert_approx_eq!(iter => &axial, &expected, 1e-11, "{name}");
+        });
     }
 
     #[test]

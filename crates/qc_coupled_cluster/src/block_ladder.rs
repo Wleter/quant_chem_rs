@@ -239,12 +239,18 @@ pub(crate) fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usi
     panic!("the tensor has no rows with the irrep {irrep:?}")
 }
 
-/// The combinations `(ac|bd) + (ad|bc)` or `(ac|bd) − (ad|bc)` of integrals over real empty
-/// orbitals.
+/// The combinations `(ac|bd) + (ad|bc)` or `(ac|bd) − (ad|bc)` of integrals over empty orbitals.
+///
+/// Orbitals with a definite angular momentum need the conjugates of `c` and `d`, `(ac̄|bd̄) ±
+/// (ad̄|bc̄)`, because these integrals are summed with amplitudes over `c` and `d`. The irreps of `a`
+/// and `b` then have the same product as those of `c` and `d`, and the matrices are symmetric like
+/// those over real orbitals.
 #[derive(Debug)]
 pub(crate) struct BlockPairIntegrals {
     /// The pairs `ab`, and also `cd`.
     pairs: PairSpace,
+    /// For each irrep the position of its inverse, that of the conjugate orbitals.
+    conjugates: Vec<usize>,
     /// The first element of the matrix for each product of irreps in [`PairSpace::products`].
     starts: Vec<usize>,
     /// Symmetric matrices with the pairs `ab` as rows and `cd` as columns, whose irreps have the
@@ -255,8 +261,17 @@ pub(crate) struct BlockPairIntegrals {
 
 impl BlockPairIntegrals {
     /// Returns zeros, to which the integrals are added by [`add`](Self::add).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `empty` has the orbitals of an irrep, but not their conjugates.
     pub(crate) fn zeros(exchange: Exchange, empty: &IndexSpace, budget: &MemoryBudget) -> Result<Self, MemoryError> {
         let pairs = PairSpace::new(exchange, empty);
+        let conjugate = |&(irrep, _): &(Irrep, usize)| {
+            let position = empty.blocks().iter().position(|&(other, _)| other == irrep.inverse());
+            position.expect("the conjugates of all orbitals are in the space")
+        };
+        let conjugates = empty.blocks().iter().map(conjugate).collect();
         let mut len = 0;
         let starts = pairs.products.iter().map(|&(_, n_pairs)| {
             let start = len;
@@ -267,6 +282,7 @@ impl BlockPairIntegrals {
         let (values, reservation) = budget.filled_vec(len, 0.0, PURPOSE)?;
         Ok(Self {
             pairs,
+            conjugates,
             starts,
             values,
             _reservation: reservation,
@@ -281,10 +297,13 @@ impl BlockPairIntegrals {
 
     /// Adds the integrals `(ac|bd)` for one pair `b ≥ d` and the irreps of `a` and `c` to the
     /// combinations in which they occur. The element of `matrix` in row `a` and column `c` is
-    /// `(ac|bd)`.
+    /// `(ac|b̄d̄)` with the conjugates of `b` and `d`, which is `(ac|bd)` for real orbitals.
     pub(crate) fn add(&mut self, b: Orbital, d: Orbital, [a_irrep, c_irrep]: [usize; 2], matrix: &[f64]) {
         let (pairs, n_a) = (&self.pairs, self.pairs.dims[a_irrep]);
+        // (ac|b̄d̄) is stored for the orbitals a, b̄, and for c̄, d, whose conjugates it is over.
+        let c_irrep = self.conjugates[c_irrep];
         for (b, d) in both_orders(b, d) {
+            let b = (self.conjugates[b.0], b.1);
             if a_irrep < b.0 {
                 continue;
             }
@@ -318,8 +337,9 @@ impl BlockPairIntegrals {
     /// exchange.
     ///
     /// `z_r` is a combination of `taus`. `rows` returns the sums for a product of the irreps of
-    /// `ij`. All tensors have the same indices in the order `ij|ab`, and `columns` is the order of
-    /// the pairs of empty orbitals in them.
+    /// `ij`. All tensors have the same indices in the order `ij|ab`, with the conjugates of the
+    /// empty orbitals in the columns, so the irreps of `i` and `j` have the same product as those
+    /// of `a` and `b`. `columns` is the order of the pairs of empty orbitals.
     pub(crate) fn add_sums(
         &self,
         columns: &OrderedPairs,
@@ -331,7 +351,7 @@ impl BlockPairIntegrals {
     ) -> Result<(), MemoryError> {
         let sign = self.pairs.exchange.sign();
         for (&(product, n_pairs), &first) in self.pairs.products.iter().zip(&self.starts) {
-            let sums = rows(product.inverse());
+            let sums = rows(product);
             let n_rows = sums.n_rows;
             // For each stored pair the columns of `ab` and `ba`, and whether it is included.
             let pairs: Vec<([usize; 2], bool)> = self
@@ -343,7 +363,7 @@ impl BlockPairIntegrals {
             if n_rows == 0 || !pairs.iter().any(|&(_, is_included)| is_included) {
                 continue;
             }
-            let (positions, n_ij) = matrix_positions(&taus[0], product.inverse());
+            let (positions, n_ij) = matrix_positions(&taus[0], product);
 
             let (mut packed, _packed_reservation) = budget.filled_vec(n_rows * n_pairs, 0.0, SUM_PURPOSE)?;
             for (tau, terms) in taus.iter().zip(&sums.sources).filter(|(_, terms)| !terms.is_empty()) {
@@ -612,8 +632,8 @@ impl BlockLadder {
 /// of `bras`. All sets have to be [arranged](BlockSource::arranged).
 ///
 /// `add` is called with the index of the set, `b`, `d`, the irreps of `a` and `c`, and the matrix
-/// of the integrals, whose element in row `a` and column `c` is `(ac|bd)`. It is not called where
-/// there are no orbitals.
+/// of the integrals, whose element in row `a` and column `c` is `(ac|b̄d̄)` with the conjugates of
+/// `b` and `d`, which is `(ac|bd)` for real orbitals. It is not called where there are no orbitals.
 ///
 /// Exact integrals are computed for a third of the orbitals `d` at a time, those from vectors in
 /// parts that need little memory beside the vectors. If the intermediate quantities don't fit in
@@ -678,12 +698,12 @@ fn for_each_block_pair(
     let part = |range: Range<usize>| ket.select(&range.collect::<Vec<_>>());
     let mut start = 0;
     while start < n {
-        // (ac|bd) = (ac|db) for these d and b ≥ d.
+        // (ac|b̄d̄) = (ac|d̄b̄) for these d and b ≥ d.
         let b_set = part(start..n);
         let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
         let fits = |len: &usize| {
             let d_set = part(start..start + len);
-            let db = [&d_set, &b_set].map(|set| IndexSpace::from_irreps(&set.irreps));
+            let db = [&d_set, &b_set].map(|set| IndexSpace::from_irreps(&set.irreps).inverse());
             let half = BlockHalfTransformed::size(eri, [&d_set, &b_set]);
             let integrals = bra_spaces
                 .iter()
@@ -795,22 +815,30 @@ mod tests {
     };
     use crate::spatial_blocks::OrbitalSpaces;
     use crate::spatial_blocks::tests::{
+        for_each_linear_molecule,
         for_each_symmetry,
         irregular_doubles,
     };
 
     /// Compares the sum with the contraction of all integrals `(ac|bd)`.
     fn check(name: &str, eri: BlockSource<'_>, orbitals: &CorrelatedOrbitals) {
-        let budget = MemoryBudget::unlimited();
         let [occupied, empty] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set));
-        let spaces = OrbitalSpaces::new(&occupied, &empty, &budget);
+        check_arranged(name, eri, orbitals, [&occupied, &empty]);
+    }
+
+    /// Does the same as [`check`] for the sets of occupied and empty orbitals in the form for
+    /// `eri`. `orbitals` are in the same order, with the irreps that decide which amplitudes
+    /// vanish.
+    fn check_arranged(name: &str, eri: BlockSource<'_>, orbitals: &CorrelatedOrbitals, [occupied, empty]: [&OrbitalSet; 2]) {
+        let budget = MemoryBudget::unlimited();
+        let spaces = OrbitalSpaces::new(occupied, empty, &budget);
         let tau = irregular_doubles(&spaces, orbitals);
         // Added to something that is not zero.
         let start = |indices: &[usize]| indices.iter().fold(0.3, |x, &index| (x + index as f64).sin());
         let [mut computed, mut expected] = [(); 2].map(|()| spaces.tensor_from_fn("ij|ab", start));
-        let ladder = BlockLadder::new(eri, &empty, &budget).unwrap();
+        let ladder = BlockLadder::new(eri, empty, &budget).unwrap();
         ladder.add_to(&mut computed, &tau, &spaces.occupied, &budget).unwrap();
-        let integrals = eri.transform([&empty; 4], &budget).unwrap();
+        let integrals = eri.transform([empty; 4], &budget).unwrap();
         add_block_contraction(
             expected.labelled_mut("ijab"),
             1.0,
@@ -849,10 +877,21 @@ mod tests {
     }
 
     #[test]
+    fn test_sum_over_axial_orbitals_vs_plain_contraction() {
+        for_each_linear_molecule(|name, [axial, _], CorrelatedOrbitals { occupied, empty }| {
+            let arranged = CorrelatedOrbitals {
+                occupied: axial.arranged(occupied),
+                empty: axial.arranged(empty),
+            };
+            check_arranged(name, axial, &arranged, [&arranged.occupied, &arranged.empty]);
+        });
+    }
+
+    #[test]
     fn test_integrals_in_parts() {
         let unlimited = MemoryBudget::unlimited();
-        for_each_symmetry(|name, [blocks, _, factors], CorrelatedOrbitals { empty, .. }| {
-            for blocks in [blocks, factors] {
+        let check = |name: &str, sources: &[BlockSource<'_>], empty: &OrbitalSet| {
+            for &blocks in sources {
                 let expected = BlockLadder::new(blocks, empty, &unlimited).unwrap();
                 let stored: usize = expected.integrals.iter().map(|integrals| integrals.values.len()).sum();
                 // From too little memory to that for the largest parts.
@@ -874,7 +913,10 @@ mod tests {
                     "{name}: {n_failed} failed, {n_computed} computed"
                 );
             }
-        });
+        };
+        for_each_symmetry(|name, [blocks, _, factors], orbitals| check(name, &[blocks, factors], &orbitals.empty));
+        // The parts separate the orbitals of m and −m.
+        for_each_linear_molecule(|name, [axial, _], orbitals| check(name, &[axial], &axial.arranged(&orbitals.empty)));
     }
 
     #[test]

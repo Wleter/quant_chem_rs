@@ -168,7 +168,10 @@ pub enum CcsdError {
 ///
 /// With integrals in symmetry blocks, no quantity has elements that vanish by symmetry. `n` irreps
 /// with similar numbers of orbitals divide the operations by up to `n²` and the memory by up to
-/// `n`. Other forms of the integrals are used without symmetry, and the energy is the same.
+/// `n`. For linear molecules the integrals can be over real functions or over those with a definite
+/// angular momentum about the axis ([`EriBlocks::compute_axial`](qc_integral::EriBlocks::compute_axial)),
+/// which have more irreps. Other forms of the integrals are used without symmetry, and the energy
+/// is the same.
 ///
 /// Only the amplitudes of pairs of electrons with different spins are computed, because those of
 /// pairs with the same spin follow from them.
@@ -321,7 +324,10 @@ pub fn rhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
+/// an angular momentum about the axis of a linear molecule ([`EriBlocks::compute_axial`]).
+///
+/// [`EriBlocks::compute_axial`]: qc_integral::EriBlocks::compute_axial
 pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
@@ -357,7 +363,10 @@ pub fn uhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
+/// an angular momentum about the axis of a linear molecule ([`EriBlocks::compute_axial`]).
+///
+/// [`EriBlocks::compute_axial`]: qc_integral::EriBlocks::compute_axial
 pub fn rohf_ccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -420,7 +429,10 @@ pub fn rohf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry, or if it is over functions with
+/// an angular momentum about the axis of a linear molecule ([`EriBlocks::compute_axial`]).
+///
+/// [`EriBlocks::compute_axial`]: qc_integral::EriBlocks::compute_axial
 pub fn rohf_rccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -461,6 +473,16 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
     let to_open = square(&t_beta) - square(&empty_beta);
     let sum = square(&(closed_alpha + empty_beta)) + 2.0 * (from_open + to_open);
     0.5 * (sum / n_electrons as f64).sqrt()
+}
+
+/// Panics if `eri` is over functions with an angular momentum about the axis of a linear molecule.
+pub(crate) fn assert_real_functions(eri: BlockSource<'_>) {
+    if let BlockSource::Blocks(eri) = eri {
+        assert!(
+            eri.has_real_functions(),
+            "the CCSD equations of open shells need integrals over real functions"
+        );
+    }
 }
 
 /// The CCSD equations of a molecule for given orbitals, in a form for certain kinds of orbitals.

@@ -36,7 +36,10 @@ use qc_utils::memory::{
     MemoryError,
 };
 
-use crate::ccsd::Equations;
+use crate::ccsd::{
+    Equations,
+    assert_real_functions,
+};
 use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
@@ -107,6 +110,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
+        assert_real_functions(eri);
         // Sorting by irrep keeps the order of the closed, open and empty orbitals within an irrep.
         let orbitals = [alpha, beta].map(|orbitals| CorrelatedOrbitals {
             occupied: eri.arranged(&orbitals.occupied),

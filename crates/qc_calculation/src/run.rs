@@ -286,7 +286,8 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            let over_real_functions = self.correlation().is_some_and(Correlation::needs_real_functions);
+            let needs_real_functions = |correlation: &Correlation| correlation.needs_real_functions(self.method());
+            let over_real_functions = self.correlation().is_some_and(needs_real_functions);
             self.integrals().compute(&adapted, over_real_functions, self.memory())
         })?;
         output.warnings.extend(warning);
@@ -1322,12 +1323,20 @@ pub(crate) mod tests {
             let exact = run(&input).integrals.unwrap();
             assert_eq!(exact.memory_bytes, 8 * (120 * 121 / 2 + 70 * 71 / 2));
         }
-        // For linear molecules, Hartree–Fock and MP2 use the fewer integrals over functions with a
-        // definite angular momentum.
-        let memory = |extra| run(&input(N2, "cc-pvdz_h_c_n_o", extra)).integrals.unwrap().memory_bytes as f64;
-        assert_eq!(memory("correlation: { method: 'mp2' }"), memory(""));
-        let ratio = memory("") / memory("correlation: { method: 'ccsd' }");
-        assert!((0.4..0.6).contains(&ratio), "{ratio}");
+        // For linear molecules, all methods but CCSD of open shells use the fewer integrals over
+        // functions with a definite angular momentum.
+        let memory = |input: String| run(&input).integrals.unwrap().memory_bytes;
+        let restricted = |extra: &str| memory(input(N2, "cc-pvdz_h_c_n_o", extra));
+        assert_eq!(restricted("correlation: { method: 'mp2' }"), restricted(""));
+        assert_eq!(restricted("correlation: { method: 'ccsd' }"), restricted(""));
+        let ratio = |[fewer, more]: [usize; 2]| fewer as f64 / more as f64;
+        for with_method in [uhf_input, rohf_input] {
+            let ratio = ratio(["mp2", "ccsd"].map(|method| {
+                let correlation = format!("correlation: {{ method: '{method}' }}");
+                memory(with_method(O2, 3, &correlation))
+            }));
+            assert!((0.4..0.6).contains(&ratio), "{ratio}");
+        }
     }
 
     #[test]

@@ -476,6 +476,65 @@ fn test_symmetry_blocks_of_tilted_molecules() {
 }
 
 #[test]
+fn test_orbitals_with_angular_momentum() {
+    // Off the origin and along (1, 2, 2), with the distances of the references.
+    let tilted = |[a, b]: [&'static str; 2], distance: f64| {
+        let end = [1.0, 2.0, 2.0].map(|x| x * distance / 3.0);
+        [(a, [0.4, -0.7, 0.2]), (b, [0.4 + end[0], end[1] - 0.7, 0.2 + end[2]])]
+    };
+    let distance = |reference: &CcsdReference| {
+        let [(_, a), (_, b)] = reference.atoms else {
+            panic!("two atoms")
+        };
+        a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
+    };
+    let budget = MemoryBudget::unlimited();
+    for (name, elements, reference, kind) in [
+        ("N2", ["N", "N"], &N2_CC_PVDZ, ShellKind::Spherical),
+        ("N2, Cartesian", ["N", "N"], &N2_CC_PVDZ, ShellKind::Cartesian),
+        ("CO", ["C", "O"], &CO_CC_PVDZ, ShellKind::Spherical),
+    ] {
+        let molecule = molecule(&tilted(elements, distance(reference)), 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, kind);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+        assert!(!axial.eri().has_real_functions(), "{name}");
+        // From the same orbitals, so that only the integrals differ.
+        let solution = rhf(&system, &mut axial, &ScfSettings::new(TIGHT_SCF)).unwrap();
+        let plain = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
+            for selection in [CoreSelection::None, CoreSelection::Standard] {
+                let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
+                let solve = |eri: BlockSource<'_>| rhf_ccsd(&solution, &core, eri, &TIGHT, &budget).unwrap();
+                let (computed, expected) = (solve(axial.eri().into()), solve((&plain).into()));
+                let case = format!("{name}, {selection:?}, {separation:?}");
+                assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
+                assert_approx_eq!(abs => computed.t1_diagnostic, expected.t1_diagnostic, 1e-11, "{case}");
+                assert_eq!(computed.n_iterations, expected.n_iterations, "{case}");
+                if selection == CoreSelection::None && kind == ShellKind::Spherical {
+                    reference.check(&case, (solution.energy, computed));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "need integrals over real functions")]
+fn test_open_shell_with_angular_momentum_panics() {
+    let (molecule, basis) = O2_CC_PVDZ.system(CC_PVDZ_HCNO);
+    let symmetry = Symmetry::detect(&molecule, &basis);
+    let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let budget = MemoryBudget::unlimited();
+    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let _ = uhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &budget);
+}
+
+#[test]
 fn test_symmetry_blocks_of_a_weak_complex() {
     // Both molecules lie in a plane, and no 1s orbital is a core.
     let atoms = [("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];

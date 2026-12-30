@@ -1,7 +1,14 @@
 //! Integrals and sums of products over spatial orbitals, in symmetry blocks.
 //!
-//! Integrals are in chemists' notation, `(pq|rs)`. The orbitals are real, so every index has the
-//! same irreps in all tensors.
+//! Integrals are in chemists' notation, `(pq|rs)`, and without complex conjugation, as all other
+//! quantities.
+//!
+//! The orbitals are real or have a definite angular momentum `m` about the axis of a linear
+//! molecule. In the second case the indices of the columns stand for the conjugates of the
+//! orbitals, which have `−m` (see [`BlockTensor`]). All numbers are real, and they stay the same if
+//! every orbital is replaced by its conjugate, because both have the same radial part. A sum over
+//! an orbital in one factor and its conjugate in the other one is the sum over real orbitals, so
+//! the equations are those for real orbitals.
 
 use std::ops::Range;
 
@@ -52,16 +59,19 @@ impl<'a> OrbitalSpaces<'a> {
     }
 
     /// Returns a tensor of zeros over the orbitals for which `labels` stand (see [`Space::of`]). A
-    /// bar separates the indices of the rows from those of the columns, as in `"ij|ab"`.
+    /// bar separates the indices of the rows from those of the columns, as in `"ij|ab"`. The
+    /// columns are over the conjugates of the orbitals.
     pub(crate) fn tensor(&self, labels: &str) -> Result<BlockTensor, MemoryError> {
         let (rows, columns) = labels.split_once('|').expect("the labels have a bar");
-        let [rows, columns] = [rows, columns].map(|labels| -> Vec<IndexSpace> {
+        let spaces = |labels: &str| -> Vec<IndexSpace> {
             let spaces = labels.chars().map(|label| match Space::of(label) {
                 Space::Occupied => self.occupied.clone(),
                 Space::Empty => self.empty.clone(),
             });
             spaces.collect()
-        });
+        };
+        let rows = spaces(rows);
+        let columns: Vec<IndexSpace> = spaces(columns).iter().map(IndexSpace::inverse).collect();
         BlockTensor::zeros(&rows, &columns, self.budget, PURPOSE)
     }
 
@@ -99,12 +109,14 @@ impl<'a> OrbitalSpaces<'a> {
         )
     }
 
-    /// Subtracts `Σ_k Y_kbkc` from the element `bc` of `target`, for `y` in the order `iakc`.
+    /// Subtracts `Σ_k Y_kbkc` from the element `bc` of `target`, for `y` in the order `ia|kc` and
+    /// `target` in the order `b|c`.
     pub(crate) fn subtract_trace(&self, target: &mut BlockTensor, y: &BlockTensor) {
         target.for_each_sub_block_mut(|target| {
             let (&[b_irrep, c_irrep], &[n_b, n_c]) = (&target.irreps[..], &target.dims[..]) else {
                 panic!("the target has two indices")
             };
+            // The orbital k of the rows and its conjugate in the columns have the same position.
             for k_irrep in 0..self.occupied.blocks().len() {
                 let y = y.sub_block(&[k_irrep, b_irrep, k_irrep, c_irrep]);
                 for c in 0..n_c {
@@ -151,7 +163,8 @@ pub(crate) fn to_matrix(tensor: &BlockTensor) -> Matrix {
 }
 
 /// Divides the elements of `tensor` by the energies of the occupied orbitals minus those of the
-/// empty ones, `ε_i + ε_j − ε_a − ε_b` for the order `ij|ab` of the indices.
+/// empty ones, `ε_i + ε_j − ε_a − ε_b` for the order `ij|ab` of the indices. An orbital and its
+/// conjugate have the same energy.
 ///
 /// `orbitals` are the sets over which the indices run, sorted by irrep, the occupied ones first.
 /// Differences above `largest` are replaced by it.
@@ -359,6 +372,8 @@ impl ByPairs {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeMap;
+
     use qc_basis::test_utils::molecule;
     use qc_integral::{
         EriBlocks,
@@ -453,6 +468,90 @@ pub(crate) mod tests {
         }
     }
 
+    /// Calls `test` for linear molecules with integrals over functions with a definite angular
+    /// momentum, the same ones over the basis functions, and irregular real orbitals with axial
+    /// symmetry, as in [`for_each_symmetry`]. Some irreps have no occupied or no empty orbitals.
+    pub(crate) fn for_each_linear_molecule(mut test: impl FnMut(&str, [BlockSource<'_>; 2], &CorrelatedOrbitals)) {
+        // The numbers of occupied and empty orbitals, or pairs of them, for each irrep of a real
+        // function that goes as cos(mφ), in ascending order of `m`, then g before u.
+        type Case<'a> = (&'a str, [(&'a str, [f64; 3]); 2], &'a [&'a [(usize, usize)]]);
+        // Along (1, 2, 2) and off the origin.
+        let [a, b] = [[0.4, -0.7, 0.2], [1.1, 0.7, 1.6]];
+        let cases: [Case<'_>; 2] = [
+            (
+                "CO",
+                [("C", a), ("O", b)],
+                &[
+                    &[(3, 3), (1, 2), (0, 2)],
+                    &[(1, 0), (0, 3), (1, 1)],
+                    &[(0, 2), (2, 1), (1, 0)],
+                ],
+            ),
+            (
+                "N2",
+                [("N", a), ("N", b)],
+                &[
+                    &[(2, 2), (1, 2), (0, 1), (1, 2), (0, 1), (0, 1)],
+                    &[(1, 1), (0, 2), (1, 0), (0, 2), (1, 1), (0, 1)],
+                ],
+            ),
+        ];
+        let budget = MemoryBudget::unlimited();
+        for (name, atoms, all_counts) in cases {
+            let molecule = molecule(&atoms, 0, 1);
+            let shells = atoms.iter().flat_map(|&(symbol, center)| {
+                let exponent = 0.4 + 0.1 * f64::from(symbol.as_bytes()[0] - b'A');
+                (0..=2).map(move |l| Shell::new(center, l, ShellKind::Spherical, vec![exponent], vec![1.0]).unwrap())
+            });
+            let basis = AoBasis::new(shells.collect());
+            let symmetry = Symmetry::detect(&molecule, &basis);
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+            assert!(!axial.has_real_functions(), "{name}");
+            let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+            // The irreps of m ≥ 0 with the first functions of the blocks for cos(mφ) and sin(mφ).
+            let mut functions: BTreeMap<Irrep, (usize, Vec<(Irrep, usize)>)> = BTreeMap::new();
+            for block in adapted.blocks() {
+                let irrep = block.label().axial_irrep();
+                let (dim, starts) = functions.entry(irrep.min(irrep.inverse())).or_default();
+                *dim = block.functions().len();
+                starts.push((irrep, block.functions().start));
+            }
+            for counts in all_counts {
+                assert_eq!(functions.len(), counts.len(), "{name}");
+                let orbitals = |select: fn(&(usize, usize)) -> usize, seed: f64| {
+                    let (mut columns, mut energies, mut irreps) = (Vec::new(), Vec::new(), Vec::new());
+                    for (number, ((dim, starts), n)) in functions.values().zip(*counts).enumerate() {
+                        for p in 0..select(n) {
+                            // Both orbitals of a pair have the same coefficients and energies.
+                            let seed = seed + 0.37 * p as f64 + 0.23 * number as f64;
+                            for &(irrep, start) in starts {
+                                let mut column = vec![0.0; basis.n_functions()];
+                                for f in 0..*dim {
+                                    column[start + f] = (3.1 * seed + 1.3 * f as f64).sin();
+                                }
+                                columns.extend(column);
+                                energies.push(seed);
+                                irreps.push(irrep);
+                            }
+                        }
+                    }
+                    let combinations = Matrix::from_column_major(basis.n_functions(), irreps.len(), columns);
+                    OrbitalSet {
+                        coefficients: adapted.transform() * &combinations,
+                        energies,
+                        irreps,
+                    }
+                };
+                let orbitals = CorrelatedOrbitals {
+                    occupied: orbitals(|n| n.0, -4.1),
+                    empty: orbitals(|n| n.1, 0.6),
+                };
+                test(&format!("{name}, {counts:?}"), [(&axial).into(), (&tensor).into()], &orbitals);
+            }
+        }
+    }
+
     /// Calls `f` for each index in the orbitals of the irreps `irreps`, with the position of the
     /// element in a sub-block with the given `strides`, and the indices counted through all irreps.
     fn for_each_index(spaces: &[&IndexSpace], irreps: &[usize], strides: &[usize], mut f: impl FnMut(usize, &[usize])) {
@@ -516,16 +615,24 @@ pub(crate) mod tests {
     }
 
     /// Irregular amplitudes `t_ij^ab = t_ji^ba` in the order `ij|ab`, zero if they are not totally
-    /// symmetric for the irreps of `orbitals`. They are for the orbitals in the same order, but
-    /// `spaces` can be without irreps.
+    /// symmetric for the irreps of `orbitals`, and the same for the conjugates of all orbitals.
+    /// They are for the orbitals in the same order, sorted by irrep, but `spaces` can be without
+    /// irreps.
     pub(crate) fn irregular_doubles(spaces: &OrbitalSpaces<'_>, orbitals: &CorrelatedOrbitals) -> BlockTensor {
         let value =
             |i: usize, j: usize, a: usize, b: usize| (1.8 + (i + 3 * a) as f64 * 1.7 + (j + 3 * b) as f64 * 0.6).sin();
         let (occupied, empty) = (&orbitals.occupied.irreps, &orbitals.empty.irreps);
+        let conjugate = |irreps: &[Irrep], p: usize| {
+            let start = |irrep| irreps.iter().position(|&other| other == irrep).unwrap();
+            start(irreps[p].inverse()) + p - start(irreps[p])
+        };
         spaces.tensor_from_fn("ij|ab", |indices| {
             let [i, j, a, b] = indices[..] else { unreachable!() };
-            if occupied[i] * occupied[j] * empty[a] * empty[b] == Irrep::IDENTITY {
-                0.5 * (value(i, j, a, b) + value(j, i, b, a))
+            // The columns are the conjugates of a and b.
+            if occupied[i] * occupied[j] == empty[a] * empty[b] {
+                let [k, l] = [i, j].map(|i| conjugate(occupied, i));
+                let [c, d] = [a, b].map(|a| conjugate(empty, a));
+                0.25 * (value(i, j, a, b) + value(j, i, b, a) + value(k, l, c, d) + value(l, k, d, c))
             } else {
                 0.0
             }

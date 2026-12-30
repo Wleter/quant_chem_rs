@@ -2,7 +2,8 @@
 //! aug-cc-pVTZ, which have few occupied and many empty orbitals. `ccsd_symmetry` compares integrals
 //! in symmetry blocks with the same ones in one block. For closed shells with 2 and 8 irreps these
 //! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
-//! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones.
+//! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear closed shells `axial`
+//! are exact integrals over functions with a definite angular momentum about the axis.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -64,6 +65,9 @@ use qc_utils::memory::MemoryBudget;
 
 /// The aug-cc-pVTZ basis set of H and He in Basis Set Exchange JSON.
 const AUG_CC_PVTZ: &str = include_str!("../../../basis_files/aug-cc-pvtz_h_he.json");
+
+/// The aug-cc-pVTZ basis set of N in Basis Set Exchange JSON.
+const AUG_CC_PVTZ_N: &str = include_str!("../../../basis_files/aug-cc-pvtz_n.json");
 
 const CONVERGENCE: Convergence = Convergence {
     energy: 1e-10,
@@ -206,10 +210,15 @@ fn bench_symmetry(c: &mut Criterion) {
         ("he_h2", he_h2.as_slice(), AUG_CC_PVTZ),
         ("he2", &he2, AUG_CC_PVTZ),
         ("n2", &n2, CC_PVDZ_HCNO),
+        ("n2_aug", &n2, AUG_CC_PVTZ_N),
     ] {
         let molecule = molecule(atoms, 0, 1);
         let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
         for (form, symmetry) in [("one_block", Symmetry::None), ("blocks", Symmetry::detect(&molecule, &basis))] {
+            if (name, form) == ("n2_aug", "one_block") {
+                // Too slow to be repeated.
+                continue;
+            }
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
@@ -224,6 +233,15 @@ fn bench_symmetry(c: &mut Criterion) {
                 group.bench_function(format!("{name}/{part}/vectors/{form}"), |b| {
                     b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget).unwrap_err())
                 });
+            }
+            if matches!(symmetry, Symmetry::Linear(_)) {
+                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+                for (part, max_iterations) in PARTS {
+                    let settings = settings(max_iterations);
+                    group.bench_function(format!("{name}/{part}/axial"), |b| {
+                        b.iter(|| rhf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                    });
+                }
             }
             if symmetry == Symmetry::None {
                 let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
