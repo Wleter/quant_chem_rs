@@ -41,7 +41,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `two_electron_integrals.py` — 20 findings of `uvx ruff check --extend-select B`: `zip()`
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
-- [ ] **scripts** `.claude/scripts/check.sh:86` — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
+- [ ] **scripts** `.claude/scripts/check.sh:86`, `commit_increment.sh` (`config_root`; a relative call stops with "is on 'dev', expected 'dev_context'", nothing is committed) — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
   no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 
 ## Planned work (author's requests)
