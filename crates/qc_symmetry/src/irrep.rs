@@ -80,6 +80,13 @@ pub struct Irrep {
 /// The bit of [`Irrep::signs`] for the inversion.
 const INVERSION: u8 = 1;
 
+/// The bit for the reflection of a planar molecule, or the one that distinguishes the two
+/// [`Component`]s of a linear one.
+const REFLECTION: u8 = 2;
+
+/// The bit for the rotation of a linear molecule by 180°.
+const HALF_TURN: u8 = 4;
+
 impl Irrep {
     /// The irrep of functions that no operation changes, such as `σg` and a′.
     pub const IDENTITY: Self = Self { m: 0, signs: 0 };
@@ -100,6 +107,32 @@ impl Irrep {
     #[must_use]
     pub fn inverse(self) -> Self {
         Self { m: -self.m, ..self }
+    }
+
+    /// Returns the irrep of the real function whose place the complex function with this irrep
+    /// takes, as described for [`SymmetryLabel::axial_irrep`].
+    ///
+    /// `m > 0` gives the irrep of `cos(mφ)`, and `m < 0` that of `sin(|m|φ)`. The irrep of a real
+    /// function is returned unchanged.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use qc_symmetry::SymmetryLabel;
+    ///
+    /// for label in ["σu", "πgx", "δuy", "a″"] {
+    ///     let label: SymmetryLabel = label.parse().unwrap();
+    ///     assert_eq!(label.axial_irrep().real_irrep(), label.irrep());
+    /// }
+    /// ```
+    #[must_use]
+    pub fn real_irrep(self) -> Self {
+        let half_turn = if self.m % 2 == 0 { 0 } else { HALF_TURN };
+        let reflection = if self.m < 0 { REFLECTION } else { 0 };
+        Self {
+            m: 0,
+            signs: self.signs ^ half_turn ^ reflection,
+        }
     }
 }
 
@@ -137,27 +170,11 @@ impl SymmetryLabel {
     /// Panics for a species that stands for both functions of a `Λ > 0` pair, such as `πu`, because
     /// they have different irreps.
     pub fn irrep(self) -> Irrep {
-        let changes = match self {
-            Self::A => [false; 3],
-            Self::Planar(reflection) => [reflection == Reflection::Odd, false, false],
-            Self::Linear(LinearLabel {
-                lambda,
-                parity,
-                component,
-            }) => {
-                assert!(
-                    lambda == 0 || component.is_some(),
-                    "{self} stands for two functions with different irreps"
-                );
-                [
-                    lambda % 2 == 1,
-                    component == Some(Component::Y),
-                    parity == Some(Parity::Ungerade),
-                ]
-            }
-        };
-        let signs = changes.iter().fold(0, |signs, &change| 2 * signs + u8::from(change));
-        Irrep { m: 0, signs }
+        match self {
+            Self::A | Self::Planar(Reflection::Even) => Irrep::IDENTITY,
+            Self::Planar(Reflection::Odd) => Irrep { m: 0, signs: REFLECTION },
+            Self::Linear(_) => self.axial_irrep().real_irrep(),
+        }
     }
 
     /// Returns the irrep of the complex function that takes the place of the real functions with

@@ -1,3 +1,6 @@
+use std::cmp::Ordering;
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
     ao_basis,
@@ -91,7 +94,7 @@ fn with_orbitals<T>(
     let occupied: Vec<usize> = (0..molecule.n_electrons() as usize / 2).collect();
     let CorrelatedOrbitals { occupied, empty } = CorrelatedOrbitals::new(&orbitals, &occupied, &FrozenCore::none()).unwrap();
     with_integrals(&basis, &symmetry, |integrals| {
-        test(integrals, [occupied, empty].map(|set| set.sorted_by_irrep()))
+        test(integrals, [occupied, empty].map(|set| set.over_real_functions()))
     })
 }
 
@@ -112,7 +115,8 @@ fn ordered_pairs([p_set, q_set]: [&OrbitalSet; 2], product: Irrep) -> Vec<(usize
     pairs
 }
 
-/// Returns all elements of `tensor`, zeros included, in the order of a [`Tensor4`].
+/// Returns all elements of `tensor`, zeros included, in the order of a [`Tensor4`]. The columns are
+/// for the conjugates of the orbitals in the last two sets.
 ///
 /// [`Tensor4`]: qc_tensor::Tensor4
 fn all_elements(tensor: &BlockTensor, [p_set, q_set, r_set, s_set]: [&OrbitalSet; 4]) -> Vec<f64> {
@@ -120,7 +124,7 @@ fn all_elements(tensor: &BlockTensor, [p_set, q_set, r_set, s_set]: [&OrbitalSet
     let mut elements = vec![0.0; n_p * n_q * n_r * n_s];
     for (irrep, matrix) in tensor.matrices() {
         let rows = ordered_pairs([p_set, q_set], irrep);
-        let columns = ordered_pairs([r_set, s_set], irrep.inverse());
+        let columns = ordered_pairs([r_set, s_set], irrep);
         assert_eq!((matrix.nrows(), matrix.ncols()), (rows.len(), columns.len()));
         for (column, &(r, s)) in columns.iter().enumerate() {
             for (row, &(p, q)) in rows.iter().enumerate() {
@@ -207,7 +211,7 @@ fn test_open_shell_vs_transform() {
     let result = rohf(&system, &mut jk, &settings).unwrap();
     let reference = result.with_fock_matrices(&system, &mut jk);
     let spins = CorrelatedOrbitals::semicanonical(&reference, &FrozenCore::none()).unwrap();
-    let [alpha, beta] = spins.map(|spin| [spin.occupied, spin.empty].map(|set| set.sorted_by_irrep()));
+    let [alpha, beta] = spins.map(|spin| [spin.occupied, spin.empty].map(|set| set.over_real_functions()));
     assert_eq!((alpha[0].len(), beta[0].len()), (9, 7));
     with_integrals(&basis, &symmetry, |integrals| {
         check(integrals, [&alpha[0], &alpha[1], &beta[0], &beta[1]], "(ov|OV)");
@@ -429,9 +433,222 @@ fn test_wrong_number_of_rows_panics() {
     });
 }
 
+/// Orbitals with a definite angular momentum `m` and what they consist of.
+struct AxialOrbitals {
+    set: OrbitalSet,
+    /// For each orbital the real orbitals `c` and `s` and the sign of `m` in `(c ± i s)/√2`. For
+    /// `m = 0` there is only `c`, the orbital itself.
+    parts: Vec<(usize, Option<usize>, f64)>,
+}
+
+impl AxialOrbitals {
+    /// Returns the orbitals that take the place of `real`, whose pairs `c` and `s` have the same
+    /// signs.
+    fn new(real: &OrbitalSet) -> Self {
+        let set = real.over_axial_functions();
+        let of_irrep = |irrep: Irrep| -> Vec<usize> { (0..real.len()).filter(|&i| real.irreps[i] == irrep).collect() };
+        let space = IndexSpace::from_irreps(&set.irreps);
+        let parts = space.blocks().iter().flat_map(|&(irrep, _)| {
+            let inverse = irrep.inverse();
+            let parts: Vec<_> = match irrep.cmp(&inverse) {
+                Ordering::Equal => of_irrep(irrep).into_iter().map(|c| (c, None, 0.0)).collect(),
+                order => {
+                    let sign = if order == Ordering::Less { 1.0 } else { -1.0 };
+                    let pairs = of_irrep(irrep.min(inverse)).into_iter().zip(of_irrep(irrep.max(inverse)));
+                    pairs.map(|(c, s)| (c, Some(s), sign)).collect()
+                }
+            };
+            parts
+        });
+        let parts = parts.collect();
+        Self { set, parts }
+    }
+
+    fn select(&self, indices: &[usize]) -> Self {
+        Self {
+            set: self.set.select(indices),
+            parts: indices.iter().map(|&i| self.parts[i]).collect(),
+        }
+    }
+
+    /// Returns the same orbitals, but with those of negative `m` in the opposite order, so that
+    /// they are not the conjugates of those at the same places with positive `m`.
+    fn with_other_conjugates(&self) -> Self {
+        let mut order = Vec::new();
+        let mut start = 0;
+        for &(irrep, dim) in IndexSpace::from_irreps(&self.set.irreps).blocks() {
+            let indices = start..start + dim;
+            if irrep > irrep.inverse() {
+                order.extend(indices.rev());
+            } else {
+                order.extend(indices);
+            }
+            start += dim;
+        }
+        self.select(&order)
+    }
+
+    /// Returns the real orbitals in orbital `p`, or in its conjugate, with the real and the
+    /// imaginary part of their coefficients.
+    fn expansion(&self, p: usize, conjugate: bool) -> Vec<(usize, [f64; 2])> {
+        let (c, s, sign) = self.parts[p];
+        let sign = if conjugate { -sign } else { sign };
+        match s {
+            None => vec![(c, [1.0, 0.0])],
+            Some(s) => vec![(c, [FRAC_1_SQRT_2, 0.0]), (s, [0.0, sign * FRAC_1_SQRT_2])],
+        }
+    }
+}
+
+/// Compares every element with `(pq|r̄s̄)` from the integrals over the real orbitals in `real`, from
+/// which `sets` are made.
+fn check_axial(tensor: &EriTensor<'_>, eri: &EriBlocks<'_>, real: [&OrbitalSet; 4], sets: [&AxialOrbitals; 4], case: &str) {
+    let budget = MemoryBudget::unlimited();
+    let over_real = transform(tensor, real.map(|set| &set.coefficients), &budget).unwrap();
+    let [n_p, n_q, n_r, _] = real.map(OrbitalSet::len);
+    let mut expected = Vec::new();
+    let mut largest_imaginary: f64 = 0.0;
+    let [p_set, q_set, r_set, s_set] = sets;
+    for s in 0..s_set.set.len() {
+        for r in 0..r_set.set.len() {
+            for q in 0..q_set.set.len() {
+                for p in 0..p_set.set.len() {
+                    let expansions = [
+                        p_set.expansion(p, false),
+                        q_set.expansion(q, false),
+                        r_set.expansion(r, true),
+                        s_set.expansion(s, true),
+                    ];
+                    let mut sum = vec![([0; 4], [1.0, 0.0])];
+                    for (index, expansion) in expansions.iter().enumerate() {
+                        let terms = sum.iter().flat_map(|&(indices, [re, im])| {
+                            expansion.iter().map(move |&(orbital, [x, y])| {
+                                let mut indices: [usize; 4] = indices;
+                                indices[index] = orbital;
+                                (indices, [re * x - im * y, re * y + im * x])
+                            })
+                        });
+                        sum = terms.collect();
+                    }
+                    let mut total = [0.0; 2];
+                    for ([p, q, r, s], factor) in sum {
+                        let integral = over_real.as_slice()[p + n_p * (q + n_q * (r + n_r * s))];
+                        total[0] += factor[0] * integral;
+                        total[1] += factor[1] * integral;
+                    }
+                    expected.push(total[0]);
+                    largest_imaginary = largest_imaginary.max(total[1].abs());
+                }
+            }
+        }
+    }
+    assert!(largest_imaginary < 1e-12, "{case}: {largest_imaginary:e}");
+    let sets = sets.map(|orbitals| &orbitals.set);
+    let integrals = compute(eri, sets);
+    let spaces = sets.map(|set| IndexSpace::from_irreps(&set.irreps));
+    let [p, q, r, s] = &spaces;
+    assert!(integrals.spaces().eq([p, q, &r.inverse(), &s.inverse()]), "{case}");
+    let computed = all_elements(&integrals, sets);
+    assert_approx_eq!(abs iter => &computed, &expected, 2e-12, "{case}");
+}
+
 #[test]
-#[should_panic(expected = "must be over real functions")]
-fn test_complex_functions_panic() {
+fn test_axial_orbitals_vs_real_ones() {
+    for (atoms, kind) in [
+        (CO, ShellKind::Spherical),
+        (N2_TILTED, ShellKind::Spherical),
+        (N2_TILTED, ShellKind::Cartesian),
+    ] {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, kind);
+        let symmetry = Symmetry::detect(&molecule, &basis);
+        let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
+        let occupied: Vec<usize> = (0..7).collect();
+        let CorrelatedOrbitals {
+            occupied: o_real,
+            empty: v_real,
+        } = CorrelatedOrbitals::new(&orbitals, &occupied, &FrozenCore::none()).unwrap();
+        let budget = MemoryBudget::unlimited();
+        let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        assert!(!eri.has_real_functions());
+
+        let [o, v] = [&o_real, &v_real].map(AxialOrbitals::new);
+        // Not the conjugates of each other, as for open shells with different orbitals for ±m.
+        let [o_other, v_other] = [&o, &v].map(AxialOrbitals::with_other_conjugates);
+        assert!(o.set.is_self_conjugate() && v.set.is_self_conjugate() && !v_other.set.is_self_conjugate());
+        // Without the conjugates of some orbitals.
+        let part = v.select(&(v.set.len() / 4..v.set.len() / 2).collect::<Vec<_>>());
+        assert!(!part.set.is_self_conjugate());
+        let (o_real, v_real) = (&o_real, &v_real);
+        for (name, real, sets) in [
+            ("(ov|ov)", [o_real, v_real, o_real, v_real], [&o, &v, &o, &v]),
+            ("(oo|vv)", [o_real, o_real, v_real, v_real], [&o, &o, &v, &v]),
+            ("(vv|ov)", [v_real, v_real, o_real, v_real], [&v, &v, &o, &v]),
+            ("other bra", [o_real, v_real, o_real, v_real], [&o_other, &v_other, &o, &v]),
+            ("other ket", [o_real, v_real, o_real, v_real], [&o, &v, &o_other, &v_other]),
+            (
+                "other orbitals",
+                [v_real, o_real, o_real, v_real],
+                [&v_other, &o, &o, &v_other],
+            ),
+            ("part in bra", [v_real, o_real, o_real, v_real], [&part, &o, &o, &v]),
+            ("part in ket", [v_real, o_real, o_real, v_real], [&v, &o, &o, &part]),
+        ] {
+            check_axial(&tensor, &eri, real, sets, &format!("{atoms:?} {kind:?}, {name}"));
+        }
+        // The same through the source of the integrals.
+        let source = BlockSource::from(&eri);
+        let [o_arranged, v_arranged] = [o_real, v_real].map(|set| source.arranged(set));
+        let sets = [&o_arranged, &v_arranged, &o_arranged, &v_arranged];
+        let expected = compute(&eri, [&o.set, &v.set, &o.set, &v.set]);
+        assert_eq!(source.transform(sets, &budget).unwrap().as_slice(), expected.as_slice());
+    }
+}
+
+#[test]
+fn test_memory_of_axial_integrals() {
+    // Two orbitals of a pair and one of them, so the half-transformed integrals for M and −M are
+    // stored once and twice.
+    let molecule = molecule(CO, 0, 1);
+    let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+    let symmetry = Symmetry::detect(&molecule, &basis);
+    let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
+    let empty = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
+    let empty = empty.over_axial_functions();
+    let position = |m| empty.irreps.iter().position(|&irrep| irrep == Irrep::axial(m, None)).unwrap();
+    let budget = MemoryBudget::unlimited();
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+    let n_pairs = |m| {
+        let mut triangles = eri
+            .triangles()
+            .filter(|triangle| product(&eri, triangle) == Irrep::axial(m, None));
+        triangles.next().unwrap().n_pairs
+    };
+    let sigma = empty.select(&[position(0)]);
+    let pair = empty.select(&[position(1), position(-1)]);
+    let one = empty.select(&[position(-1)]);
+    for (ket, size) in [
+        ([&sigma, &pair], n_pairs(1)),
+        ([&sigma, &one], n_pairs(1)),
+        ([&pair, &pair], 2 * n_pairs(0) + n_pairs(2)),
+        ([&pair, &one], n_pairs(0) + n_pairs(2)),
+    ] {
+        assert_eq!(BlockHalfTransformed::size(&eri, ket), size);
+        let budget = MemoryBudget::new(8 * size);
+        let _half = BlockHalfTransformed::new(&eri, ket, &budget).unwrap();
+        assert_eq!(budget.used(), 8 * size);
+    }
+}
+
+#[test]
+#[should_panic(expected = "doesn't have the irrep given for it")]
+fn test_irreps_of_other_functions_panic() {
+    // Real orbitals with integrals over functions with a definite angular momentum.
     with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, _]| {
         let budget = MemoryBudget::unlimited();
         let eri = EriBlocks::compute_axial(integrals.blocks.adapted_basis(), 0.0, &budget).unwrap();

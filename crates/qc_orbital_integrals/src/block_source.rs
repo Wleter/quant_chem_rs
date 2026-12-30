@@ -52,16 +52,30 @@ impl<'a> BlockSource<'a> {
         }
     }
 
-    /// Returns `orbitals` in the form that [`transform`](Self::transform) needs: sorted by irrep
-    /// for [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks), and in the same order
-    /// but all with [`Irrep::IDENTITY`] for [`Plain`](Self::Plain).
+    /// Returns the [real orbitals](OrbitalSet#real-orbitals) `orbitals` in the form that
+    /// [`transform`](Self::transform) needs:
+    ///
+    /// - For [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks) over real functions,
+    ///   the same orbitals with the irreps of real functions, sorted by them.
+    /// - For [`Blocks`](Self::Blocks) over functions with a definite angular momentum, orbitals
+    ///   that have one too, sorted by irrep. Those with `m` and `−m` take the place of the two
+    ///   orbitals of a `Λ > 0` pair (see [`OrbitalSet`](OrbitalSet#orbitals-in-tensors)).
+    /// - For [`Plain`](Self::Plain), the same orbitals in the same order, all with
+    ///   [`Irrep::IDENTITY`].
     ///
     /// The orbital energies stay with their orbitals. Those of an irrep are consecutive, in the
     /// order of the blocks of an [`IndexSpace`].
+    ///
+    /// # Panics
+    ///
+    /// Panics for functions with a definite angular momentum if only one of the orbitals of a pair
+    /// is in the set, or if their energies differ, so that the orbitals don't have the axial
+    /// symmetry.
     #[must_use]
     pub fn arranged(self, orbitals: &OrbitalSet) -> OrbitalSet {
         match self {
-            Self::Blocks(_) | Self::FactorBlocks(_) => orbitals.sorted_by_irrep(),
+            Self::Blocks(eri) if !eri.has_real_functions() => orbitals.over_axial_functions(),
+            Self::Blocks(_) | Self::FactorBlocks(_) => orbitals.over_real_functions(),
             Self::Plain(_) => OrbitalSet {
                 irreps: vec![Irrep::IDENTITY; orbitals.len()],
                 ..orbitals.clone()
@@ -71,6 +85,9 @@ impl<'a> BlockSource<'a> {
 
     /// Returns the integrals `(pq|rs)` over the given sets of orbitals, with the pairs `pq` as rows
     /// and `rs` as columns.
+    ///
+    /// For complex orbitals the columns are the pairs of the conjugates `r̄` and `s̄`, so the
+    /// elements are `(pq|r̄s̄)`, see [`BlockHalfTransformed`](BlockHalfTransformed#complex-orbitals).
     ///
     /// The orbitals of each set have to be [`arranged`](Self::arranged), or a part of such a set.
     ///

@@ -12,7 +12,11 @@ use qc_molecule::Molecule;
 use qc_operator::CorePotentials;
 use qc_scf::Convergence;
 use qc_shell::AoBasis;
-use qc_symmetry::Symmetry;
+use qc_symmetry::{
+    Parity,
+    Symmetry,
+    SymmetryLabel,
+};
 use qc_utils::assert_approx_eq;
 
 use super::*;
@@ -320,7 +324,7 @@ fn check_irreps(sets: &[&OrbitalSet], expected: &[&OrbitalSet], orbitals: &Orbit
         let to_all = set.coefficients.transpose() * overlap * orbitals.coefficients();
         for (i, irrep) in set.irreps.iter().enumerate() {
             for (j, label) in orbitals.labels().iter().enumerate() {
-                if label.symmetry.irrep() != *irrep {
+                if label.symmetry.axial_irrep() != *irrep {
                     assert!(to_all[(i, j)].abs() < 1e-12, "{case}: {i} {label}");
                 }
             }
@@ -356,8 +360,8 @@ fn test_irreps_of_correlated_orbitals() {
                 &case,
             );
             let distinct = |set: &OrbitalSet| set.irreps.iter().collect::<BTreeSet<_>>().len();
-            // σg, σu, πux and πuy; all products of three signs.
-            assert_eq!((distinct(&occupied), distinct(&empty)), (4, 8), "{case}");
+            // σg, σu and both πu; g and u with m = 0, ±1 and ±2.
+            assert_eq!((distinct(&occupied), distinct(&empty)), (4, 10), "{case}");
         });
     }
 }
@@ -453,7 +457,7 @@ fn test_integrals_vanish_by_irrep() {
             let n = all.len();
             for (index, integral) in integrals.as_slice().iter().enumerate() {
                 let orbitals = [index % n, index / n % n, index / n.pow(2) % n, index / n.pow(3)];
-                let entry = largest.entry(orbitals.map(|p| all.irreps[p])).or_default();
+                let entry = largest.entry(orbitals.map(|p| all.irreps[p].real_irrep())).or_default();
                 *entry = entry.max(integral.abs());
             }
             assert_eq!(largest.len(), usize::pow(n_irreps, 4));
@@ -563,7 +567,7 @@ fn test_core_of_another_basis_panics() {
 
 #[test]
 fn test_sorted_by_irrep() {
-    let [even, odd] = ["a′", "a″"].map(|label| label.parse::<qc_symmetry::SymmetryLabel>().unwrap().irrep());
+    let [even, odd] = ["a′", "a″"].map(|label| label.parse::<SymmetryLabel>().unwrap().irrep());
     let set = OrbitalSet {
         coefficients: Matrix::from_fn(2, 5, |mu, i| (10 * mu + i) as f64),
         energies: vec![-5.0, -4.0, -3.0, -2.0, -1.0],
@@ -574,4 +578,64 @@ fn test_sorted_by_irrep() {
     assert_eq!(sorted.energies, [-4.0, -2.0, -1.0, -5.0, -3.0]);
     let expected = Matrix::from_fn(2, 5, |mu, i| (10 * mu + [1, 3, 4, 0, 2][i]) as f64);
     assert_eq!(sorted.coefficients, expected);
+}
+
+/// Two orbitals of σg and δg symmetry and a pair of πu, with one of δgx equal in energy to σg.
+fn linear_orbitals() -> OrbitalSet {
+    let labels = ["δgy", "πux", "σg", "δgx", "πuy", "πuy", "πux"];
+    OrbitalSet {
+        coefficients: Matrix::from_fn(2, 7, |mu, i| (10 * mu + i) as f64),
+        energies: vec![-5.0, -4.0, -5.0, -5.0, -4.0, -2.0, -2.0],
+        irreps: labels
+            .map(|label| label.parse::<SymmetryLabel>().unwrap().axial_irrep())
+            .to_vec(),
+    }
+}
+
+#[test]
+fn test_over_real_functions() {
+    let set = linear_orbitals().over_real_functions();
+    let irreps = ["σg", "δgx", "δgy", "πux", "πux", "πuy", "πuy"];
+    let mut expected = irreps.map(|label| label.parse::<SymmetryLabel>().unwrap().irrep());
+    expected.sort_unstable();
+    assert_eq!(set.irreps, expected);
+    // σg and δgx have the same irrep, and keep their order.
+    assert_eq!(set.coefficients.as_slice()[..4], [2.0, 12.0, 3.0, 13.0]);
+}
+
+#[test]
+fn test_over_axial_functions() {
+    let set = linear_orbitals().over_axial_functions();
+    let expected = [
+        (0, Parity::Gerade),
+        (1, Parity::Ungerade),
+        (1, Parity::Ungerade),
+        (-1, Parity::Ungerade),
+        (-1, Parity::Ungerade),
+        (2, Parity::Gerade),
+        (-2, Parity::Gerade),
+    ];
+    assert_eq!(set.irreps, expected.map(|(m, parity)| Irrep::axial(m, Some(parity))));
+    assert_eq!(set.energies, [-5.0, -4.0, -2.0, -4.0, -2.0, -5.0, -5.0]);
+    // Both orbitals of a pair have the coefficients of that with x.
+    let expected = Matrix::from_fn(2, 7, |mu, i| (10 * mu + [2, 1, 6, 1, 6, 3, 3][i]) as f64);
+    assert_eq!(set.coefficients, expected);
+    assert!(set.is_self_conjugate());
+    assert!(!set.select(&[0, 1, 2, 3]).is_self_conjugate());
+    // m = 1 and −1 with the orbitals in different orders.
+    assert!(!set.select(&[1, 2, 4, 3]).is_self_conjugate());
+}
+
+#[test]
+#[should_panic(expected = "pairs of equal energies")]
+fn test_half_a_pair_panics() {
+    linear_orbitals().select(&[0, 1, 2, 3]).over_axial_functions();
+}
+
+#[test]
+#[should_panic(expected = "pairs of equal energies")]
+fn test_pair_with_different_energies_panics() {
+    let mut set = linear_orbitals();
+    set.energies[1] += 1e-4;
+    set.over_axial_functions();
 }

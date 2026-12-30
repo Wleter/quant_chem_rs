@@ -24,6 +24,7 @@ use qc_matrix::Matrix;
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::{
     BlockHalfTransformed,
+    BlockSource,
     CorrelatedOrbitals,
     FrozenCore,
     HalfTransformed,
@@ -105,8 +106,7 @@ fn bench_transform(c: &mut Criterion) {
     group.finish();
 }
 
-/// Returns the occupied, the empty and all orbitals of a Hamiltonian close to the Fock matrix, each
-/// sorted by irrep.
+/// Returns the occupied, the empty and all orbitals of a Hamiltonian close to the Fock matrix.
 fn orbital_sets(system: &ScfSystem<'_>, n_occupied: usize) -> [OrbitalSet; 3] {
     let orbitals = Orbitals::of(system, &system.sap_hamiltonian()).unwrap();
     let split = |n: usize| {
@@ -114,12 +114,13 @@ fn orbital_sets(system: &ScfSystem<'_>, n_occupied: usize) -> [OrbitalSet; 3] {
         CorrelatedOrbitals::new(&orbitals, &occupied, &FrozenCore::none()).unwrap()
     };
     let CorrelatedOrbitals { occupied, empty } = split(n_occupied);
-    [occupied, empty, split(0).empty].map(|set| set.sorted_by_irrep())
+    [occupied, empty, split(0).empty]
 }
 
 /// Times `(ia|jb)`, and `(ab|ip)` with all orbitals `p`, which CCSD needs, for molecules: from the
-/// plain tensor (`plain`), with one block (`one_block`) and with the symmetry of the molecule
-/// (`blocks`).
+/// plain tensor (`plain`), with one block (`one_block`), with the symmetry of the molecule for real
+/// functions (`blocks`), and for linear molecules with functions of a definite angular momentum
+/// about the axis (`axial`).
 fn bench_blocks(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
     for (name, atoms, basis_set) in SYSTEMS {
@@ -131,11 +132,14 @@ fn bench_blocks(c: &mut Criterion) {
         group.sample_size(20);
 
         let detected = Symmetry::detect(&molecule, &basis);
-        for (kind, symmetry) in [("one_block", &Symmetry::None), ("blocks", &detected)] {
+        for (kind, symmetry) in [("one_block", &Symmetry::None), ("blocks", &detected), ("axial", &detected)] {
+            if kind == "axial" && !matches!(symmetry, Symmetry::Linear(_)) {
+                continue;
+            }
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
-            let [occupied, empty, all] = orbital_sets(&system, n_occupied);
+            let sets = orbital_sets(&system, n_occupied);
             if kind == "one_block" {
-                let [i, a, p] = [&occupied, &empty, &all].map(|set| &set.coefficients);
+                let [i, a, p] = sets.each_ref().map(|set| &set.coefficients);
                 group.bench_function("ovov/plain", |b| {
                     b.iter(|| transform(black_box(&tensor), [i, a, i, a], &budget).unwrap())
                 });
@@ -149,7 +153,12 @@ fn bench_blocks(c: &mut Criterion) {
                 });
             }
             let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
-            let eri = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+            let eri = if kind == "axial" {
+                EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()
+            } else {
+                EriBlocks::compute(&adapted, 0.0, &budget).unwrap()
+            };
+            let [occupied, empty, all] = sets.map(|set| BlockSource::from(&eri).arranged(&set));
             for (integrals, bra, ket) in [
                 ("ovov", [&occupied, &empty], [&occupied, &empty]),
                 ("vvop", [&empty, &empty], [&occupied, &all]),

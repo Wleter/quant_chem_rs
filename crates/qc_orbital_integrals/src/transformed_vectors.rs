@@ -21,6 +21,7 @@ use qc_utils::memory::{
 use crate::OrbitalSet;
 use crate::block_half_transform::{
     OrbitalPairs,
+    PackedPairs,
     Workspace,
 };
 use crate::transform::{
@@ -234,11 +235,16 @@ fn transform_vectors(
         return;
     }
     let n_pairs = block.n_pairs;
+    let functions = PackedPairs {
+        blocks: block.pair_blocks,
+        n_pairs,
+        is_conjugated: false,
+    };
     let packed = &block.as_slice()[n_pairs * vectors.start..n_pairs * vectors.end];
     for (batch, packed) in packed.chunks(n_pairs * BATCH_SIZE).enumerate() {
         let start = batch * BATCH_SIZE;
         let rows = start..start + packed.len() / n_pairs;
-        orbitals.transform(packed, n_pairs, block.pair_blocks, workspace, |block| {
+        orbitals.transform(packed, functions, workspace, |block| {
             block.copy_to_rows(transformed, vectors.len(), rows.clone());
         });
     }

@@ -45,6 +45,13 @@ const MIXING_LIMIT: f64 = 0.005;
 /// for the filled shells of atoms in molecules, and small for a shell that lost its electrons.
 const OCCUPIED_LIMIT: f64 = 0.9;
 
+/// The largest accepted difference in Eₕ between the energies of the two orbitals of a `Λ > 0`
+/// pair.
+///
+/// They come from separate diagonalisations of equal matrices, so in a solution with axial symmetry
+/// they differ only by rounding errors.
+const PAIR_TOLERANCE: f64 = 1e-6;
+
 /// Which orbitals of the atoms belong to the frozen core. Ghost atoms have none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum CoreSelection {
@@ -249,9 +256,26 @@ impl FrozenCore {
 }
 
 /// Orbitals of one kind, such as the empty ones, with their energies and symmetries.
+///
+/// # Real orbitals
+///
+/// The orbitals of a Hartree–Fock solution, such as those in [`CorrelatedOrbitals`], are real. Each
+/// has the [`axial_irrep`](qc_symmetry::SymmetryLabel::axial_irrep) of its label, so in a linear
+/// molecule the two orbitals of a `Λ > 0` pair have the irreps with `m = Λ` and `m = −Λ`. All
+/// labels have different irreps then, which those of [real functions](Irrep#real-functions) have not.
+///
+/// # Orbitals in tensors
+///
+/// [`BlockSource::arranged`](crate::BlockSource::arranged) gives the orbitals over which integrals
+/// are computed, with irreps that decide which integrals vanish. If the integrals over functions
+/// are real, the orbitals are the same real ones. If the functions have a definite angular momentum
+/// `m` about the axis, the orbitals have it too, and go as `exp(imφ)` with the azimuth `φ`. An
+/// orbital `ψ` with `m ≠ 0` is then given by the coefficients of the real function `√2 Re ψ`, which
+/// goes as `cos(mφ)`. So an orbital and its complex conjugate have the same coefficients.
 #[derive(Clone, Debug)]
 pub struct OrbitalSet {
-    /// The coefficients of the orbitals, one column each.
+    /// The coefficients of the orbitals in the basis functions, one column each. For complex
+    /// orbitals see [above](Self#orbitals-in-tensors).
     pub coefficients: Matrix,
     /// The energies of the orbitals in Eₕ.
     pub energies: Vec<f64>,
@@ -265,7 +289,7 @@ impl OrbitalSet {
         Self {
             coefficients: orbitals.coefficients_of(indices),
             energies: indices.iter().map(|&i| orbitals.energies()[i]).collect(),
-            irreps: indices.iter().map(|&i| orbitals.labels()[i].symmetry.irrep()).collect(),
+            irreps: indices.iter().map(|&i| orbitals.labels()[i].symmetry.axial_irrep()).collect(),
         }
     }
 
@@ -282,11 +306,67 @@ impl OrbitalSet {
     /// Returns the orbitals sorted by their irreps, keeping the order of those with the same irrep.
     ///
     /// This is the order of the values of an [`IndexSpace`](qc_tensor::IndexSpace), which
-    /// [`BlockHalfTransformed`](crate::BlockHalfTransformed) requires.
+    /// [`BlockHalfTransformed`](crate::BlockHalfTransformed) requires. The irreps have to be those of
+    /// the functions of the integrals, see [`BlockSource::arranged`](crate::BlockSource::arranged).
     #[must_use]
     pub fn sorted_by_irrep(&self) -> Self {
         let indices: Vec<usize> = self.by_irrep().into_values().flatten().collect();
         self.select(&indices)
+    }
+
+    /// Returns these [real orbitals](Self#real-orbitals) with the irreps of real functions, sorted
+    /// by them.
+    pub(crate) fn over_real_functions(&self) -> Self {
+        let irreps = self.irreps.iter().map(|irrep| irrep.real_irrep()).collect();
+        Self { irreps, ..self.clone() }.sorted_by_irrep()
+    }
+
+    /// Returns the orbitals with a definite angular momentum that take the place of these
+    /// [real orbitals](Self#real-orbitals), sorted by irrep.
+    ///
+    /// Both orbitals of a pair get the coefficients and the energy of the one that goes as
+    /// `cos(mφ)`. Those of the other one are the same up to rounding errors and an arbitrary sign.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the orbitals of a pair are not both in the set or have different energies.
+    pub(crate) fn over_axial_functions(&self) -> Self {
+        let by_irrep = self.by_irrep();
+        let mut indices = Vec::with_capacity(self.len());
+        let mut irreps = Vec::with_capacity(self.len());
+        for (&irrep, own) in &by_irrep {
+            let conjugates = by_irrep.get(&irrep.inverse()).map_or(&[][..], Vec::as_slice);
+            let is_same = |(&i, &j): (&usize, &usize)| (self.energies[i] - self.energies[j]).abs() <= PAIR_TOLERANCE;
+            assert!(
+                own.len() == conjugates.len() && own.iter().zip(conjugates).all(is_same),
+                "the orbitals must have pairs of equal energies for the angular momenta m and −m"
+            );
+            // Of an irrep and its inverse, the first one has the positive angular momentum.
+            indices.extend_from_slice(if irrep <= irrep.inverse() { own } else { conjugates });
+            irreps.extend(own.iter().map(|_| irrep));
+        }
+        Self {
+            irreps,
+            ..self.select(&indices)
+        }
+    }
+
+    /// Returns whether the set has the complex conjugate of each orbital, at the same place among
+    /// the orbitals of its irrep. For real functions this is always so.
+    pub(crate) fn is_self_conjugate(&self) -> bool {
+        let by_irrep = self.by_irrep();
+        let n = self.coefficients.nrows();
+        let column = |i: usize| &self.coefficients.as_slice()[i * n..][..n];
+        by_irrep.iter().all(|(irrep, indices)| {
+            let conjugates = by_irrep.get(&irrep.inverse());
+            conjugates.is_some_and(|conjugates| {
+                conjugates.len() == indices.len()
+                    && indices
+                        .iter()
+                        .zip(conjugates)
+                        .all(|(&i, &j)| i == j || column(i) == column(j))
+            })
+        })
     }
 
     /// Returns the energies of the orbitals of each irrep, in the order of the blocks of an
