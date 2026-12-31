@@ -430,7 +430,7 @@ Report memory and time in M14.6. The alternative was without the pair order.
 - **D66 Open-shell Π states** — decided: an option, real πx/πy with the plane as now, or `m = ±1`. Claude had recommended only πx/πy for now. Consequences: D68.
 - **D67 `±M` stored once for tensors over orbitals too** — decided: to be decided after the benchmark of M15.6. Up to 1.6 times less memory, but every contraction changes. Integrals over functions and vectors have it from the start.
 
-### D68 Π states with `m = ±1` — orbitals and correlated methods decided: A, general equations (author, 2026-12-30); input entry open, before M15.10
+### D68 Π states with `m = ±1` — orbitals and correlated methods decided: A, general equations (author, 2026-12-30); input decided (D69–D71)
 A single electron in `χ_+1` has a density with axial symmetry, so the full linear symmetry and `Λ` are kept, unlike with πx. It is another Hartree–Fock solution, whose energy can differ from that with πx.
 Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m` and the orbitals `+m` and `−m` get different radial parts.
 - **Decided:** different orbitals for `+m` and `−m` (the true UHF/ROHF solution), also in MP2 and CCSD. The open-shell codes are written for this general case, and where the radial parts are the same they share data, so that
@@ -444,7 +444,10 @@ Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m
   - Hartree–Fock: density matrices over basis functions become Hermitian, with an antisymmetric imaginary part that enters `K` but not `J`. This concerns `Orbitals`, `Density`, `JkBuilder`, properties, stability and stored densities of
     scans, or they work in blocks of `m`, where all is real. To be designed before M15.10; possibly larger than the change in CCSD.
 - **Check first:** energies with πx and `m = 1` for OH and NO, Hartree–Fock and CCSD, by a prototype with complex orbitals (PySCF's GHF/GCCSD if suitable), also as reference values.
-- **Open:** name and place of the input entry, and its default (πx/πy keeps present results).
+- **D69 Input entry** — decided (2026-12-31): `symmetry: "angular_momentum"`, an error for molecules that aren't linear. Rejected: an entry in `scf`, which could contradict `symmetry`.
+- **D70 Default** — decided: `"detect"` stays an error for a half-filled pair, and the error names both options. The energies differ (0.08–0.30 mEₕ with CCSD), so the choice has to be deliberate. Rejected: `m = ±1` or πx automatically.
+- **D71 Occupations** — decided: `"pi+"`, `"pi-"` as keys with this option; scans take them over. Rejected: only automatic filling.
+- The Hermitian matrices above aren't needed: real matrices with the blocks of `±m` in the places of the x and y functions (M15.10, `qc_jk.md`).
 
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published

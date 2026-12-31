@@ -1,4 +1,4 @@
-<!-- synced: a5b409d -->
+<!-- synced: 5a41e70 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -38,6 +38,9 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `BlockJk` over `χ_m` (M15.3), formulas in the docs of `axial`: density `D = Σ Z_pq χ_p χ_q*`, matrix `L_pq = ∫ χ_p Ĵ χ_q*`. In these the stored `(pq|r̄s̄)` enters K exactly as `(pq|rs)` does for real functions, so the kernel is shared; J takes
   `Z_r̄s` and gives `L_pq̄`. `Re Z` (symmetric, from cc and ss) and `Im Z` (antisymmetric, from cs) are contracted as separate densities; the latter is absent for axially symmetric ones. Triangles with `M ≠ 0` are stored once, so K of them is added
   for the conjugate functions at the end; those with `M = 0` have both and count half before that. Not used: with `M = 0` a pair and its conjugate give the same contributions, both are computed.
+- `DensityForm::Axial` (M15.10a, D68; `for_axial_densities` of both block builders, `density_form` tells callers): the block of `χ_m` in the place of the cosines, that of `χ_−m` in the place of the sines, all real. S, h and energies as usual. The density is `Z` itself = average + `Part::Difference`;
+  the latter has no J, only K. Trap: `L_pq` is the element between the conjugate orbitals, so the difference gets the sign −1 on the way back; without it `+m` and `−m` are swapped and only a test with different blocks notices. Elements between different `m` above 1e-10 panic.
+  A caller has to check that the form fits its orbitals (for UHF and ROHF in M15.10b): with the wrong form the energy is silently wrong.
 - `FactorizedBlockJk` over `χ_m` (M15.7): the same `Part`s (`DensityParts` keeps which belong to which density) and the same rule for K (weight ½ for vectors with `M = 0`, then the conjugates added). The antisymmetric `Im Z` has no terms `± c cᵀ`, so it is written as
   `Σ_a (Y d_a) d_aᵀ` with the eigenvectors `d_a` of `YᵀY`, exact for any orthonormal `d_a`. Possible: for `M = 0` and an axial density, the terms of `m` and `−m` give the same, both are computed.
 - SCF densities of N2 and O2 have elements between `m` and `−m` up to about 40 ε (x and y orbitals are diagonalised separately), above the 8 ε that are dropped, so a few more blocks are contracted. Only time.
@@ -60,6 +63,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `BlockJk` vs. `InCoreJk` (1e-13), random densities without symmetry and of each irrep, all requests: H2O, tilted HNO, CO, N2, tilted N2, O atom, O2 with a product of irreps no function has, no symmetry,
   Cartesian d and f. PySCF matrices of H2O (2e-13), direct sums over `EriBlocks::get` with Cartesian shells (1e-13). Energies and every lowest stability eigenvalue in `qc_hartree_fock/tests/symmetry_blocks.rs`.
 - `BlockJk` with `compute_axial` vs. `InCoreJk` (1e-13): the same systems and densities, among them those odd under the reflections. Conversions vs. complex coefficients (1e-14). Energies and stability as for the parities.
+- `DensityForm::Axial` vs. complex orbitals written out over the basis functions with sums over `EriTensor` (1e-13, vectors 1e-12): CO, tilted Cartesian N2, O2 STO-3G, random blocks and one orbital with `m > 0`, whose own J and K cancel; equal blocks vs. `InCoreJk`.
 - `FactorizedBlockJk` vs. `FactorizedJk` with the same vectors and vs. `InCoreJk` (1e-12, fails at 1e-13): the molecules and densities of `BlockJk`, all requests.
 - `FactorizedBlockJk` with `cholesky_axial` vs. `InCoreJk` (1e-12): the same, with densities odd under the reflections; fitted O2 vs. the plain vectors.
 - `FactorizedJk` vs. `InCoreJk` with Cholesky vectors at 1e-13 (tested 1e-10): definite, negative, indefinite of low and full rank, zero; vs. direct
@@ -83,6 +87,7 @@ that memory bandwidth limits it (not profiled). Not re-measured after R3, which 
 He–H2 plane aug-cc-pVTZ 6.3 / 6.1 / 2.5, He2 aug-cc-pVTZ 2.2 / 1.4 / 0.19, N2 cc-pVDZ 0.30 / 0.27 / 0.067, H2O cc-pVDZ 0.21 / 0.17 / 0.10; s functions without symmetry, N = 6: 0.0049 / 0.0045, N = 100: 23.2 / 22.4.
 Integrals over `χ_m` (2026-12-30, i7-9750H, 1 thread, load ~4), JK, plain / parities / `m`: He2 aug-cc-pVTZ 1.23 / 0.169 / 0.147 ms, N2 cc-pVDZ 0.264 / 0.057 / 0.061 ms. The conversions of the density and the matrices matter here:
 element by element instead of over slices it was 0.235 and 0.088 ms. Planar and one block against the commit before: within the noise. The benchmark density has the full axial symmetry since then (orbitals per label).
+`DensityForm::Axial` with different blocks (2026-12-31, desktop load, fastest of 3) against the same integrals with equal ones: He2 188 → 251 µs, vectors 266 → 324; N2 cc-pVDZ 79 → 84, vectors 100 → 144 µs. Without the form nothing changed (0.98–1.05 against c1b2bd0).
 Vectors (Cholesky 1e-6, 2026-12-30, load ~4, one core, lowest median of 8 rounds), JK, parities → `m`: He2 aug-cc-pVTZ 0.328 → 0.239 ms, N2 cc-pVDZ 0.121 → 0.104 ms. Planar, parities and one block against 316576d: 0.94–1.06. The order of the two builds must alternate: with the new one always second it looked 15–20 % slower.
 Whole SCF by the CLI, before → after M14.4 (median of 9): He–H2 53 → 26 ms, integrals 23.3 → 12.0 MB; He2 13.6 → 3.9 ms, 4.7 → 0.6 MB. The time of the integrals is unchanged.
 

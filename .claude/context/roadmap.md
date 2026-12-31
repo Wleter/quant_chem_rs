@@ -97,7 +97,8 @@ changes are noted as `Deviation: <what and why>`.
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 | D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
 | D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors decided after M15.6 (2026-12-30) |
-| D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); open: input entry and default |
+| D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); input: D69–D71 |
+| D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -186,7 +187,7 @@ Current milestone (author), before M12.
   8. [x] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals. (done: b75496b) N2 aug-cc-pVTZ, UHF, 5 iterations 828 → 460 ms, 149 → 83 MB; cc-pVDZ as fast as parities.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
-  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68). Design proposed 2026-12-31, not agreed; input entry, default and occupation keys are open.
+  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68). Design agreed 2026-12-31 (author), D69–D71.
      - **Probe** (`quant_chem_rs_testing/m15_10/pi_probe.py`, own SCF and Stanton equations, cc-pVDZ; πx agrees with PySCF, HF to 1e-10, CCSD to 1e-9; CH 2.116, OH 1.832, NO 2.175 bohr). Energy with `m = 1` minus that with πx, mEₕ:
 
        | | UHF | ROHF | UHF-CCSD | ROHF-UCCSD |
@@ -197,7 +198,9 @@ Current milestone (author), before M12.
 
      - **Idea:** real matrices over the basis functions as now, with the block of `+m` in the place of the x functions and that of `−m` in that of the y functions (as `OrbitalSet` does for orbitals). S and h stay the same; Fock matrices, densities, DIIS, commutator,
        energy, `⟨S²⟩`, dipole along the axis, saved densities need no change. J is the usual one of the average of both blocks. Only K is another sum. Checked numerically (`identity.py`, 4e-15). Replaces the Hermitian matrices of D68.
-     - **Increments:** a. J/K for such densities, `BlockJk` and `FactorizedBlockJk`; b. UHF and ROHF, labels `π+`, `π−`, input, output, scans; c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
+     - **Increments:**
+       a. [x] J/K for such densities, `BlockJk` and `FactorizedBlockJk` (`for_axial_densities`, `DensityForm::Axial`). (done: 5a41e70)
+       Left: b. UHF and ROHF, labels `π+`, `π−`, input, output, scans; c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
      - **Left out at first:** stability analysis (an error with this option), RHF with an occupied `+m` without `−m` (¹Δ).
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
