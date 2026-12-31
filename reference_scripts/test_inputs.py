@@ -23,6 +23,7 @@ independently of the input files, in bohr:
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
 total energy in hartree and, where they apply, the Hartree-Fock dipole moment about the origin in e bohr, the
 expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes,
+the part of the correction (T) in it,
 the interaction energy with its part of the correlation energies, and the T₁ diagnostic of CCSD (see `ccsd.py`).
 
 Usage (from the repository root):
@@ -202,7 +203,10 @@ def he2_ccsd_t_points() -> list[Point]:
         solver = cc.CCSD(mf)
         assert isinstance(solver, ccsd.CCSD)
         name = f"He2 at R = {r}"
-        entry = correlated_point({"R": r}, mf, solve_ccsd(name, solver) + float(solver.ccsd_t()))
+        without_triples = solve_ccsd(name, solver)
+        triples = float(solver.ccsd_t())
+        entry = correlated_point({"R": r}, mf, without_triples + triples)
+        entry["triples_energy"] = triples
         parts = [Part([0, 1]), Part([0]), Part([1])]
         molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
         whole, *fragments = [energies(name, mol, "rhf", "ccsd(t)") for mol in molecules]

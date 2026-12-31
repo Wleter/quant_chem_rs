@@ -93,6 +93,11 @@ pub(crate) struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
     correlation_energy: Option<Value>,
+    /// The part of the correction (T) of CCSD(T) in `correlation_energy`, as an array like
+    /// `energy`; absent if no point has one, and for extrapolated energies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<Value>")]
+    triples_energy: Option<Value>,
     /// The interaction energies of the fragments, as an array like `energy`; absent if no point has
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,6 +190,8 @@ pub(crate) struct PointResult {
     /// The total energy, with the correlation energy if there is one.
     pub(crate) energy: Option<f64>,
     pub(crate) correlation_energy: Option<f64>,
+    /// The part of the correction (T) in `correlation_energy`.
+    pub(crate) triples_energy: Option<f64>,
     pub(crate) interaction_energy: Option<f64>,
     pub(crate) interaction_correlation_energy: Option<f64>,
     pub(crate) t1_diagnostic: Option<f64>,
@@ -291,6 +298,7 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
         status,
         energy: output.energy.as_ref().map(|energy| energy.total),
         correlation_energy: output.energy.and_then(|energy| energy.correlation),
+        triples_energy: output.correlation.as_ref().and_then(|correlation| correlation.triples),
         interaction_energy: interaction.as_ref().map(|energy| energy.total),
         interaction_correlation_energy: interaction.and_then(|energy| energy.correlation),
         t1_diagnostic: output.correlation.and_then(|correlation| correlation.t1_diagnostic),
@@ -320,6 +328,7 @@ impl PointResult {
             status,
             energy: None,
             correlation_energy: None,
+            triples_energy: None,
             interaction_energy: None,
             interaction_correlation_energy: None,
             t1_diagnostic: None,
@@ -393,6 +402,7 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
         axes: axes.collect(),
         energy: array(&|result| result.energy),
         correlation_energy: optional(|result| result.correlation_energy),
+        triples_energy: optional(|result| result.triples_energy),
         interaction_energy: optional(|result| result.interaction_energy),
         interaction_correlation_energy: optional(|result| result.interaction_correlation_energy),
         t1_diagnostic: optional(|result| result.t1_diagnostic),
@@ -479,8 +489,9 @@ impl Surface {
 }
 
 /// Returns the table with one row per point: number, status, variables, weights, energy, iterations
-/// and, if any point has them, the correlation energy, the interaction energy with its part of the
-/// correlation energies, the T₁ diagnostic and the dipole moment.
+/// and, if any point has them, the correlation energy, the part of the correction (T) in it, the
+/// interaction energy with its part of the correlation energies, the T₁ diagnostic and the dipole
+/// moment.
 fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     let variables = grid.variables();
     let weighted: Vec<usize> = (0..variables.len())
@@ -497,6 +508,7 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     let _ = write!(text, ",{},iterations", with_unit("energy", Some(ENERGY_UNIT)));
     let mut properties: Vec<(&str, Option<&str>, Property)> = vec![
         ("correlation energy", Some(ENERGY_UNIT), |result| result.correlation_energy),
+        ("triples energy", Some(ENERGY_UNIT), |result| result.triples_energy),
         ("interaction energy", Some(ENERGY_UNIT), |result| result.interaction_energy),
         ("interaction correlation energy", Some(ENERGY_UNIT), |result| {
             result.interaction_correlation_energy
@@ -598,6 +610,7 @@ mod tests {
                 },
                 energy: (index != missing).then_some(-(index as f64) - 1.0),
                 correlation_energy: None,
+                triples_energy: None,
                 interaction_energy: None,
                 interaction_correlation_energy: None,
                 t1_diagnostic: None,
@@ -733,27 +746,32 @@ mod tests {
     }
 
     #[test]
-    fn test_t1_diagnostics() {
-        // 1/64 of the point's number; point 4 has no result.
+    fn test_t1_diagnostics_and_triples() {
+        // T₁ is 1/64 of the point's number, (T) −1/32 of it; point 4 has no result.
         let grid = three_variables();
         let mut results = results(&grid, 3);
         for result in &mut results {
             result.t1_diagnostic = result.energy.map(|energy| -energy / 64.0);
+            result.triples_energy = result.energy.map(|energy| energy / 32.0);
         }
         let surface = serde_json::to_value(surface(&grid, &results, Some(0)).unwrap()).unwrap();
         assert_eq!(
             surface["t1_diagnostic"],
             json!([[[0.03125, null, 0.09375], [0.015625, 0.046875, 0.078125]]])
         );
+        assert_eq!(
+            surface["triples_energy"],
+            json!([[[-0.0625, null, -0.1875], [-0.03125, -0.09375, -0.15625]]])
+        );
 
         let flat = flat_csv(&grid, &results);
         let lines: Vec<&str> = flat.lines().collect();
         assert_eq!(
             lines[0],
-            "point,status,theta [deg],x,R [bohr],energy [Hartree],iterations,T1 diagnostic"
+            "point,status,theta [deg],x,R [bohr],energy [Hartree],iterations,triples energy [Hartree],T1 diagnostic"
         );
-        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,0.046875");
-        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,");
+        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,-0.09375,0.046875");
+        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,,");
     }
 
     #[test]

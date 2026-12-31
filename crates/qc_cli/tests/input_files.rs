@@ -37,6 +37,8 @@ struct ReferencePoint {
     s_squared: Option<f64>,
     /// Correlation energy in hartree, which `energy` includes.
     correlation_energy: Option<f64>,
+    /// The part of the correction (T) in it.
+    triples_energy: Option<f64>,
     /// Interaction energy with the counterpoise correction in hartree.
     interaction_energy: Option<f64>,
     /// The part of the correlation energies in it.
@@ -60,6 +62,7 @@ struct Surface {
     axes: Vec<Axis>,
     energy: Value,
     correlation_energy: Option<Value>,
+    triples_energy: Option<Value>,
     interaction_energy: Option<Value>,
     interaction_correlation_energy: Option<Value>,
     t1_diagnostic: Option<Value>,
@@ -102,6 +105,7 @@ impl Surface {
         assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
         for (computed, expected) in [
             (&self.correlation_energy, point.correlation_energy),
+            (&self.triples_energy, point.triples_energy),
             (&self.interaction_energy, point.interaction_energy),
             (&self.interaction_correlation_energy, point.interaction_correlation_energy),
         ] {

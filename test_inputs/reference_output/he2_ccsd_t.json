@@ -12,6 +12,7 @@
         7.993605777301127e-15
       ],
       "correlation_energy": -0.07888762290492045,
+      "triples_energy": -4.039292694782636e-06,
       "interaction_energy": -2.628931411924329e-05,
       "interaction_correlation_energy": -5.532733967222869e-05,
       "t1_diagnostic": 0.001727483830984734
@@ -27,6 +28,7 @@
         -1.1546319456101628e-14
       ],
       "correlation_energy": -0.07883634815476113,
+      "triples_energy": -4.259568021677363e-07,
       "interaction_energy": -6.015279898852199e-06,
       "interaction_correlation_energy": -6.090215677323485e-06,
       "t1_diagnostic": 0.0017014790593367919
