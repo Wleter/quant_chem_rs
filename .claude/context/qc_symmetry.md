@@ -1,4 +1,4 @@
-<!-- synced: 96009b7 -->
+<!-- synced: 5b29eb9 -->
 # qc_symmetry
 
 Point-group symmetry for orbital labels and per-block diagonalisation (D13, M5 increment 3).
@@ -41,6 +41,7 @@ block (3b). Entry points: `Symmetry::detect`, `LinearSymmetry`, `PlanarSymmetry`
 - Orbitals with angular momentum (M15.10b, D68–D71): `LinearSymmetry::with_axial_orbitals`, `Symmetry::has_axial_orbitals`, input `"angular_momentum"`. The adapted functions stay the same real ones, only the labels change to
   `Component::{Plus, Minus}` (`πu+`, `πu−` with U+2212; ASCII `pi+`, `pi_u-`), in the places of x and y. Each is its own species, so occupations, scans and the check for half-filled pairs need no special case.
   `species()` therefore doesn't join them; where the pair is meant (shared `X`, matching signs) use `without_component()`. `conjugate()` exchanges them.
+- `SymmetryAdaptedBasis::exchange_pairs` swaps the functions of cos and sin in coefficients over the basis functions, shell by shell (block-diagonal), so without products with `U`.
 
 - No reorientation (author): frames are built in the input coordinates. Rotation is done by
   substituting `x′ = e₁·r, …` into `qc_shell::solid_harmonics` (no Wigner recursion needed).

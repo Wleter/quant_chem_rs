@@ -1,4 +1,4 @@
-<!-- synced: 074665e -->
+<!-- synced: 5b29eb9 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -24,10 +24,8 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
   the orbital sets themselves, not copies: `transform` of vectors recognises equal pairs by address (a copy made Cholesky MP2 1.8 times slower, only the benchmark shows it).
 - Orbitals with `m` (M15.5, M15.10c): the sets are `ī, a, j, b̄`, so the tensor is the physical integral `(īa|j̄b)`, and its exchange partner `(īb|j̄a)` is in the same tensor, also with different radial parts for `±m` (D68).
   No second class of integrals, unlike the plan. For sets with equal pairs `conjugated` gives the set itself (not a copy, see above), which is what M15.5 computed. The singles use the orbitals of the solution.
-- With `"angular_momentum"` also closed shells take the general path: their `±m` are equal only up to rounding and signs, so nothing is shared.
-  Measured 2026-12-31 (load 1–2, MP2 step, option / default symmetry), exact and vectors: N2 cc-pVDZ 1.3, 1.6; N2 aug-cc-pVTZ 1.5 (3.1 → 4.6 ms), 1.9 (0.9 → 1.8 ms); CO 1.4, 1.9; O2 UHF 1.25, 1.4. Pairs differ by ≤ 6e-14 in
-  coefficients and ≤ 1.4e-14 Eₕ. Prototype in `over_cosines` that gives both orbitals of equal pairs the same column (not in `dev`, proposed to the author): 1.1–1.3 and 1.1–1.4, energies equal to 5e-15. The rest is probably
-  the dense products with `U`, `U⁻¹` (not profiled). `closed_shell` CCSD needs such shared pairs in any case (M15.10d).
+- With `"angular_momentum"` closed shells share their integrals as usual, because `over_cosines` makes equal pairs exactly equal (M15.10d1). Option / default symmetry, exact and vectors, before → after: N2 cc-pVDZ 1.24 → 1.03, 1.54 → 1.09;
+  N2 aug-cc-pVTZ 1.45 → 1.05, 1.96 → 1.05; He2 aug-cc-pVTZ after 1.02, 1.26 (30 µs for the conversion). After: 2026-12-31, load 3–7, best of 3 rounds, benchmark `axial_orbitals`. Π states stay on the general path.
 - `arranged` panics if the energies of a pair differ by more than 1e-6 Eₕ. Not reachable from input files as far as seen: N2, O2, C2 (RHF, UHF, ROHF; 1.8–12 bohr) differ by ≤ 1.1e-14 at default thresholds, scans have one
   symmetry for all points. A library caller can start a linear system from a density without axial symmetry.
 - Possible: for UHF the half-transformed integrals of `jβ bβ` are computed twice (ββ and αβ).
