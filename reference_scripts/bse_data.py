@@ -22,6 +22,7 @@ Basis sets for the `qc_basis` tests, restricted to a few elements, in `crates/qc
 Basis sets for the input files in `example_inputs/` and `test_inputs/`, in `basis_files/`:
 
 - `cc-pvtz_li.json`: cc-pVTZ for Li.
+- `aug-cc-pcvtz_li.json`: aug-cc-pCVTZ for Li, with tight functions for correlated 1s electrons.
 - `aug-cc-pvtz_h_he.json`, `aug-cc-pvqz_h_he.json`: aug-cc-pVTZ and aug-cc-pVQZ for H and He, also for
   extrapolations to the basis-set limit.
 - `aug-cc-pvtz_n.json`: aug-cc-pVTZ for N (benchmarks of N2).
@@ -71,6 +72,7 @@ FIXTURES = {
 BASIS_FILE_DIR = Path("basis_files")
 BASIS_FILES = {
     "cc-pvtz_li.json": ("cc-pvtz", [3]),
+    "aug-cc-pcvtz_li.json": ("aug-cc-pcvtz", [3]),
     "aug-cc-pvtz_h_he.json": ("aug-cc-pvtz", [1, 2]),
     "aug-cc-pvqz_h_he.json": ("aug-cc-pvqz", [1, 2]),
     "aug-cc-pvtz_n.json": ("aug-cc-pvtz", [7]),

@@ -13,6 +13,8 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 | `li2_scan.json5` | Li2 curve, 31 distances, RHF/cc-pVTZ | `li2.py` |
 | `li2_scan_uhf.json5` | The same curve with UHF, which dissociates correctly | `li2.py` |
 | `li2_triplet_scan.json5` | Lowest triplet state of Li2, the same distances, ROHF/cc-pVTZ | `li2.py` |
+| `li2_scan_mp2.json5`, `li2_scan_ccsd_t.json5` | Interaction energy of singlet Li2, 21 distances, MP2 and CCSD(T) in aug-cc-pCVTZ, a few minutes | `li2.py` |
+| `li2_triplet_scan_mp2.json5`, `li2_triplet_scan_ccsd_t.json5` | The same for the triplet, 18 distances | `li2.py` |
 | `he2_cation_scan.json5` | He2+ curve, 25 distances, UHF/aug-cc-pVTZ | `he2_cation.py` |
 | `rbhe_cation_scan.json5` | RbHe+ curve and its interaction energy, 29 distances, RHF/def2-QZVPPD with an effective core potential for Rb | `rbhe_cation.py` |
 | `he_h2.json5` | He + H2 surface, 6 angles × 26 distances, RHF/aug-cc-pVTZ | `he_h2.py`, `he_h2_integrals.py` |
@@ -70,6 +72,18 @@ target/release/qc_cli collect example_analysis/outputs/li2_scan_uhf
 
 target/release/qc_cli run example_inputs/li2_triplet_scan.json5 -o example_analysis/outputs/li2_triplet_scan
 target/release/qc_cli collect example_analysis/outputs/li2_triplet_scan
+
+target/release/qc_cli run example_inputs/li2_scan_mp2.json5 -o example_analysis/outputs/li2_scan_mp2
+target/release/qc_cli collect example_analysis/outputs/li2_scan_mp2
+
+target/release/qc_cli run example_inputs/li2_scan_ccsd_t.json5 -o example_analysis/outputs/li2_scan_ccsd_t
+target/release/qc_cli collect example_analysis/outputs/li2_scan_ccsd_t
+
+target/release/qc_cli run example_inputs/li2_triplet_scan_mp2.json5 -o example_analysis/outputs/li2_triplet_scan_mp2
+target/release/qc_cli collect example_analysis/outputs/li2_triplet_scan_mp2
+
+target/release/qc_cli run example_inputs/li2_triplet_scan_ccsd_t.json5 -o example_analysis/outputs/li2_triplet_scan_ccsd_t
+target/release/qc_cli collect example_analysis/outputs/li2_triplet_scan_ccsd_t
 
 target/release/qc_cli run example_inputs/he2_cation_scan.json5 -o example_analysis/outputs/he2_cation_scan
 target/release/qc_cli collect example_analysis/outputs/he2_cation_scan

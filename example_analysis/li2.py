@@ -10,7 +10,8 @@
 # # Li2 curves
 #
 # Hartree-Fock in cc-pVTZ, from `li2_scan.json5`, `li2_scan_uhf.json5` and `li2_triplet_scan.json5` in
-# `example_inputs/`. `README.md` says how to compute the data.
+# `example_inputs/`, and at the end four methods in aug-cc-pCVTZ, from the inputs with `_mp2` and `_ccsd_t`.
+# `README.md` says how to compute the data.
 #
 # First the restricted curve of the ground state, relative to its minimum. Restricted Hartree-Fock keeps
 # both valence electrons in one orbital at any distance, so the curve rises above the energy of two
@@ -24,6 +25,7 @@ import numpy as np
 from common import (
     BOHR_IN_ANGSTROM,
     HARTREE_IN_EV,
+    HARTREE_IN_INVERSE_CM,
     INK,
     MUTED,
     SERIES,
@@ -85,4 +87,70 @@ for color, label, distances, energies in (
 ax.axhline(0, color=MUTED, linewidth=1)
 ax.set(ylim=(-0.3, 2.1), xlabel="R [bohr]", ylabel="E − E(Li + Li) [eV]", title="Li$_2$, cc-pVTZ")
 ax.legend(frameon=False, labelcolor=INK)
+plt.show()
+
+# %% [markdown]
+# The singlet and the triplet with Hartree-Fock, MP2, CCSD and CCSD(T) in aug-cc-pCVTZ, all electrons correlated.
+# The interaction energy `V` is the energy of Li2 minus those of the atoms, each with the basis functions of both
+# (counterpoise correction). The dotted lines are the depths of the wells from experiment, for the singlet Le Roy et al.,
+# <https://doi.org/10.1063/1.3264688>, and for the triplet Dattani and Le Roy, <https://arxiv.org/abs/1101.1361>.
+#
+# The triplet has no well without correlation, and MP2 gives only a small part of it. The singlet starts from
+# restricted Hartree-Fock, so none of its curves goes to zero at large `R`: MP2 fails completely, CCSD ends above
+# and CCSD(T) below the two atoms. Near the minimum this matters much less.
+
+# %%
+EXPERIMENTAL_DEPTHS = {"singlet": 8516.7, "triplet": 333.8}
+"""The depths of the wells in cm⁻¹."""
+COLORS = dict(zip(["Hartree-Fock", "MP2", "CCSD", "CCSD(T)"], [*SERIES, "#b5307a"], strict=True))
+
+
+def read_methods(name: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Returns the distances in bohr and the interaction energies in cm⁻¹ with each method, from the scans whose
+    names are `name` with `_mp2` and `_ccsd_t`."""
+    mp2, ccsd_t = read_surface(f"{name}_mp2"), read_surface(f"{name}_ccsd_t")
+    assert np.array_equal(mp2.axes["R"], ccsd_t.axes["R"]), "the scans have different distances"
+    total, correlation, triples = (
+        ccsd_t.interaction_energy,
+        ccsd_t.interaction_correlation_energy,
+        ccsd_t.interaction_triples_energy,
+    )
+    assert mp2.interaction_energy is not None and total is not None and correlation is not None and triples is not None
+    energies = {
+        "Hartree-Fock": total - correlation,
+        "MP2": mp2.interaction_energy,
+        "CCSD": total - triples,
+        "CCSD(T)": total,
+    }
+    assert all(np.isfinite(energy).all() for energy in energies.values()), f"{name} has points without an energy"
+    return ccsd_t.axes["R"], {method: energy * HARTREE_IN_INVERSE_CM for method, energy in energies.items()}
+
+
+fig, axes = plt.subplots(1, 2, figsize=(9.6, 4))
+for ax, state, term, scan, limits in (
+    (axes[0], "singlet", "X $^1\\Sigma_g^+$", "li2_scan", (-10000, 16500)),
+    (axes[1], "triplet", "a $^3\\Sigma_u^+$", "li2_triplet_scan", (-420, 600)),
+):
+    distance, methods = read_methods(scan)
+    fine = np.linspace(distance[0], distance[-1], 600)
+    for method, energy in methods.items():
+        curve = CubicSpline(distance, energy)
+        # CCSD and CCSD(T) nearly coincide.
+        style = "--" if method == "CCSD(T)" else "-"
+        ax.plot(fine, curve(fine), style, color=COLORS[method], label=method)
+        ax.plot(distance, energy, "o", color=COLORS[method], markersize=4, markeredgecolor="white")
+        stationary = curve.derivative().roots(extrapolate=False)
+        r_min = float(stationary[np.argmin(curve(stationary))]) if len(stationary) > 0 else np.inf
+        depth = -float(curve(r_min)) if np.isfinite(r_min) else 0.0
+        if depth > 1:
+            print(f"{state}, {method}: R = {r_min:.3f} bohr = {r_min * BOHR_IN_ANGSTROM:.3f} Å, {depth:.1f} cm⁻¹ deep")
+        else:
+            print(f"{state}, {method}: no well")
+    depth = EXPERIMENTAL_DEPTHS[state]
+    print(f"{state}, experiment: {depth} cm⁻¹ deep")
+    ax.axhline(0, color=MUTED, linewidth=1)
+    ax.axhline(-depth, color=MUTED, linewidth=1, linestyle=":")
+    ax.set(xlim=(distance[0], distance[-1]), ylim=limits, xlabel="R [bohr]", title=f"Li$_2$ {state}, {term}")
+axes[0].set_ylabel("V [cm⁻¹]")
+axes[1].legend(frameon=False, labelcolor=INK)
 plt.show()

@@ -1,0 +1,54 @@
+// Potential energy curve of Li2 (a 3Σu+), CCSD(T) in aug-cc-pCVTZ with the counterpoise correction.
+//
+// One determinant describes this state at every distance, so the curve goes to two separate Li atoms. Its shallow well
+// is due to the correlation energy.
+// The output also has the Hartree–Fock energy and the part of the correction (T), which gives the CCSD energy.
+//
+// All electrons are correlated, for which the basis set has tight functions. With frozen 1s orbitals only two electrons
+// would be left, and the correction (T) would be zero.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 3 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: {
+      type: "sum",
+      components: [
+        // Dense around the minimum, sparse further out.
+        { type: "linear", name: "R", start: 5.5, end: 6.5, n: 3, unit: "bohr" },
+        { type: "linear", name: "R", start: 7, end: 8.5, n: 7, unit: "bohr" },
+        { type: "linear", name: "R", start: 9, end: 10, n: 3, unit: "bohr" },
+        { type: "points", name: "R", values: [11, 12, 14, 16, 20], unit: "bohr" },
+      ],
+    },
+  },
+
+  // Each atom is computed with the basis functions of both.
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 2 },
+      { atoms: [2], charge: 0, multiplicity: 2 },
+    ],
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pcvtz_li.json" },
+
+  // Faster than the exact integrals, and accurate enough for the wells.
+  integrals: { storage: "cholesky", cholesky_threshold: 1e-6 },
+
+  // Restricted open-shell Hartree–Fock, for the molecule and the atoms.
+  method: "rohf",
+  scf: {
+    convergence: { commutator: [1e-8, "Hartree"] },
+    // One 2s electron on each atom. The orbitals of lowest energy would half-fill πu instead, which is another state.
+    // The molecule is computed in the symmetry it shares with its atoms, C∞v, whose σ includes σg and σu.
+    occupation: { alpha: { "σ": 4 }, beta: { "σ": 2 } },
+  },
+  correlation: { method: "ccsd(t)" },
+}

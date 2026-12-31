@@ -1,0 +1,50 @@
+// Potential energy curve of Li2 (X 1Σg+), MP2 in aug-cc-pCVTZ with the counterpoise correction.
+//
+// Restricted Hartree–Fock keeps both 2s electrons in one orbital, so all methods that start from it fail for separate
+// atoms: use the curve around the minimum.
+//
+// All electrons are correlated, for which the basis set has tight functions. With frozen 1s orbitals only two electrons
+// would be left, and the correction (T) would be zero.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["Li", "Li"],
+    grid: {
+      type: "sum",
+      components: [
+        // Dense around the minimum, sparse further out.
+        { type: "linear", name: "R", start: 3.75, end: 6, n: 10, unit: "bohr" },
+        { type: "linear", name: "R", start: 6.5, end: 8, n: 4, unit: "bohr" },
+        { type: "linear", name: "R", start: 9, end: 12, n: 4, unit: "bohr" },
+        { type: "points", name: "R", values: [14, 16, 20], unit: "bohr" },
+      ],
+    },
+  },
+
+  // Each atom is computed with the basis functions of both.
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 2 },
+      { atoms: [2], charge: 0, multiplicity: 2 },
+    ],
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pcvtz_li.json" },
+
+  // Faster than the exact integrals, and accurate enough for the wells.
+  integrals: { storage: "cholesky", cholesky_threshold: 1e-6 },
+
+  // For the closed shell of the molecule this is restricted Hartree–Fock; the atoms have open shells.
+  method: "rohf",
+  scf: {
+    convergence: { commutator: [1e-8, "Hartree"] },
+  },
+  correlation: { method: "mp2" },
+}
