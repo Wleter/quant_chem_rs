@@ -1,4 +1,4 @@
-<!-- synced: 96009b7 -->
+<!-- synced: fefb6c3 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -39,7 +39,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
   `Z_r̄s` and gives `L_pq̄`. `Re Z` (symmetric, from cc and ss) and `Im Z` (antisymmetric, from cs) are contracted as separate densities; the latter is absent for axially symmetric ones. Triangles with `M ≠ 0` are stored once, so K of them is added
   for the conjugate functions at the end; those with `M = 0` have both and count half before that. Not used: with `M = 0` a pair and its conjugate give the same contributions, both are computed.
 - `DensityForm::Axial` (M15.10a, D68; `for_axial_densities` of both block builders, `density_form` tells callers): the block of `χ_m` in the place of the cosines, that of `χ_−m` in the place of the sines, all real. S, h and energies as usual. The density is `Z` itself = average + `Part::Difference`;
-  the latter has no J, only K. Trap: `L_pq` is the element between the conjugate orbitals, so the difference gets the sign −1 on the way back; without it `+m` and `−m` are swapped and only a test with different blocks notices. Elements between different `m` above 1e-10 panic.
+  the latter has no J, only K. Trap: `L_pq` is the element between the conjugate orbitals, so the difference gets the sign −1 on the way back; without it `+m` and `−m` are swapped and only a test with different blocks notices. Elements between different `m` above 1e-10 panic; g and u functions with the same `m` may mix (Σu rotations of the stability analysis, M15.11), tested against the definition. SCF densities never have such blocks above the 8 ε (counted: 0 of 1640 parts, O2, O2⁺, OH, CH, CO), so SCF does no extra work.
   A caller has to check that the form fits its orbitals, as `check_system` of `qc_hartree_fock` does: with the wrong form the energy is silently wrong.
 - `FactorizedBlockJk` over `χ_m` (M15.7): the same `Part`s (`DensityParts` keeps which belong to which density) and the same rule for K (weight ½ for vectors with `M = 0`, then the conjugates added). The antisymmetric `Im Z` has no terms `± c cᵀ`, so it is written as
   `Σ_a (Y d_a) d_aᵀ` with the eigenvectors `d_a` of `YᵀY`, exact for any orthonormal `d_a`. Possible: for `M = 0` and an axial density, the terms of `m` and `−m` give the same, both are computed.

@@ -1,4 +1,4 @@
-<!-- synced: 96009b7 -->
+<!-- synced: fefb6c3 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -37,7 +37,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 ## Conventions and invariants
 
 - Π states with `m = ±1` (M15.10b): `uhf` and `rohf` unchanged; `check_system` panics if `JkBuilder::density_form` doesn't belong to the symmetry of the system. Which of π+ and π− is filled by aufbau is decided by rounding,
-  equal energies. `rhf` with unequal occupations of `±m` (¹Δ) is `HartreeFockError::AngularMomentum`, only checked after convergence. Stability functions panic for such orbitals (not implemented).
+  equal energies. `rhf` with unequal occupations of `±m` (¹Δ) is `HartreeFockError::AngularMomentum`, only checked after convergence.
 
 - `rhf` itself knows no symmetry: blocks come with the `ScfSystem`. The convergence test takes the
   largest element of `Xᵀ(FPS − SPF)X`, which depends on the choice of `X`, so iteration counts of
@@ -69,6 +69,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - Stability: in a linear molecule, rotations between two `Λ > 0` pairs are combined to definite `Λ` (Σ⁺, Σ⁻, |Λ − Λ'|, Λ + Λ'), which
   needs matching signs of the two orbitals of a pair (`Orbitals` guarantees them). Only the `cos` one of two degenerate
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
+- Stability with `m` (M15.11): only real `κ` between orbitals of the same `m` (Σ without ±, Σg, Σu); others are left out by `combinations`, so "stable" says nothing about `M ≠ 0`. In terms of real orbitals these are the real Σ⁺
+  rotations and the *imaginary* Σ⁻ ones; real Σ⁻ would be imaginary here. `M ≠ 0` couples `M` and `−M` in one real block (degenerate twice), planned as M15.12. ²Π with `m = 1` is usually a saddle point towards πx (Δ), mEₕ, UHF / ROHF, cc-pVDZ:
+  OH −8.8 / −2.0, CH −8.4 / −0.08, NO −6.9 / −1.5, O2⁺ −7.2 / +1.0. O2⁺ ROHF is the exception: `m = 1` is stable and 0.26 mEₕ below πx, whose instability (−1.0) is an imaginary rotation that the analysis of real orbitals doesn't see.
 - ROHF stability: only against ROHF determinants. No comparison with UHF, because an open-shell ROHF solution is no stationary point
   there (`F^α` closed–empty 0.03–0.07 Eₕ). Normalised over electrons (closed→empty amplitudes times 1/√2), PySCF's operator is
   normalised over orbitals. A closed shell gives the singlet eigenvalues of `rhf_stability`; triplet instabilities aren't seen.
@@ -99,6 +102,8 @@ All vs. PySCF 2.15.1, cc-pVDZ unless noted.
 - SAP orbital energies vs. PySCF three-centre integrals (5e-12); N2, CO differ by up to 1.2e-11 (todo, test ignored).
 - Stability: ten lowest eigenvalues vs. PySCF's complete Hessian (1e-8), RHF, UHF and ROHF; all symmetries together give the
   complete spectrum of the calculation without symmetry; energy curvature along the eigenvectors (1e-3).
+- Stability with `m` (`stability/tests/axial.rs`, `axial_stability.py`: PySCF's Hessian operator with complex orbitals made real over `χ_m`): OH, CH, O2⁺, all eigenvalues' number and ten lowest (1e-8); stretched OH (UHF, −0.133 → stable) and CN ²Σ⁺ (ROHF) followed, 1e-9.
+  Stretched NO (2.4–3.2 bohr) and CO⁺ and CO⁻ didn't converge reliably in PySCF's UHF, so they are no references.
 - Following vs. an own loop over PySCF (energy 1e-9). Not tested: the halving of the angle, the limit of 10 steps, an SCF
   that ends higher.
 - He2⁺ ROHF: 100 bohr = He + He⁺ (1e-8); scan 3.0, 3.4, 6.0 in `test_inputs/he2_cation_rohf`.

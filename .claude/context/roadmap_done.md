@@ -278,4 +278,4 @@ All planned increments done 2026-12-31.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
   10. [x] Option for open-shell Π states with `m = ±1` (D66, D68–D71): J/K (5a41e70), UHF and ROHF (96009b7), MP2 (074665e), shared integrals of equal orbitals (5b29eb9), CCSD (hash in the status table of `roadmap.md`).
      Energy with `m = 1` minus that with πx, cc-pVDZ, mEₕ (`quant_chem_rs_testing/m15_10/pi_probe.py`), UHF / ROHF / UHF-CCSD / ROHF-UCCSD: CH 2.115 / 0.021 / 0.130 / 0.103, OH 2.216 / 0.511 / 0.086 / 0.081, NO 1.734 / 0.380 / 0.256 / 0.298.
-- **Left out:** stability analysis with this option (an input error), RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals), postponed until memory is an issue (author, 2026-12-31).
+- **Left out:** RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals), postponed until memory is an issue (author, 2026-12-31).

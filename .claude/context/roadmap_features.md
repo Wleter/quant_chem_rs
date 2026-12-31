@@ -17,7 +17,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F8 | ROHF | Spin-pure open-shell reference for RCCSD(T) | optional | done (M8), high spin only |
 | F9 | DIIS, damping, level shift | SCF convergence | core | done (M5) |
 | F10 | SAD/SAP guess, guess from previous point | Robust and continuous SCF along scans | recommended | done: SAP (M5), previous point (M7); SAD not chosen (D11) |
-| F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions only |
+| F11 | SCF stability analysis | Detect saddle-point solutions (wrong state along PES) | recommended | done (M8), real solutions; `m = ±1` for rotations that keep `m` (M15.11) |
 | F12 | Population analysis, dipole | Physical interpretation | optional | done (45c5fc7) |
 | F13 | AO→MO transformation | All correlated methods | core | done (M10.1, M10.3) |
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | done (M10): RHF, UHF and ROHF, all integral storages, frozen core |

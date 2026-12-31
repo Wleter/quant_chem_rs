@@ -1,4 +1,4 @@
-<!-- synced: 96009b7 -->
+<!-- synced: fefb6c3 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -41,7 +41,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
   grows as 1/(smallest kept eigenvalue), up to about 1e-8 at the threshold 1e-8.
 - `ScfError::HalfFilledPair` whenever the iterations end (converged or not) with one orbital of a `Λ > 0` pair occupied by the
   electrons of one spin, for every method (author, M8). `Orbitals::occupation` counts such a pair as full.
-- The two orbitals of a `Λ > 0` pair have matching signs; the stability analysis relies on it.
+- The two orbitals of a `Λ > 0` pair have matching signs; the stability analysis of real orbitals relies on it.
 - SAP with ECPs (D34): charges sorted by exponent, the tightest are dropped until their sum first reaches `−N_core`, the last one in part. The charges alternate in sign, so
   later crossings exist: cutting at the last one was equal or worse for all 8 molecules of the D34 probe (AgH starts 4.2 instead of 0.26 Eₕ too high).
 - SAP: `sap_hamiltonian` = core Hamiltonian + attraction to the screening charges, computed on demand. Ghosts have none.
