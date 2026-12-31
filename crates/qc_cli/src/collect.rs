@@ -176,7 +176,8 @@ struct PointResult {
 ///
 /// If the grid has every combination of the values of its variables, `surface.json` has the
 /// energies, interaction energies and dipole moments as arrays. The table for other programs is
-/// `surface.csv`, the total energies with one variable across the columns, or `points.csv`, with
+/// `surface.csv`, the interaction energies, or the total ones of a scan without them, with one
+/// variable across the columns, or `points.csv`, with
 /// one point per row and everything else as well. The first is written if a variable for the
 /// columns is chosen or the grid has several with `theta` among them, unless a flat table is asked
 /// for or the grid lacks combinations.
@@ -388,9 +389,10 @@ fn nested(values: &[Option<f64>], lengths: &[usize]) -> Value {
 }
 
 impl Surface {
-    /// Returns the table of the energies with the last axis across the columns. The other axes have
-    /// a column each at the left. The first line has their names and the values of the last axis.
-    /// Cells without an energy are empty.
+    /// Returns the table of the interaction energies, or of the total energies if there are none,
+    /// with the last axis across the columns. The other axes have a column each at the left. The
+    /// first line has their names and the values of the last axis. Cells without an energy are
+    /// empty.
     fn csv(&self) -> String {
         let Some((columns, rows)) = self.axes.split_last() else {
             return String::new();
@@ -400,7 +402,7 @@ impl Surface {
         let mut text = header.join(",") + "\n";
 
         // The arrays of the last axis in order, by going down one level per axis.
-        let mut lines = vec![(Vec::new(), &self.energy)];
+        let mut lines = vec![(Vec::new(), self.interaction_energy.as_ref().unwrap_or(&self.energy))];
         for axis in rows {
             lines = lines
                 .into_iter()
@@ -650,7 +652,12 @@ mod tests {
             result.interaction_energy = result.energy.map(|energy| energy / 8.0);
             result.interaction_correlation_energy = result.energy.map(|energy| energy / 64.0);
         }
-        let surface = serde_json::to_value(surface(&grid, &results, Some(0)).unwrap()).unwrap();
+        let surface = surface(&grid, &results, Some(0)).unwrap();
+        assert_eq!(
+            surface.csv(),
+            "x,R [bohr],0,45,90\n0.5,3,-0.25,,-0.75\n0.5,4,-0.125,-0.375,-0.625\n"
+        );
+        let surface = serde_json::to_value(surface).unwrap();
         assert_eq!(
             surface["interaction_energy"],
             json!([[[-0.25, null, -0.75], [-0.125, -0.375, -0.625]]])

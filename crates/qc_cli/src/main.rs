@@ -106,9 +106,10 @@ enum Command {
     /// Write the total energies, interaction energies and dipole moments of a scan as tables.
     ///
     /// On a grid with every combination of its values, surface.json has all of them as arrays
-    /// with one dimension per variable, and surface.csv has the total energies with one variable
-    /// across the columns. Otherwise, and for a single variable,
-    /// points.csv has one row per point, with all of them. Tables that exist are replaced.
+    /// with one dimension per variable, and surface.csv has the interaction energies, or
+    /// the total energies of a scan without them, with one variable across the columns. Otherwise,
+    /// and for a single variable, points.csv has one row per point, with all of them. Tables that
+    /// exist are replaced.
     Collect {
         /// The directory of the scan.
         directory: PathBuf,
