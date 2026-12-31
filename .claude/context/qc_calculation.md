@@ -1,4 +1,4 @@
-<!-- synced: 1695bfc -->
+<!-- synced: 3c17ad4 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -19,6 +19,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. Functions with `m` (`compute_axial`, `cholesky_axial`, `density_fitting_axial`) for Hartree–Fock, MP2 and all CCSD (M15.5–M15.9), always. The plain `EriTensor` and `EriFactors` are not used here.
   HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
+- `interaction` — `InteractionInput` (D72), `Fragment`: a `ResolvedInput` with the other atoms as ghosts, kept in that of the molecule; `InteractionSummary`. Reference values from `reference_scripts/interaction.py`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
 - `scan/saved_point` — `SavedPoint`: densities and occupation as `safetensors`, own minimal reader and writer, so no dependency.
@@ -35,6 +36,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   `history`), so that its last energy can't be taken for a result.
 - Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
   (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
+- Interaction: fragments run before the molecule, so their memory is free again and a failed one leaves no energies; the first failure stops. Only the inversion can differ between the symmetries (`equalize`, Cholesky only).
+  `scf.occupation` is not passed on. In scans, fragments start from `scf.guess` until M13.2.
 - ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - CCSD (M11.5): `convergence` and `diis_history` of `correlation` are `Option`, filled in only for `"ccsd"` and an error with `"mp2"`, so MP2 inputs stay as recorded. `difference` ignores `diis_history` and `max_iterations`.
   `CorrelationSummary` has only the entries of its method; the energy itself is only in `energy.correlation`. `variant` for ROHF only (D41, D54): in the input an error elsewhere, filled in as `"rohf_uccsd"`; missing in inputs recorded before M11.15, which `has_same_result` takes as that default, so old scans continue. Unconverged CCSD: status `not_converged`, no energy, `convergence` is that of the converged SCF, the `error` says which iterations.
@@ -70,6 +73,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 ## Verification
 
+- Interaction vs. PySCF (tested 1e-9: Hartree–Fock and correlation parts, fragment energies): He2 (MP2, CCSD), He–H2, H–H2 (UHF, ROHF CCSD), Li2 triplet (UHF-MP2) and singlet (`rohf`), RbHe⁺ (ECP, MP2). He2 at 200 bohr: 0 (1e-10).
+  Cholesky 1e-6, He2 aug-cc-pVTZ CCSD: 1.1e-10 Eₕ from the exact one. At 1e-4 in cc-pVDZ the errors cancel only partly: 2.7e-6 of 1.3e-5 Eₕ is left.
 - Resolution: every default and both hashes filled; the resolved input, serialised and resolved again, is equal and gives an
   identical energy and history. Schema paths and every kind of error.
 - Summary: H2O cc-pVDZ and H2 with a central ghost against hand counts.

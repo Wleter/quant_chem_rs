@@ -1,4 +1,4 @@
-<!-- synced: 1695bfc -->
+<!-- synced: 3c17ad4 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -151,6 +151,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   input coordinates (centre of mass maybe later), from − to +. Löwdin charges in the normalised `r^{2k}Y` functions of
   Cartesian shells (as D10), so they don't depend on the orientation.
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
+- Interaction energies (author, 2026-12-31, D72–D76): section `interaction` with `fragments` by atom number, always with the counterpoise correction, settings shared; with Cholesky all parts use the symmetry they share.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).

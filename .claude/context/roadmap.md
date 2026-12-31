@@ -99,6 +99,7 @@ changes are noted as `Deviation: <what and why>`.
 | D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors (D67) postponed until memory is an issue (2026-12-31) |
 | D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); input: D69–D71 |
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
+| D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -117,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | proposed |
-| M13 Interaction energies (counterpoise, CBS) | proposed |
+| M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increment 1 done |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
 | M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done (aab9079), 13 complex rotations (asked for by the author 2026-12-31) (done: 1695bfc) |
 
@@ -137,9 +138,10 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 2. Optimisation of the `N^7` triples loop (blocking, parallelism).
 
 ### M13 Interaction energies and basis-set limit
-1. Counterpoise-corrected interaction energies from a dimer definition (ghost atoms).
-2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
-   Verification: He2 or Ar2 interaction energies vs. literature.
+Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all) − Σ E(fragment, with the other atoms as ghosts)` at the same geometry (Boys–Bernardi), without the energy for deforming the fragments.
+1. [x] Interaction energies of single geometries: input, checks, run, output, common symmetry with Cholesky (D75). (done: 3c17ad4) Scans compute them too, but their fragments start from `scf.guess`.
+2. [ ] Scans: each fragment starts from its own density at the previous point, saved for continued scans; `collect` with the columns; RbHe⁺ example without the separate ghost scans.
+3. [ ] Complete-basis-set extrapolation (two-point `X^-3` for the correlation energy), own design. Verification: He2 or Ar2 interaction energies vs. literature.
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.

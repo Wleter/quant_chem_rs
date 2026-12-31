@@ -449,6 +449,14 @@ Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m
 - **D71 Occupations** — decided: `"pi+"`, `"pi-"` as keys with this option; scans take them over. Rejected: only automatic filling.
 - The Hermitian matrices above aren't needed: real matrices with the blocks of `±m` in the places of the x and y functions (M15.10, `qc_jk.md`).
 
+### D72–D76 Interaction energies (M13.1) — decided (author, 2026-12-31)
+- **D72 Input** — `interaction: { fragments: [{ atoms, charge, multiplicity, occupation? }] }`, atoms from 1. Rejected: labels on atoms, impossible for `.xyz`, `diatomic`, `jacobi`.
+- **D73 Uncorrected energies** — not computed. He2 5.6 bohr, aug-cc-pVTZ, CCSD: −4.8833 cm⁻¹ corrected, −5.9159 uncorrected.
+- **D74 Output** — the output of the molecule plus `interaction: { energy, fragments }`; converged only if all are. Rejected: a complete output per fragment.
+- **D75 Cholesky** — all calculations use the symmetry they share. With their own ones (D∞h, C∞v) He2 gave −4.6042 cm⁻¹ at the threshold 1e-6. Rejected: a warning. Other storages keep their own symmetries.
+- **D76 Settings** — those of the molecule except charge, multiplicity, occupation. `rhf` with open-shell fragments is an error that names `rohf`, which equals `rhf` for a closed-shell molecule. The author asked what could
+  make `rhf` work: computing open-shell fragments with ROHF automatically was offered, not decided. RHF of the molecule stays wrong at long range either way (Li2 dissociates into a mixture with ions).
+
 ### D51–D56 Open-shell CCSD (M11.10) — decided (author, 2026-12-28)
 Probe 2026-12-28 (`quant_chem_rs_testing/m11_10/rccsd_probe.py`: PySCF's spin-orbital CCSD, equations and amplitudes projected on `S₊ T|0⟩ = 0`). It gives all five published
 RCCSD energies of <https://arxiv.org/abs/2412.11029>, table III (BeH, BH a³Π, CH, NH, OH; cc-pVDZ, 1s frozen, 5 digits; unrestricted: four of five, BeH differs by 1 in the last digit). The paper of Knowles et al. and its erratum
