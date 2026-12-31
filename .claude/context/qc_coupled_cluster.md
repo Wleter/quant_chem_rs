@@ -1,7 +1,7 @@
-<!-- synced: 82cca80 -->
+<!-- synced: 36a71f4 -->
 # qc_coupled_cluster
 
-CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
+CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_matrix`, `qc_operator` (overlap), `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
@@ -38,7 +38,10 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   Memory: `2 o (V+o) V²` for the ladders, with `(bd|kc)` (`o V³`) still there while they are made; scratch `2 V³`, once per worker. For many occupied orbitals (2 H2O cc-pVDZ, `V/o` ≈ 4) this can exceed the peak of CCSD (estimated, not measured).
 - `open_shell_triples`: `U(p, qr)` only for `q < r`, so ladders of equal spins are triangles; the antisymmetrisation over `abc` is done while the energy is summed. Memory: `7 o V³` while the ladders are made (`⟨ef‖mb⟩` 4, ladders 3), then `3 o V³`, scratch `3 V³`.
   Ket indices of a `SpinTensor` are looked up by the inverse irrep (`Index::conjugate`), so different orbitals for `±m` work without further code. Tasks with conjugate orbitals of equal `±m` are not skipped yet (`triples` does), up to a factor of 2 for `m`.
-  `CcsdEquations::into_triples` panics if `f_ia` is not zero, until M16.2 adds its term.
+  Disconnected part: a list of factor pairs, `t_x^p ⟨yz‖qr⟩` and `f_xp t_yz^qr`; the second is left out if all `f_ia` are zero (UHF).
+- `rohf_rccsd_t` (D86): `RestrictedOpenShellEquations::into_triples` frees its integrals, rotates the amplitudes with the overlaps `⟨i|m⟩`, `⟨e|a⟩` between common and semi-canonical orbitals (`Amplitudes::rotated`,
+  `SpinTensor::of_operator`) and computes only `ooov`, `oovv`, `vvov` for the orbitals of each spin (`TriplesIntegrals::new`). Overlaps, not eigenvectors, so signs and degenerate orbitals don't matter.
+  References: `ccsd.py` solves ROHF-UCCSD in the common orbitals and rotates, the Rust code solves in the semi-canonical ones; `rccsd.py` checks the NH–NH values of D86 (to 2e-11 Eₕ). All within 1e-9 of PySCF.
 - `for_each_pair` gives `(ac̄|bd̄)` for both orders of `bd` (`BothOrders`): self-conjugate sets the same matrix twice, others a transposed one for the second order. `BlockPairIntegrals` stores `(ac̄|bd̄) ± (ad̄|bc̄)`, symmetric matrices. In `add_sums` the
   pairs `ij` have the same product of irreps as `ab`, not the inverse.
 - Orbitals with `m` in `restricted_open_shell` (M15.9, D68): names of indices have a star on conjugated orbitals (`"k*c|l*d"`), checked by the same `conjugated_factors` as in `SpinSum` (`OrbitalSpaces::add`, `add_permuted`, `add_trace`). With self-conjugate
@@ -148,6 +151,15 @@ Open shells, `uhf_with` − `uhf_without`, ms, 1 thread, 2026-12-31, load 2–5,
 | O2 cc-pVDZ, one block / `m` | 37 / 15 | – | 230 |
 
 Not profiled yet (M16.4).
+
+M16.2, (T) of the three methods, ms, 1 thread, 2026-12-31, load 5–7, best in 1.5 s, one iteration with − without (T):
+
+| System, cc-pVDZ | UHF | ROHF | RCCSD |
+|---|---|---|---|
+| O2, one block / `m` | 43 / 11.5 | 48 / 12.4 | 59 / 16.3 |
+| CH2 + H2O, one block | 564 | 580 | 820 |
+
+The rest for RCCSD is the second transformation of the integrals and the rotation (not measured separately). In all of these (T) fits in the smallest budget with which CCSD works.
 
 `(bd|kc)` as `bdk|c` and traces instead of two (closed shell) copies of `o V³` integrals, 1 thread, 2026-12-30, load 2–5, against c713095. One iteration = (setup + 5 iterations − setup) / 5, criterion with short measurements,
 both builds in turns, fastest of 4–5 rounds; setup unchanged (0.97–1.06):
