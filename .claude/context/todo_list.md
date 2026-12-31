@@ -46,7 +46,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 
 ## Planned work (author's requests)
 
-- [ ] **qc_tensor** — high priority (author, 2026-12-30; roadmap F40): plans of contractions and reordered copies that are made once and reused, in all iterations and in further calculations with the same
+- [ ] **qc_tensor** — postponed (author, 2026-12-31; roadmap F40): plans of contractions and reordered copies that are made once and reused, in all iterations and in further calculations with the same
   spaces (scan points). (added: be44141)
 - [ ] **qc_matrix** — profile threads in matrix operations (author, 2026-12-26). They run on one thread for now (faer without its feature `rayon`), because faer's
   default of all threads was usually slower. Measured with 12 threads vs. one (i7-9750H, other load on the machine): SCF of Li2 cc-pVTZ (N = 60) 112–228 vs. 45–48 ms;

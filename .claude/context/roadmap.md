@@ -188,8 +188,8 @@ Current milestone (author), before M12.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
   10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
 
-### F40 Reusable plans of tensor contractions (proposed 2026-12-31, not agreed)
-High priority (author, 2026-12-30). Started before M15.10 at the author's request (2026-12-31).
+### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
+Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.
 - **Idea:** split `add_block_contraction` / `add_block_permuted` into a plan (order of the indices, layouts of the copies, positions and strides of the sub-blocks, list of matrix products) and its execution. The plan
   depends only on layouts, labels and conjugation. The arithmetic and its order stay, so results must be bitwise equal.
 - **Prototype** (`quant_chem_rs_testing/f40/prototype.patch`, on c1b2bd0; thread-local cache, layouts shared by content; all tests of `qc_tensor` pass). CCSD with 5 iterations and setup, `axial`, ms, idle i7-9750H, 1 thread,
