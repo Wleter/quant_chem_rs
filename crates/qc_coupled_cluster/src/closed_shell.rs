@@ -163,14 +163,10 @@ impl<'a> ClosedShellEquations<'a> {
     }
 
     /// Returns the sum for the excitations of three electrons, for `amplitudes` that solve the
-    /// equations. Its batches have up to `batch_size` occupied orbitals.
+    /// equations.
     ///
     /// All integrals and amplitudes that it doesn't need are freed.
-    pub(crate) fn into_triples(
-        self,
-        amplitudes: ClosedShellAmplitudes<'a>,
-        batch_size: usize,
-    ) -> Result<Triples<'a>, MemoryError> {
+    pub(crate) fn into_triples(self, amplitudes: ClosedShellAmplitudes<'a>) -> Result<Triples<'a>, MemoryError> {
         let Self {
             integrals,
             occupied,
@@ -181,7 +177,7 @@ impl<'a> ClosedShellEquations<'a> {
         drop(ovov_combined);
         let ClosedShellAmplitudes { singles, doubles, .. } = amplitudes;
         let source = integrals.into_triples_source(singles, doubles);
-        Triples::new(source, [&occupied, &empty], &spaces, batch_size)
+        Triples::new(source, [&occupied, &empty], &spaces)
     }
 
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital

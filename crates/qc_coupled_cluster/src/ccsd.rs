@@ -38,9 +38,6 @@ use crate::restricted_open_shell::RestrictedOpenShellEquations;
 use crate::spatial_blocks::to_matrix;
 use crate::spin_tensor::SpinTensor;
 
-/// The largest number of occupied orbitals in a batch of the sum over three of them.
-const TRIPLES_BATCH_SIZE: usize = 1;
-
 /// When the CCSD iterations stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CcsdConvergence {
@@ -363,7 +360,7 @@ pub fn rhf_ccsd_t<'a>(
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     let solution = solve(&equations, settings)?;
     let ccsd = solution.result(&equations);
-    let triples = equations.into_triples(solution.amplitudes, TRIPLES_BATCH_SIZE)?;
+    let triples = equations.into_triples(solution.amplitudes)?;
     let triples_energy = triples.energy()?;
     debug!("CCSD(T): triples correction {triples_energy:.10} Eₕ");
     Ok(CcsdTResult { ccsd, triples_energy })
