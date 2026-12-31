@@ -8,8 +8,9 @@ use qc_matrix::{
 use qc_shell::AoBasis;
 
 use crate::symmetric::{
+    IndexSymmetry,
     packed_density,
-    symmetrised,
+    symmetrised_all,
     unpacked,
 };
 use crate::{
@@ -78,7 +79,7 @@ impl JkBuilder for InCoreJk<'_> {
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
         let n = self.eri.n_functions();
-        let densities: Vec<Matrix> = densities.iter().map(|&density| symmetrised(density, n)).collect();
+        let densities = symmetrised_all(densities, n, IndexSymmetry::Symmetric);
         let mut coulomb: Vec<Option<Coulomb>> = densities
             .iter()
             .map(|density| request.includes_j().then(|| Coulomb::new(packed_density(density))))
@@ -88,28 +89,53 @@ impl JkBuilder for InCoreJk<'_> {
             .map(|density| request.includes_k().then(|| Exchange::new(density)))
             .collect();
 
-        // The packed tensor is the lower triangle of the matrix (ij|kl) over function pairs, so
-        // row ij follows row ij − 1 and has ij + 1 elements.
-        let mut remaining = self.eri.as_slice();
-        for (ij, (i, j)) in (0..n).flat_map(|i| (0..=i).map(move |j| (i, j))).enumerate() {
-            let (row, rest) = remaining.split_at(ij + 1);
-            remaining = rest;
+        self.for_each_row(|ij, (i, j), row| {
             for coulomb in coulomb.iter_mut().flatten() {
                 coulomb.add_row(ij, row);
             }
             for exchange in exchange.iter_mut().flatten() {
                 exchange.add_row(i, j, row);
             }
-        }
+        });
 
         coulomb
             .into_iter()
             .zip(exchange)
             .map(|(coulomb, exchange)| Jk {
                 j: coulomb.map(|coulomb| unpacked(&coulomb.values, n)),
-                k: exchange.map(Exchange::into_matrix),
+                k: exchange.map(|exchange| exchange.into_matrix(IndexSymmetry::Symmetric)),
             })
             .collect()
+    }
+
+    fn antisymmetric_exchange(&mut self, densities: &[MatrixRef<'_>]) -> Vec<Matrix> {
+        let densities = symmetrised_all(densities, self.eri.n_functions(), IndexSymmetry::Antisymmetric);
+        let mut exchange: Vec<Exchange> = densities.iter().map(Exchange::new).collect();
+        self.for_each_row(|_, (i, j), row| {
+            for exchange in &mut exchange {
+                exchange.add_row(i, j, row);
+            }
+        });
+        let exchange = exchange.into_iter();
+        exchange
+            .map(|exchange| exchange.into_matrix(IndexSymmetry::Antisymmetric))
+            .collect()
+    }
+}
+
+impl InCoreJk<'_> {
+    /// Calls `add` for every pair `ij` of functions with its index, the functions `i ≥ j` and the
+    /// elements `(ij|kl)` with `kl ≤ ij`.
+    fn for_each_row(&self, mut add: impl FnMut(usize, (usize, usize), &[f64])) {
+        // The packed tensor is the lower triangle of the matrix (ij|kl) over function pairs, so
+        // row ij follows row ij − 1 and has ij + 1 elements.
+        let mut remaining = self.eri.as_slice();
+        let pairs = (0..self.eri.n_functions()).flat_map(|i| (0..=i).map(move |j| (i, j)));
+        for (ij, pair) in pairs.enumerate() {
+            let (row, rest) = remaining.split_at(ij + 1);
+            remaining = rest;
+            add(ij, pair, row);
+        }
     }
 }
 
@@ -146,8 +172,8 @@ impl Coulomb {
 /// A unique element `(ij|kl)` enters `K_μν = Σ (μλ|νσ) D_λσ` once for each of its distinct index
 /// orders. The orders with the pair `ij` first, `(μλ) = (ij)` or `(ji)` and `(νσ) = (kl)` or
 /// `(lk)`, are added to a matrix `H`. Those with `kl` first have `μ` and `ν` exchanged and give
-/// `Hᵀ` because `D` is symmetric, so `K = H + Hᵀ`. For `ij = kl` both groups are the same
-/// orders, and the element is added to `H` with half its value.
+/// `Hᵀ` if `D` is symmetric, so `K = H + Hᵀ`, and `−Hᵀ` if it is antisymmetric. For `ij = kl` both
+/// groups are the same orders, and the element is added to `H` with half its value.
 pub(crate) struct Exchange<'a> {
     pub(crate) density: &'a Matrix,
     /// `H` stored with `H_μν` at `(ν, μ)`, so that the inner loop over `ν` is contiguous.
@@ -201,16 +227,12 @@ impl<'a> Exchange<'a> {
         self.half[(nu, mu)] += value * self.density[(sigma, lambda)];
     }
 
-    pub(crate) fn into_matrix(self) -> Matrix {
-        self.into_matrix_with_sign(1.0)
-    }
-
-    /// Returns `K` for a density with `D_σλ = sign · D_λσ`, where `sign` is 1 or −1.
+    /// Returns `K` for a density with the given `symmetry`, `D_σλ = sign · D_λσ`.
     ///
     /// The elements are contracted with `D_σλ`, which gives `sign · H`, and the orders with `kl`
     /// first give `sign · Hᵀ`. So `K = H + sign · Hᵀ` is `sign · (sign · H) + (sign · H)ᵀ`.
-    pub(crate) fn into_matrix_with_sign(self, sign: f64) -> Matrix {
-        let n = self.half.nrows();
+    pub(crate) fn into_matrix(self, symmetry: IndexSymmetry) -> Matrix {
+        let (n, sign) = (self.half.nrows(), symmetry.sign());
         Matrix::from_fn(n, n, |i, j| self.half[(i, j)] + sign * self.half[(j, i)])
     }
 }
@@ -266,6 +288,7 @@ pub(crate) mod tests {
     };
     use super::*;
     use crate::test_utils::{
+        antisymmetric_matrix,
         build_jk,
         four_s,
         symmetric_matrix,
@@ -366,7 +389,7 @@ pub(crate) mod tests {
         let basis = four_s();
         let mut builder = builder(&basis);
         let n = basis.n_functions();
-        let density = symmetric_matrix(n, 0);
+        let (density, antisymmetric) = (symmetric_matrix(n, 0), antisymmetric_matrix(n, 0));
         let sum = |term: &dyn Fn(usize, usize) -> f64| -> f64 {
             (0..n)
                 .flat_map(|l| (0..n).map(move |s| (l, s)))
@@ -376,6 +399,9 @@ pub(crate) mod tests {
         let eri = builder.eri();
         let expected_j = Matrix::from_fn(n, n, |m, v| sum(&|l, s| eri.get(m, v, l, s) * density[(l, s)]));
         let expected_k = Matrix::from_fn(n, n, |m, v| sum(&|l, s| eri.get(m, l, v, s) * density[(l, s)]));
+        let expected = Matrix::from_fn(n, n, |m, v| sum(&|l, s| eri.get(m, l, v, s) * antisymmetric[(l, s)]));
+        let exchange = builder.antisymmetric_exchange(&[antisymmetric.as_ref()]);
+        assert_approx_eq!(abs mat => exchange[0], expected, 1e-14, "K of an antisymmetric matrix");
         let (j, k) = build_jk(&mut builder, &density);
         assert_approx_eq!(abs mat => j, expected_j, 1e-14, "J");
         assert_approx_eq!(abs mat => k, expected_k, 1e-14, "K");
@@ -457,6 +483,12 @@ pub(crate) mod tests {
     #[should_panic(expected = "square matrix over the 4 basis functions")]
     fn test_wrong_shape_panics() {
         builder(&four_s()).build(&[Matrix::zeros(4, 3).as_ref()], JkRequest::J);
+    }
+
+    #[test]
+    #[should_panic(expected = "the density must be antisymmetric")]
+    fn test_symmetric_density_for_antisymmetric_exchange_panics() {
+        builder(&four_s()).antisymmetric_exchange(&[Matrix::identity(4).as_ref()]);
     }
 
     #[test]

@@ -32,6 +32,7 @@ use crate::{
 use super::rohf::analyse_rohf;
 use super::{
     LowestRotation,
+    SpinGenerators,
     Stability,
     analyse_uhf,
 };
@@ -90,6 +91,9 @@ pub struct FollowedRotation {
 /// don't suffice, or if the iterations after a rotation don't end in a lower solution, in which
 /// case the solution before it is returned.
 ///
+/// [Imaginary](crate::RotationKind::Imaginary) rotations are analysed but not followed either, because
+/// `uhf` and [`rohf`] compute only orbitals with real coefficients.
+///
 /// Orbitals with a [definite angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals)
 /// `m` keep it. The solution found is then a minimum among those with the same number of occupied
 /// orbitals for every `m`. The rotations that change `m` are analysed but not followed, see
@@ -147,13 +151,13 @@ pub(super) trait Followable: Sized {
         settings: &ScfSettings<SpinOccupation>,
     ) -> Result<Self, HartreeFockError>;
 
-    /// Returns the stability, and for each of its rotations the matrix `κ` of the rotation
-    /// `exp(θ κ)` of the orbitals of spin up and of spin down.
+    /// Returns the stability, and for each of its real rotations the matrix `κ` of the rotation
+    /// `exp(θ κ)` of the orbitals of spin up and of spin down. There is `None` for imaginary ones.
     fn analyse(
         &self,
         system: &ScfSystem<'_>,
         jk: &mut dyn JkBuilder,
-    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError>;
+    ) -> Result<(Stability, Vec<Option<SpinGenerators>>), DavidsonError>;
 
     /// Returns the coefficients of all orbitals and the indices of the occupied ones, for spin up
     /// and spin down.
@@ -179,7 +183,7 @@ impl Followable for UhfResult {
         &self,
         system: &ScfSystem<'_>,
         jk: &mut dyn JkBuilder,
-    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError> {
+    ) -> Result<(Stability, Vec<Option<SpinGenerators>>), DavidsonError> {
         analyse_uhf(system, jk, self)
     }
 
@@ -209,10 +213,11 @@ impl Followable for RohfResult {
         &self,
         system: &ScfSystem<'_>,
         jk: &mut dyn JkBuilder,
-    ) -> Result<(Stability, Vec<[Matrix; 2]>), DavidsonError> {
+    ) -> Result<(Stability, Vec<Option<SpinGenerators>>), DavidsonError> {
         let (stability, generators) = analyse_rohf(system, jk, self)?;
         // Both spins turn together.
-        let of_spins = generators.into_iter().map(|kappa| [kappa.clone(), kappa]).collect();
+        let of_spins = generators.into_iter().map(|kappa| kappa.map(|kappa| [kappa.clone(), kappa]));
+        let of_spins = of_spins.collect();
         Ok((stability, of_spins))
     }
 
@@ -257,6 +262,7 @@ fn follow<S: Followable>(
             .rotations
             .iter()
             .zip(&generators)
+            .filter_map(|(rotation, generators)| Some((rotation, generators.as_ref()?)))
             .find(|(rotation, _)| !rotation.is_stable() && rotation.symmetry.is_totally_symmetric())
             .filter(|_| steps.len() < MAX_STEPS);
         let next = match followed {
@@ -297,7 +303,7 @@ fn lower_solution<S: Followable>(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     solution: &S,
-    generators: &[Matrix; 2],
+    generators: &SpinGenerators,
     settings: &ScfSettings<SpinOccupation>,
 ) -> Result<Option<S>, HartreeFockError> {
     let Some(density) = lower_density(system, jk, solution, generators).map_err(ScfError::from)? else {
@@ -318,7 +324,7 @@ fn lower_density<S: Followable>(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     solution: &S,
-    generators: &[Matrix; 2],
+    generators: &SpinGenerators,
 ) -> Result<Option<Density>, EigenError> {
     let turns = DensityRotation::new(solution, generators)?;
     let mut angle = FRAC_PI_4 / turns.largest_angle();
@@ -344,7 +350,7 @@ pub(super) struct DensityRotation {
 }
 
 impl DensityRotation {
-    pub(super) fn new<S: Followable>(solution: &S, generators: &[Matrix; 2]) -> Result<Self, EigenError> {
+    pub(super) fn new<S: Followable>(solution: &S, generators: &SpinGenerators) -> Result<Self, EigenError> {
         let [(alpha, occupied_alpha), (beta, occupied_beta)] = solution.orbitals();
         Ok(Self {
             of_spins: [

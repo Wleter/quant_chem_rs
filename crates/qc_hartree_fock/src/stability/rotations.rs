@@ -139,7 +139,7 @@ impl<'a> OrbitalSet<'a> {
 
     /// Returns whether there are orbitals with an angular momentum `m` or `−m` about the axis,
     /// instead of real ones. If all orbitals are σ orbitals, they are real in any case.
-    fn has_axial_orbitals(&self) -> bool {
+    pub(super) fn has_axial_orbitals(&self) -> bool {
         self.orbitals.labels().iter().any(|label| {
             matches!(
                 label.symmetry,
@@ -190,16 +190,18 @@ pub(super) struct Term {
     pub(super) coefficient: f64,
 }
 
-/// Returns the rotations of all `sets` by symmetry.
+/// Returns the rotations of all `sets` by symmetry, those of each symmetry sorted by set.
 ///
 /// Of the two degenerate rotations with a `Λ > 0`, which go as `cos(Λφ)` and `sin(Λφ)`, it has only
 /// the first.
 ///
+/// The rotations are those for real and for imaginary coefficients.
+///
 /// Between orbitals with a definite angular momentum, the rotations that raise it by `Λ` and those
-/// that lower it by `Λ` belong to one symmetry, because the Hessian couples them. Their real
-/// combinations are all that is needed: the imaginary ones follow from them by a rotation of the
-/// molecule about its axis if `Λ > 0`, so every eigenvalue is there twice too. For `Λ = 0` the
-/// imaginary ones are independent, and left out.
+/// that lower it by `Λ` belong to one symmetry, because the Hessian couples them. If `Λ > 0`, their
+/// combinations with imaginary coefficients follow from those with real ones by a rotation of the
+/// molecule about its axis, so every eigenvalue is there twice too. For `Λ = 0` the two kinds are
+/// independent.
 pub(super) fn rotations_by_symmetry(sets: &[OrbitalSet<'_>]) -> BTreeMap<RotationSymmetry, Vec<Rotation>> {
     let mut rotations: BTreeMap<RotationSymmetry, Vec<Rotation>> = BTreeMap::new();
     for (index, set) in sets.iter().enumerate() {

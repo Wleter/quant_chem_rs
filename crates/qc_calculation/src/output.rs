@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 
-use qc_hartree_fock::RotationSpin;
+use qc_hartree_fock::{
+    RotationKind,
+    RotationSpin,
+};
 use qc_scf::input::SpinOccupationInput;
 use qc_scf::{
     ScfIteration,
@@ -294,10 +297,11 @@ pub struct SpinSquared {
 /// Whether a converged solution is a minimum of the energy among those with other orbitals.
 ///
 /// A solution of `"rhf"` is compared with those that have different orbitals for the two spins too,
-/// one of `"rohf"` only with others of `"rohf"`. With `symmetry: "angular_momentum"` the comparison
-/// includes solutions whose orbitals have no definite angular momentum about the axis. A state with
-/// an unpaired electron in `π+` is therefore often not stable: the energy decreases with the
-/// symmetry `Δ` or `Δg` towards the solution with that electron in a real π orbital.
+/// one of `"rohf"` only with others of `"rohf"`. The other orbitals can also be complex. With
+/// `symmetry: "angular_momentum"` the comparison includes solutions whose orbitals have no definite
+/// angular momentum about the axis. A state with an unpaired electron in `π+` is therefore often
+/// not stable: the energy decreases with the symmetry `Δ` or `Δg` towards the solution with that
+/// electron in a real π orbital.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StabilitySummary {
     /// Whether no rotation of the orbitals lowers the energy.
@@ -325,6 +329,10 @@ pub struct RotationSummary {
     /// stand for rotations between orbitals of the same angular momentum. Between orbitals of
     /// definite angular momentum, `Π`, `Δ`, … change it by 1, 2, …
     pub symmetry: String,
+    /// Whether the rotation has real or imaginary coefficients. If the energy decreases along an
+    /// imaginary one, the lower solution has complex orbitals, and it is not followed.
+    #[serde(default)]
+    pub kind: RotationKind,
     /// How the rotation acts on the electrons of the two spins.
     pub spin: RotationSpin,
 }

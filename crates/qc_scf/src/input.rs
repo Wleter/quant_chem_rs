@@ -205,8 +205,9 @@ pub enum StabilityInput {
     /// Analyse the solution, and if it is not a minimum, go on to a lower one, until a minimum is
     /// reached. Only solutions with the symmetry of the calculation are found, and with
     /// `symmetry: "angular_momentum"` only those with orbitals of definite angular momentum; if a
-    /// lower one has less symmetry, a warning says so. The minimum is not always the lowest one.
-    /// Not for `"rhf"`, whose lower solutions often have different orbitals for the two spins.
+    /// lower one has less symmetry or needs complex orbitals, a warning says so. The minimum is not
+    /// always the lowest one. Not for `"rhf"`, whose lower solutions often have different orbitals
+    /// for the two spins.
     Follow,
 }
 

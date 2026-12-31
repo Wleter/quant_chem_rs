@@ -29,9 +29,11 @@ struct AxialReference {
     atoms: &'static [(&'static str, [f64; 3])],
     charge: i32,
     energy: f64,
-    /// The eigenvalues for the rotations that change the angular momentum by `±Λ`, for
+    /// The eigenvalues for the real rotations that change the angular momentum by `±Λ`, for
     /// `Λ` = 0, 1, …, those with `Λ > 0` once.
     spectra: &'static [AxialSpectrum],
+    /// The lowest eigenvalues for the imaginary rotations that keep the angular momentum.
+    lowest_imaginary: &'static [f64],
     /// The solution that following the instabilities leads to, if there are any that keep the
     /// symmetry.
     followed: Option<AxialFollowed>,
@@ -84,13 +86,23 @@ fn check_vs_reference(name: &str, reference: &AxialReference, energy: f64, stabi
     for (change, expected) in reference.spectra.iter().enumerate() {
         let name = format!("{name}, Λ = {change}");
         // Those of g and u together.
-        let values = spectra.iter().filter(|spectrum| lambda(spectrum.symmetry) == change);
-        let mut values: Vec<f64> = values.flat_map(|spectrum| spectrum.values.clone()).collect();
-        values.sort_by(f64::total_cmp);
-        assert_eq!(values.len(), expected.n_rotations, "{name}");
-        assert_approx_eq!(
-            abs iter => values[..expected.lowest.len()], expected.lowest, EIGENVALUE_TOLERANCE, "{name}"
-        );
+        for (kind, n_rotations, lowest) in [
+            (RotationKind::Real, expected.n_rotations, expected.lowest),
+            // Those with Λ > 0 have the eigenvalues of the real ones, and are left out.
+            (
+                RotationKind::Imaginary,
+                if change == 0 { expected.n_rotations } else { 0 },
+                if change == 0 { reference.lowest_imaginary } else { &[] },
+            ),
+        ] {
+            let values = values_of(spectra, |spectrum| {
+                lambda(spectrum.symmetry) == change && spectrum.kind == kind
+            });
+            assert_eq!(values.len(), n_rotations, "{name} {kind:?}");
+            assert_approx_eq!(
+                abs iter => values[..lowest.len()], lowest, EIGENVALUE_TOLERANCE, "{name} {kind:?}"
+            );
+        }
     }
     assert!(
         spectra
@@ -98,6 +110,14 @@ fn check_vs_reference(name: &str, reference: &AxialReference, energy: f64, stabi
             .all(|spectrum| lambda(spectrum.symmetry) < reference.spectra.len())
     );
     check_lowest(name, stability, spectra);
+}
+
+/// The eigenvalues of those `spectra` for which `is_included` holds, in ascending order.
+fn values_of(spectra: &[Spectrum], is_included: impl Fn(&Spectrum) -> bool) -> Vec<f64> {
+    let spectra = spectra.iter().filter(|spectrum| is_included(spectrum));
+    let mut values: Vec<f64> = spectra.flat_map(|spectrum| spectrum.values.clone()).collect();
+    values.sort_by(f64::total_cmp);
+    values
 }
 
 /// The change of the angular momentum by a rotation.
@@ -108,11 +128,12 @@ fn lambda(symmetry: RotationSymmetry) -> usize {
     }
 }
 
-/// The displayed symmetries of the rotations, sorted.
+/// The displayed symmetries of the real rotations, sorted.
 fn symmetries(stability: &Stability) -> Vec<String> {
     let mut names: Vec<String> = stability
         .rotations
         .iter()
+        .filter(|rotation| rotation.kind == RotationKind::Real)
         .map(|rotation| rotation.symmetry.to_string())
         .collect();
     names.sort();
@@ -175,10 +196,11 @@ fn axial_settings(name: &str) -> RohfSettings {
 }
 
 #[test]
-fn test_axial_closed_shell_has_real_rotations() {
-    // The orbitals of ±m are combinations of the real ones. The Σ⁺ rotations of these are among
-    // those that keep m, with the same eigenvalues, and those with Λ > 0 among those that change
-    // it by ±Λ. The other half of the latter are imaginary rotations of the real orbitals.
+fn test_axial_closed_shell_vs_real_orbitals() {
+    // The orbitals of ±m are combinations of the real ones, so the rotations between them are
+    // combinations of real and imaginary rotations of the real orbitals. For Λ > 0 they are those
+    // of both kinds together. For Λ = 0 the real ones are the real Σ⁺ and the imaginary Σ⁻
+    // rotations, and the imaginary ones the others.
     let (n2, basis) = N2_STRETCHED.system();
     let (_, _, real) = analyse(&n2, &basis, &Symmetry::detect(&n2, &basis), TIGHT);
     with_axial_system(&n2, &basis, |system, jk| {
@@ -186,32 +208,24 @@ fn test_axial_closed_shell_has_real_rotations() {
         let sets = [OrbitalSet::new(&solution.orbitals, &solution.occupied)];
         let axial = complete_spectra(jk, &sets, &[RotationSpin::Singlet, RotationSpin::Triplet]);
         check_lowest("N2", &rhf_stability(system, jk, &solution).unwrap(), &axial);
-        let mut n_compared = 0;
         for spectrum in &axial {
-            let name = format!("{} {:?}", spectrum.symmetry, spectrum.spin);
-            let is_sigma = lambda(spectrum.symmetry) == 0;
-            let with_reflection = format!("{}{}", spectrum.symmetry, if is_sigma { "⁺" } else { "" });
-            let real = real
-                .iter()
-                .find(|real| real.symmetry.to_string() == with_reflection && real.spin == spectrum.spin)
-                .unwrap();
-            if is_sigma {
-                assert!(real.values.len() < spectrum.values.len(), "{name}");
-            } else {
-                assert_eq!(2 * real.values.len(), spectrum.values.len(), "{name}");
-            }
-            for value in &real.values {
-                let nearest = spectrum
-                    .values
-                    .iter()
-                    .map(|x| (x - value).abs())
-                    .fold(f64::INFINITY, f64::min);
-                assert!(nearest < EIGENVALUE_TOLERANCE, "{name}: {value} is {nearest:e} off");
-            }
-            n_compared += 1;
+            let symmetry = spectrum.symmetry.to_string();
+            let name = format!("{symmetry} {:?} {:?}", spectrum.kind, spectrum.spin);
+            // Σ⁺ rotations of the kind of `spectrum`, Σ⁻ rotations of the other one.
+            let is_included = |real: &Spectrum| {
+                let is_same_symmetry = match real.symmetry.to_string() {
+                    with_sign if with_sign == format!("{symmetry}⁺") => real.kind == spectrum.kind,
+                    with_sign if with_sign == format!("{symmetry}⁻") => real.kind != spectrum.kind,
+                    without_sign => without_sign == symmetry,
+                };
+                // Imaginary rotations are given once for both spins.
+                is_same_symmetry && (real.kind == RotationKind::Imaginary || real.spin == spectrum.spin)
+            };
+            let expected = values_of(&real, is_included);
+            assert_approx_eq!(abs iter => spectrum.values, expected, EIGENVALUE_TOLERANCE, "{name}");
         }
-        // Σ, Π, Δ and Φ, each with g and u, for both spins.
-        assert_eq!(n_compared, 16);
+        // Σ, Π, Δ and Φ, each with g and u, for both spins, and the imaginary ones of Σ.
+        assert_eq!(axial.len(), 18);
     });
 }
 
@@ -239,8 +253,13 @@ fn check_followed<S: Followable>(name: &str, reference: &AxialReference, followe
     let lower = reference.followed.as_ref().unwrap();
     assert_approx_eq!(abs => followed.solution.energy(), lower.energy, PYSCF_TOLERANCE, "{name}");
     let stability = followed.stability.as_ref().unwrap();
-    assert_eq!(stability.rotations.len(), lower.lowest.len(), "{name}");
-    for rotation in &stability.rotations {
+    let (real, imaginary): (Vec<_>, Vec<_>) = stability
+        .rotations
+        .iter()
+        .partition(|rotation| rotation.kind == RotationKind::Real);
+    assert_eq!((real.len(), imaginary.len()), (lower.lowest.len(), 1), "{name}");
+    assert!(imaginary[0].is_stable(), "{name}");
+    for rotation in real {
         let expected = lower.lowest[lambda(rotation.symmetry)];
         assert_approx_eq!(abs => rotation.eigenvalue, expected, EIGENVALUE_TOLERANCE, "{name}, {}", rotation.symmetry);
     }

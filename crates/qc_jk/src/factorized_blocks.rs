@@ -23,12 +23,12 @@ use crate::axial::{
 };
 use crate::factorized::{
     BATCH_SIZE,
-    NEGLIGIBLE_OCCUPATION,
     SignedTerms,
+    antisymmetric_terms,
     by_density,
-    diagonalised,
     signed_terms,
 };
+use crate::symmetric::IndexSymmetry;
 use crate::{
     DensityForm,
     Jk,
@@ -75,8 +75,8 @@ use crate::{
 ///
 /// # Panics
 ///
-/// In addition to the cases of [`JkBuilder::build`], a build with exchange matrices panics if a
-/// density has infinite or NaN elements.
+/// In addition to the cases given by [`JkBuilder`], computing exchange matrices panics if a density
+/// has infinite or NaN elements.
 ///
 /// # Examples
 ///
@@ -164,11 +164,16 @@ impl JkBuilder for FactorizedBlockJk<'_> {
     }
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
-        let parts = self.functions.densities(densities);
+        let parts = self.functions.densities(densities, IndexSymmetry::Symmetric);
         let over_basis = |matrices| self.functions.matrices(&parts, matrices);
         let coulomb = request.includes_j().then(|| over_basis(self.coulomb(&parts.parts)));
         let exchange = request.includes_k().then(|| over_basis(self.exchange(&parts.parts)));
         by_density(densities.len(), coulomb, exchange)
+    }
+
+    fn antisymmetric_exchange(&mut self, densities: &[MatrixRef<'_>]) -> Vec<Matrix> {
+        let parts = self.functions.densities(densities, IndexSymmetry::Antisymmetric);
+        self.functions.matrices(&parts, self.exchange(&parts.parts))
     }
 
     fn density_form(&self) -> DensityForm {
@@ -296,8 +301,8 @@ impl BlockTerms {
             });
             parts.collect()
         };
-        match part {
-            Part::Real | Part::Difference => {
+        match part.index_symmetry() {
+            IndexSymmetry::Symmetric => {
                 let terms = signed_terms(&blocks).into_iter().zip(&sets);
                 let terms = terms.flat_map(|(terms, set)| {
                     terms.into_iter().map(|SignedTerms { sign, vectors }| Self {
@@ -308,7 +313,7 @@ impl BlockTerms {
                 });
                 terms.collect()
             }
-            Part::Imaginary => {
+            IndexSymmetry::Antisymmetric => {
                 let terms = blocks.iter().zip(&sets).map(|(block, set)| {
                     let [vectors, partners] = antisymmetric_terms(block);
                     Self {
@@ -369,31 +374,6 @@ impl BlockTerms {
             }
         }
     }
-}
-
-/// Returns the vectors `c_a` and `d_a` in `Y = Σ_a c_a d_aᵀ` for an antisymmetric matrix `Y`, not
-/// more than twice as many as the rank of the density of which `Y` is the imaginary part, apart
-/// from rounding errors.
-///
-/// The `d_a` are eigenvectors of `YᵀY`, which are orthonormal, and `c_a = Y d_a`. Those with
-/// `Y d_a = 0` are left out.
-///
-/// # Panics
-///
-/// Panics if `Y` has infinite or NaN elements.
-fn antisymmetric_terms(matrix: &Matrix) -> [Matrix; 2] {
-    let partners = diagonalised(&(matrix.transpose() * matrix)).vectors;
-    let vectors = matrix * &partners;
-    let norms = (0..vectors.ncols()).map(|a| {
-        let column = vectors.columns(a..a + 1);
-        (0..column.nrows()).map(|i| column[(i, 0)].powi(2)).sum::<f64>().sqrt()
-    });
-    let norms: Vec<f64> = norms.collect();
-    let largest = norms.iter().copied().fold(0.0, f64::max);
-    let needed: Vec<usize> = (0..norms.len())
-        .filter(|&a| norms[a] > NEGLIGIBLE_OCCUPATION * largest)
-        .collect();
-    [vectors, partners].map(|all| Matrix::from_fn(all.nrows(), needed.len(), |i, a| all[(i, needed[a])]))
 }
 
 /// The vectors `L_P` of one irrep and one batch as matrices.
@@ -574,6 +554,7 @@ mod tests {
     };
     use crate::test_utils::{
         build_jk,
+        check_antisymmetric_exchange,
         check_axial_densities,
         check_equal_blocks,
         four_s,
@@ -673,8 +654,11 @@ mod tests {
 
     fn check_vs_in_core(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) {
         let mut reference = InCoreJk::new(EriTensor::compute(basis, 0.0, &MemoryBudget::unlimited()).unwrap());
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         with_builder(basis, symmetry, |builder| {
             assert_eq!(builder.factors().irreps().len(), n_irreps, "{name}");
+            let irreps = builder.factors().irreps().to_vec();
+            check_antisymmetric_exchange(name, builder, &adapted, &irreps, 1e-12);
             let densities = all_densities(builder.factors());
             check(name, builder, &mut reference, &densities);
             // The same densities, some of them odd under the reflections that contain the axis.
@@ -683,7 +667,9 @@ mod tests {
                     builder.factors().has_real_functions(),
                     !matches!(symmetry, Symmetry::Linear(_))
                 );
-                check(&format!("{name}, axial"), builder, &mut reference, &densities);
+                let name = format!("{name}, axial");
+                check(&name, builder, &mut reference, &densities);
+                check_antisymmetric_exchange(&name, builder, &adapted, &irreps, 1e-12);
             });
         });
     }

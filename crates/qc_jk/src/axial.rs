@@ -19,12 +19,20 @@
 //! matrix. If all functions are real, there is only the real part, and it is the matrix over the
 //! adapted functions itself.
 //!
+//! # Antisymmetric matrices
+//!
+//! The matrix given for the exchange of complex orbitals over the real functions is antisymmetric.
+//! `Z` and `L` are defined by the same sums, and both parts come from the same elements and behave
+//! in the same way for the conjugate functions. But `Z` is the opposite of its Hermitian conjugate,
+//! so the real part is antisymmetric and the imaginary one symmetric.
+//!
 //! # Blocks of `m` and `−m`
 //!
 //! In [`DensityForm::Axial`] the given matrix is `Z` itself, which is real. It is the sum of the
 //! real part above, the average of `Z_pq` and `Z_p̄q̄`, and half of their difference, which is
 //! symmetric and obeys `Z_p̄q̄ = −Z_pq`. For the difference `D(r, r') = −D(r', r)`, so it has no
-//! Coulomb matrix. This holds for elements between any two angular momenta.
+//! Coulomb matrix. This holds for elements between any two angular momenta. If `Z` is
+//! antisymmetric, so are both parts.
 //!
 //! The matrix of an operator in this form has the elements `∫ χ_p* Ĵ χ_q` between the orbitals
 //! themselves, but `L_pq` is that between their conjugates, `∫ χ_p Ĵ χ_q*` = `∫ χ_p̄* Ĵ χ_q̄`. So the
@@ -53,6 +61,7 @@ use crate::adapted::{
     AdaptedFunctions,
     BlockDensity,
 };
+use crate::symmetric::IndexSymmetry;
 
 /// The functions over which integrals are stored, in the order of the storage. They are real or
 /// have a definite angular momentum.
@@ -114,34 +123,44 @@ impl AngularKind {
     }
 }
 
-/// The part of a Hermitian matrix over the functions that a real matrix is.
+/// Which part of a matrix over the functions a real matrix is, given by its behaviour when the
+/// indices are exchanged and when both functions are replaced by their conjugates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
-    /// Symmetric, the same for the conjugates of both functions.
+    /// Symmetric, the same for the conjugates: the real part for a symmetric matrix over the real
+    /// functions, or the average of the elements for `m` and those for `−m`.
     Real,
-    /// Antisymmetric, with the opposite sign for the conjugates of both functions. The matrix is
-    /// this times `i`.
+    /// Antisymmetric, with the opposite sign for the conjugates: the imaginary part for a symmetric
+    /// matrix over the real functions, or half the difference between the elements for `m` and
+    /// those for `−m` of an antisymmetric matrix.
     Imaginary,
-    /// Symmetric, with the opposite sign for the conjugates of both functions: half the difference
-    /// between the elements for `m` and those for `−m`.
+    /// Symmetric, with the opposite sign for the conjugates: half the difference between the
+    /// elements for `m` and those for `−m` of a symmetric matrix, or the imaginary part for an
+    /// antisymmetric matrix over the real functions.
     Difference,
+    /// Antisymmetric, the same for the conjugates: the real part for an antisymmetric matrix over
+    /// the real functions, or the average of the elements for `m` and those for `−m`.
+    Antisymmetric,
 }
 
 impl Part {
-    /// Returns the factor that an element gets if its indices are exchanged.
-    pub(crate) fn sign_of_transpose(self) -> f64 {
+    /// Returns how the part changes when its indices are exchanged.
+    pub(crate) fn index_symmetry(self) -> IndexSymmetry {
         match self {
-            Self::Real | Self::Difference => 1.0,
-            Self::Imaginary => -1.0,
+            Self::Real | Self::Difference => IndexSymmetry::Symmetric,
+            Self::Imaginary | Self::Antisymmetric => IndexSymmetry::Antisymmetric,
         }
+    }
+
+    /// Returns whether an element stays the same if both functions are replaced by their
+    /// conjugates. Otherwise its sign changes.
+    fn is_even(self) -> bool {
+        matches!(self, Self::Real | Self::Antisymmetric)
     }
 
     /// Returns the factor that an element gets if both functions are replaced by their conjugates.
     pub(crate) fn sign_of_conjugate(self) -> f64 {
-        match self {
-            Self::Real => 1.0,
-            Self::Imaginary | Self::Difference => -1.0,
-        }
+        if self.is_even() { 1.0 } else { -1.0 }
     }
 }
 
@@ -151,6 +170,8 @@ pub(crate) struct DensityParts {
     pub(crate) parts: Vec<(Part, BlockDensity)>,
     /// The number of parts of each density.
     counts: Vec<usize>,
+    /// That of the densities over the basis functions.
+    symmetry: IndexSymmetry,
 }
 
 impl AxialFunctions {
@@ -221,31 +242,46 @@ impl AxialFunctions {
         self.is_real
     }
 
-    /// Returns the parts of the symmetric matrices `densities` over the basis functions that differ
-    /// from zero, except that the real part is always there.
+    /// Returns the parts of the matrices `densities` over the basis functions, with the given
+    /// `symmetry`, that differ from zero. The part that stays the same for the conjugate functions
+    /// is always there.
     ///
     /// # Panics
     ///
-    /// Panics if a density is not a symmetric matrix over the basis functions.
-    pub(crate) fn densities(&self, densities: &[MatrixRef<'_>]) -> DensityParts {
-        let parts: Vec<Vec<(Part, BlockDensity)>> = densities.iter().map(|&density| self.density(density)).collect();
+    /// Panics if a density is not a matrix over the basis functions with this symmetry.
+    pub(crate) fn densities(&self, densities: &[MatrixRef<'_>], symmetry: IndexSymmetry) -> DensityParts {
+        let parts = densities.iter().map(|&density| self.density(density, symmetry));
+        let parts: Vec<Vec<(Part, BlockDensity)>> = parts.collect();
         DensityParts {
             counts: parts.iter().map(Vec::len).collect(),
             parts: parts.into_iter().flatten().collect(),
+            symmetry,
         }
     }
 
     /// Returns the parts of one density.
-    fn density(&self, density: MatrixRef<'_>) -> Vec<(Part, BlockDensity)> {
-        let real = self.adapted.transformed_density(density);
+    fn density(&self, density: MatrixRef<'_>, symmetry: IndexSymmetry) -> Vec<(Part, BlockDensity)> {
+        let real = self.adapted.transformed_density(density, symmetry);
         let irreps = &self.adapted.irreps;
         let largest = real.max_abs();
+        let even = match symmetry {
+            IndexSymmetry::Symmetric => Part::Real,
+            IndexSymmetry::Antisymmetric => Part::Antisymmetric,
+        };
         if self.is_real {
-            return vec![(Part::Real, BlockDensity::new(real, irreps, largest))];
+            return vec![(even, BlockDensity::new(real, irreps, largest))];
         }
+        let odd = match (self.form, symmetry) {
+            (DensityForm::Real, IndexSymmetry::Symmetric) | (DensityForm::Axial, IndexSymmetry::Antisymmetric) => {
+                Part::Imaginary
+            }
+            (DensityForm::Real, IndexSymmetry::Antisymmetric) | (DensityForm::Axial, IndexSymmetry::Symmetric) => {
+                Part::Difference
+            }
+        };
         let parts = match self.form {
-            DensityForm::Real => [Part::Real, Part::Imaginary].map(|part| (part, self.hermitian_part(part, &real))),
-            DensityForm::Axial => [Part::Real, Part::Difference].map(|part| {
+            DensityForm::Real => [even, odd].map(|part| (part, self.hermitian_part(part, &real))),
+            DensityForm::Axial => [even, odd].map(|part| {
                 let mut matrix = self.with_conjugate(part, &real);
                 matrix.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
                 (part, matrix)
@@ -253,13 +289,13 @@ impl AxialFunctions {
         };
         let parts = parts.map(|(part, matrix)| (part, BlockDensity::new(matrix, irreps, largest)));
         let is_needed = |(part, density): &(Part, BlockDensity)| {
-            *part == Part::Real || density.connects.iter().flatten().any(|&connects| connects)
+            part.is_even() || density.connects.iter().flatten().any(|&connects| connects)
         };
         parts.into_iter().filter(is_needed).collect()
     }
 
     /// Returns the real or the imaginary part of `Z = A D A†` for the density `D` = `real` over the
-    /// real functions.
+    /// real functions: the real one if `part` stays the same for the conjugate functions.
     ///
     /// Since `c = (χ_m + χ_−m)/√2` and `s = −i (χ_m − χ_−m)/√2`, the row of `A` for `χ_±m` has the
     /// elements `1/√2` for `c` and `∓i/√2` for `s`.
@@ -275,16 +311,16 @@ impl AxialFunctions {
                     let factor = factor(block_p.kind) * factor(block_q.kind);
                     let [c_p, s_p] = block_p.cosines_and_sines();
                     // Two columns of D with the factors of their elements.
-                    let (x, y) = match part {
-                        Part::Real => (
+                    let (x, y) = if part.is_even() {
+                        (
                             (&column(real, c_q)[c_p], factor),
                             (&column(real, s_q)[s_p], factor * block_p.kind.sign() * block_q.kind.sign()),
-                        ),
-                        Part::Imaginary => (
+                        )
+                    } else {
+                        (
                             (&column(real, s_q)[c_p], factor * block_q.kind.sign()),
                             (&column(real, c_q)[s_p], -factor * block_p.kind.sign()),
-                        ),
-                        Part::Difference => unreachable!("no part of a density over real functions"),
+                        )
                     };
                     write_sum(&mut target[block_p.functions.clone()], x, y);
                 }
@@ -294,18 +330,18 @@ impl AxialFunctions {
     }
 
     /// Returns the matrix over the basis functions of an operator for each of the `densities`,
-    /// given the Hermitian matrices that it has for their parts.
+    /// given the matrices that it has for their parts.
     pub(crate) fn matrices(&self, densities: &DensityParts, matrices: Vec<Matrix>) -> Vec<Matrix> {
         let mut parts = densities.parts.iter().map(|&(part, _)| part).zip(matrices);
         let counts = densities.counts.iter();
         counts
-            .map(|&count| self.matrix(&parts.by_ref().take(count).collect::<Vec<_>>()))
+            .map(|&count| self.matrix(&parts.by_ref().take(count).collect::<Vec<_>>(), densities.symmetry))
             .collect()
     }
 
-    /// Returns the matrix over the basis functions of an operator given by the `parts` of its
-    /// Hermitian matrix `L`.
-    fn matrix(&self, parts: &[(Part, Matrix)]) -> Matrix {
+    /// Returns the matrix over the basis functions, with the given `symmetry`, of an operator given
+    /// by the `parts` of its matrix `L`.
+    fn matrix(&self, parts: &[(Part, Matrix)], symmetry: IndexSymmetry) -> Matrix {
         let mut real = Matrix::zeros(self.conjugates.len(), self.conjugates.len());
         for (part, matrix) in parts {
             if self.is_real || self.form == DensityForm::Axial {
@@ -315,7 +351,7 @@ impl AxialFunctions {
                 self.add_real_matrix(*part, matrix, &mut real);
             }
         }
-        self.adapted.matrix(&real)
+        self.adapted.matrix(&real, symmetry)
     }
 
     /// Adds the matrix over the real functions that belongs to the given part of `L` to `real`.
@@ -329,9 +365,9 @@ impl AxialFunctions {
         for block_q in &self.blocks {
             for block_p in &self.blocks {
                 let is_sine = [block_p, block_q].map(|block| block.kind == AngularKind::Negative);
-                let sign = match (part, is_sine) {
-                    (Part::Real, [false, false]) => 1.0,
-                    (Part::Real, [true, true]) | (Part::Imaginary, [false, true]) => -1.0,
+                let sign = match (part.is_even(), is_sine) {
+                    (true, [false, false]) => 1.0,
+                    (true, [true, true]) | (false, [false, true]) => -1.0,
                     // Zero, or the transpose of an element of the last case.
                     _ => continue,
                 };
@@ -340,7 +376,7 @@ impl AxialFunctions {
                 for (q, conjugate_q) in block_q.functions.clone().zip(block_q.conjugates.clone()) {
                     let x = &column(matrix, q)[functions.clone()];
                     let y = &column(matrix, conjugate_q)[functions.clone()];
-                    if part == Part::Real {
+                    if part.is_even() {
                         let target = &mut real.as_mut_slice()[q * n..][functions.clone()];
                         for ((target, x), y) in target.iter_mut().zip(x).zip(y) {
                             *target += factor * (x + sign * y);
@@ -349,7 +385,7 @@ impl AxialFunctions {
                         for ((p, x), y) in functions.clone().zip(x).zip(y) {
                             let value = factor * (x + sign * y);
                             real[(p, q)] += value;
-                            real[(q, p)] += value;
+                            real[(q, p)] -= part.index_symmetry().sign() * value;
                         }
                     }
                 }
@@ -360,7 +396,8 @@ impl AxialFunctions {
     /// Returns whether the pairs in `block` contribute to the Coulomb matrix of `density`, the
     /// given `part` of a whole one.
     pub(crate) fn is_needed_for_coulomb(&self, (part, density): &(Part, BlockDensity), block: &PairBlock) -> bool {
-        // The two orders of a pair cancel each other for the difference between m and −m.
+        // The two orders of a pair cancel each other for the difference between m and −m. Those of
+        // antisymmetric densities are not asked for.
         *part != Part::Difference && density.connects[self.blocks[block.p].inverse][block.q]
     }
 
@@ -441,7 +478,10 @@ mod tests {
 
     use super::*;
     use crate::in_core_blocks::tests::N2;
-    use crate::test_utils::symmetric_matrix;
+    use crate::test_utils::{
+        antisymmetric_matrix,
+        symmetric_matrix,
+    };
 
     /// Calls `check` with the functions of N2 in cc-pVDZ, which have `|m|` up to 2.
     fn with_functions(check: impl FnOnce(&AxialFunctions)) {
@@ -473,38 +513,51 @@ mod tests {
 
     #[test]
     fn test_parts_vs_definition() {
+        let n = |functions: &AxialFunctions| functions.conjugates.len();
         with_functions(|functions| {
-            let n = functions.conjugates.len();
-            assert!(!functions.is_real());
-            let [re, im] = [0, 1].map(|i| Matrix::from_fn(n, n, |u, p| coefficient(functions, u, p)[i]));
-            let real = symmetric_matrix(n, 5);
-            let [z_re, z_im] = [Part::Real, Part::Imaginary].map(|part| functions.hermitian_part(part, &real));
-
-            // D = V Z V†, whose imaginary part vanishes, with the coefficients V of the functions.
-            let mut density = &(&re * &z_re) * re.transpose();
-            density.add_scaled(1.0, &(&(&im * &z_re) * im.transpose()));
-            density.add_scaled(-1.0, &(&(&im * &z_im) * re.transpose()));
-            density.add_scaled(1.0, &(&(&re * &z_im) * im.transpose()));
-            assert_approx_eq!(abs mat => density, real, 1e-14);
-
-            // L = Vᵀ J V* for an operator with the matrix J.
-            let mut l_re = &(re.transpose() * &real) * &re;
-            l_re.add_scaled(1.0, &(&(im.transpose() * &real) * &im));
-            let mut l_im = &(im.transpose() * &real) * &re;
-            l_im.add_scaled(-1.0, &(&(re.transpose() * &real) * &im));
-            let mut back = Matrix::zeros(n, n);
-            functions.add_real_matrix(Part::Real, &l_re, &mut back);
-            functions.add_real_matrix(Part::Imaginary, &l_im, &mut back);
-            assert_approx_eq!(abs mat => back, real, 1e-14);
-
-            for (part, matrix) in [(Part::Real, &z_re), (Part::Imaginary, &z_im)] {
-                assert!(matrix.max_abs() > 0.1);
-                for (p, q) in (0..n).flat_map(|p| (0..n).map(move |q| (p, q))) {
-                    let conjugate = matrix[(functions.conjugates[p], functions.conjugates[q])];
-                    assert_eq!(conjugate, part.sign_of_conjugate() * matrix[(p, q)], "{part:?} {p}, {q}");
-                    assert_eq!(matrix[(q, p)], part.sign_of_transpose() * matrix[(p, q)], "{part:?} {p}, {q}");
-                }
-            }
+            check_parts(functions, &symmetric_matrix(n(functions), 5), [Part::Real, Part::Imaginary]);
+            let antisymmetric = antisymmetric_matrix(n(functions), 5);
+            check_parts(functions, &antisymmetric, [Part::Antisymmetric, Part::Difference]);
         });
+    }
+
+    /// Checks that `parts` are the real and the imaginary part of the matrix over the functions
+    /// with a definite angular momentum for the matrix `real` over the real functions, in both
+    /// directions.
+    fn check_parts(functions: &AxialFunctions, real: &Matrix, parts: [Part; 2]) {
+        let n = functions.conjugates.len();
+        assert!(!functions.is_real());
+        let [re, im] = [0, 1].map(|i| Matrix::from_fn(n, n, |u, p| coefficient(functions, u, p)[i]));
+        let [z_re, z_im] = parts.map(|part| functions.hermitian_part(part, real));
+
+        // D = V Z V†, whose imaginary part vanishes, with the coefficients V of the functions.
+        let mut density = &(&re * &z_re) * re.transpose();
+        density.add_scaled(1.0, &(&(&im * &z_re) * im.transpose()));
+        density.add_scaled(-1.0, &(&(&im * &z_im) * re.transpose()));
+        density.add_scaled(1.0, &(&(&re * &z_im) * im.transpose()));
+        assert_approx_eq!(abs mat => density, real, 1e-14);
+
+        // L = Vᵀ J V* for an operator with the matrix J.
+        let mut l_re = &(re.transpose() * real) * &re;
+        l_re.add_scaled(1.0, &(&(im.transpose() * real) * &im));
+        let mut l_im = &(im.transpose() * real) * &re;
+        l_im.add_scaled(-1.0, &(&(re.transpose() * real) * &im));
+        let mut back = Matrix::zeros(n, n);
+        functions.add_real_matrix(parts[0], &l_re, &mut back);
+        functions.add_real_matrix(parts[1], &l_im, &mut back);
+        assert_approx_eq!(abs mat => back, real, 1e-14);
+
+        for (part, matrix) in parts.into_iter().zip([&z_re, &z_im]) {
+            assert!(matrix.max_abs() > 0.1);
+            for (p, q) in (0..n).flat_map(|p| (0..n).map(move |q| (p, q))) {
+                let conjugate = matrix[(functions.conjugates[p], functions.conjugates[q])];
+                assert_eq!(conjugate, part.sign_of_conjugate() * matrix[(p, q)], "{part:?} {p}, {q}");
+                assert_eq!(
+                    matrix[(q, p)],
+                    part.index_symmetry().sign() * matrix[(p, q)],
+                    "{part:?} {p}, {q}"
+                );
+            }
+        }
     }
 }

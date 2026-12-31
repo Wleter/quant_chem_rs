@@ -588,7 +588,10 @@ mod reference_values;
 pub(crate) mod tests {
     use std::path::Path;
 
-    use qc_hartree_fock::RotationSpin;
+    use qc_hartree_fock::{
+        RotationKind,
+        RotationSpin,
+    };
     use qc_utils::assert_approx_eq;
     use qc_utils::input::deserialize_validated;
     use serde_json::Value;
@@ -1944,6 +1947,40 @@ pub(crate) mod tests {
             "{}",
             output.warnings[0]
         );
+    }
+
+    #[test]
+    fn test_imaginary_instability() {
+        // O2⁺ with an unpaired electron in a real π orbital. The eigenvalue is from PySCF as
+        // `O2_CATION_ROHF` in `qc_hartree_fock/src/stability/reference_values.rs`.
+        let cation = "{ element: 'O', position: [0, 0, -1.055] }, { element: 'O', position: [0, 0, 1.055] }";
+        let run = |storage: &str, symmetry: &str| {
+            let extra = format!("symmetry: {symmetry}, scf: {{ stability: 'follow' }}");
+            let input = rohf_input(cation, 2, &extra).replace("charge: 0", "charge: 1");
+            let output = run(&input.replace("method:", &format!("integrals: {{ storage: '{storage}' }}, method:")));
+            assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+            output
+        };
+        for storage in ["exact", "cholesky"] {
+            let real = run(storage, "{ plane: 'xz' }");
+            let summary = real.stability.unwrap();
+            assert_eq!((summary.stable, summary.followed), (false, Some(Vec::new())));
+            let lowest = summary.lowest.unwrap();
+            assert_eq!((lowest.kind, lowest.symmetry.as_str()), (RotationKind::Imaginary, "A″"));
+            assert_approx_eq!(abs => lowest.eigenvalue, -0.0010268956524104311, 1e-5, "{storage}");
+            assert_eq!(real.warnings.len(), 1);
+            assert!(
+                real.warnings[0].contains("`symmetry: \"angular_momentum\"`"),
+                "{}",
+                real.warnings[0]
+            );
+
+            // The symmetry in the warning leads to a lower solution, which is a minimum.
+            let axial = run(storage, "'angular_momentum'");
+            assert!(axial.energy.unwrap().total < real.energy.unwrap().total - 1e-4, "{storage}");
+            assert!(axial.stability.unwrap().stable, "{storage}");
+            assert_eq!(axial.warnings, [""; 0]);
+        }
     }
 
     #[test]

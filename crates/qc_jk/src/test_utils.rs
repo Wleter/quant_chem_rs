@@ -17,6 +17,10 @@ use qc_symmetry::{
 use qc_utils::assert_approx_eq;
 use qc_utils::memory::MemoryBudget;
 
+use crate::in_core_blocks::tests::{
+    part_of_irrep,
+    products,
+};
 use crate::{
     DensityForm,
     InCoreJk,
@@ -44,6 +48,53 @@ pub(crate) fn symmetric_matrix(n: usize, seed: usize) -> Matrix {
     })
 }
 
+/// An antisymmetric matrix without structure, different for each `seed`.
+pub(crate) fn antisymmetric_matrix(n: usize, seed: usize) -> Matrix {
+    antisymmetrised(&Matrix::from_fn(n, n, |i, j| {
+        ((seed + 1) as f64 * 1.3 + (i * j) as f64 * 1.9 + (2 * i + j) as f64).sin()
+    }))
+}
+
+fn antisymmetrised(matrix: &Matrix) -> Matrix {
+    let n = matrix.nrows();
+    Matrix::from_fn(n, n, |i, j| 0.5 * (matrix[(i, j)] - matrix[(j, i)]))
+}
+
+/// Compares the exchange matrices of antisymmetric matrices, all computed at once, with those of an
+/// [`InCoreJk`]: one without symmetry, one for each product of two of the `irreps` over which the
+/// integrals of `builder` with real functions are stored, one of low rank, and zeros.
+pub(crate) fn check_antisymmetric_exchange(
+    name: &str,
+    builder: &mut dyn JkBuilder,
+    adapted: &SymmetryAdaptedBasis<'_>,
+    irreps: &[(Irrep, Vec<usize>)],
+    tolerance: f64,
+) {
+    let u = adapted.transform();
+    let n = u.nrows();
+    let orbitals = Matrix::from_fn(n, 2, |i, a| ((i * (2 * a + 3) + a) as f64 + 0.5).sin());
+    let product = &orbitals.columns(0..1).to_owned() * orbitals.columns(1..2).transpose();
+    let mut densities = vec![antisymmetric_matrix(n, 0), antisymmetrised(&product), Matrix::zeros(n, n)];
+    for (seed, irrep) in products(irreps).into_iter().enumerate() {
+        let over_functions = part_of_irrep(&antisymmetric_matrix(n, seed + 1), irreps, irrep);
+        densities.push(antisymmetrised(&(u * &over_functions * u.transpose())));
+    }
+    let views: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
+    let tensor = EriTensor::compute(adapted.basis(), 0.0, &MemoryBudget::unlimited()).unwrap();
+    let expected = InCoreJk::new(tensor).antisymmetric_exchange(&views);
+    let exchange = builder.antisymmetric_exchange(&views);
+    assert_eq!(exchange.len(), densities.len(), "{name}");
+    for (index, (k, expected)) in exchange.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            k,
+            &(Matrix::zeros(n, n) - &k.transpose().to_owned()),
+            "{name}, density {index}"
+        );
+        assert_approx_eq!(abs mat => k, expected, tolerance, "{name}, density {index}");
+    }
+    assert!(expected[0].max_abs() > 0.1, "{name}");
+}
+
 /// Returns `J` and `K` of one density.
 pub(crate) fn build_jk(builder: &mut dyn JkBuilder, density: &Matrix) -> (Matrix, Matrix) {
     let jk = builder.build(&[density.as_ref()], JkRequest::JK).pop().unwrap();
@@ -53,7 +104,8 @@ pub(crate) fn build_jk(builder: &mut dyn JkBuilder, density: &Matrix) -> (Matrix
 /// Compares every request with the definition of the matrices, for densities in the form
 /// [`DensityForm::Axial`] with different blocks for `m` and `−m`: random ones, that of a single
 /// orbital with `m > 0`, and random ones between all functions, also those with different `m`.
-/// `irreps` are those of the integrals of `builder`.
+/// The exchange matrices of antisymmetric matrices are compared too. `irreps` are those of the
+/// integrals of `builder`.
 pub(crate) fn check_axial_densities(
     name: &str,
     builder: &mut dyn JkBuilder,
@@ -89,12 +141,31 @@ pub(crate) fn check_axial_densities(
         density
     });
     let mixed = Matrix::from_fn(n, n, |p, q| random(0, p, q));
+    let factor = |p: usize| (p as f64 * 0.7 + 0.2).sin();
+    let antisymmetric =
+        [&without_mixing, &mixed].map(|density| antisymmetrised(&Matrix::from_fn(n, n, |p, q| factor(p) * density[(p, q)])));
     let over_functions = [without_mixing, of_orbital, mixed];
     let expected = over_functions
         .each_ref()
         .map(|density| axial_matrices(density, &tensor, u, irreps));
     let densities = over_functions.map(|density| u * &density * u.transpose());
     let views: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
+    let [expected_k, exchange] = [
+        antisymmetric.each_ref().map(|density| {
+            let [_, k] = axial_matrices(density, &tensor, u, irreps);
+            k
+        }),
+        antisymmetric.each_ref().map(|density| {
+            let density = antisymmetrised(&(u * density * u.transpose()));
+            let k = builder.antisymmetric_exchange(&[density.as_ref()]).pop().unwrap();
+            u.transpose() * &k * u
+        }),
+    ];
+    for (k, expected) in exchange.iter().zip(&expected_k) {
+        assert!(expected.max_abs() > 0.1, "{name}");
+        assert_approx_eq!(abs mat => k, expected, tolerance, "{name}, antisymmetric");
+    }
+
     // An electron doesn't repel itself: Σ_μν D_μν (J − K)_μν vanishes for a single orbital.
     let (j, k) = build_jk(builder, &densities[1]);
     let [coulomb, exchange] = [j, k].map(|matrix| {

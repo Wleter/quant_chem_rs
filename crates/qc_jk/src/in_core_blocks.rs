@@ -16,6 +16,7 @@ use qc_shell::AoBasis;
 use crate::adapted::BlockDensity;
 use crate::axial::{
     AxialFunctions,
+    DensityParts,
     Part,
 };
 use crate::factorized::by_density;
@@ -24,6 +25,7 @@ use crate::in_core::{
     Exchange,
     dot_axpy,
 };
+use crate::symmetric::IndexSymmetry;
 use crate::{
     DensityForm,
     Jk,
@@ -145,10 +147,28 @@ impl JkBuilder for BlockJk<'_> {
     }
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
+        let parts = self.functions.densities(densities, IndexSymmetry::Symmetric);
+        let [coulomb, exchange] = self.matrices(&parts, request);
+        by_density(densities.len(), coulomb, exchange)
+    }
+
+    fn antisymmetric_exchange(&mut self, densities: &[MatrixRef<'_>]) -> Vec<Matrix> {
+        let parts = self.functions.densities(densities, IndexSymmetry::Antisymmetric);
+        let [_, exchange] = self.matrices(&parts, JkRequest::K);
+        exchange.expect("the exchange matrices are requested")
+    }
+
+    fn density_form(&self) -> DensityForm {
+        self.functions.form()
+    }
+}
+
+impl BlockJk<'_> {
+    /// Returns the Coulomb and the exchange matrices over the basis functions of the densities with
+    /// the given `parts`, each `None` if `request` doesn't include it.
+    fn matrices(&self, parts: &DensityParts, request: JkRequest) -> [Option<Vec<Matrix>>; 2] {
         let n = self.basis().n_functions();
-        let n_densities = densities.len();
-        let all_parts = self.functions.densities(densities);
-        let densities = &all_parts.parts;
+        let densities = &parts.parts;
         let mut coulomb: Vec<Option<Matrix>> = densities
             .iter()
             .map(|_| request.includes_j().then(|| Matrix::zeros(n, n)))
@@ -175,7 +195,7 @@ impl JkBuilder for BlockJk<'_> {
         }
 
         let exchange = exchange.into_iter().zip(densities).map(|(exchange, &(part, _))| {
-            let exchange = exchange?.into_matrix_with_sign(part.sign_of_transpose());
+            let exchange = exchange?.into_matrix(part.index_symmetry());
             Some(if self.functions.is_real() {
                 exchange
             } else {
@@ -184,16 +204,9 @@ impl JkBuilder for BlockJk<'_> {
         });
         // `None` if they are not requested.
         let [coulomb, exchange]: [Option<Vec<Matrix>>; 2] = [coulomb.into_iter().collect(), exchange.collect()];
-        let [coulomb, exchange] = [coulomb, exchange].map(|matrices| Some(self.functions.matrices(&all_parts, matrices?)));
-        by_density(n_densities, coulomb, exchange)
+        [coulomb, exchange].map(|matrices| Some(self.functions.matrices(parts, matrices?)))
     }
 
-    fn density_form(&self) -> DensityForm {
-        self.functions.form()
-    }
-}
-
-impl BlockJk<'_> {
     /// Returns whether `triangle` has the pairs of the conjugate functions of all its pairs, which
     /// is so if their irreps have a product that is its own inverse.
     fn has_conjugate_pairs(&self, triangle: &EriTriangle<'_>) -> bool {
@@ -449,6 +462,7 @@ pub(crate) mod tests {
     };
     use crate::test_utils::{
         build_jk,
+        check_antisymmetric_exchange,
         check_axial_densities,
         check_equal_blocks,
         four_s,
@@ -521,15 +535,20 @@ pub(crate) mod tests {
 
     /// Compares every request for several densities at once with [`InCoreJk`].
     fn check_vs_in_core(name: &str, basis: &AoBasis, symmetry: &Symmetry, n_irreps: usize) {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         with_builder(basis, symmetry, |builder| {
             assert_eq!(builder.eri().irreps().len(), n_irreps, "{name}");
+            let irreps = builder.eri().irreps().to_vec();
+            check_antisymmetric_exchange(name, builder, &adapted, &irreps, 1e-13);
             let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
             check_builder(name, builder, &densities);
             // The same densities, which are over the basis functions, some of them odd under the
             // reflections that contain the axis.
             with_axial_builder(basis, symmetry, |builder| {
                 assert_eq!(builder.eri().has_real_functions(), !matches!(symmetry, Symmetry::Linear(_)));
-                check_builder(&format!("{name}, axial"), builder, &densities);
+                let name = format!("{name}, axial");
+                check_builder(&name, builder, &densities);
+                check_antisymmetric_exchange(&name, builder, &adapted, &irreps, 1e-13);
             });
         });
     }

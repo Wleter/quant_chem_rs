@@ -104,7 +104,7 @@ fn check(method: Method, atoms: &[(&str, [f64; 3])], multiplicity: u32) {
         for expected in &expected.rotations {
             let same = |rotation: &&_| {
                 let rotation: &qc_hartree_fock::LowestRotation = rotation;
-                (rotation.symmetry, rotation.spin) == (expected.symmetry, expected.spin)
+                (rotation.symmetry, rotation.kind, rotation.spin) == (expected.symmetry, expected.kind, expected.spin)
             };
             let rotation = stability.rotations.iter().find(same).unwrap();
             assert_approx_eq!(abs => rotation.eigenvalue, expected.eigenvalue, 1e-9, "{method:?}, {expected:?}, {form}");

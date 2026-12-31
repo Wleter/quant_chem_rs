@@ -1,13 +1,14 @@
 """Reference eigenvalues of the orbital Hessian for the `qc_hartree_fock` tests of stability, from PySCF.
 
-The complete Hessian for real rotations of the orbitals of both spins is built from the operator of
-PySCF's second-order SCF solver (`newton_ah.gen_g_hop_uhf`) and diagonalised. PySCF's own stability
+The complete Hessians for real and for imaginary rotations of the orbitals of both spins are built from the
+operator of PySCF's second-order SCF solver (`newton_ah.gen_g_hop_uhf`) and diagonalised. PySCF's own stability
 analysis is not used: its iterations keep the symmetry of their start vectors, so it calls stretched H2
 stable. Solutions in cc-pVDZ, spherical functions, geometries in bohr, without point-group symmetry:
 
 - RHF of water, of N2 at R = 2.074 and 3.0, and of H2 at R = 2.2, 2.4 and 5.0;
 - UHF of triplet O2 at R = 2.282 and of OH (doublet) at R = 1.8324;
-- ROHF of triplet CH2, of OH, of triplet O2 at R = 2.282 and 4.0, and of singlet N2 at R = 3.0.
+- ROHF of triplet CH2, of OH, of triplet O2 at R = 2.282 and 4.0, and of singlet N2 at R = 3.0;
+- UHF and ROHF of O2+ (doublet) at R = 2.11, with the unpaired electron in a real pi orbital.
 
 The Hessian for ROHF is that of `newton_ah.gen_g_hop_rohf`, over the rotations shared by both spins. PySCF
 normalises them over the orbitals. Here they are normalised over the electrons, so those between closed and
@@ -20,6 +21,8 @@ eigenvalue is not negative. The same is done with the unstable ROHF solutions, w
 Usage (from the repository root):
     uv run reference_scripts/stability.py > crates/qc_hartree_fock/src/stability/reference_values.rs
 """
+
+from collections.abc import Callable
 
 import numpy as np
 import pyscf
@@ -41,18 +44,24 @@ def diatomic(symbol: str, distance: float) -> Atoms:
     return [(symbol, (0.0, 0.0, -distance / 2)), (symbol, (0.0, 0.0, distance / 2))]
 
 
-def build_molecule(atoms: Atoms, multiplicity: int, symmetry: bool = False) -> gto.Mole:
+def build_molecule(atoms: Atoms, multiplicity: int, symmetry: bool = False, charge: int = 0) -> gto.Mole:
     """Returns the molecule in cc-pVDZ, with its point-group symmetry if `symmetry` is set."""
     basis = read_basis(CC_PVDZ_HCNO)
     used_basis = {symbol: basis[symbol] for symbol, _ in atoms}
     return gto.M(
-        atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry, verbose=0
+        atom=atoms,
+        unit="Bohr",
+        basis=used_basis,
+        spin=multiplicity - 1,
+        charge=charge,
+        symmetry=symmetry,
+        verbose=0,
     )
 
 
-def solve(name: str, atoms: Atoms, multiplicity: int) -> scf.uhf.UHF:
+def solve(name: str, atoms: Atoms, multiplicity: int, charge: int = 0) -> scf.uhf.UHF:
     """Returns the RHF solution for singlets and the UHF solution otherwise, both as UHF objects."""
-    mol = build_molecule(atoms, multiplicity)
+    mol = build_molecule(atoms, multiplicity, charge=charge)
     mf = scf.RHF(mol) if multiplicity == 1 else scf.UHF(mol)
     converge(name, mf)
     unrestricted = mf.to_uhf()
@@ -60,7 +69,9 @@ def solve(name: str, atoms: Atoms, multiplicity: int) -> scf.uhf.UHF:
     return unrestricted
 
 
-def solve_restricted_open(name: str, atoms: Atoms, multiplicity: int, symmetry: bool) -> scf.rohf.ROHF:
+def solve_restricted_open(
+    name: str, atoms: Atoms, multiplicity: int, symmetry: bool, charge: int = 0
+) -> scf.rohf.ROHF:
     """Returns the ROHF solution without point-group symmetry.
 
     With `symmetry` the iterations start from the solution that has the symmetry of the molecule. Otherwise
@@ -69,13 +80,13 @@ def solve_restricted_open(name: str, atoms: Atoms, multiplicity: int, symmetry: 
     """
     density = None
     if symmetry:
-        symmetric = scf.ROHF(build_molecule(atoms, multiplicity, symmetry=True))
+        symmetric = scf.ROHF(build_molecule(atoms, multiplicity, symmetry=True, charge=charge))
         converge(name, symmetric)
         density = np.asarray(symmetric.make_rdm1())
         if density.ndim == 2:
             density = np.array([density / 2, density / 2])
     # `scf.ROHF` returns an RHF object for singlets.
-    mf = scf.rohf.ROHF(build_molecule(atoms, multiplicity))
+    mf = scf.rohf.ROHF(build_molecule(atoms, multiplicity, charge=charge))
     converge(name, mf, density)
     return mf
 
@@ -89,22 +100,31 @@ def converge(name: str, mf: scf.hf.SCF, density: np.ndarray | None = None) -> No
     assert mf.converged, f"{name} did not converge"
 
 
-def orbital_hessian(mf: scf.uhf.UHF) -> np.ndarray:
-    """Returns the Hessian over the rotations of spin up, then of spin down, each with the empty orbital
-    as the slower index."""
+def matrix_of(product: Callable[[np.ndarray], np.ndarray], dimension: int, imaginary: bool = False) -> np.ndarray:
+    """Returns the matrix that the operator `product` is for real rotations, or that for `imaginary` ones, after
+    checking that it doesn't mix the two."""
+    phase = 1j if imaginary else 1.0
+    columns = np.array([np.asarray(product(phase * unit)) / phase for unit in np.eye(dimension)])
+    assert np.abs(columns.imag).max() < 1e-9
+    return columns.real
+
+
+def orbital_hessian(mf: scf.uhf.UHF, imaginary: bool = False) -> np.ndarray:
+    """Returns the Hessian over the real or the imaginary rotations of spin up, then of spin down, each with the
+    empty orbital as the slower index."""
     _, product, diagonal = newton_ah.gen_g_hop_uhf(mf, mf.mo_coeff, mf.mo_occ)
-    hessian = np.array([product(unit) for unit in np.eye(len(diagonal))])
+    hessian = matrix_of(product, len(diagonal), imaginary)
     assert np.allclose(hessian, hessian.T, atol=1e-10)
     return hessian
 
 
-def restricted_open_hessian(mf: scf.rohf.ROHF) -> tuple[np.ndarray, np.ndarray]:
-    """Returns the Hessian over the rotations between closed, open and empty orbitals, and the factor of
-    each rotation that normalises it."""
+def restricted_open_hessian(mf: scf.rohf.ROHF, imaginary: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Returns the Hessian over the real or the imaginary rotations between closed, open and empty orbitals, and
+    the factor of each rotation that normalises it."""
     assert mf.mo_occ is not None, "the orbitals must be converged"
     occupations = np.asarray(mf.mo_occ)
     _, product, diagonal = newton_ah.gen_g_hop_rohf(mf, mf.mo_coeff, occupations)
-    hessian = np.array([product(unit) for unit in np.eye(len(diagonal))])
+    hessian = matrix_of(product, len(diagonal), imaginary)
     # The asymmetry is of the size of the remaining gradient.
     assert np.allclose(hessian, hessian.T, atol=1e-8)
     # The number of electrons that each rotation changes, in the order of PySCF: the row is the orbital
@@ -173,7 +193,7 @@ def print_followed(name: str, description: str, atoms: Atoms) -> None:
     mf = solve(name, atoms, 1)
     follow(name, mf)
     s_squared, _ = mf.spin_square()
-    print_solution(name, description, atoms, float(mf.e_tot), float(s_squared))
+    print_solution(name, description, atoms, float(mf.e_tot), float(s_squared), orbital_hessian(mf, imaginary=True))
 
 
 def print_followed_restricted_open(name: str, description: str, atoms: Atoms, multiplicity: int) -> None:
@@ -188,51 +208,72 @@ def print_followed_restricted_open(name: str, description: str, atoms: Atoms, mu
         converge(name, mf, rotated_restricted_open_density(mf, scale * eigenvectors[:, 0]))
         assert mf.e_tot < previous, f"{name}: the energy did not decrease"
     spin = (multiplicity - 1) / 2
-    print_solution(name, description, atoms, float(mf.e_tot), spin * (spin + 1))
+    imaginary, _ = restricted_open_hessian(mf, imaginary=True)
+    print_solution(name, description, atoms, float(mf.e_tot), spin * (spin + 1), imaginary)
 
 
-def print_solution(name: str, description: str, atoms: Atoms, energy: float, s_squared: float) -> None:
-    """Prints one solution reached by following instabilities."""
+def print_solution(
+    name: str, description: str, atoms: Atoms, energy: float, s_squared: float, imaginary: np.ndarray
+) -> None:
+    """Prints one solution reached by following instabilities, with the Hessian `imaginary` for imaginary rotations.
+    That for real ones has no negative eigenvalues."""
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: FollowedReference = FollowedReference {{")
     print_atoms(atoms)
     print(f"    energy: {energy!r},")
     print(f"    s_squared: {s_squared!r},")
+    print(f"    lowest_imaginary: {float(np.linalg.eigvalsh(imaginary)[0])!r},")
     print("};")
 
 
-def print_system(name: str, description: str, atoms: Atoms, multiplicity: int = 1) -> None:
+def print_system(name: str, description: str, atoms: Atoms, multiplicity: int = 1, charge: int = 0) -> None:
     """Prints the energy and the lowest eigenvalues, at the RHF solution for singlets and at the UHF
     solution otherwise."""
-    mf = solve(name, atoms, multiplicity)
-    print_reference(name, description, atoms, multiplicity, float(mf.e_tot), orbital_hessian(mf))
+    mf = solve(name, atoms, multiplicity, charge)
+    hessians = (orbital_hessian(mf), orbital_hessian(mf, imaginary=True))
+    print_reference(name, description, atoms, charge, multiplicity, float(mf.e_tot), hessians)
 
 
 def print_restricted_open(
-    name: str, description: str, atoms: Atoms, multiplicity: int, symmetry: bool = False
+    name: str, description: str, atoms: Atoms, multiplicity: int, symmetry: bool = False, charge: int = 0
 ) -> None:
     """Prints the energy and the lowest eigenvalues at the solution of `solve_restricted_open`."""
-    mf = solve_restricted_open(name, atoms, multiplicity, symmetry)
-    print_reference(name, description, atoms, multiplicity, float(mf.e_tot), restricted_open_hessian(mf)[0])
+    mf = solve_restricted_open(name, atoms, multiplicity, symmetry, charge)
+    hessians = (restricted_open_hessian(mf)[0], restricted_open_hessian(mf, imaginary=True)[0])
+    print_reference(name, description, atoms, charge, multiplicity, float(mf.e_tot), hessians)
+
+
+def print_lowest(field: str, eigenvalues: np.ndarray, indent: str = "    ") -> None:
+    """Prints a field with the lowest ones of the ascending `eigenvalues`."""
+    lowest = eigenvalues[:N_EIGENVALUES]
+    print(f"{indent}{field}: &[")
+    for start in range(0, len(lowest), 5):
+        print(f"{indent}    {rust_floats(lowest[start : start + 5])},")
+    print(f"{indent}],")
 
 
 def print_reference(
-    name: str, description: str, atoms: Atoms, multiplicity: int, energy: float, hessian: np.ndarray
+    name: str,
+    description: str,
+    atoms: Atoms,
+    charge: int,
+    multiplicity: int,
+    energy: float,
+    hessians: tuple[np.ndarray, np.ndarray],
 ) -> None:
-    """Prints one reference with the lowest eigenvalues of `hessian`."""
-    eigenvalues = np.linalg.eigvalsh(hessian)
+    """Prints one reference with the lowest eigenvalues of the `hessians` for real and for imaginary rotations."""
+    real, imaginary = (np.linalg.eigvalsh(hessian) for hessian in hessians)
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: StabilityReference = StabilityReference {{")
     print_atoms(atoms)
+    print(f"    charge: {charge},")
     print(f"    multiplicity: {multiplicity},")
     print(f"    energy: {energy!r},")
-    print(f"    n_rotations: {len(eigenvalues)},")
-    print("    lowest: &[")
-    for start in range(0, N_EIGENVALUES, 5):
-        print(f"        {rust_floats(eigenvalues[start : min(start + 5, N_EIGENVALUES)])},")
-    print("    ],")
+    print(f"    n_rotations: {len(real)},")
+    print_lowest("lowest", real)
+    print_lowest("lowest_imaginary", imaginary)
     print("};")
 
 
@@ -260,6 +301,9 @@ def main() -> None:
     stretched_o2, stretched_n2 = diatomic("O", 4.0), diatomic("N", 3.0)
     print_restricted_open("O2_STRETCHED_ROHF", "ROHF of triplet O2 at R = 4.0.", stretched_o2, 3, symmetry=True)
     print_restricted_open("N2_STRETCHED_ROHF", "ROHF of singlet N2 at R = 3.0.", stretched_n2, 1, symmetry=True)
+    cation = diatomic("O", 2.11)
+    print_system("O2_CATION_UHF", "UHF of O2⁺ at R = 2.11, with a real πg orbital.", cation, 2, charge=1)
+    print_restricted_open("O2_CATION_ROHF", "ROHF of O2⁺ at R = 2.11, with a real πg orbital.", cation, 2, charge=1)
     print_followed("H2_UNSTABLE_FOLLOWED", "UHF of H2 at R = 2.4.", diatomic("H", 2.4))
     print_followed("H2_STRETCHED_FOLLOWED", "UHF of H2 at R = 5.0.", diatomic("H", 5.0))
     print_followed("N2_STRETCHED_FOLLOWED", "UHF of N2 at R = 3.0.", diatomic("N", 3.0))

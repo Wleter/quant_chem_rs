@@ -19,7 +19,10 @@ use qc_symmetry::{
     SymmetryAdaptedBasis,
 };
 
-use crate::symmetric::symmetrised;
+use crate::symmetric::{
+    IndexSymmetry,
+    symmetrised,
+};
 
 /// The elements of a density between two irreps count as zero if all are below this times its
 /// largest element.
@@ -86,19 +89,20 @@ impl AdaptedFunctions {
         pairs.collect()
     }
 
-    /// Returns the symmetric matrix `density` over the basis functions as one over these functions.
+    /// Returns the matrix `density` over the basis functions, with the given `symmetry`, as one
+    /// over these functions.
     ///
     /// # Panics
     ///
-    /// Panics if `density` is not a symmetric matrix over the basis functions.
-    pub(crate) fn transformed_density(&self, density: MatrixRef<'_>) -> Matrix {
-        transformed(&symmetrised(density, self.rows.len()), &self.rows)
+    /// Panics if `density` is not a matrix over the basis functions with this symmetry.
+    pub(crate) fn transformed_density(&self, density: MatrixRef<'_>, symmetry: IndexSymmetry) -> Matrix {
+        transformed(&symmetrised(density, self.rows.len(), symmetry), symmetry, &self.rows)
     }
 
-    /// Returns the symmetric matrix `adapted` of an operator over these functions as one over the
-    /// basis functions.
-    pub(crate) fn matrix(&self, adapted: &Matrix) -> Matrix {
-        transformed(adapted, &self.columns)
+    /// Returns the matrix `adapted` of an operator over these functions, with the given `symmetry`,
+    /// as one over the basis functions.
+    pub(crate) fn matrix(&self, adapted: &Matrix, symmetry: IndexSymmetry) -> Matrix {
+        transformed(adapted, symmetry, &self.columns)
     }
 }
 
@@ -150,9 +154,9 @@ fn sparse_columns(matrix: MatrixRef<'_>) -> Vec<SparseVector> {
     columns.collect()
 }
 
-/// Returns `Vᵀ S V` for the symmetric matrix `symmetric` = `S` and the columns of `V`.
-fn transformed(symmetric: &Matrix, columns: &[SparseVector]) -> Matrix {
-    let (n, n_columns) = (symmetric.nrows(), columns.len());
+/// Returns `Vᵀ S V` for the `matrix` `S` with the given `symmetry` and the columns of `V`.
+fn transformed(matrix: &Matrix, symmetry: IndexSymmetry, columns: &[SparseVector]) -> Matrix {
+    let (n, n_columns) = (matrix.nrows(), columns.len());
     let mut result = Matrix::zeros(n_columns, n_columns);
     let elements = result.as_mut_slice();
     // The column q of S V.
@@ -160,14 +164,17 @@ fn transformed(symmetric: &Matrix, columns: &[SparseVector]) -> Matrix {
     for (q, column) in columns.iter().enumerate() {
         product.fill(0.0);
         for &(k, factor) in column {
-            for (sum, x) in product.iter_mut().zip(&symmetric.as_slice()[k * n..][..n]) {
+            for (sum, x) in product.iter_mut().zip(&matrix.as_slice()[k * n..][..n]) {
                 *sum += factor * x;
             }
         }
         for (p, column) in columns[..=q].iter().enumerate() {
-            let element = column.iter().map(|&(k, factor)| factor * product[k]).sum();
+            let element: f64 = column.iter().map(|&(k, factor)| factor * product[k]).sum();
             elements[p + q * n_columns] = element;
-            elements[q + p * n_columns] = element;
+            elements[q + p * n_columns] = symmetry.sign() * element;
+        }
+        if symmetry == IndexSymmetry::Antisymmetric {
+            elements[q + q * n_columns] = 0.0;
         }
     }
     result

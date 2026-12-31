@@ -19,10 +19,12 @@ use super::rotations::{
     Rotation,
 };
 use super::{
+    RotationKind,
     RotationSpin,
     Stability,
     amplitudes,
     check_bases,
+    first_order_matrices,
     generator,
     lowest_rotations,
 };
@@ -37,7 +39,8 @@ use super::{
 /// `½ Σ_σ (tr δP^σ δF^σ + tr F^σ [κ, [κ, P^σ]])`
 ///
 /// with the changes to first order `δP^σ = [κ, P^σ]` of the density of spin `σ` and
-/// `δF^σ = J[δP^α + δP^β] − K[δP^σ]` of its Fock matrix, all in the basis of the orbitals.
+/// `δF^σ = J[δP^α + δP^β] − K[δP^σ]` of its Fock matrix, all in the basis of the orbitals. `κ` is
+/// real, or `i` times a symmetric matrix for [imaginary](RotationKind::Imaginary) rotations.
 /// [`LowestRotation::eigenvalue`](crate::LowestRotation::eigenvalue) refers to rotations normalised
 /// over the electrons of both spins: a rotation between a closed and an empty orbital, which
 /// changes the orbitals of two electrons, counts twice. Without open orbitals the eigenvalues are
@@ -46,9 +49,12 @@ use super::{
 ///
 /// A solution with open orbitals is not compared with unrestricted determinants. It is in general
 /// not a stationary point among them, so [`uhf`](crate::uhf) gives a lower energy whether or not
-/// this solution is a minimum. Without open orbitals, `rhf_stability` compares with them. Complex
-/// rotations are not considered either. What this means for orbitals with a definite angular
-/// momentum is described for `rhf_stability`.
+/// this solution is a minimum. Without open orbitals, `rhf_stability` compares with them. What real
+/// and imaginary rotations are for orbitals with a definite angular momentum is described there
+/// too.
+///
+/// In a Π state with one electron or hole in a real orbital such as πx, the energy can decrease by
+/// an imaginary rotation towards the solution with `π+`.
 ///
 /// The lowest eigenvalue is computed for each symmetry of rotations by
 /// [`lowest_eigenpairs`](qc_iteration::lowest_eigenpairs), with one call of `jk` per iteration, after
@@ -71,23 +77,26 @@ pub fn rohf_stability(
     Ok(stability)
 }
 
-/// Returns the stability of `solution`, and for each of its rotations the matrix `κ` of the
-/// rotation `exp(θ κ)` of the orbitals.
+/// Returns the stability of `solution`, and for each of its real rotations the matrix `κ` of the
+/// rotation `exp(θ κ)` of the orbitals. There is `None` for imaginary ones.
 pub(super) fn analyse_rohf(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
     solution: &RohfResult,
-) -> Result<(Stability, Vec<Matrix>), DavidsonError> {
+) -> Result<(Stability, Vec<Option<Matrix>>), DavidsonError> {
     let hessian = RestrictedOpenHessian::new(system, jk, solution);
     let (mut stability, eigenvectors) = lowest_rotations(
         &hessian.sets,
         &[RotationSpin::Restricted],
         |rotations| hessian.diagonal(rotations),
-        |_, rotations, vectors| hessian.product(jk, rotations, vectors),
+        |kind, _, rotations, vectors| hessian.product(jk, kind, rotations, vectors),
     )?;
     // The Fock matrices of the solution.
     stability.n_iterations += 1;
-    let generators = eigenvectors.into_iter().map(|x| hessian.generator(x)).collect();
+    let generators = stability.rotations.iter().zip(eigenvectors);
+    let generators = generators
+        .map(|(rotation, x)| (rotation.kind == RotationKind::Real).then(|| hessian.generator(rotation.kind, x)))
+        .collect();
     Ok((stability, generators))
 }
 
@@ -155,24 +164,32 @@ impl<'a> RestrictedOpenHessian<'a> {
             .collect()
     }
 
-    /// Returns the matrix `κ` of the normalised rotation with the [`amplitudes`] `x` of every set.
-    fn generator(&self, mut x: Vec<Matrix>) -> Matrix {
+    /// Returns the matrix `κ`, or `κ/i` if it is imaginary, of the normalised rotation with the
+    /// [`amplitudes`] `x` of every set.
+    fn generator(&self, kind: RotationKind, mut x: Vec<Matrix>) -> Matrix {
         for (x, factor) in x.iter_mut().zip(AMPLITUDES) {
             x.as_mut_slice().iter_mut().for_each(|element| *element *= factor);
         }
-        generator(&self.sets, &x)
+        generator(kind, &self.sets, &x)
     }
 
     /// Returns the product of the Hessian with each column of `vectors`, whose rows belong to
-    /// `rotations`, all those of one symmetry.
-    pub(super) fn product(&self, jk: &mut dyn JkBuilder, rotations: &[Rotation], vectors: MatrixRef<'_>) -> Matrix {
+    /// `rotations`, all those of one symmetry and the given `kind`.
+    pub(super) fn product(
+        &self,
+        jk: &mut dyn JkBuilder,
+        kind: RotationKind,
+        rotations: &[Rotation],
+        vectors: MatrixRef<'_>,
+    ) -> Matrix {
         let generators: Vec<Matrix> = (0..vectors.ncols())
             .map(|column| {
                 let of_set = |(index, set)| amplitudes(set, index, rotations, vectors, column);
-                self.generator(self.sets.iter().enumerate().map(of_set).collect())
+                self.generator(kind, self.sets.iter().enumerate().map(of_set).collect())
             })
             .collect();
-        // [κ, P^σ], for each generator that of spin up and of spin down.
+        // [κ, P^σ], for each generator that of spin up and of spin down. For imaginary rotations it
+        // is this antisymmetric matrix times i, as κ is the symmetric one times i.
         let density_changes: Vec<Matrix> = generators
             .iter()
             .flat_map(|kappa| self.occupations.iter().map(move |n| commutator_with_diagonal(kappa, n)))
@@ -182,14 +199,21 @@ impl<'a> RestrictedOpenHessian<'a> {
             .map(|change| self.coefficients * change * self.coefficients.transpose())
             .collect();
         let densities: Vec<MatrixRef<'_>> = in_ao_basis.iter().map(Matrix::as_ref).collect();
-        let built = jk.build(&densities, JkRequest::JK);
+        let built = first_order_matrices(jk, kind, &densities, JkRequest::JK);
+        // For imaginary rotations both κ and W below are to be multiplied by i.
+        let sign = match kind {
+            RotationKind::Real => 1.0,
+            RotationKind::Imaginary => -1.0,
+        };
 
         let mut products = Matrix::zeros(rotations.len(), vectors.ncols());
         for (column, kappa) in generators.iter().enumerate() {
-            // The derivative of the second-order energy with respect to κ_pq = −κ_qp is 2 W_qp,
-            // where
+            // The energy to second order is ½ tr κ W with
             //
             //     W = Σ_σ [P^σ, δF^σ + ½ [F^σ, κ]] + ½ [δP^σ, F^σ].
+            //
+            // The elements pq and qp contribute equally, so its derivative with respect to κ_pq is
+            // 2 W_qp.
             let mut w = Matrix::zeros(kappa.nrows(), kappa.ncols());
             let of_column = 2 * column..2 * column + 2;
             let (density_changes, built) = (&density_changes[of_column.clone()], &built[of_column]);
@@ -213,7 +237,7 @@ impl<'a> RestrictedOpenHessian<'a> {
                     .iter()
                     .map(|term| term.coefficient * w[self.sets[rotation.set].orbitals_of(term)])
                     .sum();
-                products[(row, column)] = AMPLITUDES[rotation.set] * coupling;
+                products[(row, column)] = sign * AMPLITUDES[rotation.set] * coupling;
             }
         }
         products

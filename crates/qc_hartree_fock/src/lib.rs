@@ -48,6 +48,7 @@ pub use stability::{
     Followed,
     FollowedRotation,
     LowestRotation,
+    RotationKind,
     RotationSpin,
     RotationSymmetry,
     Stability,

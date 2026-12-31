@@ -3,6 +3,7 @@
 use qc_hartree_fock::{
     Followed,
     LowestRotation,
+    RotationKind,
     RotationSpin,
     RotationSymmetry,
     Stability,
@@ -122,8 +123,9 @@ impl StabilityReport {
         report
     }
 
-    /// Reports `stability`, with a warning if it is unstable or unknown. `entries` are the input
-    /// entries that lead to a lower solution of the same symmetry.
+    /// Reports `stability`, with a warning if it is unknown, and one for the lowest unstable
+    /// rotation of each kind, because the ways to a lower solution differ. `entries` are the input
+    /// entries that lead to a lower solution of the same symmetry with real coefficients.
     fn new(stability: &Result<Stability, DavidsonError>, kind: &OrbitalKind, entries: &[&str]) -> Self {
         let stability = match stability {
             Ok(stability) => stability,
@@ -137,7 +139,10 @@ impl StabilityReport {
                 };
             }
         };
-        let unstable = stability.lowest().filter(|rotation| !rotation.is_stable());
+        let unstable = [RotationKind::Real, RotationKind::Imaginary].into_iter().filter_map(|kind| {
+            let mut unstable = stability.rotations.iter().filter(|rotation| !rotation.is_stable());
+            unstable.find(|rotation| rotation.kind == kind)
+        });
         Self {
             summary: Some(StabilitySummary {
                 stable: stability.is_stable(),
@@ -146,7 +151,6 @@ impl StabilityReport {
             }),
             warnings: unstable
                 .map(|rotation| instability_warning(rotation, kind, entries))
-                .into_iter()
                 .collect(),
         }
     }
@@ -156,6 +160,7 @@ fn rotation_summary(rotation: &LowestRotation) -> RotationSummary {
     RotationSummary {
         eigenvalue: rotation.eigenvalue,
         symmetry: rotation.symmetry.to_string(),
+        kind: rotation.kind,
         spin: rotation.spin,
     }
 }
@@ -163,12 +168,30 @@ fn rotation_summary(rotation: &LowestRotation) -> RotationSummary {
 /// Returns the warning about a rotation that lowers the energy, with the input entries that lead to
 /// a lower solution: `entries`, and a lower symmetry if the rotation needs it. It says so if the
 /// instability is common for such a solution.
+///
+/// For an imaginary rotation, whose lower solution has complex coefficients, only orbitals with a
+/// definite angular momentum can help, and only if these are not used already.
 fn instability_warning(rotation: &LowestRotation, kind: &OrbitalKind, entries: &[&str]) -> String {
     let spin = match rotation.spin {
         RotationSpin::Singlet => "singlet ",
         RotationSpin::Triplet => "triplet ",
         RotationSpin::Unrestricted | RotationSpin::Restricted => "",
     };
+    if rotation.kind == RotationKind::Imaginary {
+        let mut warning = format!(
+            "the solution is not a minimum of the energy among those with complex orbitals: an imaginary rotation of the \
+             orbitals with the symmetry {} lowers it (eigenvalue {:.3e} Hartree)",
+            rotation.symmetry, rotation.eigenvalue
+        );
+        warning.push_str(match kind {
+            OrbitalKind::Real => {
+                "; complex orbitals are available only for linear molecules, with `symmetry: \"angular_momentum\"`, which \
+                 may give a lower solution"
+            }
+            OrbitalKind::Axial { .. } => "; such a solution can't be computed",
+        });
+        return warning;
+    }
     let mut warning = format!(
         "the solution is not a minimum of the energy: a {spin}rotation of the orbitals with the symmetry {} lowers it \
          (eigenvalue {:.3e} Hartree)",
@@ -242,6 +265,7 @@ mod tests {
         ] {
             let rotation = LowestRotation {
                 symmetry,
+                kind: RotationKind::Real,
                 spin: RotationSpin::Unrestricted,
                 eigenvalue: -0.1,
             };
@@ -297,6 +321,7 @@ mod tests {
             let stability = Ok(Stability {
                 rotations: vec![LowestRotation {
                     symmetry,
+                    kind: RotationKind::Real,
                     spin: RotationSpin::Unrestricted,
                     eigenvalue: -0.1,
                 }],
@@ -312,6 +337,44 @@ mod tests {
             );
             assert_eq!(warnings[0].contains("expected"), is_expected, "{}", warnings[0]);
         }
+    }
+
+    #[test]
+    fn test_warnings_for_both_kinds() {
+        let rotation = |kind, eigenvalue| LowestRotation {
+            symmetry: RotationSymmetry::A,
+            kind,
+            spin: RotationSpin::Unrestricted,
+            eigenvalue,
+        };
+        let (real, imaginary) = (RotationKind::Real, RotationKind::Imaginary);
+        let warnings = |rotations: &[LowestRotation], kind: &OrbitalKind| {
+            let stability = Ok(Stability {
+                rotations: rotations.to_vec(),
+                n_iterations: 1,
+            });
+            StabilityReport::of_checked(&stability, kind).warnings
+        };
+        // The real instability can be followed although the imaginary one is lower.
+        let both = [rotation(imaginary, -0.3), rotation(imaginary, -0.2), rotation(real, -0.1)];
+        let found = warnings(&both, &OrbitalKind::Real);
+        assert_eq!(found.len(), 2);
+        assert!(found[0].contains(FOLLOW) && !found[0].contains("imaginary"), "{}", found[0]);
+        assert!(
+            found[1].contains("-3.000e-1") && found[1].contains("imaginary"),
+            "{}",
+            found[1]
+        );
+        assert!(
+            found[1].contains("angular_momentum") && !found[1].contains(FOLLOW),
+            "{}",
+            found[1]
+        );
+
+        let axial = OrbitalKind::Axial { unequal_pairs: vec![1] };
+        let found = warnings(&[rotation(imaginary, -0.3), rotation(real, 0.1)], &axial);
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].contains("angular_momentum"), "{}", found[0]);
     }
 
     #[test]

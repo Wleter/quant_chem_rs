@@ -3,6 +3,7 @@
 use qc_integral::EriFactors;
 use qc_matrix::{
     Matrix,
+    MatrixMut,
     MatrixRef,
     SymmetricEigen,
     unpack_symmetric,
@@ -10,8 +11,9 @@ use qc_matrix::{
 use qc_shell::AoBasis;
 
 use crate::symmetric::{
+    IndexSymmetry,
     packed_density,
-    symmetrised,
+    symmetrised_all,
     unpacked,
 };
 use crate::{
@@ -37,7 +39,8 @@ pub(crate) const NEGLIGIBLE_OCCUPATION: f64 = 1e-14;
 ///
 /// - `J_μν = Σ_P L_μν,P Σ_λσ L_λσ,P D_λσ`, in about `2 M N²` operations,
 /// - `K_μν = Σ_P Σ_a ± X_μa,P X_νa,P` with `X_μa,P = Σ_λ L_μλ,P c_λa`, for the density written as
-///   `D = Σ_a ± c_a c_aᵀ`, in about `3 M N² R` operations for `R` terms.
+///   `D = Σ_a ± c_a c_aᵀ`, in about `3 M N² R` operations for `R` terms. An antisymmetric matrix is
+///   written as `Σ_a c_a d_aᵀ` with different vectors `c_a` and `d_a`.
 ///
 /// The terms `c_a` are the eigenvectors of `D` scaled by the square roots of its eigenvalues. For
 /// the density of `n` occupied orbitals `R = n`, which makes exchange cheap; in general `R ≤ N`.
@@ -49,8 +52,8 @@ pub(crate) const NEGLIGIBLE_OCCUPATION: f64 = 1e-14;
 ///
 /// # Panics
 ///
-/// In addition to the cases of [`JkBuilder::build`], a build with exchange matrices panics if a
-/// density has infinite or NaN elements.
+/// In addition to the cases given by [`JkBuilder`], computing exchange matrices panics if a density
+/// has infinite or NaN elements.
 ///
 /// # Examples
 ///
@@ -105,12 +108,30 @@ impl JkBuilder for FactorizedJk<'_> {
     }
 
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
-        let n = self.factors.n_functions();
-        let densities: Vec<Matrix> = densities.iter().map(|&density| symmetrised(density, n)).collect();
+        let densities = symmetrised_all(densities, self.factors.n_functions(), IndexSymmetry::Symmetric);
         let coulomb = request.includes_j().then(|| coulomb(&self.factors, &densities));
         let exchange = request.includes_k().then(|| exchange(&self.factors, &densities));
 
         by_density(densities.len(), coulomb, exchange)
+    }
+
+    fn antisymmetric_exchange(&mut self, densities: &[MatrixRef<'_>]) -> Vec<Matrix> {
+        let n = self.factors.n_functions();
+        let terms: Vec<[Matrix; 2]> = symmetrised_all(densities, n, IndexSymmetry::Antisymmetric)
+            .iter()
+            .map(antisymmetric_terms)
+            .collect();
+        let exchange = exchange_from_batches(&self.factors, terms.len(), |batch, exchange| {
+            for ([vectors, partners], exchange) in terms.iter().zip(exchange) {
+                let [x, y] = [vectors, partners].map(|vectors| batch.transform(vectors));
+                exchange.add_product(1.0, x.transpose(), y.as_ref());
+            }
+        });
+        // The products are antisymmetric only up to rounding errors.
+        let exchange = exchange.iter();
+        exchange
+            .map(|k| Matrix::from_fn(n, n, |i, j| 0.5 * (k[(i, j)] - k[(j, i)])))
+            .collect()
     }
 }
 
@@ -143,28 +164,58 @@ fn coulomb(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
 
 /// Returns the exchange matrix of each density.
 fn exchange(factors: &EriFactors<'_>, densities: &[Matrix]) -> Vec<Matrix> {
-    let n = factors.n_functions();
     let densities: Vec<Vec<SignedTerms>> = densities
         .iter()
         .map(|density| signed_terms(std::slice::from_ref(density)).into_iter().flatten().collect())
         .collect();
-    let mut exchange = vec![Matrix::zeros(n, n); densities.len()];
+    exchange_from_batches(factors, densities.len(), |batch, exchange| {
+        for (terms, exchange) in densities.iter().zip(exchange) {
+            for SignedTerms { sign, vectors } in terms {
+                exchange.add_gram(*sign, batch.transform(vectors).as_ref());
+            }
+        }
+    })
+}
 
+/// Vectors `L_P` as matrices.
+struct UnpackedBatch<'a> {
+    /// `L_μλ,P` with `λ` running fastest, then `P`, then `μ`, as a matrix with the rows `λ`.
+    vectors: MatrixRef<'a>,
+    /// The number of functions `μ`.
+    n_functions: usize,
+}
+
+impl UnpackedBatch<'_> {
+    /// Returns `X_μa,P = Σ_λ L_μλ,P c_λa` for the columns of `c`, as a matrix with the rows `aP`
+    /// and the columns `μ`.
+    fn transform(&self, c: &Matrix) -> Matrix {
+        let n_vectors = self.vectors.ncols() / self.n_functions.max(1);
+        let mut x = Matrix::zeros(c.ncols() * n_vectors, self.n_functions);
+        MatrixMut::from_column_major_slice(x.as_mut_slice(), c.ncols(), self.vectors.ncols())
+            .copy_from_product(c.transpose(), self.vectors);
+        x
+    }
+}
+
+/// Returns exchange matrices for `n_densities` densities, to which `add` adds the contributions of
+/// each batch of the vectors.
+fn exchange_from_batches(
+    factors: &EriFactors<'_>,
+    n_densities: usize,
+    mut add: impl FnMut(&UnpackedBatch<'_>, &mut [Matrix]),
+) -> Vec<Matrix> {
+    let n = factors.n_functions();
+    let mut exchange = vec![Matrix::zeros(n, n); n_densities];
     let mut block = Vec::new();
     for start in (0..factors.n_vectors()).step_by(BATCH_SIZE) {
         let batch = start..(start + BATCH_SIZE).min(factors.n_vectors());
         block.resize(n * batch.len() * n, 0.0);
-        // L_μλ,P with λ running fastest, then P, then μ.
         unpack_symmetric(batch.clone().map(|p| factors.vector(p)), n, &mut block);
-        let block = MatrixRef::from_column_major_slice(&block, n, batch.len() * n);
-        for (terms, exchange) in densities.iter().zip(&mut exchange) {
-            for SignedTerms { sign, vectors } in terms {
-                // X_μa,P at (a, P, μ), read as a matrix with the rows aP and the columns μ.
-                let half = vectors.transpose() * block;
-                let half = MatrixRef::from_column_major_slice(half.as_slice(), vectors.ncols() * batch.len(), n);
-                exchange.add_gram(*sign, half);
-            }
-        }
+        let batch = UnpackedBatch {
+            vectors: MatrixRef::from_column_major_slice(&block, n, batch.len() * n),
+            n_functions: n,
+        };
+        add(&batch, &mut exchange);
     }
     exchange
 }
@@ -221,12 +272,42 @@ pub(crate) fn signed_terms(blocks: &[Matrix]) -> Vec<Vec<SignedTerms>> {
     terms.collect()
 }
 
+/// Returns the vectors `c_a` and `d_a` in `Y = Σ_a c_a d_aᵀ` for an antisymmetric matrix `Y`, not
+/// more than twice as many as the rank of the density of which `Y` is the imaginary part, apart
+/// from rounding errors.
+///
+/// The `d_a` are eigenvectors of `YᵀY`, which are orthonormal, and `c_a = Y d_a`. Those with
+/// `Y d_a = 0` are left out.
+///
+/// # Panics
+///
+/// Panics if `Y` has infinite or NaN elements.
+pub(crate) fn antisymmetric_terms(matrix: &Matrix) -> [Matrix; 2] {
+    let partners = diagonalised(&(matrix.transpose() * matrix)).vectors;
+    let vectors = matrix * &partners;
+    let norms = (0..vectors.ncols()).map(|a| {
+        let column = vectors.columns(a..a + 1);
+        (0..column.nrows()).map(|i| column[(i, 0)].powi(2)).sum::<f64>().sqrt()
+    });
+    let norms: Vec<f64> = norms.collect();
+    let largest = norms.iter().copied().fold(0.0, f64::max);
+    let needed: Vec<usize> = (0..norms.len())
+        .filter(|&a| norms[a] > NEGLIGIBLE_OCCUPATION * largest)
+        .collect();
+    [vectors, partners].map(|all| Matrix::from_fn(all.nrows(), needed.len(), |i, a| all[(i, needed[a])]))
+}
+
 #[cfg(test)]
 mod tests {
     use qc_integral::EriTensor;
     use qc_shell::{
         Shell,
         ShellKind,
+    };
+    use qc_symmetry::{
+        Irrep,
+        Symmetry,
+        SymmetryAdaptedBasis,
     };
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
@@ -235,6 +316,7 @@ mod tests {
     use crate::InCoreJk;
     use crate::test_utils::{
         build_jk,
+        check_antisymmetric_exchange,
         four_s,
         symmetric_matrix,
     };
@@ -290,6 +372,14 @@ mod tests {
                 assert_eq!(*matrix, matrix.transpose().to_owned(), "{name} symmetry");
             }
         }
+    }
+
+    #[test]
+    fn test_antisymmetric_exchange_vs_in_core() {
+        let basis = three_centres();
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        let irreps = [(Irrep::IDENTITY, (0..basis.n_functions()).collect())];
+        check_antisymmetric_exchange("three centres", &mut builder(&basis), &adapted, &irreps, 1e-10);
     }
 
     /// `c dᵀ + d cᵀ`, the density of a rotation between two orbitals, with one eigenvalue of each

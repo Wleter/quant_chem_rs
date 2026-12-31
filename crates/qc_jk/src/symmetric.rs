@@ -1,4 +1,5 @@
-//! Symmetric matrices as the integrals see them: checked, and packed over function pairs.
+//! Symmetric and antisymmetric matrices as the integrals see them: checked, and packed over
+//! function pairs.
 //!
 //! Without another order of the pairs, that of the functions `i ≥ j` is at `i(i + 1)/2 + j`, as in
 //! [`EriTensor`](qc_integral::EriTensor) and [`EriFactors`](qc_integral::EriFactors).
@@ -12,12 +13,30 @@ use qc_matrix::{
 /// the rounding errors of a density computed as a matrix product.
 const SYMMETRY_TOLERANCE: f64 = 1e-10;
 
-/// Returns `(D + Dᵀ)/2`.
+/// How a matrix changes when its two indices are exchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IndexSymmetry {
+    Symmetric,
+    Antisymmetric,
+}
+
+impl IndexSymmetry {
+    /// Returns the factor that an element gets if its indices are exchanged.
+    pub(crate) fn sign(self) -> f64 {
+        match self {
+            Self::Symmetric => 1.0,
+            Self::Antisymmetric => -1.0,
+        }
+    }
+}
+
+/// Returns `(D + Dᵀ)/2` for a symmetric and `(D − Dᵀ)/2` for an antisymmetric `density`.
 ///
 /// # Panics
 ///
-/// Panics if `density` is not `n × n` or not symmetric within [`SYMMETRY_TOLERANCE`].
-pub(crate) fn symmetrised(density: MatrixRef<'_>, n: usize) -> Matrix {
+/// Panics if `density` is not `n × n` or doesn't have the given `symmetry` within
+/// [`SYMMETRY_TOLERANCE`].
+pub(crate) fn symmetrised(density: MatrixRef<'_>, n: usize, symmetry: IndexSymmetry) -> Matrix {
     assert_eq!(
         (density.nrows(), density.ncols()),
         (n, n),
@@ -26,16 +45,29 @@ pub(crate) fn symmetrised(density: MatrixRef<'_>, n: usize) -> Matrix {
     let mut largest = 0.0_f64;
     let mut asymmetry = 0.0_f64;
     let symmetric = Matrix::from_fn(n, n, |i, j| {
-        let (x, y) = (density[(i, j)], density[(j, i)]);
+        let (x, y) = (density[(i, j)], symmetry.sign() * density[(j, i)]);
         largest = largest.max(x.abs());
         asymmetry = asymmetry.max((x - y).abs());
         0.5 * (x + y)
     });
     assert!(
         asymmetry <= SYMMETRY_TOLERANCE * largest,
-        "the density must be symmetric, but elements differ from their transposes by up to {asymmetry:e}"
+        "the density must be {}, but the sum or difference of an element and its transpose is up to {asymmetry:e}",
+        match symmetry {
+            IndexSymmetry::Symmetric => "symmetric",
+            IndexSymmetry::Antisymmetric => "antisymmetric",
+        }
     );
     symmetric
+}
+
+/// Returns [`symmetrised`] for each of `densities`.
+///
+/// # Panics
+///
+/// Panics as `symmetrised`.
+pub(crate) fn symmetrised_all(densities: &[MatrixRef<'_>], n: usize, symmetry: IndexSymmetry) -> Vec<Matrix> {
+    densities.iter().map(|&density| symmetrised(density, n, symmetry)).collect()
 }
 
 /// Returns `D_kl + D_lk` for the pairs `k > l` and `D_kk` for `k = l`, so that a sum over the pairs

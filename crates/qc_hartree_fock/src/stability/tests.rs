@@ -42,6 +42,8 @@ use super::reference_values::{
     N2_STRETCHED_FOLLOWED,
     N2_STRETCHED_ROHF,
     N2_STRETCHED_ROHF_FOLLOWED,
+    O2_CATION_ROHF,
+    O2_CATION_UHF,
     O2_ROHF,
     O2_ROHF_FOLLOWED,
     O2_SINGLET_FOLLOWED,
@@ -81,13 +83,16 @@ const EIGENVALUE_TOLERANCE: f64 = 1e-8;
 pub(super) struct StabilityReference {
     /// Symbols and positions in bohr.
     pub(super) atoms: &'static [(&'static str, [f64; 3])],
+    pub(super) charge: i32,
     /// The solution is that of ROHF if the name of the reference says so, otherwise that of RHF for
     /// singlets and of UHF for others.
     pub(super) multiplicity: u32,
     pub(super) energy: f64,
-    /// The number of all eigenvalues.
+    /// The number of all eigenvalues for real rotations, and of those for imaginary ones.
     pub(super) n_rotations: usize,
+    /// The lowest eigenvalues for real rotations.
     pub(super) lowest: &'static [f64],
+    pub(super) lowest_imaginary: &'static [f64],
 }
 
 /// A solution reached by following instabilities: of ROHF if the name of the reference says so,
@@ -97,22 +102,53 @@ pub(super) struct FollowedReference {
     pub(super) atoms: &'static [(&'static str, [f64; 3])],
     pub(super) energy: f64,
     pub(super) s_squared: f64,
+    /// The lowest eigenvalue for imaginary rotations. There is no negative one for real rotations.
+    pub(super) lowest_imaginary: f64,
+}
+
+impl FollowedReference {
+    /// Checks that only the imaginary rotations can have a negative eigenvalue, and the lowest of
+    /// theirs.
+    fn check_stability(&self, name: &str, stability: &Stability) {
+        let (real, imaginary): (Vec<_>, Vec<_>) = stability
+            .rotations
+            .iter()
+            .partition(|rotation| rotation.kind == RotationKind::Real);
+        assert!(real.iter().all(|rotation| rotation.is_stable()), "{name}");
+        let lowest = imaginary[0].eigenvalue;
+        assert_approx_eq!(abs => lowest, self.lowest_imaginary, EIGENVALUE_TOLERANCE, "{name}");
+    }
 }
 
 /// The eigenvalues of the rotations of one symmetry.
 struct Spectrum {
     symmetry: RotationSymmetry,
+    kind: RotationKind,
     spin: RotationSpin,
     values: Vec<f64>,
 }
 
 impl StabilityReference {
     fn system(&self) -> (Molecule, AoBasis) {
-        let molecule = molecule(self.atoms, 0, self.multiplicity);
+        let molecule = molecule(self.atoms, self.charge, self.multiplicity);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         (molecule, basis)
     }
+
+    fn lowest(&self, kind: RotationKind) -> &[f64] {
+        match kind {
+            RotationKind::Real => self.lowest,
+            RotationKind::Imaginary => self.lowest_imaginary,
+        }
+    }
+
+    /// Whether no eigenvalue is negative.
+    fn is_stable(&self) -> bool {
+        self.lowest[0] > -1e-5 && self.lowest_imaginary[0] > -1e-5
+    }
 }
+
+const KINDS: [RotationKind; 2] = [RotationKind::Real, RotationKind::Imaginary];
 
 /// Solves `molecule` by RHF if it is a singlet and by UHF otherwise. Returns the energy, the
 /// stability and all eigenvalues, from the complete Hessian of each symmetry.
@@ -145,15 +181,15 @@ fn analyse_rohf(
     let solution = rohf(system, jk, settings).unwrap();
     let stability = rohf_stability(system, jk, &solution).unwrap();
     let hessian = RestrictedOpenHessian::new(system, jk, &solution);
-    let spectra = spectra_of(&hessian.sets, &[RotationSpin::Restricted], |_, rotations, vectors| {
-        hessian.product(jk, rotations, vectors)
+    let spectra = spectra_of(&hessian.sets, &[RotationSpin::Restricted], |kind, _, rotations, vectors| {
+        hessian.product(jk, kind, rotations, vectors)
     });
     (solution, stability, spectra)
 }
 
 fn complete_spectra(jk: &mut dyn JkBuilder, sets: &[OrbitalSet<'_>], spins: &[RotationSpin]) -> Vec<Spectrum> {
-    spectra_of(sets, spins, |spin, rotations, vectors| {
-        hessian_product(jk, sets, spin, rotations, vectors)
+    spectra_of(sets, spins, |kind, spin, rotations, vectors| {
+        hessian_product(jk, sets, kind, spin, rotations, vectors)
     })
 }
 
@@ -161,16 +197,17 @@ fn complete_spectra(jk: &mut dyn JkBuilder, sets: &[OrbitalSet<'_>], spins: &[Ro
 fn spectra_of(
     sets: &[OrbitalSet<'_>],
     spins: &[RotationSpin],
-    mut product: impl FnMut(RotationSpin, &[Rotation], MatrixRef<'_>) -> Matrix,
+    mut product: impl FnMut(RotationKind, RotationSpin, &[Rotation], MatrixRef<'_>) -> Matrix,
 ) -> Vec<Spectrum> {
     let mut spectra = Vec::new();
     for (symmetry, rotations) in rotations_by_symmetry(sets) {
-        for &spin in spins {
+        for (kind, spin) in kinds_and_spins(sets, spins, symmetry) {
             let unit_vectors = Matrix::identity(rotations.len());
-            let hessian = product(spin, &rotations, unit_vectors.as_ref());
+            let hessian = product(kind, spin, &rotations, unit_vectors.as_ref());
             assert_approx_eq!(abs mat => hessian, hessian.transpose(), 1e-12);
             spectra.push(Spectrum {
                 symmetry,
+                kind,
                 spin,
                 values: hessian.as_ref().symmetric_eigen().unwrap().values,
             });
@@ -179,10 +216,11 @@ fn spectra_of(
     spectra
 }
 
-/// All eigenvalues in ascending order, those of `Λ > 0` twice.
-fn all_values(spectra: &[Spectrum]) -> Vec<f64> {
+/// All eigenvalues for rotations of the given `kind` in ascending order, those of `Λ > 0` twice.
+fn all_values(spectra: &[Spectrum], kind: RotationKind) -> Vec<f64> {
     let mut values: Vec<f64> = spectra
         .iter()
+        .filter(|spectrum| spectrum.kind == kind)
         .flat_map(|spectrum| {
             let is_pair = matches!(spectrum.symmetry, RotationSymmetry::Linear { lambda: 1.., .. });
             spectrum.values.repeat(if is_pair { 2 } else { 1 })
@@ -199,42 +237,62 @@ fn check_lowest(name: &str, stability: &Stability, spectra: &[Spectrum]) {
         let rotation = stability
             .rotations
             .iter()
-            .find(|rotation| (rotation.symmetry, rotation.spin) == (spectrum.symmetry, spectrum.spin))
+            .find(|rotation| {
+                (rotation.symmetry, rotation.kind, rotation.spin) == (spectrum.symmetry, spectrum.kind, spectrum.spin)
+            })
             .unwrap();
-        let message = format!("{name}, {} {:?}", spectrum.symmetry, spectrum.spin);
+        let message = format!("{name}, {} {:?} {:?}", spectrum.symmetry, spectrum.kind, spectrum.spin);
         assert_approx_eq!(abs => rotation.eigenvalue, spectrum.values[0], EIGENVALUE_TOLERANCE, "{message}");
     }
     assert!(stability.rotations.is_sorted_by_key(|rotation| rotation.eigenvalue));
 }
 
-/// Checks `reference` with the full symmetry, or a plane for a Π state, and without any.
-fn check_vs_pyscf(name: &str, reference: &StabilityReference) {
-    let (molecule, basis) = reference.system();
-    let symmetry = if name == "OH" {
+/// The full symmetry of a molecule with the given name, or a plane for a Π state.
+fn symmetry_of(name: &str, molecule: &Molecule, basis: &AoBasis) -> Symmetry {
+    if ["OH", "O2⁺"].contains(&name) {
         plane()
     } else {
-        Symmetry::detect(&molecule, &basis)
-    };
-    let mut without_symmetry = Vec::new();
+        Symmetry::detect(molecule, basis)
+    }
+}
+
+/// Checks `spectra` against the lowest eigenvalues of `reference`, and returns all eigenvalues for
+/// each kind of rotations.
+fn check_spectra(name: &str, reference: &StabilityReference, spectra: &[Spectrum]) -> [Vec<f64>; 2] {
+    KINDS.map(|kind| {
+        let mut values = all_values(spectra, kind);
+        if kind == RotationKind::Imaginary && spectra.iter().any(|spectrum| spectrum.spin == RotationSpin::Singlet) {
+            // Those of the triplet rotations are the same.
+            values = values.iter().flat_map(|&value| [value, value]).collect();
+        }
+        let expected = reference.lowest(kind);
+        assert_eq!(values.len(), reference.n_rotations, "{name} {kind:?}");
+        assert_approx_eq!(
+            abs iter => values[..expected.len()], expected, EIGENVALUE_TOLERANCE, "{name} {kind:?}"
+        );
+        values
+    })
+}
+
+/// Checks `reference` with the symmetry of [`symmetry_of`] and without any.
+fn check_vs_pyscf(name: &str, reference: &StabilityReference) {
+    let (molecule, basis) = reference.system();
+    let symmetry = symmetry_of(name, &molecule, &basis);
+    let mut without_symmetry = None;
     for symmetry in [Symmetry::None, symmetry] {
         let name = format!("{name}, {symmetry:?}");
         let (energy, stability, spectra) = analyse(&molecule, &basis, &symmetry, TIGHT);
         assert_approx_eq!(abs => energy, reference.energy, PYSCF_TOLERANCE, "{name}");
-        let values = all_values(&spectra);
-        assert_eq!(values.len(), reference.n_rotations, "{name}");
-        assert_approx_eq!(
-            abs iter => values[..reference.lowest.len()], reference.lowest, EIGENVALUE_TOLERANCE, "{name}"
-        );
+        let values = check_spectra(&name, reference, &spectra);
         // The symmetries together have every eigenvalue, not only the lowest.
-        if without_symmetry.is_empty() {
-            without_symmetry = values;
-        } else {
-            assert_approx_eq!(abs iter => values, without_symmetry, EIGENVALUE_TOLERANCE, "{name}");
+        for (values, expected) in values.iter().zip(without_symmetry.get_or_insert_with(|| values.clone())) {
+            assert_approx_eq!(abs iter => values, expected, EIGENVALUE_TOLERANCE, "{name}");
         }
         check_lowest(&name, &stability, &spectra);
         let lowest = stability.lowest().unwrap().eigenvalue;
-        assert_approx_eq!(abs => lowest, reference.lowest[0], EIGENVALUE_TOLERANCE, "{name}");
-        assert_eq!(stability.is_stable(), reference.lowest[0] > -1e-5, "{name}");
+        let expected = reference.lowest[0].min(reference.lowest_imaginary[0]);
+        assert_approx_eq!(abs => lowest, expected, EIGENVALUE_TOLERANCE, "{name}");
+        assert_eq!(stability.is_stable(), reference.is_stable(), "{name}");
     }
 }
 
@@ -262,6 +320,7 @@ fn test_uhf_vs_pyscf() {
     check_vs_pyscf("O2", &O2_TRIPLET);
     // The unpaired π electron has no preferred direction, so an eigenvalue is zero.
     check_vs_pyscf("OH", &OH_DOUBLET);
+    check_vs_pyscf("O2⁺", &O2_CATION_UHF);
 }
 
 #[test]
@@ -272,17 +331,14 @@ fn test_rohf_vs_pyscf() {
         ("O2, 2.282", &O2_ROHF),
         ("O2, 4.0", &O2_STRETCHED_ROHF),
         ("N2, 3.0", &N2_STRETCHED_ROHF),
+        ("O2⁺", &O2_CATION_ROHF),
     ] {
         let (molecule, basis) = reference.system();
-        let symmetry = if name == "OH" {
-            plane()
-        } else {
-            Symmetry::detect(&molecule, &basis)
-        };
+        let symmetry = symmetry_of(name, &molecule, &basis);
         // Without symmetry, the iterations can leave an unstable solution, so they start from the
         // one with symmetry.
         let mut guess = Guess::default();
-        let mut with_symmetry = Vec::new();
+        let mut with_symmetry = None;
         for symmetry in [symmetry, Symmetry::None] {
             let name = format!("{name}, {symmetry:?}");
             let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
@@ -292,18 +348,12 @@ fn test_rohf_vs_pyscf() {
             };
             let (solution, stability, spectra) = analyse_rohf(&system, &mut jk, &settings);
             assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
-            let values = all_values(&spectra);
-            assert_eq!(values.len(), reference.n_rotations, "{name}");
-            assert_approx_eq!(
-                abs iter => values[..reference.lowest.len()], reference.lowest, EIGENVALUE_TOLERANCE, "{name}"
-            );
-            if with_symmetry.is_empty() {
-                with_symmetry = values;
-            } else {
-                assert_approx_eq!(abs iter => values, with_symmetry, EIGENVALUE_TOLERANCE, "{name}");
+            let values = check_spectra(&name, reference, &spectra);
+            for (values, expected) in values.iter().zip(with_symmetry.get_or_insert_with(|| values.clone())) {
+                assert_approx_eq!(abs iter => values, expected, EIGENVALUE_TOLERANCE, "{name}");
             }
             check_lowest(&name, &stability, &spectra);
-            assert_eq!(stability.is_stable(), reference.lowest[0] > -1e-5, "{name}");
+            assert_eq!(stability.is_stable(), reference.is_stable(), "{name}");
             guess = Guess::Density(solution.density);
         }
     }
@@ -321,6 +371,25 @@ fn test_rohf_symmetry_of_instability() {
 }
 
 #[test]
+fn test_imaginary_instability() {
+    // The solution with the unpaired electron in π+ is lower than that with a real π orbital. The
+    // rotation between the two real ones changes the sign under reflection.
+    let (cation, basis) = O2_CATION_ROHF.system();
+    let (system, mut jk) = setup_with(&cation, &basis, &plane());
+    let settings = RohfSettings::new(SUGGESTED);
+    let start = rohf(&system, &mut jk, &settings).unwrap();
+    let followed = rohf_follow(&system, &mut jk, start.clone(), &settings);
+    // It can't be followed with real coefficients.
+    assert!(followed.steps.is_empty() && followed.failure.is_none());
+    assert_eq!(followed.solution.density, start.density);
+    let stability = followed.stability.unwrap();
+    assert_eq!(unstable(&stability), [("i A″".to_owned(), RotationSpin::Restricted)]);
+    let lowest = stability.lowest().unwrap();
+    assert_eq!(lowest.kind, RotationKind::Imaginary);
+    assert_approx_eq!(abs => lowest.eigenvalue, O2_CATION_ROHF.lowest_imaginary[0], 1e-6);
+}
+
+#[test]
 fn test_rohf_of_closed_shell() {
     // The rotations are the singlet ones of RHF.
     let (n2, basis) = N2_STRETCHED.system();
@@ -329,7 +398,10 @@ fn test_rohf_of_closed_shell() {
     let (_, _, mut singlet) = analyse(&n2, &basis, &symmetry, TIGHT);
     singlet.retain(|spectrum| spectrum.spin == RotationSpin::Singlet);
     let (_, _, open_shell) = analyse_rohf(&system, &mut jk, &RohfSettings::new(TIGHT));
-    assert_approx_eq!(abs iter => all_values(&open_shell), all_values(&singlet), EIGENVALUE_TOLERANCE);
+    for kind in KINDS {
+        let [values, expected] = [&open_shell, &singlet].map(|spectra| all_values(spectra, kind));
+        assert_approx_eq!(abs iter => values, expected, EIGENVALUE_TOLERANCE, "{kind:?}");
+    }
 }
 
 #[test]
@@ -340,16 +412,25 @@ fn test_rohf_without_empty_orbitals() {
         let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
         let (system, mut jk) = setup_with(&molecule, &basis, &Symmetry::None);
         let (_, stability, spectra) = analyse_rohf(&system, &mut jk, &RohfSettings::new(TIGHT));
-        assert_eq!(all_values(&spectra).len(), n_rotations);
+        for kind in KINDS {
+            assert_eq!(all_values(&spectra, kind).len(), n_rotations);
+        }
         check_lowest("H2", &stability, &spectra);
     }
 }
 
-/// The unstable rotations by symmetry and spin, in ascending eigenvalue.
+/// The unstable rotations by symmetry and spin, in ascending eigenvalue. The symmetries of
+/// imaginary ones begin with `i `.
 fn unstable(stability: &Stability) -> Vec<(String, RotationSpin)> {
     let unstable = stability.rotations.iter().filter(|rotation| !rotation.is_stable());
     unstable
-        .map(|rotation| (rotation.symmetry.to_string(), rotation.spin))
+        .map(|rotation| {
+            let factor = match rotation.kind {
+                RotationKind::Real => "",
+                RotationKind::Imaginary => "i ",
+            };
+            (format!("{factor}{}", rotation.symmetry), rotation.spin)
+        })
         .collect()
 }
 
@@ -377,8 +458,7 @@ fn test_tilted_molecule() {
     let tilted = molecule(&[atom(-1.0), atom(1.0)], 0, 1);
     let basis = ao_basis(&tilted, CC_PVDZ_HCNO, ShellKind::Spherical);
     let (_, stability, spectra) = analyse(&tilted, &basis, &Symmetry::detect(&tilted, &basis), TIGHT);
-    let values = all_values(&spectra);
-    assert_approx_eq!(abs iter => values[..10], N2_STRETCHED.lowest, EIGENVALUE_TOLERANCE);
+    check_spectra("tilted N2", &N2_STRETCHED, &spectra);
     check_lowest("tilted N2", &stability, &spectra);
 }
 
@@ -387,8 +467,10 @@ fn test_suggested_convergence_suffices() {
     for reference in [&WATER, &N2_STRETCHED, &O2_TRIPLET] {
         let (molecule, basis) = reference.system();
         let (_, stability, _) = analyse(&molecule, &basis, &Symmetry::detect(&molecule, &basis), SUGGESTED);
-        let lowest = stability.lowest().unwrap().eigenvalue;
-        assert_approx_eq!(abs => lowest, reference.lowest[0], 1e-6);
+        for kind in KINDS {
+            let lowest = stability.rotations.iter().find(|rotation| rotation.kind == kind).unwrap();
+            assert_approx_eq!(abs => lowest.eigenvalue, reference.lowest(kind)[0], 1e-6);
+        }
     }
 }
 
@@ -474,7 +556,7 @@ fn test_followed_vs_pyscf() {
             let solution = &followed.solution;
             assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
             assert_approx_eq!(abs => solution.s_squared, reference.s_squared, 1e-7, "{name}");
-            assert!(followed.stability.unwrap().is_stable(), "{name}");
+            reference.check_stability(&name, &followed.stability.unwrap());
             // Every step starts from an unstable solution and goes down.
             assert_eq!(followed.steps[0].energy, start.energy, "{name}");
             assert!(followed.steps.iter().all(|step| !step.rotation.is_stable()), "{name}");
@@ -511,7 +593,10 @@ fn test_follow_until_symmetry_breaks() {
     assert_eq!((with_plane.steps.len(), without.steps.len()), (1, 2));
     let left = with_plane.stability.unwrap();
     assert_approx_eq!(abs => with_plane.solution.energy, without.steps[1].energy, PYSCF_TOLERANCE);
-    assert_eq!(unstable(&left), [("A″".to_owned(), RotationSpin::Unrestricted)]);
+    assert_eq!(
+        unstable(&left),
+        ["A″", "i A″"].map(|symmetry| (symmetry.to_owned(), RotationSpin::Unrestricted))
+    );
     let left = left.lowest().unwrap().eigenvalue;
     assert_approx_eq!(abs => left, without.steps[1].rotation.eigenvalue, EIGENVALUE_TOLERANCE);
 }
@@ -601,7 +686,7 @@ fn test_followed_rohf_vs_pyscf() {
             assert_approx_eq!(abs => start.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
             assert_approx_eq!(abs => followed.solution.energy, lower.energy, PYSCF_TOLERANCE, "{name}");
             assert_approx_eq!(abs => s_squared, lower.s_squared, 1e-10, "{name}");
-            assert!(followed.stability.unwrap().is_stable(), "{name}");
+            lower.check_stability(&name, &followed.stability.unwrap());
             assert!(followed.failure.is_none(), "{name}");
             assert_eq!(followed.steps[0].energy, start.energy, "{name}");
             let eigenvalue = followed.steps[0].rotation.eigenvalue;
@@ -632,13 +717,15 @@ fn test_follow_rohf_with_fixed_occupation() {
     assert_approx_eq!(abs => followed.solution.energy, O2_ROHF_FOLLOWED.energy, PYSCF_TOLERANCE);
 }
 
-/// Checks that the energy along each lowest rotation has the curvature of its eigenvalue, and that
-/// the rotated orbitals stay orthonormal for any angle.
+/// Checks that the energy along each lowest real rotation has the curvature of its eigenvalue, and
+/// that the rotated orbitals stay orthonormal for any angle.
 fn check_rotated_density<S: Followable>(name: &str, system: &ScfSystem<'_>, jk: &mut dyn JkBuilder) {
     let solution = S::solve(system, jk, &ScfSettings::new(TIGHT)).unwrap();
     let (stability, generators) = solution.analyse(system, jk).unwrap();
     for (rotation, generators) in stability.rotations.iter().zip(&generators) {
         let name = format!("{name}, {}", rotation.symmetry);
+        assert_eq!(generators.is_some(), rotation.kind == RotationKind::Real, "{name}");
+        let Some(generators) = generators else { continue };
         let turns = DensityRotation::new(&solution, generators).unwrap();
         let mut energy = |theta: f64| {
             let density = turns.density_after(theta);

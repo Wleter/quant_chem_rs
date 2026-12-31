@@ -37,6 +37,24 @@ pub trait JkBuilder {
     /// [`density_form`](Self::density_form).
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk>;
 
+    /// Returns the exchange matrix `K[D]` of each of the antisymmetric matrices `densities`, in the
+    /// same order. The exchange matrices are antisymmetric too.
+    ///
+    /// The density matrix of complex orbitals is Hermitian, `D = X + iY` with a symmetric `X` and
+    /// an antisymmetric `Y`, both real. As `K` is linear, `K[D] = K[X] + i K[Y]`, and this is
+    /// `K[Y]`. The matrices have the same [`density_form`](Self::density_form) as those of
+    /// [`build`](Self::build).
+    ///
+    /// There is no Coulomb matrix in the form [`DensityForm::Real`], because `Y` doesn't change the
+    /// number of electrons at any point. The same is true in the form [`DensityForm::Axial`] for
+    /// matrices without elements between functions of different angular momenta. With such elements
+    /// there is one, which this doesn't compute.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a matrix is not `N × N` or not antisymmetric up to rounding errors.
+    fn antisymmetric_exchange(&mut self, densities: &[MatrixRef<'_>]) -> Vec<Matrix>;
+
     /// Returns what the densities and matrices of [`build`](Self::build) stand for, which is
     /// [`DensityForm::Real`] unless a builder says otherwise.
     fn density_form(&self) -> DensityForm {

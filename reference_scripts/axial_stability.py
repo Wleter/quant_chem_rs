@@ -10,7 +10,7 @@ The solutions are those of `axial_orbitals.py`, in cc-pVDZ with spherical functi
 The Hessian is that of PySCF's second-order SCF solver. The coefficients of the orbitals in the functions that go as
 `exp(i m phi)` are made real, and the rotations are real too. Those that change `m` by `M` and by `-M` are coupled with each
 other and with no others, so the eigenvalues are given for each `|M|`. Imaginary rotations have the same eigenvalues for
-`|M| > 0` and are left out for `M = 0`. As in `stability.py`, the rotations of ROHF are normalised over the electrons.
+`|M| > 0`, which is checked, and are given separately for `M = 0`. As in `stability.py`, the rotations of ROHF are normalised over the electrons.
 
 Usage (from the repository root):
     uv run reference_scripts/axial_stability.py > \\
@@ -25,7 +25,7 @@ from axial_orbitals import O2_CATION, AxialOrbitals, AxialROHF, AxialUHF, Counts
 from one_electron_integrals import rust_floats
 from pyscf.soscf import newton_ah
 from rhf import CC_PVDZ_HCNO, Atoms
-from stability import N_EIGENVALUES, ZERO, converge, print_atoms
+from stability import ZERO, converge, matrix_of, print_atoms, print_lowest
 from uhf import CH, OH, build_molecule
 
 OH_STRETCHED: Atoms = [("O", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 3.0))]
@@ -48,9 +48,9 @@ def real_orbitals(mf: AxialOrbitals) -> tuple[np.ndarray, np.ndarray]:
     return functions @ in_functions.real, m
 
 
-def hessian(mf: AxialOrbitals) -> tuple[list[np.ndarray], np.ndarray]:
-    """Returns the Hessian over the real rotations that change `m` by `M` or `-M` for each `|M|` = 0, 1, ..., and the
-    generator of each rotation with `M = 0`, normalised, for spin up and spin down."""
+def hessian(mf: AxialOrbitals, imaginary: bool = False) -> tuple[list[np.ndarray], np.ndarray]:
+    """Returns the Hessian over the real or the imaginary rotations that change `m` by `M` or `-M` for each `|M|` = 0,
+    1, ..., and the generator of each real rotation with `M = 0`, normalised, for spin up and spin down."""
     coefficients, m = real_orbitals(mf)
     occupied = mf.filled() > 0
     n = len(m)
@@ -74,14 +74,12 @@ def hessian(mf: AxialOrbitals) -> tuple[list[np.ndarray], np.ndarray]:
     assert len(rotations) == len(diagonal)
 
     scale = np.array([factor for _, _, _, factor in rotations])
-    columns = np.array([product(unit) for unit in np.eye(len(rotations), dtype=complex)])
-    matrix = np.asarray(scale[:, None] * columns * scale, dtype=np.complex128)
-    assert np.abs(matrix.imag).max() < 1e-9
+    matrix = scale[:, None] * matrix_of(product, len(rotations), imaginary) * scale
     # The asymmetry is of the size of the remaining gradient.
     assert np.allclose(matrix, matrix.T, atol=1e-8)
     change = np.array([abs(m[a] - m[i]) for a, i, _, _ in rotations])
     assert np.abs(matrix[change[:, None] != change]).max() < 1e-9
-    blocks = [matrix.real[np.ix_(change == value, change == value)] for value in range(change.max() + 1)]
+    blocks = [matrix[np.ix_(change == value, change == value)] for value in range(change.max() + 1)]
 
     kept = np.flatnonzero(change == 0)
     generators = np.zeros((len(kept), 2, n, n))
@@ -132,7 +130,11 @@ def print_solution(
     """Prints the solution of the doublet with the occupied orbitals `counts`, and if `followed` is set the solution that
     following its instabilities with `M = 0` leads to."""
     mf = solve(name, build_molecule(name, atoms, read_basis(CC_PVDZ_HCNO), 2, charge=charge), method, counts)
-    spectra = [np.linalg.eigvalsh(block) for block in hessian(mf)[0]]
+    spectra, imaginary = (
+        [np.linalg.eigvalsh(block) for block in hessian(mf, imaginary=kind)[0]] for kind in (False, True)
+    )
+    for real_values, imaginary_values in zip(spectra[1:], imaginary[1:], strict=True):
+        assert np.allclose(real_values, imaginary_values, atol=1e-7), f"{name}: different eigenvalues for |M| > 0"
     print()
     print(f"/// {description}")
     print(f"pub(super) const {name}: AxialReference = AxialReference {{")
@@ -143,12 +145,10 @@ def print_solution(
     for eigenvalues in spectra:
         print("        AxialSpectrum {")
         print(f"            n_rotations: {len(eigenvalues)},")
-        print("            lowest: &[")
-        for start in range(0, min(N_EIGENVALUES, len(eigenvalues)), 5):
-            print(f"                {rust_floats(eigenvalues[start : min(start + 5, N_EIGENVALUES)])},")
-        print("            ],")
+        print_lowest("lowest", eigenvalues, indent=" " * 12)
         print("        },")
     print("    ],")
+    print_lowest("lowest_imaginary", imaginary[0])
     if followed:
         assert follow(name, mf) > 0, f"{name} is stable"
         lowest = [np.linalg.eigvalsh(block)[0] for block in hessian(mf)[0]]
