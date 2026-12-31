@@ -313,3 +313,12 @@ Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The 
 | N2 aug-cc-pVTZ | 7, 85 | −0.019488 | 27 s | 4.2 s |
 | He2 aug-cc-pVTZ, 5.6 bohr | 2, 44 | −0.0000040 | 0.57 s | 39 ms |
 | He–H2 aug-cc-pVTZ | 2, 67 | −0.0000080 | 2.4 s | 0.14 s |
+
+### M16 Open-shell CCSD(T) (F17) — agreed 2026-12-31, D85–D89
+All planned increments done 2026-12-31. `method: "ccsd(t)"` for `uhf` and `rohf` (both variants) in single points, scans, interaction energies and `extrapolate`; frozen core, all storages, symmetry blocks, `m = ±1`. Left out: threads, gradients, CCSD-T (D85 B).
+Method: (T) of Watts, Gauss, Bartlett over spin orbitals in the parts ααα, ααβ, αββ, βββ, with `f_ia`; for RCCSD its amplitudes rotated to semi-canonical orbitals. Independent tasks per `ijk` ("Prepared for threads" in M12). Module `open_shell_triples` in `qc_coupled_cluster.md`, with speed.
+1. [x] UHF. `m = ±1` came with it, because tensors are looked up by the irreps of the orbitals. (done: 82cca80)
+2. [x] ROHF-UCCSD(T), RCCSD(T); reference scripts. (done: 36a71f4)
+3. [x] Reference values of Π states with `m = ±1`. (done: 9acf912)
+4. [x] Profile and speed: energy sum over `abc` 2.0–3.1 times faster with `m` (873d52a), ladders and pairs 1.1–2 times. (done: 2ee26ac)
+5. [x] Input, output, scans, interaction energies, H–H2 example, size-consistency error of `rohf_rccsd` documented at the variant. (done: hash in the status table of `roadmap.md`)

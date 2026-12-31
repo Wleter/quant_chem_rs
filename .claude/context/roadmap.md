@@ -125,33 +125,18 @@ changes are noted as `Deviation: <what and why>`.
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
 | M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done (aab9079), 13 complex rotations (asked for by the author 2026-12-31) (done: 1695bfc) |
-| M16 Open-shell CCSD(T) | agreed (2026-12-31), before F30; increments 1–4 done |
+| M16 Open-shell CCSD(T) | agreed (2026-12-31), increments 1–5 done, all that were planned (done: 444b247) |
 
 ---
 
 ## Milestones
 
-M0–M8, M10–M12, M14 and M15 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M8, M10–M12 and M14–M16 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
-
-### M16 Open-shell CCSD(T) (F17) — agreed 2026-12-31, D85–D89
-- **Goal:** `method: "ccsd(t)"` for `uhf` and `rohf` (both variants), with frozen core, all storages, symmetry blocks, scans, interaction energies. Left out: threads, gradients, CCSD-T (D85 B).
-- **Method:** (T) over spin orbitals in the parts ααα, ααβ, αββ, βββ, with `f_ia` in the disconnected part. Independent tasks per `ijk` as in M12 ("Prepared for threads" in `roadmap_done.md`), matrix products.
-- **API** (D84): `uhf_ccsd_t`, `rohf_ccsd_t`, `rohf_rccsd_t` -> `Result<CcsdTResult, CcsdError>`, arguments as for the CCSD functions.
-- **Cost:** 1.6–3.3 times the time of the closed shell (measured), 3 instead of 2 `o V³` numbers.
-- **Verification:** PySCF `uccsd_t` for UHF and ROHF-UCCSD (OH, CH2, O2 cc-pVDZ, frozen, fitted; 1e-9); RCCSD(T) by `uccsd_t` with the amplitudes of `rccsd.py`, rotated, itself checked with the published values in D86.
-  Plain spin-orbital sum for irregular amplitudes, closed shell = `rhf_ccsd_t`, two electrons = 0, size consistency of UHF and ROHF-UCCSD, blocks = one block.
-
-1. [x] UHF: module for open-shell triples, symmetry blocks, reference values, benchmark. (done: 82cca80)
-   Deviation: `m = ±1` came with it, because looking up the tensors by the irreps of the orbitals covers it; tested against the plain sum. Increment 3 is only the reference values.
-2. [x] ROHF-UCCSD(T) with `f_ia`, RCCSD(T) with rotated amplitudes; reference scripts. (done: 36a71f4)
-3. [x] Π states with `m = ±1` vs. PySCF (`axial_ccsd.py` with (T)) for all three methods. (done: 9acf912)
-4. [x] Profile and speed; skip tasks with conjugate orbitals where `±m` are equal. The energy sum over `abc` 2.0–3.1 times faster with `m`, 1.04–1.11 without symmetry, where matrix products dominate; half the scratch. (873d52a) Then ladders and pairs 1.1–2 times faster. (done: 2ee26ac)
-5. [ ] Input, output, scans, interaction energies, H–H2 example; document the size-consistency error of `rohf_rccsd` (D86) at the variant.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine
 Next after M16 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.

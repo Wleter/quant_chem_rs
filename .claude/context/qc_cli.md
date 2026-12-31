@@ -1,4 +1,4 @@
-<!-- synced: 991c85b -->
+<!-- synced: 444b247 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -60,7 +60,9 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - Example `he_h2_ccsd_t` (156 points, 72 s of computing; `he_h2_ccsd` 68 s), aug-cc-pVTZ without counterpoise, lowest point HF / MP2 / CCSD / CCSD(T): −0.33 / −9.52 / −10.65 / −12.33 cm⁻¹. CCSD from the (T) scan equals a CCSD scan within 6e-10 Eₕ;
   scans from before the symmetry blocks (2026-12-28) differ by 4e-7, from Cholesky vectors without symmetry.
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
-- `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
+- `h_h2_rohf_ccsd_t`: the points of `h_h2_rohf_ccsd` with ROHF-UCCSD(T) and the interaction energy, vs. PySCF (1e-9).
+- Example `h_h2_ccsd_t` (104 points, 3.0 min of computing in 4 processes; `h_h2_ccsd` 1.7 min), aug-cc-pVTZ without counterpoise, lowest point HF / MP2 / CCSD / CCSD(T): −0.29 / −9.49 / −14.88 / −16.51 cm⁻¹ (6.5 bohr, 21.5°).
+- `h_h2_rohf_rccsd`: as `h_h2_rohf_ccsd` with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against
