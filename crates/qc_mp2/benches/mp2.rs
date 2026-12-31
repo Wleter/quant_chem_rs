@@ -2,7 +2,8 @@
 //! with the vectors of a Cholesky decomposition, plain (`cholesky`) and as a single symmetry block
 //! (`cholesky_one_block`). `mp2_symmetry` compares all forms of the integrals for molecules with 2
 //! and 8 irreps, for linear ones also integrals over functions with a definite angular momentum
-//! about the axis (`axial`).
+//! about the axis (`axial`), for which the orbitals can be a solution with a definite angular
+//! momentum too (`axial_orbitals`).
 //!
 //! Run with `cargo bench -p qc_mp2 --bench mp2`.
 
@@ -31,7 +32,10 @@ use qc_integral::{
     EriFactors,
     EriTensor,
 };
-use qc_jk::InCoreJk;
+use qc_jk::{
+    BlockJk,
+    InCoreJk,
+};
 use qc_mp2::{
     rhf_mp2,
     uhf_mp2,
@@ -52,6 +56,9 @@ use qc_utils::memory::MemoryBudget;
 
 /// The aug-cc-pVTZ basis set of H and He in Basis Set Exchange JSON.
 const AUG_CC_PVTZ: &str = include_str!("../../../basis_files/aug-cc-pvtz_h_he.json");
+
+/// The aug-cc-pVTZ basis set of N in Basis Set Exchange JSON.
+const AUG_CC_PVTZ_N: &str = include_str!("../../../basis_files/aug-cc-pvtz_n.json");
 
 const CONVERGENCE: Convergence = Convergence {
     energy: 1e-10,
@@ -120,6 +127,7 @@ fn bench_symmetry(c: &mut Criterion) {
         ("he_h2", he_h2.as_slice(), AUG_CC_PVTZ),
         ("he2", &he2, AUG_CC_PVTZ),
         ("n2", &n2, CC_PVDZ_HCNO),
+        ("n2_aug", &n2, AUG_CC_PVTZ_N),
     ] {
         let molecule = molecule(atoms, 0, 1);
         let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
@@ -141,13 +149,26 @@ fn bench_symmetry(c: &mut Criterion) {
         group.bench_function(format!("{name}/exact/blocks"), |b| {
             b.iter(|| rhf_mp2(black_box(&reference), &core, &blocks, &budget).unwrap())
         });
-        if matches!(symmetry, Symmetry::Linear(_)) {
+        if let Symmetry::Linear(linear) = &symmetry {
             let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
             group.bench_function(format!("{name}/exact/axial"), |b| {
                 b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
             });
             let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
             group.bench_function(format!("{name}/vectors/axial"), |b| {
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+            });
+
+            let symmetry = Symmetry::Linear(linear.clone().with_axial_orbitals());
+            let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+            let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+            let eri = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+            let mut jk = BlockJk::new(eri).for_axial_densities();
+            let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+            group.bench_function(format!("{name}/exact/axial_orbitals"), |b| {
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
+            });
+            group.bench_function(format!("{name}/vectors/axial_orbitals"), |b| {
                 b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
             });
         }

@@ -1,15 +1,18 @@
 //! Symmetry-adapted combinations of the basis functions, in labelled blocks.
 
+use std::collections::BTreeMap;
 use std::f64::consts::FRAC_1_SQRT_2;
 use std::ops::Range;
 
 use qc_matrix::Matrix;
 use qc_shell::{
     AoBasis,
+    Shell,
     ShellKind,
     cartesian_overlaps,
 };
 
+use crate::irrep::Irrep;
 use crate::label::{
     Component,
     LinearLabel,
@@ -176,6 +179,79 @@ impl<'a> SymmetryAdaptedBasis<'a> {
         self.transform.transpose() * &shell_metric(self.basis)
     }
 
+    /// Returns `U P U⁻¹ C` for the `coefficients` `C` of functions in the basis functions, a column
+    /// for each, where `P` exchanges the symmetry-adapted functions that go as `cos(mφ)` with those
+    /// that go as `sin(mφ)`, for every angular momentum `m > 0` about the axis.
+    ///
+    /// The functions of a pair belong to the same shells, so the work is proportional to the number
+    /// of basis functions for each column. Without a linear symmetry the result is `C` up to
+    /// rounding errors.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `coefficients` doesn't have one row per basis function.
+    #[must_use]
+    pub fn exchange_pairs(&self, coefficients: &Matrix) -> Matrix {
+        assert_eq!(
+            coefficients.nrows(),
+            self.basis.n_functions(),
+            "the coefficients must have one row per basis function"
+        );
+        // For each adapted function the other one of its pair, or itself.
+        let starts: BTreeMap<Irrep, usize> = self
+            .blocks
+            .iter()
+            .map(|block| (block.label.axial_irrep(), block.functions.start))
+            .collect();
+        let blocks = self.blocks.iter();
+        let partners: Vec<usize> = blocks
+            .flat_map(|block| {
+                let start = starts[&block.label.axial_irrep().inverse()];
+                start..start + block.functions.len()
+            })
+            .collect();
+
+        // The exchange within the functions of a shell, for each angular momentum and kind.
+        let mut exchanges: Vec<(&Shell, Matrix)> = Vec::new();
+        let mut exchanged = Matrix::zeros(coefficients.nrows(), coefficients.ncols());
+        for (index, (shell, own)) in self.basis.shells().iter().zip(&self.shell_functions).enumerate() {
+            let functions = self.basis.functions(index);
+            // Shells of equal angular momentum and kind have the same combinations.
+            let is_known = |(other, _): &(&Shell, Matrix)| other.l() == shell.l() && other.kind() == shell.kind();
+            let position = exchanges.iter().position(is_known).unwrap_or_else(|| {
+                // The same for the combinations within the shell: the partner is in the partners of
+                // the adapted functions that contain a combination.
+                let partner = |function: usize| {
+                    let (adapted, _) = self.contributions[functions.start + function][0];
+                    let contains = |other: &usize| {
+                        let contributions = &self.contributions[functions.start + other];
+                        contributions.iter().any(|&(other, _)| other == partners[adapted])
+                    };
+                    (0..functions.len())
+                        .find(contains)
+                        .expect("both functions of a pair are in the shell")
+                };
+                let partner_of: Vec<usize> = (0..functions.len()).map(partner).collect();
+                let others = Matrix::from_fn(own.nrows(), own.ncols(), |i, f| own[(i, partner_of[f])]);
+                // The inverse of the combinations is their transpose times the overlaps, as for U.
+                exchanges.push((shell, others * own.transpose() * &shell_overlaps(shell)));
+                exchanges.len() - 1
+            });
+            let (_, exchange) = &exchanges[position];
+            for column in 0..coefficients.ncols() {
+                let start = column * coefficients.nrows() + functions.start;
+                let source = &coefficients.as_slice()[start..][..functions.len()];
+                let target = &mut exchanged.as_mut_slice()[start..][..functions.len()];
+                for (factor, terms) in source.iter().zip(exchange.as_slice().chunks_exact(functions.len())) {
+                    for (target, term) in target.iter_mut().zip(terms) {
+                        *target += factor * term;
+                    }
+                }
+            }
+        }
+        exchanged
+    }
+
     /// Returns the blocks in order. Their function ranges cover `0..N` without gaps.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
@@ -234,15 +310,19 @@ fn shell_metric(basis: &AoBasis) -> Matrix {
     let mut metric = Matrix::zeros(n, n);
     for (index, shell) in basis.shells().iter().enumerate() {
         let functions = basis.functions(index);
-        let overlaps = match shell.kind() {
-            ShellKind::Spherical => Matrix::identity(functions.len()),
-            ShellKind::Cartesian => cartesian_overlaps(shell.l()),
-        };
         metric
             .submatrix_mut(functions.start, functions.start, functions.len(), functions.len())
-            .copy_from(overlaps.as_ref());
+            .copy_from(shell_overlaps(shell).as_ref());
     }
     metric
+}
+
+/// Returns the overlaps of the functions of `shell`.
+fn shell_overlaps(shell: &Shell) -> Matrix {
+    match shell.kind() {
+        ShellKind::Spherical => Matrix::identity(shell.n_functions()),
+        ShellKind::Cartesian => cartesian_overlaps(shell.l()),
+    }
 }
 
 /// Returns a matrix with the coefficients of a function in each column.
@@ -508,6 +588,39 @@ mod tests {
             assert_eq!(axial.functions(), real.functions());
             assert_eq!(axial.label().axial_irrep(), real.label().axial_irrep());
             assert_eq!(axial.label().irrep(), real.label().irrep());
+        }
+    }
+
+    #[test]
+    fn test_exchange_pairs() {
+        for (atoms, kind) in [
+            (CO.to_vec(), ShellKind::Spherical),
+            (tilted(&N2), ShellKind::Spherical),
+            (tilted(&N2), ShellKind::Cartesian),
+            (tilted(&CO2), ShellKind::Cartesian),
+        ] {
+            let (molecule, basis) = closed_shell(&atoms, kind);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            // The functions of the partner of each block, by name.
+            let partner = |name: &str| match name.strip_suffix('x') {
+                Some(species) => format!("{species}y"),
+                None => name
+                    .strip_suffix('y')
+                    .map_or(name.to_owned(), |species| format!("{species}x")),
+            };
+            let u = adapted.transform();
+            let columns = adapted.blocks().iter().flat_map(|block| {
+                let name = partner(&block.label().to_string());
+                let other = adapted.blocks().iter().find(|other| other.label().to_string() == name);
+                other.unwrap().functions()
+            });
+            let columns: Vec<usize> = columns.collect();
+            assert!(columns.iter().enumerate().any(|(i, &column)| i != column));
+            let expected = Matrix::from_fn(u.nrows(), u.ncols(), |mu, i| u[(mu, columns[i])]);
+            assert_approx_eq!(abs mat => adapted.exchange_pairs(u), expected, 1e-14, "{atoms:?}, {kind:?}");
+
+            let plain = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+            assert_approx_eq!(abs mat => plain.exchange_pairs(u), u, 1e-14);
         }
     }
 

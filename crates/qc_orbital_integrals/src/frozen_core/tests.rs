@@ -644,6 +644,7 @@ fn test_solution_with_angular_momentum() {
         let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
             panic!("{name} is linear");
         };
+        let real_symmetry = Symmetry::Linear(linear.clone());
         let potentials = CorePotentials::default();
         let [real, axial] = [linear.clone(), linear.with_axial_orbitals()].map(|linear| {
             let symmetry = Symmetry::Linear(linear);
@@ -654,6 +655,23 @@ fn test_solution_with_angular_momentum() {
             (set, arranged)
         });
         assert_eq!((real.0.form, axial.0.form), (OrbitalForm::Real, OrbitalForm::Axial));
+        // They share their integrals, unless they really differ, by more than rounding errors.
+        assert!(axial.1.is_self_conjugate(), "{name}");
+        let changed = |change: &dyn Fn(&mut OrbitalSet, usize)| {
+            let mut set = axial.0.clone();
+            let p = set.irreps.iter().position(|&irrep| irrep > irrep.inverse()).unwrap();
+            change(&mut set, p);
+            set.over_axial_functions(&SymmetryAdaptedBasis::new(&real_symmetry, &basis))
+                .is_self_conjugate()
+        };
+        let scaled = |set: &mut OrbitalSet, p: usize, factor: f64| {
+            let n = basis.n_functions();
+            set.coefficients.as_mut_slice()[p * n..][..n]
+                .iter_mut()
+                .for_each(|x| *x *= factor);
+        };
+        assert!(changed(&|set, p| scaled(set, p, -1.0)) && changed(&|set, p| scaled(set, p, 1.0 + 1e-12)));
+        assert!(!changed(&|set, p| scaled(set, p, 1.0 + 1e-8)) && !changed(&|set, p| set.energies[p] += 1e-8));
         let (real, axial) = (real.1, axial.1);
         assert_eq!((real.form, axial.form), (OrbitalForm::Real, OrbitalForm::Real));
         assert_eq!(axial.irreps, real.irreps, "{name}");

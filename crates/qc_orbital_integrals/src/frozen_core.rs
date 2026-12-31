@@ -57,6 +57,14 @@ const OCCUPIED_LIMIT: f64 = 0.9;
 /// they differ only by rounding errors.
 const PAIR_TOLERANCE: f64 = 1e-6;
 
+/// The largest difference between two orbitals of definite angular momenta `m` and `−m` that are
+/// taken for the same: of the energies in Eₕ, and of the coefficients relative to the largest one.
+///
+/// They come from separate diagonalisations. Where both are equally occupied, as in N2, CO and O2,
+/// they differ by up to 1e-13 in cc-pVDZ and aug-cc-pVTZ, and energies change by less than 1e-14 Eₕ
+/// if they are made equal.
+const EQUAL_PAIR_TOLERANCE: f64 = 1e-10;
+
 /// Which orbitals of the atoms belong to the frozen core. Ghost atoms have none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum CoreSelection {
@@ -394,41 +402,58 @@ impl OrbitalSet {
 
     /// Returns these [orbitals of definite angular momentum](OrbitalForm::Axial), sorted by irrep,
     /// with the coefficients of those with `m < 0` moved to the functions that go as `cos(mφ)`.
+    ///
+    /// If the orbitals of `m` and `−m` are the same up to rounding errors, as in a closed shell,
+    /// both get exactly the same coefficients, so that the set is
+    /// [self-conjugate](Self::is_self_conjugate) and integrals are computed only once for both.
     fn over_cosines(&self, adapted: &SymmetryAdaptedBasis<'_>) -> Self {
-        // For each adapted function the one that differs only in the sign of m.
-        let blocks: BTreeMap<Irrep, usize> = adapted
-            .blocks()
-            .iter()
-            .map(|block| (block.label().axial_irrep(), block.functions().start))
-            .collect();
-        let partners: Vec<usize> = adapted
-            .blocks()
-            .iter()
-            .flat_map(|block| {
-                let start = blocks[&block.label().axial_irrep().inverse()];
-                start..start + block.functions().len()
-            })
-            .collect();
-        let combinations = adapted.inverse_transform() * &self.coefficients;
-        // The whole column is moved, so that elements of another irrep are still found later.
-        let moved = Matrix::from_fn(combinations.nrows(), self.len(), |i, p| combinations[(partners[i], p)]);
-        let moved = adapted.transform() * &moved;
-        let coefficients = Matrix::from_fn(moved.nrows(), self.len(), |mu, p| {
-            // Of an irrep and its inverse, the first one has the positive angular momentum.
-            let is_negative = self.irreps[p] > self.irreps[p].inverse();
-            if is_negative {
-                moved[(mu, p)]
-            } else {
-                self.coefficients[(mu, p)]
-            }
-        });
+        // Of an irrep and its inverse, the first one has the positive angular momentum.
+        let is_negative = |&p: &usize| self.irreps[p] > self.irreps[p].inverse();
+        let negative: Vec<usize> = (0..self.len()).filter(is_negative).collect();
+        // Both functions of each pair are exchanged, so that elements of another irrep are still
+        // found later.
+        let moved = adapted.exchange_pairs(&self.coefficients_of(&negative));
+        let n = moved.nrows();
+        let mut coefficients = self.coefficients.clone();
+        for (column, &p) in negative.iter().enumerate() {
+            coefficients.as_mut_slice()[p * n..][..n].copy_from_slice(&moved.as_slice()[column * n..][..n]);
+        }
         let orbitals = Self {
             coefficients,
             energies: self.energies.clone(),
             irreps: self.irreps.clone(),
             form: OrbitalForm::Real,
+        }
+        .sorted_by_irrep();
+        if orbitals.has_equal_pairs() {
+            orbitals.with_equal_pairs()
+        } else {
+            orbitals
+        }
+    }
+
+    /// Returns whether these [orbitals in tensors](Self#orbitals-in-tensors) have the complex
+    /// conjugate of each orbital up to its sign and rounding errors, at the same place among the
+    /// orbitals of its irrep.
+    fn has_equal_pairs(&self) -> bool {
+        let by_irrep = self.by_irrep();
+        let n = self.coefficients.nrows();
+        let column = |i: usize| &self.coefficients.as_slice()[i * n..][..n];
+        let is_same = |(&i, &j): (&usize, &usize)| {
+            let pairs = || column(i).iter().zip(column(j));
+            let sign = pairs().map(|(x, y)| x * y).sum::<f64>().signum();
+            let largest = column(i).iter().fold(0.0, |largest: f64, x| largest.max(x.abs()));
+            (self.energies[i] - self.energies[j]).abs() <= EQUAL_PAIR_TOLERANCE
+                && pairs().all(|(x, y)| (x - sign * y).abs() <= EQUAL_PAIR_TOLERANCE * largest)
         };
-        orbitals.sorted_by_irrep()
+        by_irrep.iter().all(|(irrep, own)| {
+            let conjugates = by_irrep.get(&irrep.inverse());
+            conjugates.is_some_and(|conjugates| {
+                own.len() == conjugates.len()
+                    // Every pair is compared once.
+                    && (*irrep >= irrep.inverse() || own.iter().zip(conjugates).all(is_same))
+            })
+        })
     }
 
     /// Returns the orbitals with a definite angular momentum that take the place of these
@@ -524,8 +549,9 @@ impl OrbitalSet {
 
     /// Returns the coefficients of the orbitals with the given `indices`, in this order.
     fn coefficients_of(&self, indices: &[usize]) -> Matrix {
-        let coefficients = &self.coefficients;
-        Matrix::from_fn(coefficients.nrows(), indices.len(), |mu, i| coefficients[(mu, indices[i])])
+        let n = self.coefficients.nrows();
+        let columns: Vec<&[f64]> = indices.iter().map(|&i| &self.coefficients.as_slice()[i * n..][..n]).collect();
+        Matrix::from_column_major(n, indices.len(), columns.concat())
     }
 
     /// Returns these orbitals, followed by those of `other`, which must have the same form.
