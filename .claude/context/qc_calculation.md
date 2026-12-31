@@ -1,4 +1,4 @@
-<!-- synced: b9a1d74 -->
+<!-- synced: 991c85b -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -43,7 +43,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - CCSD (M11.5): `convergence` and `diis_history` of `correlation` are `Option`, filled in only for `"ccsd"` and an error with `"mp2"`, so MP2 inputs stay as recorded. `difference` ignores `diis_history` and `max_iterations`.
   `CorrelationSummary` has only the entries of its method; the energy itself is only in `energy.correlation`. `variant` for ROHF only (D41, D54): in the input an error elsewhere, filled in as `"rohf_uccsd"`; missing in inputs recorded before M11.15, which `has_same_result` takes as that default, so old scans continue. Unconverged CCSD: status `not_converged`, no energy, `convergence` is that of the converged SCF, the `error` says which iterations.
-- CCSD(T) (M12.3): `method: "ccsd(t)"` takes the entries of `"ccsd"` except `variant`; `TriplesWithoutRhf` for `uhf` and `rohf`. The part (T) is only in `correlation.triples`: not in `InteractionEnergy` or the summaries of fragments (left to the author); `collect` has it for the total energy.
+- CCSD(T) (M12.3): `method: "ccsd(t)"` takes the entries of `"ccsd"` except `variant`; `TriplesWithoutRhf` for `uhf` and `rohf`. The part (T) is in `correlation.triples`, not in `Energies`, so that it is there once; `FragmentSummary` has the whole `correlation` summary for it, `InteractionEnergy` and `ExtrapolationOutput` have `triples`, extrapolated as `X⁻³` like the correlation energy.
 - The frozen core is computed before the integrals, so that its errors come early and its memory is free again; elements are checked in `resolve`.
 - Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).
@@ -92,7 +92,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Dipole and charges: OH⁻ away from the origin vs. PySCF (1e-8, commutator 1e-10).
 - MP2 through the input vs. PySCF (both spin parts 1e-9, commutator 1e-10): H2O, N2, OH, all electrons and frozen, both separations; fitted; RbHe⁺ with ECP. ROHF with singles: O2 (all, frozen), OH (rotated, fitted); closed-shell H2O gives the RHF values.
 - CCSD through the input vs. PySCF (energy 1e-9, T₁ 1e-8): H2O, OH (UHF, ROHF), frozen in both ways, fitted. ROHF-RCCSD OH, all and rotated core, vs. `rccsd.py`. Default thresholds: ≤ 4.6e-9 Eₕ on He–H2 and H–H2 aug-cc-pVTZ.
-- CCSD(T) through the input vs. PySCF (energy and (T) 1e-9): H2O all, frozen both ways, fitted; N2; interaction of He2 and He–H2. The CCSD part equals `"ccsd"` (1e-14).
+- CCSD(T) through the input vs. PySCF (energy and (T) 1e-9): H2O all, frozen both ways, fitted; N2; interaction of He2, He–H2 and He–He2 with its part (T) (1e-10; the last with a fragment that has (T) itself). The CCSD part equals `"ccsd"` (1e-14).
 - Scans vs. PySCF cc-pVDZ (1e-9) with both starts: H2, He–H2 (RHF), O2, H + H2 (UHF, ROHF); followed scans of H2 and O2 give the same
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.
 - Saved points: a continued scan has bit-identical energies and start points; altered files are errors. The Python library
