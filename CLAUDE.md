@@ -56,7 +56,8 @@ development task.
   imitate the card-based or fixed-column interfaces of older codes.
 - The author decides methods, conventions and non-obvious structure; `roadmap.md` lists them
   with explanations because the author is new to the field. Explain open decisions and ask;
-  recommend if useful, never choose. Which choices Claude may make itself is defined in the
+  recommend if useful, never choose. Ask to revise a decision when new
+  information speaks against it; until the answer it stands. Which choices Claude may make itself is defined in the
   skill ("Decisions belong to the author").
 
 ## Working rules

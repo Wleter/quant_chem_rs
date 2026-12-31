@@ -46,6 +46,15 @@ decisions (`D…`) and features (`F…`) with explanations.
 - Group the decisions a milestone needs and ask them together, rather than one per turn.
 - Record answers in `roadmap.md` (`decided: <choice> (<date>)`) and conventions also in
   `workspace.md`, in the same turn.
+- Decided doesn't mean closed. Ask to revise a decision, or an agreed part of a design, when new
+  information speaks against it: a profile or measurement, an accuracy problem, a reason that no
+  longer holds, a better option found later. Say what was decided and why, what is new (with
+  numbers), what a change would gain and cost, and what you recommend. Without new information
+  don't reopen it.
+  - Raise it when you find it, before building more on the decision. Until the author answers, the
+    decision stands: go on only with work that doesn't depend on it, and never deviate silently.
+  - After a revision, update the entry with the new choice, its date and the reason, and move the
+    replaced choice to `roadmap_archive.md`.
 
 Where the line is:
 - **Decide yourself, and mention it in the summary:** choices that follow from the project
