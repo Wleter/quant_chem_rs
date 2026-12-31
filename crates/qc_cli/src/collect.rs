@@ -1,4 +1,5 @@
-//! The `collect` command: tables of the energies and dipole moments of a scan.
+//! The `collect` command: tables of the energies, interaction energies and dipole moments of a
+//! scan.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -58,7 +59,7 @@ pub(crate) struct CollectOptions {
 /// Lengths are in bohr and angles in degrees.
 #[derive(Debug, Serialize, JsonSchema)]
 pub(crate) struct Surface {
-    /// The unit of `energy` and `correlation_energy`.
+    /// The unit of all energies.
     energy_unit: String,
     /// The variables with their values, in the order of the dimensions of `energy`.
     axes: Vec<Axis>,
@@ -72,6 +73,16 @@ pub(crate) struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
     correlation_energy: Option<Value>,
+    /// The interaction energies of the fragments, as an array like `energy`; absent if no point has
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<Value>")]
+    interaction_energy: Option<Value>,
+    /// The part of the correlation energies in `interaction_energy`, as an array like `energy`;
+    /// absent if no point has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<Value>")]
+    interaction_correlation_energy: Option<Value>,
     /// The T₁ diagnostics of CCSD, as an array like `energy`; absent if no point has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
@@ -154,6 +165,8 @@ struct PointResult {
     /// The total energy, with the correlation energy if there is one.
     energy: Option<f64>,
     correlation_energy: Option<f64>,
+    interaction_energy: Option<f64>,
+    interaction_correlation_energy: Option<f64>,
     t1_diagnostic: Option<f64>,
     dipole: Option<[f64; 3]>,
     n_iterations: Option<usize>,
@@ -162,9 +175,9 @@ struct PointResult {
 /// Writes the tables of the scan in the directory `path`, replacing earlier ones.
 ///
 /// If the grid has every combination of the values of its variables, `surface.json` has the
-/// energies and dipole moments as arrays. The table for other programs is `surface.csv`, the
-/// energies with one variable across the columns, or `points.csv`, with one point per row and the
-/// dipole moments as well. The first is written if a variable for the
+/// energies, interaction energies and dipole moments as arrays. The table for other programs is
+/// `surface.csv`, the total energies with one variable across the columns, or `points.csv`, with
+/// one point per row and everything else as well. The first is written if a variable for the
 /// columns is chosen or the grid has several with `theta` among them, unless a flat table is asked
 /// for or the grid lacks combinations.
 ///
@@ -234,11 +247,14 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
             status: PointStatus::Missing,
             energy: None,
             correlation_energy: None,
+            interaction_energy: None,
+            interaction_correlation_energy: None,
             t1_diagnostic: None,
             dipole: None,
             n_iterations: None,
         });
     };
+    let interaction = output.interaction.and_then(|interaction| interaction.energy);
     Ok(PointResult {
         status: match output.status {
             Status::Converged => PointStatus::Converged,
@@ -247,6 +263,8 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
         },
         energy: output.energy.as_ref().map(|energy| energy.total),
         correlation_energy: output.energy.and_then(|energy| energy.correlation),
+        interaction_energy: interaction.as_ref().map(|energy| energy.total),
+        interaction_correlation_energy: interaction.and_then(|energy| energy.correlation),
         t1_diagnostic: output.correlation.and_then(|correlation| correlation.t1_diagnostic),
         dipole: output.dipole,
         n_iterations: output.convergence.map(|convergence| convergence.n_iterations),
@@ -298,6 +316,7 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
         }
         nested(&values, &lengths)
     };
+    let optional = |quantity: Property| has_any(results, quantity).then(|| array(&quantity));
     let component = |k: usize| array(&|result| result.dipole.map(|dipole| dipole[k]));
 
     let axes = order.iter().map(|&variable| {
@@ -318,8 +337,10 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
         energy_unit: ENERGY_UNIT.to_owned(),
         axes: axes.collect(),
         energy: array(&|result| result.energy),
-        correlation_energy: has_correlation(results).then(|| array(&|result| result.correlation_energy)),
-        t1_diagnostic: has_t1_diagnostic(results).then(|| array(&|result| result.t1_diagnostic)),
+        correlation_energy: optional(|result| result.correlation_energy),
+        interaction_energy: optional(|result| result.interaction_energy),
+        interaction_correlation_energy: optional(|result| result.interaction_correlation_energy),
+        t1_diagnostic: optional(|result| result.t1_diagnostic),
         dipole: has_dipoles(results).then(|| DipoleSurface {
             unit: DIPOLE_UNIT.to_owned(),
             x: component(0),
@@ -344,12 +365,11 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
 const ENERGY_UNIT: &str = "Hartree";
 const DIPOLE_UNIT: &str = "e bohr";
 
-fn has_correlation(results: &[PointResult]) -> bool {
-    results.iter().any(|result| result.correlation_energy.is_some())
-}
+/// A number that only some calculations have.
+type Property = fn(&PointResult) -> Option<f64>;
 
-fn has_t1_diagnostic(results: &[PointResult]) -> bool {
-    results.iter().any(|result| result.t1_diagnostic.is_some())
+fn has_any(results: &[PointResult], property: Property) -> bool {
+    results.iter().any(|result| property(result).is_some())
 }
 
 fn has_dipoles(results: &[PointResult]) -> bool {
@@ -403,7 +423,8 @@ impl Surface {
 }
 
 /// Returns the table with one row per point: number, status, variables, weights, energy, iterations
-/// and, if any point has them, the correlation energy, the T₁ diagnostic and the dipole moment.
+/// and, if any point has them, the correlation energy, the interaction energy with its part of the
+/// correlation energies, the T₁ diagnostic and the dipole moment.
 fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     let variables = grid.variables();
     let weighted: Vec<usize> = (0..variables.len())
@@ -418,13 +439,17 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
         let _ = write!(text, ",weight {}", variables[variable].name);
     }
     let _ = write!(text, ",{},iterations", with_unit("energy", Some(ENERGY_UNIT)));
-    let has_correlation = has_correlation(results);
-    if has_correlation {
-        let _ = write!(text, ",{}", with_unit("correlation energy", Some(ENERGY_UNIT)));
-    }
-    let has_t1_diagnostic = has_t1_diagnostic(results);
-    if has_t1_diagnostic {
-        text.push_str(",T1 diagnostic");
+    let mut properties: Vec<(&str, Option<&str>, Property)> = vec![
+        ("correlation energy", Some(ENERGY_UNIT), |result| result.correlation_energy),
+        ("interaction energy", Some(ENERGY_UNIT), |result| result.interaction_energy),
+        ("interaction correlation energy", Some(ENERGY_UNIT), |result| {
+            result.interaction_correlation_energy
+        }),
+        ("T1 diagnostic", None, |result| result.t1_diagnostic),
+    ];
+    properties.retain(|&(_, _, property)| has_any(results, property));
+    for &(name, unit, _) in &properties {
+        let _ = write!(text, ",{}", with_unit(name, unit));
     }
     let has_dipoles = has_dipoles(results);
     if has_dipoles {
@@ -445,11 +470,8 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
         }
         let n_iterations = result.n_iterations.map_or(String::new(), |n| n.to_string());
         let _ = write!(text, ",{},{n_iterations}", cell(result.energy));
-        if has_correlation {
-            let _ = write!(text, ",{}", cell(result.correlation_energy));
-        }
-        if has_t1_diagnostic {
-            let _ = write!(text, ",{}", cell(result.t1_diagnostic));
+        for (_, _, property) in &properties {
+            let _ = write!(text, ",{}", cell(property(result)));
         }
         if has_dipoles {
             for k in 0..3 {
@@ -509,7 +531,7 @@ mod tests {
     }
 
     /// Results with the energies −1, −2, … in the order of the points, but none at `missing`, and
-    /// without correlation energies or dipole moments.
+    /// without anything else.
     fn results(grid: &Grid, missing: usize) -> Vec<PointResult> {
         (0..grid.points().len())
             .map(|index| PointResult {
@@ -520,6 +542,8 @@ mod tests {
                 },
                 energy: (index != missing).then_some(-(index as f64) - 1.0),
                 correlation_energy: None,
+                interaction_energy: None,
+                interaction_correlation_energy: None,
                 t1_diagnostic: None,
                 dipole: None,
                 n_iterations: Some(7),
@@ -615,6 +639,36 @@ mod tests {
         );
         assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,-0.375");
         assert_eq!(lines[4], "4,failed,45,0.5,3,,7,");
+    }
+
+    #[test]
+    fn test_interaction_energies() {
+        // An eighth and 1/64 of the energy; point 4 has no result.
+        let grid = three_variables();
+        let mut results = results(&grid, 3);
+        for result in &mut results {
+            result.interaction_energy = result.energy.map(|energy| energy / 8.0);
+            result.interaction_correlation_energy = result.energy.map(|energy| energy / 64.0);
+        }
+        let surface = serde_json::to_value(surface(&grid, &results, Some(0)).unwrap()).unwrap();
+        assert_eq!(
+            surface["interaction_energy"],
+            json!([[[-0.25, null, -0.75], [-0.125, -0.375, -0.625]]])
+        );
+        assert_eq!(
+            surface["interaction_correlation_energy"],
+            json!([[[-0.03125, null, -0.09375], [-0.015625, -0.046875, -0.078125]]])
+        );
+
+        let flat = flat_csv(&grid, &results);
+        let lines: Vec<&str> = flat.lines().collect();
+        assert_eq!(
+            lines[0],
+            "point,status,theta [deg],x,R [bohr],energy [Hartree],iterations,interaction energy [Hartree],\
+             interaction correlation energy [Hartree]"
+        );
+        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,-0.375,-0.046875");
+        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,,");
     }
 
     #[test]

@@ -103,12 +103,12 @@ enum Command {
         #[arg(long)]
         retry_failed: bool,
     },
-    /// Write the total energies and dipole moments of a scan as tables.
+    /// Write the total energies, interaction energies and dipole moments of a scan as tables.
     ///
-    /// On a grid with every combination of its values, surface.json has the energies and the
-    /// components of the dipole moments as arrays with one dimension per variable, and surface.csv
-    /// has the energies with one variable across the columns. Otherwise, and for a single variable,
-    /// points.csv has one row per point, with both. Tables that exist are replaced.
+    /// On a grid with every combination of its values, surface.json has all of them as arrays
+    /// with one dimension per variable, and surface.csv has the total energies with one variable
+    /// across the columns. Otherwise, and for a single variable,
+    /// points.csv has one row per point, with all of them. Tables that exist are replaced.
     Collect {
         /// The directory of the scan.
         directory: PathBuf,
@@ -119,7 +119,8 @@ enum Command {
         /// others].
         #[arg(long)]
         columns: Option<String>,
-        /// Write points.csv, with dipole moments, status and iterations, in place of surface.csv.
+        /// Write points.csv, with interaction energies, dipole moments, status and iterations, in
+        /// place of surface.csv.
         #[arg(long, conflicts_with = "columns")]
         flat: bool,
     },

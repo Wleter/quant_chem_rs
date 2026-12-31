@@ -26,6 +26,14 @@
     },
   },
 
+  // The interaction energy of Rb+ and He, each with the basis functions of both (counterpoise correction).
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 1, multiplicity: 1 },
+      { atoms: [2], charge: 0, multiplicity: 1 },
+    ],
+  },
+
   // From the Basis Set Exchange; the path is relative to this file.
   basis: { file: "../basis_files/def2-qzvppd_he_rb.json" },
 

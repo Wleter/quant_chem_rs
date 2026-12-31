@@ -1,9 +1,11 @@
 //! Files with what other points of a scan can start from.
 
+use std::collections::BTreeMap;
 use std::io::{
     self,
     Write,
 };
+use std::iter;
 
 use qc_matrix::Matrix;
 use qc_scf::Density;
@@ -25,6 +27,10 @@ use crate::run::Solution;
 /// `density_beta` is `P^β` of the spin-down electrons, absent for closed-shell methods, where it
 /// equals `P^α`. The metadata are the `number` of the point (from 1) and its `occupation`, JSON
 /// text in the form of `scf.occupation` in the input.
+///
+/// With an `interaction`, the densities of the fragments follow, named with their numbers as in
+/// `fragment_1_density_alpha`, and `fragment_occupations` in the metadata is JSON text with the
+/// array of their occupations.
 #[derive(Clone, Debug)]
 pub struct SavedPoint {
     pub(super) index: usize,
@@ -50,10 +56,9 @@ pub enum SavedPointError {
 struct Header {
     #[serde(rename = "__metadata__")]
     metadata: Metadata,
-    density_alpha: Tensor,
-    /// Present if the occupation is given for each spin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    density_beta: Option<Tensor>,
+    /// The density matrices by name.
+    #[serde(flatten)]
+    densities: BTreeMap<String, Tensor>,
 }
 
 /// The format allows only text as values.
@@ -61,6 +66,18 @@ struct Header {
 struct Metadata {
     number: String,
     occupation: String,
+    /// Present if there are fragments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fragment_occupations: Option<String>,
+}
+
+/// Returns the names of the tensors with the densities of the spins: of the molecule for `position`
+/// 0, otherwise of the fragment with this number.
+fn density_names(position: usize) -> [String; 2] {
+    ["density_alpha", "density_beta"].map(|name| match position {
+        0 => name.to_owned(),
+        number => format!("fragment_{number}_{name}"),
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -121,28 +138,40 @@ impl SavedPoint {
     /// Returns the error of `writer`.
     pub fn write(&self, mut writer: impl Write) -> io::Result<()> {
         // The matrices are symmetric, so their order of storage doesn't matter.
-        let Solution { density, occupation } = &self.solution;
-        let alpha = density.alpha();
-        let beta = match occupation {
-            OccupationPerSymmetry::ClosedShell(_) => None,
-            OccupationPerSymmetry::PerSpin(_) => Some(density.beta()),
-        };
-        let density_alpha = Tensor::new(alpha, 0);
-        let [_, alpha_end] = density_alpha.data_offsets;
+        let fragments = &self.solution.fragments;
+        let mut matrices = Vec::new();
+        let mut densities = BTreeMap::new();
+        let mut end = 0;
+        for (position, solution) in iter::once(&self.solution).chain(fragments).enumerate() {
+            let beta = match solution.occupation {
+                OccupationPerSymmetry::ClosedShell(_) => None,
+                OccupationPerSymmetry::PerSpin(_) => Some(solution.density.beta()),
+            };
+            let spins = [Some(solution.density.alpha()), beta];
+            for (name, matrix) in density_names(position).into_iter().zip(spins.into_iter().flatten()) {
+                let tensor = Tensor::new(matrix, end);
+                [_, end] = tensor.data_offsets;
+                densities.insert(name, tensor);
+                matrices.push(matrix);
+            }
+        }
+        let occupations: Vec<_> = fragments.iter().map(|fragment| &fragment.occupation).collect();
         let header = Header {
             metadata: Metadata {
                 number: (self.index + 1).to_string(),
-                occupation: serde_json::to_string(occupation)?,
+                occupation: serde_json::to_string(&self.solution.occupation)?,
+                fragment_occupations: (!occupations.is_empty())
+                    .then(|| serde_json::to_string(&occupations))
+                    .transpose()?,
             },
-            density_alpha,
-            density_beta: beta.map(|beta| Tensor::new(beta, alpha_end)),
+            densities,
         };
         let mut header = serde_json::to_vec(&header)?;
         // Spaces at the end align the numbers.
         header.resize(header.len().next_multiple_of(F64_SIZE), b' ');
         writer.write_all(&(header.len() as u64).to_le_bytes())?;
         writer.write_all(&header)?;
-        for x in [Some(alpha), beta].into_iter().flatten().flat_map(Matrix::as_slice) {
+        for x in matrices.into_iter().flat_map(Matrix::as_slice) {
             writer.write_all(&x.to_le_bytes())?;
         }
         writer.flush()
@@ -159,11 +188,7 @@ impl SavedPoint {
         let (length, rest) = bytes.split_first_chunk::<LENGTH_SIZE>().ok_or(TRUNCATED)?;
         let length = usize::try_from(u64::from_le_bytes(*length)).map_err(|_| TRUNCATED)?;
         let (header, data) = rest.split_at_checked(length).ok_or(TRUNCATED)?;
-        let Header {
-            metadata,
-            density_alpha,
-            density_beta,
-        } = serde_json::from_slice(header)?;
+        let Header { metadata, mut densities } = serde_json::from_slice(header)?;
 
         let index = metadata
             .number
@@ -171,25 +196,51 @@ impl SavedPoint {
             .ok()
             .and_then(|number| number.checked_sub(1))
             .ok_or(SavedPointError::Format("the number of the point is invalid"))?;
-        let occupation: OccupationPerSymmetry = serde_json::from_str(&metadata.occupation)?;
-        let (alpha, alpha_end) = density_alpha.read(data, 0)?;
-        let (density, end) = match (&occupation, density_beta) {
-            (OccupationPerSymmetry::ClosedShell(_), None) => (Density::from_closed_shell_alpha(alpha), alpha_end),
-            (OccupationPerSymmetry::PerSpin(_), Some(density_beta)) => {
-                let (beta, end) = density_beta.read(data, alpha_end)?;
-                if beta.nrows() != alpha.nrows() {
-                    return Err(SavedPointError::Format("the densities of the spins have different sizes"));
+        let mut occupations: Vec<OccupationPerSymmetry> = vec![serde_json::from_str(&metadata.occupation)?];
+        if let Some(fragments) = &metadata.fragment_occupations {
+            occupations.extend(serde_json::from_str::<Vec<_>>(fragments)?);
+        }
+
+        let mut solutions = Vec::with_capacity(occupations.len());
+        let mut start = 0;
+        for (position, occupation) in occupations.into_iter().enumerate() {
+            let mut read = |name: &str| {
+                let tensor = densities
+                    .remove(name)
+                    .ok_or(SavedPointError::Format("a density is missing"))?;
+                let (matrix, end) = tensor.read(data, start)?;
+                start = end;
+                Ok::<_, SavedPointError>(matrix)
+            };
+            let [alpha, beta] = density_names(position);
+            let alpha = read(&alpha)?;
+            let density = match &occupation {
+                OccupationPerSymmetry::ClosedShell(_) => Density::from_closed_shell_alpha(alpha),
+                OccupationPerSymmetry::PerSpin(_) => {
+                    let beta = read(&beta)?;
+                    if beta.nrows() != alpha.nrows() {
+                        return Err(SavedPointError::Format("the densities of the spins have different sizes"));
+                    }
+                    Density::from_alpha_beta(alpha, beta)
                 }
-                (Density::from_alpha_beta(alpha, beta), end)
-            }
-            _ => return Err(SavedPointError::Format("the densities don't fit the form of the occupation")),
-        };
-        if end != data.len() {
+            };
+            solutions.push(Solution {
+                density,
+                occupation,
+                fragments: Vec::new(),
+            });
+        }
+        if !densities.is_empty() {
+            return Err(SavedPointError::Format("there are more densities than occupations"));
+        }
+        if start != data.len() {
             return Err(SavedPointError::Format("the file is longer than its densities"));
         }
+        let fragments = solutions.split_off(1);
+        let whole = solutions.pop().expect("the molecule comes first");
         Ok(Self {
             index,
-            solution: Solution { density, occupation },
+            solution: Solution { fragments, ..whole },
         })
     }
 }
@@ -212,6 +263,7 @@ mod tests {
                 occupation: OccupationPerSymmetry::ClosedShell(
                     [("σg", 3), ("a′", 1)].map(|(s, n)| (s.to_owned(), n)).into(),
                 ),
+                fragments: Vec::new(),
             },
         }
     }
@@ -230,8 +282,22 @@ mod tests {
                     alpha: counts(&[("σg", 1)]),
                     beta: counts(&[]),
                 }),
+                fragments: Vec::new(),
             },
         }
+    }
+
+    /// The `unrestricted_point` with two fragments, whose densities are its own with the spins
+    /// exchanged, and its own.
+    fn point_with_fragments() -> SavedPoint {
+        let mut point = unrestricted_point();
+        let whole = point.solution.clone();
+        let exchanged = Solution {
+            density: Density::from_alpha_beta(whole.density.beta().clone(), whole.density.alpha().clone()),
+            ..whole.clone()
+        };
+        point.solution.fragments = vec![exchanged, whole];
+        point
     }
 
     fn written(point: &SavedPoint) -> Vec<u8> {
@@ -242,12 +308,17 @@ mod tests {
 
     #[test]
     fn test_read_inverts_write() {
-        for (point, last_matrix) in [(point(), 0.1f64), (unrestricted_point(), 0.7)] {
+        for (point, last_matrix) in [(point(), 0.1f64), (unrestricted_point(), 0.7), (point_with_fragments(), 0.7)] {
             let bytes = written(&point);
             let read = SavedPoint::read(&bytes).unwrap();
             assert_eq!(read.index(), 6);
             assert_eq!(read.solution.density, point.solution.density);
             assert_eq!(read.solution.occupation, point.solution.occupation);
+            assert_eq!(read.solution.fragments.len(), point.solution.fragments.len());
+            for (read, fragment) in read.solution.fragments.iter().zip(&point.solution.fragments) {
+                assert_eq!(read.density, fragment.density);
+                assert_eq!(read.occupation, fragment.occupation);
+            }
             // The numbers are at the end, aligned.
             assert_eq!(bytes.len() % 8, 0);
             assert_eq!(bytes[bytes.len() - 32..][..8], last_matrix.to_le_bytes());
@@ -256,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_invalid_files() {
-        for point in [point(), unrestricted_point()] {
+        for point in [point(), unrestricted_point(), point_with_fragments()] {
             let bytes = written(&point);
             for length in [0, 7, 8, 40, bytes.len() - 32, bytes.len() - 1] {
                 assert!(SavedPoint::read(&bytes[..length]).is_err(), "{length} bytes");
@@ -288,6 +359,13 @@ mod tests {
             ("[32,64]", "[00,32]"),
         ] {
             assert!(replaced_in(&unrestricted_point(), from, to).is_err(), "{from} to {to}");
+        }
+        // Densities of fragments without their occupations, or under another number.
+        for (from, to) in [
+            ("fragment_occupations", "fragment_occupationz"),
+            ("fragment_2_density_beta", "fragment_3_density_beta"),
+        ] {
+            assert!(replaced_in(&point_with_fragments(), from, to).is_err(), "{from} to {to}");
         }
     }
 }

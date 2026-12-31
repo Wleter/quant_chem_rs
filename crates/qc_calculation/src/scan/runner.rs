@@ -14,6 +14,7 @@ use crate::{
     MethodInput,
     OccupationPerSymmetry,
     ProgramInfo,
+    ResolvedInput,
     RunInfo,
     ScanOccupation,
     ScanStart,
@@ -58,25 +59,13 @@ impl<'a> ScanRunner<'a> {
     /// # Errors
     ///
     /// Returns [`SavedPointError::OtherScan`] if the scan has no such point, its basis another
-    /// number of functions, or only one of the two has an occupation for each spin. A point doesn't
+    /// number of functions, the molecule another number of fragments, or only one of the two has an
+    /// occupation for each spin. A point doesn't
     /// tell which method for open shells it is from; compare the inputs of the scans for that
     /// ([`CalculationInput::difference`](crate::CalculationInput::difference)).
     pub fn start_from(&mut self, saved: SavedPoint) -> Result<(), SavedPointError> {
         let SavedPoint { index, solution } = saved;
-        let same_occupation_form = matches!(
-            (&self.scan.input().method, &solution.occupation),
-            (MethodInput::Rhf { .. }, OccupationPerSymmetry::ClosedShell(_))
-                | (
-                    MethodInput::Uhf { .. } | MethodInput::Rohf { .. },
-                    OccupationPerSymmetry::PerSpin(_)
-                )
-        );
-        let fits = same_occupation_form
-            && index < self.scan.n_points()
-            && self
-                .scan
-                .point(index)
-                .is_ok_and(|point| point.ao_basis().n_functions() == solution.density.alpha().nrows());
+        let fits = index < self.scan.n_points() && self.scan.point(index).is_ok_and(|point| fits(&solution, &point));
         if !fits {
             return Err(SavedPointError::OtherScan);
         }
@@ -105,8 +94,7 @@ impl<'a> ScanRunner<'a> {
 
         let start = self.converged.as_ref().map(|converged| converged.start_for(&atoms).0);
         if let (ScanOccupation::PreviousPoint, Some(start)) = (self.scan.occupation, start) {
-            let has_form = input.method.set_occupation(Some(start.solution.occupation.clone()));
-            assert!(has_form, "all points of a scan have the same method");
+            input.keep_occupation(&start.solution);
         }
 
         let number = index + 1;
@@ -120,7 +108,7 @@ impl<'a> ScanRunner<'a> {
         let (mut output, solution) = match self.scan.resolve_point(input.clone()) {
             Ok(mut calculation) => {
                 if let Some(start) = start {
-                    calculation.start_from(start.solution.density.clone());
+                    calculation.start_from(&start.solution);
                 }
                 calculation.run_to_solution(program, run)
             }
@@ -156,6 +144,28 @@ impl<'a> ScanRunner<'a> {
             },
         });
     }
+}
+
+/// Returns whether `solution` has the form of one of `calculation`: the number of basis functions,
+/// spins given together or separately, and these for each fragment.
+fn fits(solution: &Solution, calculation: &ResolvedInput) -> bool {
+    let has_same_occupation_form = matches!(
+        (&calculation.input().method, &solution.occupation),
+        (MethodInput::Rhf { .. }, OccupationPerSymmetry::ClosedShell(_))
+            | (
+                MethodInput::Uhf { .. } | MethodInput::Rohf { .. },
+                OccupationPerSymmetry::PerSpin(_)
+            )
+    );
+    let fragments = calculation.fragments();
+    has_same_occupation_form
+        && solution.density.alpha().nrows() == calculation.ao_basis().n_functions()
+        && solution.fragments.len() == fragments.len()
+        && solution
+            .fragments
+            .iter()
+            .zip(fragments)
+            .all(|(solution, fragment)| fits(solution, &fragment.calculation))
 }
 
 /// A point whose calculation converged.

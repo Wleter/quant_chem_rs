@@ -10,8 +10,7 @@
 # # RbHe+ curve
 #
 # Restricted Hartree-Fock in def2-QZVPPD with an effective core potential for Rb, from
-# `rbhe_cation_scan.json5`, `rbhe_cation_ghost_he.json5` and `rbhe_cation_ghost_rb.json5` in
-# `example_inputs/`. `README.md` says how to compute the data.
+# `rbhe_cation_scan.json5` in `example_inputs/`. `README.md` says how to compute the data.
 #
 # The interaction energy `V` is the energy of RbHe+ minus those of Rb+ and He, each with the basis functions
 # of the other atom as a ghost (counterpoise correction). Without the ghosts, He in the molecule would gain
@@ -41,8 +40,9 @@ FIT_FROM = 12.0  # bohr
 
 set_plot_style()
 
-rbhe, rb, he = (read_surface(f"rbhe_cation_{name}") for name in ("scan", "ghost_he", "ghost_rb"))
-interaction = rbhe.energy - rb.energy - he.energy
+rbhe = read_surface("rbhe_cation_scan")
+interaction = rbhe.interaction_energy
+assert interaction is not None, "compute the scan with the `interaction` in its input"
 found = np.isfinite(interaction)
 distance, interaction = rbhe.axes["R"][found], interaction[found]
 

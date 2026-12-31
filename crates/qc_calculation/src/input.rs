@@ -36,7 +36,6 @@ use qc_scf::input::{
     StabilityInput,
 };
 use qc_scf::{
-    Density,
     Guess,
     ScfSettings,
 };
@@ -70,6 +69,7 @@ use crate::interaction::{
     Fragment,
     equalize,
 };
+use crate::run::Solution;
 use crate::{
     CorrelationInput,
     CorrelationInputError,
@@ -293,6 +293,19 @@ pub enum MethodInput {
         #[serde(default)]
         scf: ScfInput<SpinOccupationInput>,
     },
+}
+
+impl CalculationInput {
+    /// Makes the molecule and its fragments occupy as many orbitals per symmetry species as in
+    /// `solution`, one of the same method and fragments.
+    pub(crate) fn keep_occupation(&mut self, solution: &Solution) {
+        let has_form = self.method.set_occupation(Some(solution.occupation.clone()));
+        assert!(has_form, "the solution is one of the same method");
+        let fragments = self.interaction.iter_mut().flat_map(|interaction| &mut interaction.fragments);
+        for (fragment, solution) in fragments.zip(&solution.fragments) {
+            fragment.occupation = Some(solution.occupation.clone());
+        }
+    }
 }
 
 impl MethodInput {
@@ -671,9 +684,14 @@ impl ResolvedInput {
         })
     }
 
-    /// Makes the SCF iterations start from `density`, one in the same basis functions at other
-    /// positions, whatever guess the input has.
-    pub(crate) fn start_from(&mut self, density: Density) {
+    /// Makes the SCF iterations start from the density of `solution`, one in the same basis
+    /// functions at other positions, whatever guess the input has, and those of the fragments from
+    /// their own.
+    pub(crate) fn start_from(&mut self, solution: &Solution) {
+        for (fragment, solution) in self.fragments.iter_mut().zip(&solution.fragments) {
+            fragment.calculation.start_from(solution);
+        }
+        let density = solution.density.clone();
         match &mut self.method {
             Method::Rhf { settings, .. } => settings.guess = Guess::Density(density),
             Method::Uhf { settings, .. } | Method::Rohf { settings, .. } => settings.guess = Guess::Density(density),

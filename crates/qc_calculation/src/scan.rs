@@ -212,6 +212,7 @@ mod tests {
     };
     use crate::{
         CalculationOutput,
+        FragmentSummary,
         MethodInput,
         OccupationPerSymmetry,
         ResolvedCalculation,
@@ -229,9 +230,11 @@ mod tests {
 
     /// The `input` for UHF with `multiplicity`.
     fn uhf_input(scan: &str, multiplicity: u32, basis: &str, extra: &str) -> String {
-        input(scan, basis, extra)
-            .replace("'rhf'", "'uhf'")
-            .replace("multiplicity: 1", &format!("multiplicity: {multiplicity}"))
+        input(scan, basis, extra).replace("'rhf'", "'uhf'").replacen(
+            "multiplicity: 1",
+            &format!("multiplicity: {multiplicity}"),
+            1,
+        )
     }
 
     /// The `input` for ROHF with `multiplicity`.
@@ -427,6 +430,7 @@ mod tests {
                 let (output, _) = runner.run_point(index);
                 assert_eq!(output.point, expected.point, "{n_saved} saved");
                 assert_eq!(output.energy, expected.energy, "{n_saved} saved, point {index}");
+                assert_eq!(output.interaction, expected.interaction, "{n_saved} saved, point {index}");
                 assert_eq!(output.input, expected.input, "{n_saved} saved, point {index}");
             }
         }
@@ -442,17 +446,58 @@ mod tests {
         check_continued(&uhf_input(&h_h2, 2, "cc-pvdz_h_he", ""));
         check_continued(&rohf_input(&h_h2, 2, "cc-pvdz_h_he", ""));
 
-        // Scans with fewer basis functions, with fewer points, and with another method.
+        // The fragments start from the files as well, and keep their occupations.
+        let interaction = "interaction: { fragments: [
+            { atoms: [1], charge: 0, multiplicity: 2 }, { atoms: [2, 3], charge: 0, multiplicity: 1 } ] }";
+        check_continued(&uhf_input(&h_h2, 2, "cc-pvdz_h_he", interaction));
+
+        // Scans with fewer basis functions, with fewer points, with another method and with
+        // fragments.
+        let fragments = "interaction: { fragments: [
+            { atoms: [1], charge: 0, multiplicity: 1 }, { atoms: [2, 3], charge: 0, multiplicity: 1 } ] }";
         for other in [
             input(&diatomic("H", "[1, 2, 3, 4, 5, 6]"), "cc-pvdz_h_he", ""),
             input(&atom_h2("He", 1.4, "[0]", "[4]"), "cc-pvdz_h_he", ""),
             he_h2.replace("'rhf'", "'uhf'"),
             he_h2.replace("'rhf'", "'rohf'"),
+            input(&atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]"), "cc-pvdz_h_he", fragments),
         ] {
             let other = resolve(&other).unwrap();
             let saved = SavedPoint::read(&files[5]).unwrap();
             let error = other.runner(program(), run_info()).start_from(saved).unwrap_err();
             assert!(matches!(error, SavedPointError::OtherScan), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn test_fragments_start_from_previous_point() {
+        let interaction = "interaction: { fragments: [
+            { atoms: [1], charge: 0, multiplicity: 1 }, { atoms: [2, 3], charge: 0, multiplicity: 1 } ] }";
+        let run_from = |start: &str, occupation: &str| {
+            let scan = atom_h2("He", 1.4, "[30]", "[5, 5.2]");
+            let scan = format!("{scan}, start: '{start}', occupation: '{occupation}'");
+            run(&input(&scan, "cc-pvdz_h_he", interaction))
+        };
+        let fragments = |output: &CalculationOutput| output.interaction.clone().unwrap().fragments;
+        let independent = run_from("independent", "lowest");
+        for occupation in ["lowest", "previous_point"] {
+            let continued = run_from("previous_point", occupation);
+            assert_eq!(fragments(&continued[0]), fragments(&independent[0]));
+            // The same energies in fewer iterations.
+            for (continued, independent) in fragments(&continued[1]).iter().zip(fragments(&independent[1])) {
+                let n_iterations = |fragment: &FragmentSummary| fragment.convergence.as_ref().unwrap().n_iterations;
+                assert!(n_iterations(continued) < n_iterations(&independent), "{occupation}");
+                let [energy, expected] = [continued, &independent].map(|fragment| fragment.energy.as_ref().unwrap().total);
+                assert_approx_eq!(abs => energy, expected, 1e-10, "{occupation}");
+            }
+            // The recorded input says which orbitals the fragments occupy.
+            let recorded = &continued[1].input.as_ref().unwrap().interaction.as_ref().unwrap().fragments;
+            let expected = OccupationPerSymmetry::ClosedShell(BTreeMap::from([("a′".to_owned(), 1)]));
+            let expected = (occupation == "previous_point").then_some(expected);
+            assert!(
+                recorded.iter().all(|fragment| fragment.occupation == expected),
+                "{recorded:?}"
+            );
         }
     }
 

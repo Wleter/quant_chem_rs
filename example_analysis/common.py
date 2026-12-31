@@ -32,6 +32,8 @@ class Surface:
     """Total energies in hartree, NaN at points without one."""
     correlation_energy: np.ndarray | None
     """The correlation energies that `energy` includes, or None if the scan was computed without them."""
+    interaction_energy: np.ndarray | None
+    """The interaction energies of the fragments in hartree, or None if the scan was computed without them."""
     t1_diagnostic: np.ndarray | None
     """The T₁ diagnostics of CCSD, or None for other methods."""
     dipole: np.ndarray | None
@@ -49,11 +51,13 @@ def read_surface(name: str) -> Surface:
         print(f"{name}: no energy at {point['variables']} ({point['status']})")
     correlation_energy, t1_diagnostic = data.get("correlation_energy"), data.get("t1_diagnostic")
     dipole = data.get("dipole")
+    interaction_energy = data.get("interaction_energy")
     return Surface(
         axes={axis["name"]: np.array(axis["values"]) for axis in data["axes"]},
         weights={axis["name"]: np.array(axis["weights"], dtype=float) for axis in data["axes"] if "weights" in axis},
         energy=np.array(data["energy"], dtype=float),
         correlation_energy=None if correlation_energy is None else np.array(correlation_energy, dtype=float),
+        interaction_energy=None if interaction_energy is None else np.array(interaction_energy, dtype=float),
         t1_diagnostic=None if t1_diagnostic is None else np.array(t1_diagnostic, dtype=float),
         dipole=None
         if dipole is None

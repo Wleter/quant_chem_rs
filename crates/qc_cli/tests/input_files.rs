@@ -37,6 +37,10 @@ struct ReferencePoint {
     s_squared: Option<f64>,
     /// Correlation energy in hartree, which `energy` includes.
     correlation_energy: Option<f64>,
+    /// Interaction energy with the counterpoise correction in hartree.
+    interaction_energy: Option<f64>,
+    /// The part of the correlation energies in it.
+    interaction_correlation_energy: Option<f64>,
     /// T₁ diagnostic of CCSD.
     t1_diagnostic: Option<f64>,
 }
@@ -56,6 +60,8 @@ struct Surface {
     axes: Vec<Axis>,
     energy: Value,
     correlation_energy: Option<Value>,
+    interaction_energy: Option<Value>,
+    interaction_correlation_energy: Option<Value>,
     t1_diagnostic: Option<Value>,
     dipole: Dipole,
 }
@@ -119,10 +125,16 @@ fn compare_scan_with_pyscf(name: &str, dipole_sign: DipoleSign) {
     for (index, point) in reference.points.iter().enumerate() {
         let energy = surface.value_at(&surface.energy, &point.variables);
         assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
-        assert_eq!(surface.correlation_energy.is_some(), point.correlation_energy.is_some());
-        if let (Some(computed), Some(expected)) = (&surface.correlation_energy, point.correlation_energy) {
-            let computed = surface.value_at(computed, &point.variables);
-            assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
+        for (computed, expected) in [
+            (&surface.correlation_energy, point.correlation_energy),
+            (&surface.interaction_energy, point.interaction_energy),
+            (&surface.interaction_correlation_energy, point.interaction_correlation_energy),
+        ] {
+            assert_eq!(computed.is_some(), expected.is_some());
+            if let (Some(computed), Some(expected)) = (computed, expected) {
+                let computed = surface.value_at(computed, &point.variables);
+                assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
+            }
         }
         assert_eq!(surface.t1_diagnostic.is_some(), point.t1_diagnostic.is_some());
         if let (Some(computed), Some(expected)) = (&surface.t1_diagnostic, point.t1_diagnostic) {
@@ -187,6 +199,11 @@ fn test_he_h2_density_fitting_vs_pyscf() {
 #[test]
 fn test_he_h2_mp2_vs_pyscf() {
     compare_scan_with_pyscf("he_h2_mp2", DipoleSign::Definite);
+}
+
+#[test]
+fn test_he_h2_interaction_vs_pyscf() {
+    compare_scan_with_pyscf("he_h2_interaction", DipoleSign::Definite);
 }
 
 #[test]

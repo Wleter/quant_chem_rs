@@ -1,0 +1,101 @@
+{
+  "generated_by": "reference_scripts/test_inputs.py (PySCF 2.15.1)",
+  "points": [
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 37.9381274271855,
+        "R": 3.0
+      },
+      "energy": -4.031134463421152,
+      "dipole": [
+        0.00840406613037166,
+        2.5360204537123345e-16,
+        0.15991644087550405
+      ],
+      "correlation_energy": -0.06870503411880943,
+      "interaction_energy": 0.028858237969919986,
+      "interaction_correlation_energy": -0.002953838442499024
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 37.9381274271855,
+        "R": 9.0
+      },
+      "energy": -4.059829415023621,
+      "dipole": [
+        -0.00013752944132042156,
+        9.219117253054411e-17,
+        0.0001769493972645364
+      ],
+      "correlation_energy": -0.06561804942631733,
+      "interaction_energy": -7.202434970585148e-06,
+      "interaction_correlation_energy": -7.3476143515466275e-06
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 37.9381274271855,
+        "R": 20.0
+      },
+      "energy": -4.059819355718571,
+      "dipole": [
+        -5.978231689608853e-06,
+        5.08098179156998e-16,
+        5.326564462393435e-06
+      ],
+      "correlation_energy": -0.06560908231660942,
+      "interaction_energy": -5.327856936188091e-08,
+      "interaction_correlation_energy": -5.325392729571554e-08
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 77.79999595818678,
+        "R": 3.0
+      },
+      "energy": -4.03598024806001,
+      "dipole": [
+        0.0028444579891377907,
+        -2.851387607404502e-16,
+        0.09392425910134161
+      ],
+      "correlation_energy": -0.0684365460267283,
+      "interaction_energy": 0.0239624040111992,
+      "interaction_correlation_energy": -0.002723513325820992
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 77.79999595818678,
+        "R": 9.0
+      },
+      "energy": -4.059827493902329,
+      "dipole": [
+        -5.873278620561681e-05,
+        5.434129045650789e-16,
+        -0.00012883122564488758
+      ],
+      "correlation_energy": -0.0656166742328444,
+      "interaction_energy": -6.274633122999029e-06,
+      "interaction_correlation_energy": -6.415218725713823e-06
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 77.79999595818678,
+        "R": 20.0
+      },
+      "energy": -4.05981934986056,
+      "dipole": [
+        -2.5324209403080784e-06,
+        -2.2030781205805416e-16,
+        -5.33308437411506e-06
+      ],
+      "correlation_energy": -0.06560907651167758,
+      "interaction_energy": -4.801740990934e-08,
+      "interaction_correlation_energy": -4.800402328419828e-08
+    }
+  ]
+}

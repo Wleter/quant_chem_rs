@@ -1,0 +1,32 @@
+// The points of `he_h2.json5` with the MP2 interaction energy of He and H2.
+{
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "jacobi",
+    atom: "He",
+    diatom: ["H", "H"],
+    grid: {
+      type: "cartesian",
+      components: [
+        { type: "points", name: "r", values: [1.4], unit: "bohr" },
+        { type: "gauss_legendre_cos", name: "theta", start: 0, end: 90, n: 2, unit: "deg" },
+        { type: "points", name: "R", values: [3, 9, 20], unit: "bohr" },
+      ],
+    },
+  },
+
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 1 },
+      { atoms: [2, 3], charge: 0, multiplicity: 1 },
+    ],
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rhf",
+  // The error of the MP2 energy is proportional to the commutator, and larger than 1e-9 at the default 1e-7.
+  scf: { convergence: { commutator: [1e-9, "Hartree"] } },
+  correlation: { method: "mp2" },
+}

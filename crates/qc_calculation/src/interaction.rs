@@ -20,6 +20,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::integrals::Integrals;
+use crate::run::Solution;
 use crate::{
     CalculationInput,
     CalculationInputError,
@@ -58,8 +59,8 @@ use crate::{
 /// others, and the interaction would seem too strong.
 ///
 /// The fragments have the settings of the molecule except those given for each. An
-/// `scf.occupation` is only that of the molecule. In a scan, the SCF iterations of the fragments
-/// start from `scf.guess` at every point.
+/// `scf.occupation` is only that of the molecule. In a scan, `start` and `occupation` apply to each
+/// fragment as to the molecule: it starts from its own density at the earlier point.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InteractionInput {
@@ -394,30 +395,36 @@ pub(crate) fn equalize(symmetries: &mut [&mut Symmetry]) {
     }
 }
 
-/// Runs the calculations of the `fragments` up to the first that fails. The interaction energy is
-/// left out, as it needs the molecule.
-pub(crate) fn run_fragments(fragments: &[Fragment], program: &ProgramInfo, run: &RunInfo) -> InteractionSummary {
+/// Runs the calculations of the `fragments` up to the first that fails, and returns the solutions
+/// of those that converged too. The interaction energy is left out, as it needs the molecule.
+pub(crate) fn run_fragments(
+    fragments: &[Fragment],
+    program: &ProgramInfo,
+    run: &RunInfo,
+) -> (InteractionSummary, Vec<Solution>) {
     let mut summaries = Vec::with_capacity(fragments.len());
+    let mut solutions = Vec::with_capacity(fragments.len());
     for (index, fragment) in fragments.iter().enumerate() {
         info!("fragment {} of {}", index + 1, fragments.len());
-        let output = fragment.calculation.run(program.clone(), run.clone());
-        let status = output.status;
+        let (output, solution) = fragment.calculation.run_to_solution(program.clone(), run.clone());
         summaries.push(FragmentSummary {
             atoms: fragment.atoms.clone(),
-            status,
+            status: output.status,
             error: output.error,
             warnings: output.warnings,
             energy: output.energy,
             convergence: output.convergence,
         });
-        if status != Status::Converged {
-            break;
+        match solution {
+            Some(solution) => solutions.push(solution),
+            None => break,
         }
     }
-    InteractionSummary {
+    let summary = InteractionSummary {
         energy: None,
         fragments: summaries,
-    }
+    };
+    (summary, solutions)
 }
 
 impl InteractionSummary {

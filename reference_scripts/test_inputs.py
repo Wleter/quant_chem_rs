@@ -10,7 +10,8 @@ independently of the input files, in bohr:
   the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
-- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2 and with CCSD, and H and H2
+- He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2, with the counterpoise-corrected
+  MP2 interaction energy (`interaction.py`) and with CCSD, and H and H2
   with ROHF, also with MP2 (`ROMP2` of PySCF, which includes single excitations) and with CCSD (separate
   amplitudes for each spin, or partially spin-restricted as in `rccsd.py`), in aug-cc-pVTZ, in Jacobi coordinates:
   the distance `R` from the middle of H2 to the atom, and the angle `theta` between the directions to the atom
@@ -18,8 +19,8 @@ independently of the input files, in bohr:
 
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
 total energy in hartree, the Hartree-Fock dipole moment about the origin in e bohr and, where they apply, the
-expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes, and
-the T₁ diagnostic of CCSD (see `ccsd.py`).
+expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes,
+the interaction energy with its part of the correlation energies, and the T₁ diagnostic of CCSD (see `ccsd.py`).
 
 Usage (from the repository root):
     uv run reference_scripts/test_inputs.py
@@ -31,6 +32,7 @@ from pathlib import Path
 import numpy as np
 import pyscf
 from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic
+from interaction import Part, build, energies
 from pyscf import cc, df, mp, scf
 from pyscf.mp.romp2 import ROMP2
 from rccsd import solve as solve_projected
@@ -194,6 +196,19 @@ def he_h2_mp2_points() -> list[Point]:
     return points
 
 
+def he_h2_interaction_points() -> list[Point]:
+    """Returns the points of `test_inputs/he_h2_interaction.json5`."""
+    points = he_h2_mp2_points()
+    for entry, (variables, atoms) in zip(points, atom_h2_geometries("He", HE_H2_DISTANCES), strict=True):
+        parts = [Part([0, 1, 2]), Part([0]), Part([1, 2])]
+        molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
+        whole, *fragments = [energies(f"He + H2 at {variables}", mol, "rhf", "mp2") for mol in molecules]
+        correlation = whole[1] - sum(energy for _, energy in fragments)
+        entry["interaction_energy"] = whole[0] - sum(energy for energy, _ in fragments) + correlation
+        entry["interaction_correlation_energy"] = correlation
+    return points
+
+
 def he_h2_ccsd_points() -> list[Point]:
     """Returns the points of `test_inputs/he_h2_ccsd.json5`."""
     points = []
@@ -263,6 +278,7 @@ def main() -> None:
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,
         "he_h2_mp2": he_h2_mp2_points,
+        "he_h2_interaction": he_h2_interaction_points,
         "he_h2_ccsd": he_h2_ccsd_points,
         "h_h2_rohf": h_h2_points,
         "h_h2_rohf_mp2": h_h2_mp2_points,

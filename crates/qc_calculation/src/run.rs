@@ -101,6 +101,9 @@ pub(crate) struct Solution {
     pub(crate) density: Density,
     /// The occupied orbitals per symmetry species, in the form of `scf.occupation` in the input.
     pub(crate) occupation: OccupationPerSymmetry,
+    /// The solutions of the fragments for the interaction energy, in their order; empty if there
+    /// are none.
+    pub(crate) fragments: Vec<Solution>,
 }
 
 /// What the output takes from the result of any Hartree–Fock method.
@@ -187,10 +190,13 @@ impl ResolvedInput {
         let start = Instant::now();
         let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
         let mut timings = Timings::default();
+        let mut fragments = Vec::new();
         if !self.fragments().is_empty() {
-            output.interaction = Some(timed("fragments", &mut timings.fragments, || {
+            let (summary, solutions) = timed("fragments", &mut timings.fragments, || {
                 run_fragments(self.fragments(), &output.program, &output.run)
-            }));
+            });
+            output.interaction = Some(summary);
+            fragments = solutions;
         }
         let failed_fragment = output.interaction.as_ref().and_then(InteractionSummary::failure);
         if output.interaction.is_some() && failed_fragment.is_none() {
@@ -216,7 +222,7 @@ impl ResolvedInput {
                 if let (Some(interaction), Some(energy)) = (&mut output.interaction, &output.energy) {
                     interaction.add_energy(energy);
                 }
-                Some(solution)
+                Some(Solution { fragments, ..solution })
             }
             Err((status, error)) => {
                 output.status = status;
@@ -377,6 +383,7 @@ impl ResolvedInput {
         Ok(Solution {
             occupation: result.occupation,
             density: result.density,
+            fragments: Vec::new(),
         })
     }
 }
