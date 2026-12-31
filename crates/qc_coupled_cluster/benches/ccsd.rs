@@ -3,7 +3,8 @@
 //! in symmetry blocks with the same ones in one block. For closed shells with 2 and 8 irreps these
 //! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
 //! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear molecules `axial`
-//! are integrals over functions with a definite angular momentum about the axis.
+//! are integrals over functions with a definite angular momentum about the axis. `ccsd_pi_state`
+//! compares both kinds of orbitals for O₂⁺, which has one unpaired π electron.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -58,6 +59,7 @@ use qc_scf::{
 };
 use qc_shell::ShellKind;
 use qc_symmetry::{
+    PlanarSymmetry,
     Symmetry,
     SymmetryAdaptedBasis,
 };
@@ -293,5 +295,44 @@ fn bench_symmetry(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2, bench_symmetry);
+/// O2⁺ with the unpaired electron in a real π orbital, for which only a plane is left as symmetry,
+/// and in one with a definite angular momentum about the axis.
+fn bench_pi_state(c: &mut Criterion) {
+    let budget = MemoryBudget::unlimited();
+    let core = FrozenCore::none();
+    let mut group = c.benchmark_group("ccsd_pi_state");
+    group.sample_size(10);
+    let cation = molecule(&[("O", [0.0, 0.0, 1.055]), ("O", [0.0, 0.0, -1.055])], 1, 2);
+    let basis = ao_basis(&cation, CC_PVDZ_HCNO, ShellKind::Spherical);
+    let Symmetry::Linear(linear) = Symmetry::detect(&cation, &basis) else {
+        panic!("O2⁺ is linear");
+    };
+    let plane = Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [0.0, 1.0, 0.0]));
+    for (form, symmetry) in [
+        ("plane", plane),
+        ("angular_momentum", Symmetry::Linear(linear.with_axial_orbitals())),
+    ] {
+        let system = ScfSystem::new(&cation, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap());
+        if symmetry.has_axial_orbitals() {
+            jk = jk.for_axial_densities();
+        }
+        let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
+        let solution = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
+        let restricted_open = solution.with_fock_matrices(&system, &mut jk);
+        for (part, max_iterations) in PARTS {
+            let settings = settings(max_iterations);
+            group.bench_function(format!("uhf/{part}/{form}"), |b| {
+                b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+            });
+            group.bench_function(format!("rohf_rccsd/{part}/{form}"), |b| {
+                b.iter(|| rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2, bench_symmetry, bench_pi_state);
 criterion_main!(benches);

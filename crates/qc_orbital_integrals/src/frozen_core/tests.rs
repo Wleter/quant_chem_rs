@@ -9,10 +9,18 @@ use qc_hartree_fock::{
     RohfSettings,
     rohf,
 };
-use qc_integral::EriTensor;
+use qc_integral::{
+    EriBlocks,
+    EriFactorBlocks,
+    EriTensor,
+};
 use qc_jk::InCoreJk;
 use qc_molecule::Molecule;
-use qc_operator::CorePotentials;
+use qc_operator::{
+    CorePotentials,
+    OperatorMatrix,
+    overlap,
+};
 use qc_scf::Convergence;
 use qc_shell::{
     AoBasis,
@@ -26,6 +34,7 @@ use qc_symmetry::{
 use qc_utils::assert_approx_eq;
 
 use super::*;
+use crate::BlockSource;
 
 const CC_PVDZ_H_HE: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_he.json");
 const CC_PVDZ_HCNO: &str = include_str!("../../../qc_basis/test_data/cc-pvdz_h_c_n_o.json");
@@ -689,9 +698,47 @@ fn test_solution_with_angular_momentum() {
 }
 
 #[test]
+fn test_operator_elements() {
+    // An operator with the orbitals `C` of a solution as eigenvectors, `A = S C λ Cᵀ S`, whose
+    // eigenvalues differ between m and −m.
+    let atoms = CO.map(|(symbol, [x, y, z])| (symbol, [x + 0.6 * z, y, z]));
+    let budget = MemoryBudget::unlimited();
+    let molecule = molecule(&atoms, 0, 1);
+    let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+    let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
+        panic!("CO is linear");
+    };
+    let symmetry = Symmetry::Linear(linear.with_axial_orbitals());
+    let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
+    let mut set = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
+    // The eigenvalues in the place of the energies, which stay with their orbitals.
+    set.energies = (0..set.len()).map(|p| (1.7 * p as f64).sin()).collect();
+    let bra = basis.matrix(&overlap()) * &set.coefficients;
+    let scaled = Matrix::from_fn(bra.nrows(), bra.ncols(), |mu, p| bra[(mu, p)] * set.energies[p]);
+    let operator = scaled * bra.transpose();
+
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let eri = EriBlocks::compute_axial(&adapted, 1e-3, &budget).unwrap();
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-1, &budget).unwrap();
+    for eri in [BlockSource::from(&eri), BlockSource::from(&factors)] {
+        let arranged = eri.arranged(&set);
+        assert!(!arranged.is_self_conjugate());
+        let parts = [arranged.select(&[3, 1]), arranged.clone()];
+        let elements = eri.operator_elements(&operator, parts.each_ref());
+        let expected = Matrix::from_fn(
+            2,
+            arranged.len(),
+            |i, q| if [3, 1][i] == q { arranged.energies[q] } else { 0.0 },
+        );
+        assert_approx_eq!(abs mat => elements, expected, 1e-10);
+    }
+}
+
+#[test]
 #[should_panic(expected = "pairs of equal energies")]
 fn test_half_a_pair_panics() {
-    linear_orbitals().select(&[0, 1, 2, 3]).with_equal_pairs();
+    let _ = linear_orbitals().select(&[0, 1, 2, 3]).with_equal_pairs();
 }
 
 #[test]
@@ -699,5 +746,5 @@ fn test_half_a_pair_panics() {
 fn test_pair_with_different_energies_panics() {
     let mut set = linear_orbitals();
     set.energies[1] += 1e-4;
-    set.with_equal_pairs();
+    let _ = set.with_equal_pairs();
 }

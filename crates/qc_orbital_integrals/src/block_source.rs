@@ -90,6 +90,36 @@ impl<'a> BlockSource<'a> {
         }
     }
 
+    /// Returns the elements `⟨p|A|q⟩` of a real one-electron operator between two sets of
+    /// [`arranged`](Self::arranged) orbitals, which may be parts of such sets.
+    ///
+    /// `matrix` has its elements over the basis functions, in the form of the Hartree–Fock solution
+    /// from which the orbitals come. For [`OrbitalForm::Axial`](crate::OrbitalForm::Axial) the
+    /// elements between functions with `m < 0`, which differ from those with `m > 0` for a Fock
+    /// matrix, are in the place of the functions that go as `sin(mφ)`. The operator must have the
+    /// symmetry of the integrals, and then the elements between orbitals of different irreps vanish
+    /// up to rounding errors.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the coefficients or `matrix` don't have the size of the basis.
+    #[must_use]
+    pub fn operator_elements(self, matrix: &Matrix, [p, q]: [&OrbitalSet; 2]) -> Matrix {
+        let adapted = match self {
+            Self::Blocks(eri) => Some(eri.adapted_basis()),
+            Self::FactorBlocks(factors) => Some(factors.adapted_basis()),
+            Self::Plain(_) => None,
+        };
+        match adapted.filter(|_| !self.has_real_functions()) {
+            // Arranged orbitals have the coefficients for m < 0 in the place of cos(mφ).
+            Some(adapted) => {
+                let [p, q] = [p, q].map(|set| set.with_negative_exchanged(adapted));
+                p.transpose() * matrix * &q
+            }
+            None => p.coefficients.transpose() * matrix * &q.coefficients,
+        }
+    }
+
     /// Returns whether the integrals are over real functions, not over those with a [definite
     /// angular momentum](EriBlocks#functions-with-a-definite-angular-momentum) about the axis of a
     /// linear molecule.

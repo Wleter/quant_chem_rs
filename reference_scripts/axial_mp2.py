@@ -38,8 +38,9 @@ CO: Atoms = [("C", (0.0, 0.0, 0.0)), ("O", (0.0, 0.0, 2.132))]
 FROZEN = {"C": 1, "O": 1}
 
 
-def unrestricted_parts(mf: hf.SCF) -> dict[str, tuple[float, float]]:
-    """Returns the MP2 energies of the converged UHF solution `mf` with all electrons and with a frozen core."""
+def unrestricted_orbitals(mf: hf.SCF) -> dict[str, list[SpinOrbitals]]:
+    """Returns the correlated orbitals of both spins of the converged UHF solution `mf`, with all electrons and with a
+    core frozen in both ways."""
     overlap, core = scf.hf.get_ovlp(mf.mol), core_orbitals(mf.mol, FROZEN)
     all_electrons, canonical, rotated = [], [], []
     for c, energies, occupations in zip(
@@ -52,21 +53,29 @@ def unrestricted_parts(mf: hf.SCF) -> dict[str, tuple[float, float]]:
         _, whole, rest = without_core(c[:, :n].conj().T @ overlap @ core, c, energies)
         canonical.append(whole)
         rotated.append(rest)
-    return {
-        name: correlation_parts(mf.mol, spins)
-        for name, spins in (("all_electrons", all_electrons), ("canonical", canonical), ("rotated", rotated))
-    }
+    return {"all_electrons": all_electrons, "canonical": canonical, "rotated": rotated}
 
 
-def restricted_open_parts(mf: scf.rohf.ROHF) -> dict[str, tuple[float, float, float]]:
-    """Does the same for the converged ROHF solution `mf`, with the energy of single excitations."""
+def unrestricted_parts(mf: hf.SCF) -> dict[str, tuple[float, float]]:
+    """Returns the MP2 energies of the converged UHF solution `mf` with all electrons and with a frozen core."""
+    return {name: correlation_parts(mf.mol, spins) for name, spins in unrestricted_orbitals(mf).items()}
+
+
+def closed_orbitals(mf: scf.rohf.ROHF) -> dict[str, np.ndarray]:
+    """Returns the correlated closed orbitals of the converged ROHF solution `mf`, with all electrons and with a core
+    frozen in both ways. Sorts the orbitals of `mf`: first the closed, then the open and then the empty ones."""
     order = np.lexsort((np.asarray(mf.mo_energy), -np.asarray(mf.mo_occ)))
     mf.mo_coeff = np.asarray(mf.mo_coeff)[:, order]
     mf.mo_energy = np.asarray(mf.mo_energy)[order]
     mf.mo_occ = np.asarray(mf.mo_occ)[order]
-    focks = fock_matrices(mf)
     closed = {"all_electrons": mf.mo_coeff[:, mf.mo_occ == 2]}
-    closed |= {way: rest for way, (_, rest) in closed_without_core(mf, FROZEN).items()}
+    return closed | {way: rest for way, (_, rest) in closed_without_core(mf, FROZEN).items()}
+
+
+def restricted_open_parts(mf: scf.rohf.ROHF) -> dict[str, tuple[float, float, float]]:
+    """Returns the MP2 energies of the converged ROHF solution `mf` like `unrestricted_parts`, with the energy of
+    single excitations."""
+    closed, focks = closed_orbitals(mf), fock_matrices(mf)
     parts = {}
     for name, orbitals in closed.items():
         spins = semicanonical(mf, orbitals)

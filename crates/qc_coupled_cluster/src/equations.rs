@@ -151,21 +151,26 @@ impl<'a> CcsdEquations<'a> {
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         let mut equations = Self::new([alpha, beta], eri, budget)?;
-        equations.coupling = equations.fock_elements("ia", focks)?;
+        equations.coupling = equations.fock_elements("ia", focks, eri)?;
         Ok(equations)
     }
 
     /// Returns the elements of the Fock matrices `focks` of both spins between the orbitals for
-    /// which `labels` stand.
-    pub(crate) fn fock_elements(&self, labels: &str, focks: [&Matrix; 2]) -> Result<SpinTensor, MemoryError> {
+    /// which `labels` stand. `eri` are the integrals for which the orbitals are arranged.
+    pub(crate) fn fock_elements(
+        &self,
+        labels: &str,
+        focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
+    ) -> Result<SpinTensor, MemoryError> {
         let mut elements = SpinTensor::zeros(labels, &self.spaces, self.budget)?;
         let spaces: Vec<Space> = labels.chars().map(Space::of).collect();
         let (row, column) = labels.split_at(1);
         for block in &mut elements.blocks {
             let spin = block.spins[0] as usize;
             let CorrelatedOrbitals { occupied, empty } = &self.orbitals[spin];
-            let coefficients = |space| &orbital_set(&self.orbitals[spin], space).coefficients;
-            let matrix = coefficients(spaces[0]).transpose() * focks[spin] * coefficients(spaces[1]);
+            let sets = [spaces[0], spaces[1]].map(|space| orbital_set(&self.orbitals[spin], space));
+            let matrix = eri.operator_elements(focks[spin], sets);
             block.tensor =
                 OrbitalSpaces::new(occupied, empty, self.budget).tensor_from_matrix(&format!("{row}|{column}"), &matrix)?;
         }
@@ -905,7 +910,7 @@ pub(crate) mod tests {
         budget: &'a MemoryBudget,
     ) -> CcsdEquations<'a> {
         let mut equations = CcsdEquations::from_arranged(orbitals, eri, budget).unwrap();
-        equations.coupling = equations.fock_elements("ia", focks).unwrap();
+        equations.coupling = equations.fock_elements("ia", focks, eri).unwrap();
         equations
     }
 

@@ -407,6 +407,23 @@ impl OrbitalSet {
     /// both get exactly the same coefficients, so that the set is
     /// [self-conjugate](Self::is_self_conjugate) and integrals are computed only once for both.
     fn over_cosines(&self, adapted: &SymmetryAdaptedBasis<'_>) -> Self {
+        let orbitals = Self {
+            coefficients: self.with_negative_exchanged(adapted),
+            energies: self.energies.clone(),
+            irreps: self.irreps.clone(),
+            form: OrbitalForm::Real,
+        }
+        .sorted_by_irrep();
+        if orbitals.has_equal_pairs() {
+            orbitals.with_equal_pairs()
+        } else {
+            orbitals
+        }
+    }
+
+    /// Returns the coefficients, where those with `m < 0` are moved from the functions that go as
+    /// `sin(mφ)` to those that go as `cos(mφ)`, or back.
+    pub(crate) fn with_negative_exchanged(&self, adapted: &SymmetryAdaptedBasis<'_>) -> Matrix {
         // Of an irrep and its inverse, the first one has the positive angular momentum.
         let is_negative = |&p: &usize| self.irreps[p] > self.irreps[p].inverse();
         let negative: Vec<usize> = (0..self.len()).filter(is_negative).collect();
@@ -418,18 +435,7 @@ impl OrbitalSet {
         for (column, &p) in negative.iter().enumerate() {
             coefficients.as_mut_slice()[p * n..][..n].copy_from_slice(&moved.as_slice()[column * n..][..n]);
         }
-        let orbitals = Self {
-            coefficients,
-            energies: self.energies.clone(),
-            irreps: self.irreps.clone(),
-            form: OrbitalForm::Real,
-        }
-        .sorted_by_irrep();
-        if orbitals.has_equal_pairs() {
-            orbitals.with_equal_pairs()
-        } else {
-            orbitals
-        }
+        coefficients
     }
 
     /// Returns whether these [orbitals in tensors](Self#orbitals-in-tensors) have the complex
@@ -456,16 +462,22 @@ impl OrbitalSet {
         })
     }
 
-    /// Returns the orbitals with a definite angular momentum that take the place of these
-    /// [real orbitals](Self#real-orbitals), sorted by irrep.
+    /// Returns orbitals that span the same space as these and are their own complex conjugates as a
+    /// set (see [`is_self_conjugate`](Self::is_self_conjugate)), sorted by irrep.
     ///
-    /// Both orbitals of a pair get the coefficients and the energy of the one that goes as
-    /// `cos(mφ)`. Those of the other one are the same up to rounding errors and an arbitrary sign.
+    /// The orbitals must belong to a state in which those of `m` and `−m` are equally occupied, as
+    /// in a closed shell, and be [real](Self#real-orbitals) or [in
+    /// tensors](Self#orbitals-in-tensors). Then the orbitals of a pair have the same energy, and the
+    /// same coefficients up to a sign, rounding errors, and the choice among orbitals of equal
+    /// energy in an irrep. Both get the coefficients and the energy of the one with `m > 0`. Real
+    /// orbitals become orbitals in tensors that have a definite angular momentum. If no orbital has
+    /// one, only their order changes.
     ///
     /// # Panics
     ///
     /// Panics if the orbitals of a pair are not both in the set or have different energies.
-    pub(crate) fn with_equal_pairs(&self) -> Self {
+    #[must_use]
+    pub fn with_equal_pairs(&self) -> Self {
         let by_irrep = self.by_irrep();
         let mut indices = Vec::with_capacity(self.len());
         let mut irreps = Vec::with_capacity(self.len());

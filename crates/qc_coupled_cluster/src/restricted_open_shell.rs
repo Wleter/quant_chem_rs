@@ -31,6 +31,7 @@ use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
 };
+use qc_symmetry::Irrep;
 use qc_tensor::BlockTensor;
 use qc_utils::memory::{
     MemoryBudget,
@@ -110,10 +111,11 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         // Sorting by irrep keeps the order of the closed, open and empty orbitals within an irrep.
-        let orbitals = [alpha, beta].map(|orbitals| CorrelatedOrbitals {
+        let mut orbitals = [alpha, beta].map(|orbitals| CorrelatedOrbitals {
             occupied: eri.arranged(&orbitals.occupied),
             empty: eri.arranged(&orbitals.empty),
         });
+        share_open_orbitals(&mut orbitals);
         Self::from_arranged(orbitals, focks, eri, budget)
     }
 
@@ -129,12 +131,13 @@ impl<'a> RestrictedOpenShellEquations<'a> {
     ) -> Result<Self, MemoryError> {
         let [alpha, beta] = &orbitals;
         let spaces = OpenShellSpaces::new([alpha, beta], budget);
-        let (o, v) = (&alpha.occupied.coefficients, &beta.empty.coefficients);
+        let (o, v) = (&alpha.occupied, &beta.empty);
         let fock = |fock: &Matrix| {
+            let elements = |labels, sets| spaces.all.tensor_from_matrix(labels, &eri.operator_elements(fock, sets));
             Ok::<_, MemoryError>(Fock {
-                ov: spaces.all.tensor_from_matrix("k|c", &(o.transpose() * fock * v))?,
-                oo: spaces.all.tensor_from_matrix("k|j", &(o.transpose() * fock * o))?,
-                vv: spaces.all.tensor_from_matrix("b|c", &(v.transpose() * fock * v))?,
+                ov: elements("k|c", [o, v])?,
+                oo: elements("k|j", [o, o])?,
+                vv: elements("b|c", [v, v])?,
             })
         };
         Ok(Self {
@@ -202,6 +205,30 @@ impl<'a> RestrictedOpenShellEquations<'a> {
 
     fn copy(&self, tensor: &BlockTensor) -> Result<BlockTensor, MemoryError> {
         tensor.try_clone(self.spaces.budget(), PURPOSE)
+    }
+}
+
+/// Gives each open orbital the same coefficients as an empty orbital of spin down that it has as an
+/// occupied orbital of spin up, for arranged `orbitals` of spin up and spin down.
+///
+/// Each set is arranged on its own. If only one of the two has equal orbitals for `m` and `−m`, the
+/// sign of an open orbital can differ between them.
+fn share_open_orbitals([alpha, beta]: &mut [CorrelatedOrbitals; 2]) {
+    let n = alpha.occupied.coefficients.nrows();
+    let with_irrep = |irreps: &[Irrep], irrep: Irrep| {
+        let start = irreps.partition_point(|&other| other < irrep);
+        start..start + irreps[start..].partition_point(|&other| other == irrep)
+    };
+    for irreps in alpha.occupied.irreps.chunk_by(|irrep, next| irrep == next) {
+        let irrep = irreps[0];
+        // Within an irrep, the closed orbitals come before the open ones, and these before the
+        // empty ones.
+        let n_closed = with_irrep(&beta.occupied.irreps, irrep).len();
+        let n_open = irreps.len() - n_closed;
+        let occupied = with_irrep(&alpha.occupied.irreps, irrep).start + n_closed;
+        let empty = with_irrep(&beta.empty.irreps, irrep).start;
+        let open = &alpha.occupied.coefficients.as_slice()[occupied * n..][..n_open * n];
+        beta.empty.coefficients.as_mut_slice()[empty * n..][..n_open * n].copy_from_slice(open);
     }
 }
 
@@ -735,10 +762,7 @@ mod tests {
         overlap,
     };
     use qc_orbital_integrals::OrbitalSet;
-    use qc_symmetry::{
-        Irrep,
-        Parity,
-    };
+    use qc_symmetry::Parity;
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -789,11 +813,12 @@ mod tests {
         equations: &CcsdEquations<'a>,
         amplitudes: &Amplitudes<'a>,
         focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
         spaces: &SpinSpaces,
     ) -> Amplitudes<'a> {
         let mut residuals = equations.numerators(amplitudes).unwrap();
         // The elements of the Fock matrices that `equations` takes to be orbital energies.
-        let [f_oo, f_vv] = ["mi", "ae"].map(|labels| equations.fock_elements(labels, focks).unwrap());
+        let [f_oo, f_vv] = ["mi", "ae"].map(|labels| equations.fock_elements(labels, focks, eri).unwrap());
         let (t1, t2) = (&amplitudes.singles, &amplitudes.doubles);
         let mut singles = SpinSum::new("ia", spaces, amplitudes.budget).unwrap();
         singles.add_product("", 1.0, (t1, "ie"), (&f_vv, "ae")).unwrap();
@@ -853,7 +878,7 @@ mod tests {
             let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, (&eri).into(), &budget).unwrap();
             let reference = CcsdEquations::with_coupling(alpha, beta, focks, (&eri).into(), &budget).unwrap();
             assert_eq!(equations.n_electrons(), 2 * numbers[0] + numbers[1]);
-            check_equations(&equations, &reference, focks, 1e-12, &format!("{numbers:?}"));
+            check_equations(&equations, &reference, focks, (&eri).into(), 1e-12, &format!("{numbers:?}"));
         }
     }
 
@@ -863,6 +888,7 @@ mod tests {
         equations: &RestrictedOpenShellEquations<'_>,
         reference: &CcsdEquations<'_>,
         focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
         tolerance: f64,
         case: &str,
     ) {
@@ -894,7 +920,7 @@ mod tests {
         );
         assert_approx_eq!(abs => amplitudes.norm(), over_spin_orbitals.norm(), 1e-13, "{case}");
         let (singles, doubles) = equations.residuals(&amplitudes).unwrap();
-        let expected = residuals_over_spin_orbitals(reference, &over_spin_orbitals, focks, &spaces);
+        let expected = residuals_over_spin_orbitals(reference, &over_spin_orbitals, focks, eri, &spaces);
         compare(&equations.step(&singles, &doubles).unwrap(), &step(&expected), "all terms");
         compare(
             &equations.first_order_amplitudes().unwrap(),
@@ -1125,7 +1151,14 @@ mod tests {
                     let equations = RestrictedOpenShellEquations::from_arranged(orbitals(), focks, eri, &budget).unwrap();
                     assert!(!equations.spaces.all.self_conjugate);
                     let reference = arranged_equations(orbitals(), focks, eri, &budget);
-                    check_equations(&equations, &reference, focks, tolerance, &format!("{name}, {form}, {number}"));
+                    check_equations(
+                        &equations,
+                        &reference,
+                        focks,
+                        eri,
+                        tolerance,
+                        &format!("{name}, {form}, {number}"),
+                    );
                 }
             }
         });

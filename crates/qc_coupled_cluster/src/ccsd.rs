@@ -24,8 +24,6 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
-    OrbitalForm,
-    OrbitalSet,
     RestrictedOpenOrbitals,
 };
 use qc_utils::memory::{
@@ -222,7 +220,8 @@ pub enum CcsdError {
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
 /// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
-/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) if `eri` is not over functions
+/// that have one too.
 ///
 /// # Examples
 ///
@@ -295,7 +294,6 @@ pub fn rhf_ccsd<'a>(
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
-    assert_real([&orbitals]);
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
@@ -305,7 +303,9 @@ pub fn rhf_ccsd<'a>(
 /// The orbitals of `core` are left out of the occupied orbitals of both spins. `eri` must have the
 /// integrals over the basis functions of `reference`. If they are in symmetry blocks, it has to be
 /// the same symmetry as that of `reference`, and no quantity has elements that vanish by symmetry,
-/// as in [`rhf_ccsd`].
+/// as in [`rhf_ccsd`]. Orbitals of [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) may be different ones for `m` and
+/// `−m`. If they are the same, their integrals are shared.
 ///
 /// The iterations and the accuracy are those of [`rhf_ccsd`]. The equations are those of Stanton,
 /// Gauss, Watts and Bartlett (<https://doi.org/10.1063/1.460620>) over spin orbitals, with separate
@@ -330,7 +330,8 @@ pub fn rhf_ccsd<'a>(
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
 /// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
-/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) if `eri` is not over functions
+/// that have one too.
 pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
@@ -340,7 +341,6 @@ pub fn uhf_ccsd<'a>(
 ) -> Result<CcsdResult, CcsdError> {
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
-    assert_real([&alpha, &beta]);
     let equations = CcsdEquations::unrestricted(&alpha, &beta, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
@@ -368,7 +368,8 @@ pub fn uhf_ccsd<'a>(
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
 /// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
-/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) if `eri` is not over functions
+/// that have one too.
 pub fn rohf_ccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -379,12 +380,11 @@ pub fn rohf_ccsd<'a>(
     let eri = eri.into();
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
-    assert_real([&alpha, &beta]);
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
     let solution = solve(&equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
     Ok(CcsdResult {
-        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, equations.orbitals(), &overlap),
+        t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, equations.orbitals(), eri, &overlap),
         ..solution.result(&equations)
     })
 }
@@ -433,7 +433,8 @@ pub fn rohf_ccsd<'a>(
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
 /// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
-/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) if `eri` is not over functions
+/// that have one too.
 pub fn rohf_rccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -443,7 +444,6 @@ pub fn rohf_rccsd<'a>(
 ) -> Result<CcsdResult, CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
-    assert_real([&alpha, &beta]);
     let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri.into(), budget)?;
     let solution = solve(&equations, settings)?;
     Ok(CcsdResult {
@@ -452,27 +452,21 @@ pub fn rohf_rccsd<'a>(
     })
 }
 
-/// Panics if the orbitals of a solution have a definite angular momentum about the axis.
-fn assert_real<const N: usize>(orbitals: [&CorrelatedOrbitals; N]) {
-    assert!(
-        orbitals
-            .iter()
-            .all(|set| set.empty.form == OrbitalForm::Real && set.occupied.form == OrbitalForm::Real),
-        "coupled cluster is not implemented for orbitals of definite angular momentum"
-    );
-}
-
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].
 ///
-/// `orbitals` are those of spin up and spin down in the order of `singles`, which may differ within
-/// the closed, open and empty ones, and `overlap` is the overlap matrix of the basis functions. The
-/// closed orbitals are those occupied by spin down, the orbitals empty for both spins those empty
-/// for spin up. The amplitudes of the other spin are projected on them, and what the projection
-/// leaves out belongs to the open orbitals.
+/// `orbitals` are those of spin up and spin down in the order of `singles`, arranged for `eri`.
+/// They may differ within the closed, open and empty ones. `overlap` is the overlap matrix of the
+/// basis functions.
 ///
-/// Orbitals with different irreps have no overlap. For those with the angular momenta `m` and `−m`
-/// this doesn't follow from the coefficients, which are the same.
-fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrbitals; 2], overlap: &Matrix) -> f64 {
+/// The closed orbitals are those occupied by spin down, the orbitals empty for both spins those
+/// empty for spin up. The amplitudes of the other spin are projected on them, and what the
+/// projection leaves out belongs to the open orbitals.
+fn restricted_open_t1_diagnostic(
+    singles: &SpinTensor,
+    orbitals: [&CorrelatedOrbitals; 2],
+    eri: BlockSource<'_>,
+    overlap: &Matrix,
+) -> f64 {
     let [alpha, beta] = orbitals;
     let n_electrons = alpha.occupied.len() + beta.occupied.len();
     if n_electrons == 0 {
@@ -480,13 +474,8 @@ fn restricted_open_t1_diagnostic(singles: &SpinTensor, orbitals: [&CorrelatedOrb
     }
     let [t_alpha, t_beta] = [0, 1].map(|spin| to_matrix(&singles.blocks[spin].tensor));
     let square = |matrix: &Matrix| matrix.elementwise_dot(matrix);
-    let overlaps = |bra: &OrbitalSet, ket: &OrbitalSet| {
-        let all = bra.coefficients.transpose() * overlap * &ket.coefficients;
-        let overlap = |p, q| if bra.irreps[p] == ket.irreps[q] { all[(p, q)] } else { 0.0 };
-        Matrix::from_fn(bra.len(), ket.len(), overlap)
-    };
-    let closed = overlaps(&beta.occupied, &alpha.occupied);
-    let empty = overlaps(&beta.empty, &alpha.empty);
+    let closed = eri.operator_elements(overlap, [&beta.occupied, &alpha.occupied]);
+    let empty = eri.operator_elements(overlap, [&beta.empty, &alpha.empty]);
     let closed_alpha = closed * &t_alpha;
     let empty_beta = &t_beta * empty;
     let from_open = square(&t_alpha) - square(&closed_alpha);
@@ -595,31 +584,51 @@ fn solve<E: Equations>(equations: &E, settings: &CcsdSettings) -> Result<Solutio
 mod tests {
     use qc_basis::test_utils::{
         CC_PVDZ,
+        CC_PVDZ_HCNO,
         ao_basis,
         molecule,
     };
     use qc_hartree_fock::{
+        RohfSettings,
         UhfSettings,
         rhf,
+        rohf,
         uhf,
     };
-    use qc_integral::EriTensor;
-    use qc_jk::InCoreJk;
+    use qc_integral::{
+        EriBlocks,
+        EriTensor,
+    };
+    use qc_jk::{
+        BlockJk,
+        InCoreJk,
+    };
+    use qc_molecule::Molecule;
     use qc_mp2::{
         rhf_mp2,
         uhf_mp2,
     };
     use qc_operator::CorePotentials;
+    use qc_orbital_integrals::OrbitalSet;
     use qc_scf::{
         Convergence,
         ScfSettings,
         ScfSystem,
     };
-    use qc_shell::ShellKind;
-    use qc_symmetry::Symmetry;
+    use qc_shell::{
+        AoBasis,
+        ShellKind,
+    };
+    use qc_symmetry::{
+        Irrep,
+        Symmetry,
+        SymmetryAdaptedBasis,
+    };
     use qc_utils::assert_approx_eq;
 
     use super::*;
+
+    const CC_PVDZ_H_HE: &str = include_str!("../../qc_basis/test_data/cc-pvdz_h_he.json");
 
     fn first_energy(equations: impl Equations) -> f64 {
         let amplitudes = equations.first_order_amplitudes().unwrap();
@@ -661,6 +670,122 @@ mod tests {
                 )
             };
             assert_approx_eq!(abs => computed, expected.total(), 1e-13, "multiplicity {multiplicity}");
+        }
+    }
+
+    /// The symmetry of a linear molecule with orbitals of definite angular momentum.
+    fn axial(molecule: &Molecule, basis: &AoBasis) -> Symmetry {
+        match Symmetry::detect(molecule, basis) {
+            Symmetry::Linear(linear) => Symmetry::Linear(linear.with_axial_orbitals()),
+            other => panic!("not linear: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_degenerate_orbitals_of_a_closed_shell() {
+        // Three distant He atoms, not symmetric under inversion. Their empty π orbitals have the
+        // same energy and irrep, so any combinations of those of −m are orbitals too.
+        let budget = MemoryBudget::unlimited();
+        let helium = molecule(&[0.0, 100.0, 250.0].map(|z| ("He", [0.0, 0.0, z])), 0, 1);
+        let basis = ao_basis(&helium, CC_PVDZ_H_HE, ShellKind::Spherical);
+        let symmetry = axial(&helium, &basis);
+        let system = ScfSystem::new(&helium, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+        let settings = ScfSettings::new(Convergence {
+            energy: 1e-11,
+            commutator: 1e-10,
+            max_iterations: 100,
+        });
+        let reference = rhf(&system, &mut jk, &settings).unwrap();
+        let mut orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &FrozenCore::none()).unwrap();
+        let settings = CcsdSettings::new(CcsdConvergence {
+            amplitudes: 1e-9,
+            energy: 1e-11,
+            max_iterations: 60,
+        });
+        let eri = BlockSource::from(jk.eri());
+        let energy = |orbitals: &CorrelatedOrbitals| {
+            let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
+            solve(&equations, &settings).unwrap().energy
+        };
+        let expected = energy(&orbitals);
+        assert!(expected < -0.09, "{expected}");
+
+        let empty = &mut orbitals.empty;
+        let of_pi: Vec<usize> = (0..empty.len())
+            .filter(|&p| empty.irreps[p] == Irrep::axial(-1, None))
+            .collect();
+        assert_approx_eq!(abs => empty.energies[of_pi[0]], empty.energies[of_pi[1]], 1e-9);
+        rotate(empty, [of_pi[0], of_pi[1]], 0.3);
+        assert!(!eri.arranged(&orbitals.empty).is_self_conjugate());
+        assert_approx_eq!(abs => energy(&orbitals), expected, 1e-10);
+    }
+
+    /// Replaces two orbitals by combinations of them.
+    fn rotate(set: &mut OrbitalSet, [p, q]: [usize; 2], angle: f64) {
+        for mu in 0..set.coefficients.nrows() {
+            let (x, y) = (set.coefficients[(mu, p)], set.coefficients[(mu, q)]);
+            set.coefficients[(mu, p)] = angle.cos() * x + angle.sin() * y;
+            set.coefficients[(mu, q)] = angle.cos() * y - angle.sin() * x;
+        }
+    }
+
+    #[test]
+    fn test_open_orbitals_of_sets_arranged_differently() {
+        // Triplet NH with orbitals of definite angular momentum, where those of m and −m are the
+        // same up to signs.
+        let budget = MemoryBudget::unlimited();
+        let molecule = molecule(&[("N", [0.0; 3]), ("H", [0.0, 0.0, 1.96])], 0, 3);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let symmetry = axial(&molecule, &basis);
+        let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+        let settings = RohfSettings::new(Convergence {
+            energy: 1e-11,
+            commutator: 1e-10,
+            max_iterations: 100,
+        });
+        let result = rohf(&system, &mut jk, &settings).unwrap();
+        let reference = result.with_fock_matrices(&system, &mut jk);
+        let orbitals = RestrictedOpenOrbitals::new(reference.result, &FrozenCore::none()).unwrap();
+        let settings = CcsdSettings::new(CcsdConvergence {
+            amplitudes: 1e-9,
+            energy: 1e-11,
+            max_iterations: 60,
+        });
+        // The energy with the signs of all orbitals of −m changed by `sign`, and the first two
+        // empty orbitals of π+ beside the open one rotated by `angle`. Neither changes the state,
+        // but the rotated empty orbitals are no longer the same for m and −m, unlike the occupied
+        // ones.
+        let energy = |sign: f64, angle: f64| {
+            let mut spins = orbitals.of_spins();
+            let n = basis.n_functions();
+            for set in spins.iter_mut().flat_map(|spin| [&mut spin.occupied, &mut spin.empty]) {
+                for (p, irrep) in set.irreps.iter().enumerate() {
+                    if *irrep > irrep.inverse() {
+                        let column = &mut set.coefficients.as_mut_slice()[p * n..][..n];
+                        column.iter_mut().for_each(|x| *x *= sign);
+                    }
+                }
+            }
+            let empty = &mut spins[1].empty;
+            let mut of_pi = (0..empty.len()).filter(|&p| empty.irreps[p] == Irrep::axial(1, None)).skip(1);
+            let [p, q] = [(); 2].map(|()| of_pi.next().unwrap());
+            rotate(empty, [p, q], angle);
+            let [alpha, beta] = &spins;
+            let eri = BlockSource::from(jk.eri());
+            assert!(eri.arranged(&alpha.occupied).is_self_conjugate());
+            assert_eq!(eri.arranged(&beta.empty).is_self_conjugate(), angle == 0.0);
+            let focks = [&reference.fock_alpha, &reference.fock_beta];
+            let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, eri, &budget).unwrap();
+            solve(&equations, &settings).unwrap().energy
+        };
+        let expected = energy(1.0, 0.0);
+        assert!(expected < -0.1, "{expected}");
+        for sign in [1.0, -1.0] {
+            assert_approx_eq!(abs => energy(sign, 0.3), expected, 1e-9, "sign {sign}");
         }
     }
 }

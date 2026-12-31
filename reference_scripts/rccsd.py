@@ -22,6 +22,7 @@ Usage (from the repository root):
         > crates/qc_coupled_cluster/tests/energies/restricted_reference_values.rs
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -109,9 +110,11 @@ class SpinRaising:
     def project(self, x: np.ndarray) -> np.ndarray:
         """Returns the part of `x` that `S₊` maps to zero."""
         raised = self.apply(x)
-        if np.linalg.norm(raised) < 1e-14:
+        # Rounding errors in `raised` need not have a solution, so smaller thresholds may never be met.
+        threshold = 1e-13
+        if np.linalg.norm(raised) < threshold:
             return x
-        solution, info = cg(RaisingSquare(self, x.size), raised, rtol=1e-12, atol=1e-15)
+        solution, info = cg(RaisingSquare(self, x.size), raised, rtol=1e-12, atol=threshold, maxiter=100)
         assert info == 0, "the projection did not converge"
         return x - self.apply_adjoint(np.asarray(solution))
 
@@ -125,6 +128,33 @@ class RaisingSquare(LinearOperator):
 
     def _matvec(self, x: np.ndarray) -> np.ndarray:
         return self.raising.apply(self.raising.apply_adjoint(x))
+
+
+def iterate(
+    update: Callable[[np.ndarray], np.ndarray], gaps: np.ndarray, raising: SpinRaising, restricted: bool
+) -> np.ndarray:
+    """Returns the vector of the amplitudes that `update` doesn't change, projected if `restricted`.
+
+    `update` returns the amplitudes that the CCSD equations give if a vector of amplitudes is inserted, for the energy
+    differences `gaps` by which the equations are divided.
+    """
+    amplitudes = np.zeros_like(gaps)
+    diis = lib.diis.DIIS()
+    diis.space = 8
+    for _ in range(200):
+        step = update(amplitudes) - amplitudes
+        if restricted:
+            # The energy differences must be negative for the solution to be that of the projected equations.
+            assert np.all(gaps < 0)
+            step = raising.project(raising.project(step * gaps) / gaps)
+        amplitudes = amplitudes + step
+        if np.linalg.norm(step) < 1e-10:
+            break
+        amplitudes = np.asarray(diis.update(amplitudes, step))
+    else:
+        raise RuntimeError("the CCSD equations did not converge")
+    assert not restricted or np.linalg.norm(raising.apply(amplitudes)) < 1e-10
+    return amplitudes
 
 
 @dataclass
@@ -167,26 +197,12 @@ def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bo
         energies[spins == spin] = integrals.mo_energy[spin]
     singles_gaps = energies[:n, None] - energies[None, n:]
     gaps = raising.joined(singles_gaps, 2 * (singles_gaps[:, None, :, None] + singles_gaps[None, :, None, :]))
-    amplitudes = np.zeros_like(gaps)
-    diis = lib.diis.DIIS()
-    diis.space = 8
-    for _ in range(200):
-        singles, doubles = spin_blocks(amplitudes)
-        singles, doubles = solver.update_amps(singles, doubles, integrals)
-        updated = raising.joined(spatial2spin(singles, spins), spatial2spin(doubles, spins))
-        step = updated - amplitudes
-        if restricted:
-            # The energy differences must be negative for the solution to be that of the projected equations.
-            assert np.all(gaps < 0)
-            step = raising.project(raising.project(step * gaps) / gaps)
-        amplitudes = amplitudes + step
-        if np.linalg.norm(step) < 1e-10:
-            break
-        amplitudes = np.asarray(diis.update(amplitudes, step))
-    else:
-        raise RuntimeError("the CCSD equations did not converge")
-    assert not restricted or np.linalg.norm(raising.apply(amplitudes)) < 1e-10
-    singles, doubles = spin_blocks(amplitudes)
+
+    def update(amplitudes: np.ndarray) -> np.ndarray:
+        singles, doubles = solver.update_amps(*spin_blocks(amplitudes), integrals)
+        return raising.joined(spatial2spin(singles, spins), spatial2spin(doubles, spins))
+
+    singles, doubles = spin_blocks(iterate(update, gaps, raising, restricted))
     alpha, beta = singles
     return Solution(float(solver.energy(singles, doubles, integrals)), alpha, beta)
 

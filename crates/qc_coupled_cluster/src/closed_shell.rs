@@ -133,7 +133,10 @@ impl<'a> ClosedShellEquations<'a> {
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
-        let [occupied, empty] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set));
+        // The equations need the conjugate of each orbital. Orbitals of equal energy in an irrep
+        // can be chosen differently for m and −m, so this doesn't follow from the closed shell
+        // alone.
+        let [occupied, empty] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set).with_equal_pairs());
         let spaces = OrbitalSpaces::new(&occupied, &empty, budget);
         let integrals = BlockIntegrals::new(eri, &occupied, &empty, &spaces)?;
         let mut ovov_combined = spaces.tensor("kc|ld")?;

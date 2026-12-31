@@ -1262,6 +1262,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_ccsd_with_angular_momentum_vs_pyscf() {
+        // OH with an unpaired electron in π+, as `OH` in
+        // `qc_coupled_cluster/tests/axial_orbitals/reference_values.rs`.
+        let extra = |entries: &str| format!("symmetry: 'angular_momentum', {}", ccsd(entries));
+        let core = "frozen_core: 'standard', core_separation: 'rotated'";
+        for (name, input, correlation, t1_diagnostic) in [
+            (
+                "UHF",
+                uhf_input(OH, 2, &extra("")),
+                -0.16764215428382703,
+                0.005087139235392615,
+            ),
+            (
+                "ROHF, frozen core",
+                rohf_input(OH, 2, &extra(core)),
+                -0.1679004924141616,
+                0.005051046499203052,
+            ),
+            (
+                "RCCSD",
+                rohf_input(OH, 2, &extra("variant: 'rohf_rccsd'")),
+                -0.16968672459856105,
+                0.00444391784810693,
+            ),
+        ] {
+            let output = run(&input);
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            assert_approx_eq!(abs => output.energy.unwrap().correlation.unwrap(), correlation, 1e-9, "{name}");
+            let summary = output.correlation.unwrap();
+            assert_approx_eq!(abs => summary.t1_diagnostic.unwrap(), t1_diagnostic, 1e-8, "{name}, T₁");
+        }
+    }
+
+    #[test]
     fn test_uhf_orbitals_and_occupation() {
         let output = run(&uhf_input(O2, 3, ""));
         let orbitals = output.orbitals.unwrap();
