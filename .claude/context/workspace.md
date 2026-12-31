@@ -158,6 +158,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
 - CCSD(T) (author, 2026-12-31, D81–D84, milestone M12, done): closed shell first; `method: "ccsd(t)"`, `energy.correlation` includes (T), its part in `correlation.triples`; function `rhf_ccsd_t`; occupied
   triples as independent tasks on one thread, so that threads can be added without changing them.
+- Open-shell CCSD(T) (author, 2026-12-31, D85–D89, milestone M16, agreed): (T) of Watts, Gauss, Bartlett with semi-canonical orbitals per spin and `f_ia`; for RCCSD with its amplitudes rotated to them; one module for UHF, ROHF-UCCSD and RCCSD; `m = ±1` included;
+  default variant stays `rohf_uccsd`. RCCSD is not size consistent for two open-shell fragments.
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).
 - Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, used by Hartree–Fock, MP2 and all CCSD codes): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.

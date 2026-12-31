@@ -455,6 +455,22 @@ Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m
 - **D83 Threads** — one thread in M12, threads come with D15. The author wants the design to make them easy to add: independent tasks, see "Prepared for threads" in M12.
 - **D84 Library interface** — `rhf_ccsd_t(reference, core, eri, settings, budget) -> Result<CcsdTResult, CcsdError>`, `CcsdTResult { ccsd: CcsdResult, triples_energy }`; `uhf_…` and `rohf_…` later in the same form.
 
+### D85–D89 Open-shell CCSD(T) (M16) — decided (author, 2026-12-31)
+- **D85 (T) for ROHF** — decided: A, Watts, Gauss, Bartlett (<https://doi.org/10.1063/1.464480>, paper not read, formula from PySCF's `gccsd_t_slow`): semi-canonical orbitals per spin, `f_ia t_jk^bc` in the disconnected part. Invariant to rotations within the occupied and within the empty orbitals.
+  B, CCSD-T of Deegan and Knowles (<https://doi.org/10.1016/0009-2614(94)00815-9>), a separate energy in Molpro: extends A by further fifth-order terms, also semi-canonical, also `N⁷`, differs from (T) for closed shells too (from the introduction of
+  Crawford, Lee, Schaefer, <https://doi.org/10.1063/1.475081>, and search results; paper not accessible, so no formula and no reference values). Could be added after A, if the author gets the paper.
+- **D86 (T) for RCCSD** — decided: A, converged RCCSD amplitudes rotated to the semi-canonical orbitals of each spin, then D85. The triples are not spin-restricted. Rejected: other definitions, such as (zT) (<https://doi.org/10.1063/1.475081>): one set of orbitals, another energy.
+  This is the published RCCSD(T): size-consistency error of NH–NH (quintet, 1s frozen, 1.0362 Å), µEₕ, table I of <https://arxiv.org/abs/0909.3417> / probe: cc-pVDZ RCCSD −3.15067 / −3.15068, RCCSD(T) −0.50946 / −0.50947; aug-cc-pVDZ −4.04159 / −4.04160, 0.01944 / 0.01943.
+  Without `f_ia` −0.399 and 0.187, with common orbitals and the diagonal of `F` only −0.488 and 0.024.
+- **RCCSD and RCCSD(T) are not size consistent for two open-shell fragments** (the numbers above; 6-31G, µEₕ, CCSD / with (T): OH+H −0.23 / −0.10, NH+Li −0.28 / −0.12; Li+Li 0). Zero for ROHF-UCCSD(T), and for one open-shell fragment (Li–He, OH–He, H–H2: D51–D56, only these were tested).
+  Remedy in the paper: subtract the value at a very large distance.
+- **D87 One code** — decided: one open-shell module for all three methods, because α and β orbitals differ after the rotation for RCCSD too.
+- **D88 `m = ±1`** — decided: included, own increment, an error until then.
+- **D89 Default variant** — decided: stays `rohf_uccsd` (D54), looked at again with (T). Errors vs. full CI, µEₕ, U / R with (T): OH 6-31G 317 / 337, at 2.75 bohr 736 / 840, NH 6-31G 214 / 280, at 2.4 bohr 358 / 464, BeH cc-pVDZ 214 / 226, CH 590 / 637;
+  H–H2 aug-cc-pVDZ 4 bohr 15.6 / 19.8, 6.5 bohr 1.6 / 1.6; Li–He cc-pVDZ 6 bohr 0.4 / 0.4. U is never worse, and size consistent.
+
+Probe: `quant_chem_rs_testing/m16/` (`probe.py`, `size.py`, `nhnh.py`, PySCF). (T) of `f_ia` for O2 cc-pVDZ: 0.28 mEₕ, so not negligible.
+
 ### D77–D80 Extrapolation to the basis-set limit (M13.3) — decided (author, 2026-12-31)
 - **D77 Where** — `qc_cli extrapolate <smaller> <larger>` combines finished outputs or scan directories.
 - **D78 Correlation energy** — two points, `E_X = E∞ + A X⁻³` (<https://doi.org/10.1063/1.473863>).

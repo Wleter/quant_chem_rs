@@ -102,6 +102,7 @@ changes are noted as `Deviation: <what and why>`.
 | D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
 | D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | decided: command `extrapolate` on finished results; `X⁻³`, two points; two points with `exp(−1.63 X)`; numbers given explicitly (2026-12-31) |
 | D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | decided: `method: "ccsd(t)"`; fixed `ijk`; one thread, but written as independent tasks so that threads are easy to add; own function `rhf_ccsd_t` (2026-12-31) |
+| D85–D89 | Open-shell CCSD(T): definition for ROHF, for RCCSD, one code, `m = ±1`, default variant | M16 | decided: Watts, Gauss, Bartlett with `f_ia`; RCCSD amplitudes in semi-canonical orbitals; one module; included; stays `rohf_uccsd` (2026-12-31) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -120,10 +121,11 @@ changes are noted as `Deviation: <what and why>`.
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
-| F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
+| F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M16 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
 | M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done (aab9079), 13 complex rotations (asked for by the author 2026-12-31) (done: 1695bfc) |
+| M16 Open-shell CCSD(T) | agreed (2026-12-31), before F30; no increment started |
 
 ---
 
@@ -136,8 +138,22 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
+### M16 Open-shell CCSD(T) (F17) — agreed 2026-12-31, D85–D89
+- **Goal:** `method: "ccsd(t)"` for `uhf` and `rohf` (both variants), with frozen core, all storages, symmetry blocks, scans, interaction energies. Left out: threads, gradients, CCSD-T (D85 B).
+- **Method:** (T) over spin orbitals in the parts ααα, ααβ, αββ, βββ, with `f_ia` in the disconnected part. Independent tasks per `ijk` as in M12 ("Prepared for threads" in `roadmap_done.md`), matrix products.
+- **API** (D84): `uhf_ccsd_t`, `rohf_ccsd_t`, `rohf_rccsd_t` -> `Result<CcsdTResult, CcsdError>`, arguments as for the CCSD functions.
+- **Cost** (by hand, not measured): 5–6 times the operations of the closed shell, about 4 instead of 2 `o V³` numbers.
+- **Verification:** PySCF `uccsd_t` for UHF and ROHF-UCCSD (OH, CH2, O2 cc-pVDZ, frozen, fitted; 1e-9); RCCSD(T) by `uccsd_t` with the amplitudes of `rccsd.py`, rotated, itself checked with the published values in D86.
+  Plain spin-orbital sum for irregular amplitudes, closed shell = `rhf_ccsd_t`, two electrons = 0, size consistency of UHF and ROHF-UCCSD, blocks = one block.
+
+1. [ ] UHF: module for open-shell triples, real orbitals, symmetry blocks, reference values, benchmark.
+2. [ ] ROHF-UCCSD(T) with `f_ia`, RCCSD(T) with rotated amplitudes; reference scripts.
+3. [ ] Orbitals with `m = ±1` (an error until then). `triples` relies on self-conjugate sets, the open-shell module can't.
+4. [ ] Profile and speed.
+5. [ ] Input, output, scans, interaction energies, H–H2 example; document the size-consistency error of `rohf_rccsd` (D86) at the variant.
+
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine
-Next after M12 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.
+Next after M16 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.
 - **Goal:** a second, faster kernel for `(ab|cd)` beside McMurchie–Davidson, which stays as the reference path (D1): Obara–Saika recurrences (<https://doi.org/10.1063/1.450106>), the horizontal recurrence of
   Head-Gordon and Pople after contraction (<https://doi.org/10.1063/1.455553>), specialised kernels for low `l`.
 - **What there is to gain:** `EriKernel` is not slow everywhere. Against PySCF (2026-12-16, `qc_integral.md`): 1.2–2.1 times slower for uncontracted s to d, 1.4 times faster for uncontracted f, 1.6–3 times faster with 3 primitives
@@ -181,5 +197,5 @@ Design not agreed, kept for later. The share of the gain falls with the size of 
 - **Increments, if agreed:** 1. plan, execution and the object in `qc_tensor`; 2. `OrbitalSpaces`: closed-shell CCSD and RCCSD; 3. spin-orbital CCSD (`SpinSum`, ladder, integrals); 4. only if decided: kept between scan points.
 
 ### Later (not planned yet, see feature catalogue)
-Open-shell CCSD(T), analytic gradients and geometry
+Analytic gradients and geometry
 optimisation, DFT, EOM-CCSD for excited states.
