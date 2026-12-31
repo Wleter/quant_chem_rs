@@ -1,4 +1,4 @@
-<!-- synced: 3c17ad4 -->
+<!-- synced: 4d6b46f -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -34,7 +34,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_mp2` | MP2 correlation energies of RHF and UHF solutions: `rhf_mp2`, `uhf_mp2` |
 | `qc_coupled_cluster` | CCSD correlation energies: RHF and ROHF-RCCSD over spatial orbitals, UHF and ROHF-UCCSD with spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
-| `qc_cli` | The command line program: `run`, `check`, `schema` |
+| `qc_cli` | The command line program: `run`, `collect`, `extrapolate`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
 | `qc_calculation` | A calculation as a whole: `CalculationInput` → `ResolvedInput`, `SystemSummary`, `run` → `CalculationOutput` |
 
@@ -152,6 +152,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   Cartesian shells (as D10), so they don't depend on the orientation.
 - Tensors for MP2/CC (D14, 2026-12-26): own thin dense type, contractions as `qc_matrix` products; no `ndarray`.
 - Interaction energies (author, 2026-12-31, D72–D76): section `interaction` with `fragments` by atom number, always with the counterpoise correction, settings shared; with Cholesky all parts use the symmetry they share.
+- Basis-set limit (author, 2026-12-31, D77–D80): `qc_cli extrapolate` on two finished results, cardinal numbers given; correlation `X⁻³`, Hartree–Fock `exp(−1.63 X)`, two points each.
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).

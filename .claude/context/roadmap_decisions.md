@@ -449,6 +449,22 @@ Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m
 - **D71 Occupations** — decided: `"pi+"`, `"pi-"` as keys with this option; scans take them over. Rejected: only automatic filling.
 - The Hermitian matrices above aren't needed: real matrices with the blocks of `±m` in the places of the x and y functions (M15.10, `qc_jk.md`).
 
+### D77–D80 Extrapolation to the basis-set limit (M13.3) — decided (author, 2026-12-31)
+- **D77 Where** — `qc_cli extrapolate <smaller> <larger>` combines finished outputs or scan directories.
+- **D78 Correlation energy** — two points, `E_X = E∞ + A X⁻³` (<https://doi.org/10.1063/1.473863>).
+- **D79 Hartree–Fock energy** — two points, `E_X = E∞ + B exp(−1.63 X)` (Halkier et al. 1999, <https://doi.org/10.1016/S0009-2614(99)00179-7>). Paper not read: form, 1.63 and DOI are from the source of Psi4 (`scf_xtpl_helgaker_2`).
+  Claude had recommended the energy of the larger basis set. From TQ on the two hardly differ (He2 6.408 → 6.416, 5Z 6.415 cm⁻¹). With DT, B is worse for He2: 6.373 → 6.306 cm⁻¹, because D, T, Q are not monotonic (6.650, 6.373, 6.408).
+- **D80 Cardinal numbers** — given explicitly, `--cardinal-numbers 3 4`.
+
+Probe (PySCF, counterpoise, aug-cc-pVXZ, cm⁻¹): interaction energy of Hartree–Fock / CCSD correlation.
+
+| | D | T | Q | 5 | DT | TQ | Q5 |
+|---|---|---|---|---|---|---|---|
+| He2, 5.6 bohr, HF | 6.650 | 6.373 | 6.408 | 6.415 | 6.306 | 6.416 | 6.417 |
+| He2, correlation | −8.954 | −11.256 | −11.875 | −12.238 | −12.226 | −12.327 | −12.620 |
+| He–H2 T-shaped, 6.5 bohr, HF | 8.105 | 8.212 | 8.227 | – | 8.238 | 8.231 | |
+| He–H2, correlation | −14.308 | −15.991 | −16.495 | – | −16.700 | −16.863 | |
+
 ### D72–D76 Interaction energies (M13.1) — decided (author, 2026-12-31)
 - **D72 Input** — `interaction: { fragments: [{ atoms, charge, multiplicity, occupation? }] }`, atoms from 1. Rejected: labels on atoms, impossible for `.xyz`, `diatomic`, `jacobi`.
 - **D73 Uncorrected energies** — not computed. He2 5.6 bohr, aug-cc-pVTZ, CCSD: −4.8833 cm⁻¹ corrected, −5.9159 uncorrected.

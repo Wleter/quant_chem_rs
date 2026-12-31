@@ -103,3 +103,9 @@ Design and increment records in full as they were in the roadmap at `claude_conf
 - **D41.** A. usable from the input at once (chosen). B. library only until the closed-shell code exists.
 - **D42.** Alternative: amplitudes 1e-6, saves 2–3 iterations, errors in the roadmap.
 - **D43.** Alternatives: optional entry, or a warning above 0.02.
+
+### D77–D80 (decided 2026-12-31)
+- **D77.** A. a command on finished results (chosen). B. several basis sets in one input, all run together.
+- **D78.** A. two points, `X⁻³` (chosen). B. exponent as an option. C. fit through three points.
+- **D79.** A. energy of the larger basis set. B. two points with `exp(−1.63 X)` (chosen).
+- **D80.** A. given explicitly (chosen). B. read from the name of the basis set.

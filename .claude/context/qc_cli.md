@@ -1,4 +1,4 @@
-<!-- synced: 977cc07 -->
+<!-- synced: 4d6b46f -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -8,7 +8,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 ## Modules
 
-- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
+- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `extrapolate <smaller> <larger> -c X Y -o OUT [--force] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
 - `input_file` — `InputFile::read` (format from the extension: `.json5`, `.jsonc`, `.json`, `.toml`), `parse`.
 - `output_file` — `OutputFile::create`/`write`, `write_json`.
 - `scan` — the loop over the points of a scan: claim, check for a result, run or pass on to the runner. Results to be
@@ -20,6 +20,9 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
   `points.csv`, absent if no point has one, the same for `correlation_energy`, `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has the interaction energies if there are any, otherwise the total ones (author, 2026-12-31). Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
+- `extrapolate` — two output files → one file (`ExtrapolationOutput`, `extrapolation.schema.json`), or two scan directories → the tables of `collect` (`collect::write_tables`), with
+  `extrapolated_from` in `surface.json`. `--output` is required and never one of the calculations, so tables of a single basis set are not replaced. A point without an energy in either scan is a gap with that status;
+  dipole, T₁ and iterations are absent (column `iterations` empty).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
 - `build.rs` — `QC_GIT_COMMIT`: full hash, `-modified` when `crates/` or the cargo files differ from it.
@@ -51,6 +54,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   digits: keep only the new ones.
 - `he_h2_mp2`: the points of `he_h2` with MP2, total and correlation energy vs. PySCF (1e-9). `h_h2_rohf_mp2`: the same for `h_h2_rohf` (≤ 5e-11).
 - `he_h2_interaction`: the points of `he_h2_mp2` with interaction energies of Hartree–Fock and MP2 vs. PySCF (1e-9).
+- `he2_avtz`, `he2_avqz`: MP2 interaction energies, extrapolated vs. PySCF with the equations solved numerically (`he2_extrapolated.json`, 1e-9). CCSD example `he2_interaction` + `_avqz`: 6.416 − 12.326 = −5.910 cm⁻¹, as the probe in D79.
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
 - `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested

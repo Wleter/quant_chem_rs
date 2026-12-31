@@ -1,4 +1,4 @@
-<!-- synced: a9ee4d9 -->
+<!-- synced: 4d6b46f -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -20,6 +20,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `interaction` — `InteractionInput` (D72), `Fragment`: a `ResolvedInput` with the other atoms as ghosts, kept in that of the molecule; `InteractionSummary`. Reference values from `reference_scripts/interaction.py`.
+- `extrapolation` — `Extrapolation::new` checks that two resolved inputs differ only in the basis set (`difference`; auxiliary basis sets may differ, storage and thresholds not), then maps pairs of `Energies` or
+  `InteractionEnergy` to their limits. All limits are linear with weights that sum to 1. The same basis file under two paths is not noticed.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
 - `scan/saved_point` — `SavedPoint`: densities and occupation, those of fragments too (`fragment_1_density_alpha`), as `safetensors`, own minimal reader and writer, so no dependency.
