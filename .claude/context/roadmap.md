@@ -188,8 +188,25 @@ Current milestone (author), before M12.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
   10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
 
-### High priority, to be designed (author, 2026-12-30)
-F40, reusable plans of tensor contractions for iterations and scan points (`roadmap_features.md`). Its place relative to M15.10 is not decided.
+### F40 Reusable plans of tensor contractions (proposed 2026-12-31, not agreed)
+High priority (author, 2026-12-30). Started before M15.10 at the author's request (2026-12-31).
+- **Idea:** split `add_block_contraction` / `add_block_permuted` into a plan (order of the indices, layouts of the copies, positions and strides of the sub-blocks, list of matrix products) and its execution. The plan
+  depends only on layouts, labels and conjugation. The arithmetic and its order stay, so results must be bitwise equal.
+- **Prototype** (`quant_chem_rs_testing/f40/prototype.patch`, on c1b2bd0; thread-local cache, layouts shared by content; all tests of `qc_tensor` pass). CCSD with 5 iterations and setup, `axial`, ms, idle i7-9750H, 1 thread,
+  one round in turns (a second one drifted by up to 15 %, same picture for the first two columns):
+
+  | | without | plans per calculation | plans kept between calculations | memory of the plans |
+  |---|---|---|---|---|
+  | He2 aug-cc-pVTZ | 10.1 | 7.4 | 6.8 | 0.12 MB |
+  | N2 cc-pVDZ | 13.2 | 8.5 | 7.1 | 0.43 MB |
+  | N2 aug-cc-pVTZ | 113.8 | 105.9 | 105.1 | 0.78 MB |
+  | O2 cc-pVDZ, RCCSD | 65.1 | 38.2 | 35.5 | 1.0 MB |
+  | O2 cc-pVDZ, ROHF-UCCSD | 51.1 | 33.7 | 29.2 | 2.4 MB |
+
+  Water without symmetry: no difference beyond noise. More than the 16 % the profile of 2026-12-30 suggested. Afterwards `malloc`, `free` and `memset` are 3.7 % of a profile of N2 cc-pVDZ (with SCF), copying 25 %:
+  reusing buffers is not worth it.
+- **Open for the author:** (1) who holds the plans: an explicit object (recommended), a hidden cache per thread, or named plans in the equations; (2) lifetime: one calculation (recommended first) or all points of a scan.
+- **Increments, if agreed:** 1. plan, execution and the object in `qc_tensor`; 2. `OrbitalSpaces`: closed-shell CCSD and RCCSD; 3. spin-orbital CCSD (`SpinSum`, ladder, integrals); 4. only if decided: kept between scan points.
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry
