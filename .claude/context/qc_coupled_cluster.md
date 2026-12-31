@@ -1,7 +1,7 @@
-<!-- synced: 978c4e5 -->
+<!-- synced: 470b108 -->
 # qc_coupled_cluster
 
-CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
+CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12.1, not yet in the input), `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
 **Depends on (internal):** `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_matrix`, `qc_operator` (overlap), `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
@@ -11,6 +11,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `spin_tensor` — `SpinSpaces` (the orbitals of both spins), `SpinTensor` (blocks of equal spins, D40, each a `BlockTensor`, bra | ket) and `SpinSum`, which adds terms written as over spin orbitals and does the sums over spin.
 - `integrals` — `⟨pq‖rs⟩` for open shells: the ladder on its own; `IntegralClasses` computes each distinct chemists' class (kinds and spins of both pairs) once: from blocks one half transformation per occupied pair, from vectors in blocks one set of `TransformedVectors` per pair (those for `vv` shared with the ladder), from plain integrals one `HalfTransformed` per spin with the pair (occupied, any).
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
+- `triples` — (T) for a closed shell (M12, D82, D83): `Triples` holds everything for the sum over `ijk` in batches of one irrep, cut out of the full tensors by `select`; `energy_of(task)` only reads it.
 - `closed_shell` — the equations over spatial orbitals for RHF (D46), every quantity a `BlockTensor` (M14.6). Without symmetry one block by the same code.
 - `spatial_blocks` — `OrbitalSpaces` (tensors and contractions by letters, a bar divides rows and columns: `"ij|ab"`), `BlockIntegrals` and `divide_by_energies`, for both codes over spatial orbitals. Its tests have
   `for_each_symmetry` (2, 4, 8 irreps, irreps without occupied or empty orbitals) and irregular symmetric amplitudes, for the other block tests too.
@@ -31,6 +32,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   `SpinTensor` have the space `S`, ket indices `S.inverse()`, whatever the storage order. `SpinSum` finds from the names which factors to conjugate (`are_joined`) and panics if no choice fits, for real orbitals too, so mixed terms are noticed (not the wrong one of two integrals whose sides both fit).
   All spaces are then equal or exactly inverse: no copies.
 - `integrals` with `m`: one orbital of each chemists' pair is a conjugate, `s` in `rs`, `q` or `p` in `pq` (`Conjugated`). With equal `±m` (self-conjugate sets) both are the same class, otherwise only `(ov|ov)` splits in two.
+- `triples`: a batch lacks the conjugates of its orbitals, so `Use::Conjugated` of `qc_tensor` would be wrong. All its tensors follow the stars instead of rows and columns (starred: the orbital, unstarred: the conjugate), then no product needs a conjugation. `select` matches the irreps of the functions,
+  right only because the source sets are self-conjugate. The CCSD integrals that (T) doesn't need are freed before; `(bd|kc)` exists twice for a short time. Batches of one orbital skip `i = j = k`; larger batches compute that part, it cancels.
 - `for_each_pair` gives `(ac̄|bd̄)` for both orders of `bd` (`BothOrders`): self-conjugate sets the same matrix twice, others a transposed one for the second order. `BlockPairIntegrals` stores `(ac̄|bd̄) ± (ad̄|bc̄)`, symmetric matrices. In `add_sums` the
   pairs `ij` have the same product of irreps as `ab`, not the inverse.
 - Orbitals with `m` in `restricted_open_shell` (M15.9, D68): names of indices have a star on conjugated orbitals (`"k*c|l*d"`), checked by the same `conjugated_factors` as in `SpinSum` (`OrbitalSpaces::add`, `add_permuted`, `add_trace`). With self-conjugate
@@ -85,6 +88,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 ## Verification
 
+- (T) vs. the published sum over spin orbitals (Crawford project 6) for irregular orbitals and amplitudes, 2–4 occupied, batches of 1, 2, 3, 10 (agree to 1e-15 relative, tested 1e-12); blocks (2, 4, 8 irreps) and `m` vs. one block (1e-11, vectors 1e-10); tasks in reverse order bitwise equal.
+  PySCF (1e-9): H2O STO-3G and cc-pVDZ, frozen 1s both ways, fitted; H2O, N2, CO in blocks, real and `m`. `ccsd.py` checks PySCF against project 6. H2 and two distant He: 0. Fits in the least memory with which CCSD of H2O works.
 - Orbitals with `m` (M15.6): energy and norms over three updates from irregular orbitals vs. one block (1e-11), ladder vs. the plain contraction element by element (1e-12) and for every budget, tilted CO and N2 with irreps lacking occupied or empty
   orbitals; whole energies vs. plain from the same orbitals (1e-11, equal iterations), N2 (both kinds) and CO, tilted, frozen core both ways, and PySCF (1e-9).
   The same with vectors: three updates (1e-10), ladder (1e-12), fitted energies vs. plain fitted (1e-11), Cholesky for N2 within twice the threshold.
@@ -111,6 +116,19 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - T₁ diagnostic vs. PySCF amplitudes (1e-8), ROHF with common orbitals of both spins (no projection) and with a frozen core. Energy errors at 1e-7 / 1e-9 with DIIS: at most 4e-10 Eₕ (H2O, OH, CH2, O2).
 
 ## Performance
+
+(T) alone, M12.1, 1 thread, i7-9750H, 2026-12-31, load 2–5, fastest of a few runs (temporary timer), ms, by batch size; PySCF without symmetry from the probe in M12, slightly other geometries:
+
+| System | 1 | 2 | 3 | 8 | PySCF |
+|---|---|---|---|---|---|
+| H2O cc-pVDZ, one block | 17 | 63 | 80 | 73 | 13 |
+| 2 H2O cc-pVDZ, one block | 805 | 3130 | 2580 | 5610 | 441 |
+| He–H2 aug-cc-pVTZ, one block / plane | 52 / 28 | 555 / 283 | 575 / 296 | 564 / 329 | 139 |
+| He2 aug-cc-pVTZ, one block / `m` | 12 / 2.5 | 143 / 2.5 | 136 / 2.4 | 139 / 2.4 | 39 |
+| N2 cc-pVDZ, one block / `m` | 48 / 37 | 195 / 27 | 157 / 20 | 291 / 23 | 31 |
+| N2 aug-cc-pVTZ, `m` | 294 | 752 | 873 | – | 4211 |
+
+Not profiled. Larger batches lose by more than the double work of equal batches explains. Benchmark: group `ccsd_t`, with and without (T).
 
 `(bd|kc)` as `bdk|c` and traces instead of two (closed shell) copies of `o V³` integrals, 1 thread, 2026-12-30, load 2–5, against c713095. One iteration = (setup + 5 iterations − setup) / 5, criterion with short measurements,
 both builds in turns, fastest of 4–5 rounds; setup unchanged (0.97–1.06):

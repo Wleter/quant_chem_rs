@@ -119,7 +119,7 @@ changes are noted as `Deviation: <what and why>`.
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
-| M12 CCSD(T) | agreed (2026-12-31), not started |
+| M12 CCSD(T) | agreed (2026-12-31), increment 1 done |
 | F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
@@ -137,7 +137,7 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
 ### M12 CCSD(T)
-Agreed 2026-12-31, decisions D81–D84 in `roadmap_decisions.md`. Not started: the author wants no implementation yet, begin only when asked.
+Agreed 2026-12-31, decisions D81–D84 in `roadmap_decisions.md`.
 - **Goal:** the (T) energy (Raghavachari et al., <https://doi.org/10.1016/S0009-2614(89)87395-6>) on top of `rhf_ccsd`: single points, scans, interaction energies and `extrapolate`, frozen core, all storages, symmetry
   blocks with parities and `m`. Left out: UHF and ROHF (an error that says so; own milestone later, F17), gradients, threads (D83).
 - **Method:** closed-shell equations over spatial orbitals (Rendell, Lee, Komornicki, <https://doi.org/10.1016/0009-2614(91)87003-T>; paper not read, formula checked by the probe), once after CCSD has converged:
@@ -161,9 +161,10 @@ Agreed 2026-12-31, decisions D81–D84 in `roadmap_decisions.md`. Not started: t
   Physics: He2 in aug-cc-pV5Z against the literature, −1.01 cm⁻¹ (noted in M13).
 
 Increments:
-1. [ ] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, in the form of independent tasks; plain sums as test reference, PySCF references, first benchmark.
-   Tests for the threads to come: the shared data is `Sync` (checked by the compiler), tasks computed in reverse order give the same numbers.
-2. [ ] Speed: batch size, double work in equal batches, `±m` computed once, memory freed after CCSD; profile and comparison with PySCF.
+1. [x] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, in the form of independent tasks; plain sums as test reference, PySCF references, first benchmark.
+   Tests for the threads to come: the shared data is `Sync` (checked by the compiler), tasks computed in reverse order give the same numbers. (done: 470b108)
+   Batches of one orbital for now, not yet chosen from the memory (increment 2). Timings in `qc_coupled_cluster.md`.
+2. [ ] Speed: profile first (2 H2O takes 1.8 times as long as PySCF, small N2 is limited by the work per contraction); batch size from the memory and per molecule, double work in equal batches, `±m` computed once, memory freed after CCSD; profile and comparison with PySCF.
 3. [ ] Input, output, schemas, scans, interaction energies, `extrapolate`; He2 example against the literature.
 
 Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The formula above in numpy agrees with PySCF to 4e-13 Eₕ (H2O, N2, He2, 2 H2O). Error of (T) at our default CCSD thresholds: at most 3.4e-10 Eₕ, so D42 stays.

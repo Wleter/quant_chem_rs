@@ -1,4 +1,4 @@
-<!-- synced: 4d6b46f -->
+<!-- synced: 470b108 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -156,7 +156,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
-- CCSD(T) (author, 2026-12-31, D81–D84, milestone M12, not implemented): closed shell first; `method: "ccsd(t)"`, `energy.correlation` includes (T), its part in `correlation.triples`; function `rhf_ccsd_t`; batches of
+- CCSD(T) (author, 2026-12-31, D81–D84, milestone M12, in the library, not yet in the input): closed shell first; `method: "ccsd(t)"`, `energy.correlation` includes (T), its part in `correlation.triples`; function `rhf_ccsd_t`; batches of
   occupied triples as independent tasks on one thread, so that threads can be added without changing them.
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).
