@@ -22,7 +22,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F13 | AO→MO transformation | All correlated methods | core | done (M10.1, M10.3) |
 | F14 | MP2 | Cheap correlation, sanity check for CC | recommended | done (M10): RHF, UHF and ROHF, all integral storages, frozen core |
 | F15 | CCSD | Accurate correlation | core | open |
-| F16 | CCSD(T) | "Gold standard" accuracy for PES | core | open |
+| F16 | CCSD(T) | "Gold standard" accuracy for PES | core | M12, designed 2026-12-31, closed shell first |
 | F17 | Open-shell CCSD(T) (UHF or RCCSD(T)) | Radicals, open-shell atom–molecule PES | CCSD: M11.11–16, (T): later | CCSD part agreed (author, 2026-12-28) |
 | F18 | Point-group symmetry | State labels, state-selected PES, speed | core | labels and occupations done (M5); speed-up done (M14), blocks by `m` done (M15), general groups later (D13) |
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
@@ -36,7 +36,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F27 | DFT | Cheaper correlation for large systems | later | open |
 | F28 | EOM-CCSD | Excited-state PES | later | open |
 | F29 | Python bindings (PyO3) | Scripting, notebooks | optional | open |
-| F30 | Obara–Saika / Head-Gordon–Pople integral engine | Faster ERIs, especially at higher angular momentum | later | wanted by the author (2026-12-14), not scheduled |
+| F30 | Obara–Saika / Head-Gordon–Pople integral engine | Faster ERIs, especially at higher angular momentum | later | next after M12 (author, 2026-12-31), section F30 in `roadmap.md` |
 | F31 | Scalar relativity, all-electron (spin-free X2C) | Heavy atoms without ECPs | later | open (D27) |
 | F32 | Perturbative spin-orbit coupling between states | `Ω`-resolved curves of heavy molecules | later | open (D27) |
 | F33 | Two-/four-component SCF and CC | Strong spin-orbit coupling | later | open (D27) |
@@ -64,8 +64,8 @@ Notes on the less obvious ones:
 - **F30** A second, faster integral engine beside McMurchie–Davidson (D1): Obara–Saika
   recurrences (<https://doi.org/10.1063/1.450106>) with the Head-Gordon–Pople horizontal
   recurrence (<https://doi.org/10.1063/1.455553>), specialised kernels for low angular momentum.
-  The McMurchie–Davidson engine stays as the reference path. Needs its own design when
-  scheduled (after M9 shows where the time goes).
+  The McMurchie–Davidson engine stays as the reference path. Needs its own design,
+  which starts with a profile.
 - **F34** The style of `qc_operator` (the caller writes the matrix element, its computation is hidden)
   for two electrons, step 1: the interaction becomes a parameter, sketch
   `EriTensor::compute(&basis, &inverse_distance_12())` or `&long_range(omega)`. Mainly the Boys

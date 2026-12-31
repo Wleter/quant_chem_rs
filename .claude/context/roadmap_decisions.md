@@ -449,6 +449,27 @@ Exchange with this electron differs between `+m` and `−m`, so `F_+m ≠ F_−m
 - **D71 Occupations** — decided: `"pi+"`, `"pi-"` as keys with this option; scans take them over. Rejected: only automatic filling.
 - The Hermitian matrices above aren't needed: real matrices with the blocks of `±m` in the places of the x and y functions (M15.10, `qc_jk.md`).
 
+### D81–D84 CCSD(T) (M12) — open (2026-12-31)
+(T) estimates the effect of three electrons excited together, from the converged CCSD amplitudes, in one step without iterations. CCSD alone misses a noticeable part of dispersion, so (T) matters for weakly bound curves.
+
+**D81 Input and output.** How (T) is asked for.
+- A. (recommended) `method: "ccsd(t)"`: the name everybody uses, one entry decides the method. All CCSD entries (`convergence`, `diis_history`) apply. Commits us to a method name for each further variant.
+- B. `method: "ccsd"` with `triples: "(t)"`: extends to other triples corrections, but one more entry that is an error for MP2.
+- Output for both: `energy.correlation` includes (T), so scans, interaction energies and `extrapolate` work unchanged; new entry `correlation.triples` with the (T) part, so the CCSD energy can be had from the same run.
+
+**D82 Loop over the triples.** `W_ijk^abc` never fits in memory as a whole (`o³V³` numbers), so one side is fixed at a time.
+- A. (recommended) fixed `ijk`, all `abc` at once: scratch `~V³`, matrix products of `V² × V` by `V × V`, efficient for few electrons in large basis sets (He2, He–H2), this project's case. Uses `(bd|kc)` as already stored.
+- B. fixed `abc`, all `ijk`: scratch only `~o³`, so better if memory is short and `o` is large, but for `o = 2` the products are tiny and slow. Could be added later beside A.
+
+**D83 Threads.** D15 (levels of parallelism) is decided but not implemented. (T) splits into independent tasks, so it is the easiest place to start.
+- A. (recommended) one thread in M12, written as independent batches. Threads come with D15 for the whole program. Scans can already use the cores by running several processes.
+- B. implement D15 now, with (T) as first user: faster large single points, but M12 grows by a design of its own (input entries, rule of `"auto"`, new dependency `rayon`).
+
+**D84 Library interface.**
+- A. (recommended) own function `rhf_ccsd_t(reference, core, eri, settings, budget) -> Result<CcsdTResult, CcsdError>`, with `CcsdTResult { ccsd: CcsdResult, triples_energy }`. Same arguments as `rhf_ccsd`; `uhf_…` and `rohf_…` follow the pattern
+  later, and a missing one is a compile error.
+- B. a flag in `CcsdSettings` and `triples_energy: Option<f64>` in `CcsdResult`: one function, but UHF and ROHF would accept the flag and fail at run time.
+
 ### D77–D80 Extrapolation to the basis-set limit (M13.3) — decided (author, 2026-12-31)
 - **D77 Where** — `qc_cli extrapolate <smaller> <larger>` combines finished outputs or scan directories.
 - **D78 Correlation energy** — two points, `E_X = E∞ + A X⁻³` (<https://doi.org/10.1063/1.473863>).

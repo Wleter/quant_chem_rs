@@ -101,6 +101,7 @@ changes are noted as `Deviation: <what and why>`.
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 | D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
 | D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | decided: command `extrapolate` on finished results; `X⁻³`, two points; two points with `exp(−1.63 X)`; numbers given explicitly (2026-12-31) |
+| D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | open, recommendations in `roadmap_decisions.md` |
 
 | Milestone | Status |
 |-----------|--------|
@@ -118,7 +119,8 @@ changes are noted as `Deviation: <what and why>`.
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
-| M12 CCSD(T) | proposed |
+| M12 CCSD(T) | proposed, designed 2026-12-31, waits for D81–D84 |
+| F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
 | M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done (aab9079), 13 complex rotations (asked for by the author 2026-12-31) (done: 1695bfc) |
@@ -135,8 +137,53 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
 ### M12 CCSD(T)
-1. Perturbative triples. Verification: H2O vs. PySCF/Crawford project 6.
-2. Optimisation of the `N^7` triples loop (blocking, parallelism).
+Designed 2026-12-31, not agreed; D81–D84 are open (`roadmap_decisions.md`).
+- **Goal:** the (T) energy (Raghavachari et al., <https://doi.org/10.1016/S0009-2614(89)87395-6>) on top of `rhf_ccsd`: single points, scans, interaction energies and `extrapolate`, frozen core, all storages, symmetry
+  blocks with parities and `m`. Left out: UHF and ROHF (an error that says so; own milestone later, F17), gradients, threads (D83).
+- **Method:** closed-shell equations over spatial orbitals (Rendell, Lee, Komornicki, <https://doi.org/10.1016/0009-2614(91)87003-T>; paper not read, formula checked by the probe), once after CCSD has converged:
+  - `W_ijk^abc = P [Σ_d (bd|ai) t_kj^cd − Σ_l (ck|jl) t_il^ab]`, `P`: the sum over the 6 orders of the pairs `ia`, `jb`, `kc`; `V = W + t_i^a (jb|kc) + t_j^b (ia|kc) + t_k^c (ia|jb)`
+  - `E = ⅓ Σ_{i≥j≥k} n_ijk Σ_abc W^abc (4 V^abc + V^bca + V^cab − 2 V^acb − 2 V^bac − 2 V^cba) / (ε_i + ε_j + ε_k − ε_a − ε_b − ε_c)`, `n` = 6, 3, 1 for 3, 2, 1 different orbitals. `i = j = k` gives 0 and is skipped.
+- **Placement:** new module `triples` in `qc_coupled_cluster`, over `BlockIntegrals` (`vvov`, `ovoo`, `ovov`), `BlockTensor` and `add_block_contraction`; no new integrals, no new dependencies. Interface D84, input D81.
+- **Performance:** about `2 o³V⁴ + 2 o⁴V³` operations without symmetry, all in matrix products. Batches of `i`, `j`, `k`, each within one irrep, so `W` is a small `BlockTensor` `ijk|abc` and symmetry comes from the existing
+  contractions. Large batches mean fewer contractions (their fixed cost dominates for small molecules, F40), small ones less memory and less double work when batches coincide; the size is set by benchmark and budget.
+  The integrals over four empty orbitals and the DIIS history are freed first, so (T) should rarely set the peak memory. Scratch: a few tensors of (batch)³ `V³` numbers, divided by about the number of irreps.
+  Benchmark in `benches/ccsd.rs`, also against PySCF (below, which uses no symmetry).
+- **Trap with `m`:** a batch of one irrep lacks the conjugates `−m`, so `Use::Conjugated` of `qc_tensor` is not allowed for it. Name the indices with stars, as in `restricted_open_shell`, and test against one block.
+- **Verification:** PySCF `ccsd_t` through `reference_scripts/ccsd.py` (1e-9): H2O STO-3G and cc-pVDZ, N2, CO, frozen 1s both ways, fitted; Crawford project 6 (H2O STO-3G). Identities: 0 for two electrons, two distant He = 0,
+  a rotation of degenerate orbitals changes nothing, batches of any size agree, blocks (2, 4, 8 irreps, `m`) = one block, optimised = plain sums.
+  Physics: He2 in aug-cc-pV5Z against the literature, −1.01 cm⁻¹ (noted in M13).
+
+Increments:
+1. [ ] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, plain sums as test reference, PySCF references, first benchmark.
+2. [ ] Speed: batch size, double work in equal batches, `±m` computed once, memory freed after CCSD; profile and comparison with PySCF.
+3. [ ] Input, output, schemas, scans, interaction energies, `extrapolate`; He2 example against the literature.
+
+Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The formula above in numpy agrees with PySCF to 4e-13 Eₕ (H2O, N2, He2, 2 H2O). Error of (T) at our default CCSD thresholds: at most 3.4e-10 Eₕ, so D42 stays.
+
+| System | o, V | (T), Eₕ | PySCF CCSD, 1e-10 | PySCF (T) |
+|---|---|---|---|---|
+| H2O cc-pVDZ | 5, 19 | −0.003061 | 0.39 s | 13 ms |
+| 2 H2O cc-pVDZ | 10, 38 | −0.006285 | 3.0 s | 0.44 s |
+| N2 cc-pVDZ | 7, 21 | −0.011865 | 0.67 s | 31 ms |
+| N2 aug-cc-pVTZ | 7, 85 | −0.019488 | 27 s | 4.2 s |
+| He2 aug-cc-pVTZ, 5.6 bohr | 2, 44 | −0.0000040 | 0.57 s | 39 ms |
+| He–H2 aug-cc-pVTZ | 2, 67 | −0.0000080 | 2.4 s | 0.14 s |
+
+### F30 Obara–Saika / Head-Gordon–Pople integral engine
+Next after M12 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.
+- **Goal:** a second, faster kernel for `(ab|cd)` beside McMurchie–Davidson, which stays as the reference path (D1): Obara–Saika recurrences (<https://doi.org/10.1063/1.450106>), the horizontal recurrence of
+  Head-Gordon and Pople after contraction (<https://doi.org/10.1063/1.455553>), specialised kernels for low `l`.
+- **What there is to gain:** `EriKernel` is not slow everywhere. Against PySCF (2026-12-16, `qc_integral.md`): 1.2–2.1 times slower for uncontracted s to d, 1.4 times faster for uncontracted f, 1.6–3 times faster with 3 primitives
+  per shell; H2O 0.6, (H2O)3 1.07 of PySCF's time. So the target is not yet clear.
+- **Constraint:** `EriBlocks` puts symmetry-adapted and spherical functions directly into the Hermite expansions of the bra and ket. The horizontal recurrence works on Cartesian shells, so these transformations have to come after it.
+  `(ij|Q)`, `(P|Q)` and Cholesky use the same kernel, with one-function "pairs".
+- **To decide in its design:** which classes the new engine takes over, generated or generic kernels, whether symmetry-adapted integrals use it, one interface for both engines.
+
+Increments, a sketch:
+1. [ ] Profile whole calculations (HF, scans, compressed integrals) and shell classes, covering the integral part of M9; then the design with its decisions.
+2. [ ] Kernel for all `l`, tested against `EriKernel` and the mpmath values.
+3. [ ] Specialised low-`l` kernels, choice of engine per class by measured time.
+4. [ ] Symmetry-adapted, fitting and Cholesky integrals, if decided.
 
 ### M13 Interaction energies and basis-set limit
 Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all) − Σ E(fragment, with the other atoms as ghosts)` at the same geometry (Boys–Bernardi), without the energy for deforming the fragments.
@@ -168,5 +215,4 @@ Design not agreed, kept for later. The share of the gain falls with the size of 
 
 ### Later (not planned yet, see feature catalogue)
 Open-shell CCSD(T), analytic gradients and geometry
-optimisation, DFT, EOM-CCSD for excited states, a faster Obara–Saika / Head-Gordon–Pople
-integral engine (F30).
+optimisation, DFT, EOM-CCSD for excited states.
