@@ -1,4 +1,4 @@
-<!-- synced: 5b29eb9 -->
+<!-- synced: 978c4e5 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -26,7 +26,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 
 - Orbitals with `m` (M15.4, D64): `OrbitalSet`s of a solution are real, but have the irreps with `m` (`axial_irrep`), so rotations are per label and σ and δ don't mix. `BlockSource::arranged` converts them: irreps of real
   functions, or `±m`, where both orbitals of a pair get the coefficients of the x function (`√2 Re ψ`). It panics if a pair is incomplete or its energies differ by more than 1e-6 Eₕ. Never pass sets that are not arranged to blocks.
-  One-electron matrices as `Cᵀ F C` are then right within an irrep only; between `m` and `−m` they are not zero.
+  One-electron matrices over arranged orbitals only by `BlockSource::operator_elements`: `Cᵀ F C` gives elements between `m` and `−m` that should vanish, and for solutions `with_axial_orbitals` the elements of `−m` from the block of `F` for `+m`.
+- `OrbitalSet::with_equal_pairs` is right for every closed shell, also with degenerate orbitals within an irrep, which `arranged` leaves different for `±m`.
 - `OrbitalSet::form` (M15.10c): `Axial` for solutions `with_axial_orbitals`, whose `−m` columns are in the places of the sines; irreps alone can't tell `πy` from `π−`. `arranged` moves them to the cosines (`over_cosines`, by
   `SymmetryAdaptedBasis::exchange_pairs`) and gives form `Real`; pairs may differ or be incomplete. If all pairs of a set are equal up to sign and 1e-10 (measured: 6e-14), both orbitals get the same column, so the set is self-conjugate
   (M15.10d1). All or nothing: a degeneracy within an irrep, or one differing pair, leaves the whole set as it is. Plain integrals and those over real functions panic. The frozen core needs no change: its projector is the same matrix in both forms.

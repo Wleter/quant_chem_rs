@@ -96,7 +96,7 @@ changes are noted as `Deviation: <what and why>`.
 | D57 | Symmetry used for blocks | M14 | decided: parities of real orbitals, prepared for `m` of complex ones, which is wanted later with high priority (2026-12-29) |
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 | D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
-| D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors decided after M15.6 (2026-12-30) |
+| D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors (D67) not decided yet, benchmark of M15.6 is there |
 | D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); input: D69–D71 |
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 
@@ -119,13 +119,13 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–9 of 10 done; before M12 |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done, all that were planned (done: 978c4e5) |
 
 ---
 
 ## Milestones
 
-M0–M8, M10, M11 and M14 are in `roadmap_done.md`; M15 is next, the others are proposals, refined in each milestone's design step.
+M0–M8, M10, M11, M14 and M15 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M9 Performance pass for HF
@@ -140,72 +140,6 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 1. Counterpoise-corrected interaction energies from a dimer definition (ghost atoms).
 2. Complete-basis-set extrapolation (two-point `X^-3` for correlation energy).
    Verification: He2 or Ar2 interaction energies vs. literature.
-
-### M15 Symmetry blocks by `m` for linear molecules (F18) — agreed 2026-12-30; D57 B, D64–D68
-Current milestone (author), before M12.
-- **Goal:** the same energies for linear molecules with smaller blocks than the parities of M14, for exact integrals, vectors, MP2 and all CCSD codes; exact `Λ` in the amplitudes. Planar molecules and those
-  without symmetry keep their blocks, by the same code with `m = 0`. New input only for D66. Left out: `Ω`, general groups, (T).
-- **Idea (D64):** `χ_±m = (c_m ± i s_m)/√2` from the cosine and sine type functions, `χ_0` real, so `χ_m* = χ_−m`. All tensors are without conjugation, `[pq|rs] = ∫∫ p q r s / r₁₂`, amplitudes likewise. They are the present
-  real tensors in other coordinates: real numbers, all swaps of indices kept, equations unchanged. The only new rule: in a sum over an orbital, `m` in one tensor meets `−m` in the other. Nonzero only if all `m` add up to 0
-  (and g/u to g). Elements don't change under `m → −m` of all indices. This needs the same radial coefficients for `+m` and `−m`, i.e. densities with full axial symmetry.
-- **Probe** 2026-12-30 (`quant_chem_rs_testing/m15/axial_probe.py`, PySCF integrals): N2 cc-pVDZ swaps `[pq|rs] = [qp|rs] = [rs|pq]` 2e-13, forbidden elements 5e-15, `m → −m` 6e-17; with conjugation the first swap fails by 0.1.
-  Doubles equations with ladders and a part of the ring terms, same code for both orbitals: energies equal to 3e-16. Counts, parities against `m` (no times measured):
-
-  | | irreps | ladder operations | same, `±M` once | `(vv\|vv)` | same, `±M` once | integrals over functions, `±M` once |
-  |---|---|---|---|---|---|---|
-  | N2 cc-pVDZ | 8 → 10 | 1.79 | 2.14 | 1.50 | 2.23 | 1.94 |
-  | He2 aug-cc-pVTZ | 8 → 10 | 1.72 | 1.72 | 1.46 | 2.15 | 2.08 |
-  | N2 aug-cc-pVTZ | 8 → 14 | 2.43 | 3.00 | 1.92 | 3.04 | 2.89 |
-  | CO aug-cc-pVTZ | 4 → 7 | 2.43 | 2.99 | 1.92 | 3.04 | 2.89 |
-- **Shared and changed:**
-  - `Irrep`: `m` beside the signs (then only g/u); products add `m`, `inverse` negates it. Order by `|m|`, so that the identity stays first. `SymmetryLabel::irrep` of a real function stays; `πux` alone has no `m`.
-  - `qc_tensor`: a summed block is matched with that of the inverse irrep, not with the one at the same position (done; for pairs the order within a matrix matters too, `qc_tensor.md`). Orbitals of `m` and `−m` have to be in the same order.
-  - `EriBlocks`, `EriFactorBlocks`: same kernel and packing `p ≥ q`. A product `χ_p χ_q` with `M ≠ 0` has a real part `R` (from `cc` and `ss`) and an imaginary one `I` (`cs`, `sc`), and `(R|R') = (I|I')`, so
-    `[pq|r̄s̄] = 2 (R|R')`: `PairMap` needs only `R`, with factors `√2` (`M = 0`: `R` is all, factor 1). Triangles for `M ≥ 0` between pairs `pq` and the conjugates of `rs`. The counts of M14.10 stay valid.
-  - `BlockJk`, `FactorizedBlockJk`: SCF matrices stay real, the block of `±m` is that of the x functions. Densities without axial symmetry (stability analysis) are split into the parts even and odd under the reflection; each is
-    real in the functions `χ`, up to a common `i`.
-  - `OrbitalSet`, frozen core: a pair πx, πy becomes `±m`, both columns with the coefficients of the x function (signs of y are arbitrary). Rotations for `m ≥ 0`, copied to `−m`; σ and δ then don't mix.
-  - Open shells: indices are orbitals or conjugates, so that 8 and 9 also hold for D68; consider it already for the interface of 1, 4 and 5.
-  - MP2, CCSD: contractions stay as written. To adapt: traces (`subtract_trace`, `add_trace`), order of the pairs `cd` in `block_ladder` (the conjugate of a stored pair can be stored the other way round, a sign for antisymmetric pairs),
-    sums over pairs of energies, `projection` of RCCSD (an open orbital as hole and particle). Plain scalar products of amplitudes stay right because of `m → −m`.
-- **Risk:** small blocks. He2 has 46 functions in 10 irreps, overhead may cancel the gain; N2 and CO in large basis sets should gain most.
-- **Verification:** against `EriTensor` transformed, plane and no symmetry (1e-10 Eₕ, Cholesky within its threshold, D62), PySCF (1e-9); tilted molecules, both kinds of functions, ³Σ⁻ states with a half-filled pair (O2).
-  Benchmarks He2, N2, CO, in small and large basis sets; He–H2 and water must not get slower.
-- **Increments** (calculations switch from parities to `m` for a method when it is finished, as in M14):
-  1. [x] `Irrep` with `m`; conjugate blocks in the contractions of `qc_tensor`. Tensors over orbitals: columns with `IndexSpace::inverse`, else pairs don't fit without copies (`qc_tensor.md`). (done: feea22b)
-  2. [x] `EriBlocks` over `χ_m`: `EriBlocks::compute_axial` beside `compute` until all methods use it, then it takes its place for linear molecules (D65). `BlockHalfTransformed` refuses such integrals
-     (`has_real_functions`) until 4. (done: 89c6875)
-  3. [x] J/K from them, any symmetric density. Used by Hartree–Fock without correlation: integrals half as large, J/K as fast as before. (done: 4b2cff5)
-  4. [x] Orbitals with `m`, frozen core, transformation to orbitals. `OrbitalSet` keeps the irrep with `m` of every real orbital, `BlockSource::arranged` turns it into what the integrals need, so MP2 and CCSD
-     get `m` by getting `EriBlocks::compute_axial`. The transformation is already general for D68 (tested). (done: debffd0)
-  5. [x] MP2: first complete energies. Used by MP2 calculations of all references with exact integrals; `Correlation::needs_real_functions` decides per method. (done: 8836b44)
-  6. [x] Closed-shell CCSD with its ladder, exact integrals; used by RHF-CCSD calculations. (done: c713095) Now the author decides whether to continue, and D67. Parities → `m` (`qc_coupled_cluster.md`):
-     N2 aug-cc-pVTZ integrals 51.7 → 26.6 MB, setup 100 → 45 ms, iteration 16.8 → 12.0 ms; N2 cc-pVDZ and He2 less memory, but iterations 9 and 22 % slower: many small sub-blocks to copy, products are a small part.
-     Then the two largest copies removed, also a gain for parities: iterations 6 % (N2 cc-pVDZ, He2) and 21 % (N2 aug-cc-pVTZ) faster (done: 076f586), then sub-blocks found faster in `qc_tensor`: another 9, 7 and 12 %, O2 with parities 21 %. (done: 316576d)
-  7. [x] Cholesky and fitted vectors, their J/K and transformation, used by the same methods as exact integrals. Half the memory, energies with Cholesky within a few thresholds (`qc_integral.md`).
-     N2 aug-cc-pVTZ, RHF-CCSD with vectors, 5 iterations 163 → 101 ms. (done: a5b409d)
-  8. [x] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
-     Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals. (done: b75496b) N2 aug-cc-pVTZ, UHF, 5 iterations 828 → 460 ms, 149 → 83 MB; cc-pVDZ as fast as parities.
-  9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
-  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68). Design agreed 2026-12-31 (author), D69–D71.
-     - **Probe** (`quant_chem_rs_testing/m15_10/pi_probe.py`, own SCF and Stanton equations, cc-pVDZ; πx agrees with PySCF, HF to 1e-10, CCSD to 1e-9; CH 2.116, OH 1.832, NO 2.175 bohr). Energy with `m = 1` minus that with πx, mEₕ:
-
-       | | UHF | ROHF | UHF-CCSD | ROHF-UCCSD |
-       |---|---|---|---|---|
-       | CH | 2.115 | 0.021 | 0.130 | 0.103 |
-       | OH | 2.216 | 0.511 | 0.086 | 0.081 |
-       | NO | 1.734 | 0.380 | 0.256 | 0.298 |
-
-     - **Idea:** real matrices over the basis functions as now, with the block of `+m` in the place of the x functions and that of `−m` in that of the y functions (as `OrbitalSet` does for orbitals). S and h stay the same; Fock matrices, densities, DIIS, commutator,
-       energy, `⟨S²⟩`, dipole along the axis, saved densities need no change. J is the usual one of the average of both blocks. Only K is another sum. Checked numerically (`identity.py`, 4e-15). Replaces the Hermitian matrices of D68.
-     - **Increments:**
-       a. [x] J/K for such densities, `BlockJk` and `FactorizedBlockJk` (`for_axial_densities`, `DensityForm::Axial`). (done: 5a41e70)
-       b. [x] UHF and ROHF, labels `π+`, `π−`, input, output, scans. With `correlation` or a stability analysis still an input error. (done: 96009b7)
-       c. [x] MP2 of all references, frozen core. No second class of exchange integrals needed (`qc_mp2.md`). (done: 074665e)
-       d. CCSD, in parts:
-          1. [x] Equal orbitals of `±m` share their integrals (needed by the closed-shell code), cheaper conversion of the orbitals. (done: 5b29eb9)
-          Left: 2. the methods themselves (equations are general since 8 and 9), reference values.
-     - **Left out at first:** stability analysis (an error with this option), RHF with an occupied `+m` without `−m` (¹Δ).
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.

@@ -253,3 +253,29 @@ All planned increments done 2026-12-30.
      `⟨ef‖mb⟩` in three orders as in D63, which halves an iteration of H–H2 (30 → 15 ms) for 146 → 166 MB of integrals (one block: 286 MB).
   10. [x] Only symmetry-unique shell quartets for molecules with g/u. (done: hash in the status table of `roadmap.md`)
      In `EriBlocks`: He2 19.0 → 11.2, N2 14.0 → 8.8 ms. The vectors (7) already left out equivalent pairs of shells.
+
+### M15 Symmetry blocks by `m` for linear molecules (F18) — agreed 2026-12-30; D57 B, D64–D71
+All planned increments done 2026-12-31.
+- **Goal:** the same energies for linear molecules with smaller blocks than the parities of M14, in all methods, and Π states with `m = ±1` as an option (`symmetry: "angular_momentum"`). Left out: `Ω`, general groups, (T).
+- **Idea (D64):** `χ_±m = (c_m ± i s_m)/√2` from the cosine and sine type functions, `χ_0` real, so `χ_m* = χ_−m`. All tensors are without conjugation, `[pq|rs] = ∫∫ p q r s / r₁₂`, amplitudes likewise. They are the present
+  real tensors in other coordinates: real numbers, all swaps of indices kept, equations unchanged. The only new rule: in a sum over an orbital, `m` in one tensor meets `−m` in the other. Nonzero only if all `m` add up to 0
+  (and g/u to g). Elements don't change under `m → −m` of all indices. This needs the same radial coefficients for `+m` and `−m`, i.e. densities with full axial symmetry.
+- **Increments** (calculations switch from parities to `m` for a method when it is finished, as in M14):
+  1. [x] `Irrep` with `m`; conjugate blocks in the contractions of `qc_tensor`. Tensors over orbitals: columns with `IndexSpace::inverse`, else pairs don't fit without copies (`qc_tensor.md`). (done: feea22b)
+  2. [x] `EriBlocks` over `χ_m`: `EriBlocks::compute_axial` beside `compute` until all methods use it, then it takes its place for linear molecules (D65). `BlockHalfTransformed` refuses such integrals
+     (`has_real_functions`) until 4. (done: 89c6875)
+  3. [x] J/K from them, any symmetric density. Used by Hartree–Fock without correlation: integrals half as large, J/K as fast as before. (done: 4b2cff5)
+  4. [x] Orbitals with `m`, frozen core, transformation to orbitals. `OrbitalSet` keeps the irrep with `m` of every real orbital, `BlockSource::arranged` turns it into what the integrals need, so MP2 and CCSD
+     get `m` by getting `EriBlocks::compute_axial`. The transformation is already general for D68 (tested). (done: debffd0)
+  5. [x] MP2: first complete energies. Used by MP2 calculations of all references with exact integrals; `Correlation::needs_real_functions` decides per method. (done: 8836b44)
+  6. [x] Closed-shell CCSD with its ladder, exact integrals; used by RHF-CCSD calculations. (done: c713095) Parities → `m` (`qc_coupled_cluster.md`):
+     N2 aug-cc-pVTZ integrals 51.7 → 26.6 MB, setup 100 → 45 ms, iteration 16.8 → 12.0 ms; N2 cc-pVDZ and He2 less memory, but iterations 9 and 22 % slower: many small sub-blocks to copy, products are a small part.
+     Then the two largest copies removed, also a gain for parities: iterations 6 % (N2 cc-pVDZ, He2) and 21 % (N2 aug-cc-pVTZ) faster (done: 076f586), then sub-blocks found faster in `qc_tensor`: another 9, 7 and 12 %, O2 with parities 21 %. (done: 316576d)
+  7. [x] Cholesky and fitted vectors, their J/K and transformation, used by the same methods as exact integrals. Half the memory, energies with Cholesky within a few thresholds (`qc_integral.md`).
+     N2 aug-cc-pVTZ, RHF-CCSD with vectors, 5 iterations 163 → 101 ms. (done: a5b409d)
+  8. [x] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
+     Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals. (done: b75496b) N2 aug-cc-pVTZ, UHF, 5 iterations 828 → 460 ms, 149 → 83 MB; cc-pVDZ as fast as parities.
+  9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
+  10. [x] Option for open-shell Π states with `m = ±1` (D66, D68–D71): J/K (5a41e70), UHF and ROHF (96009b7), MP2 (074665e), shared integrals of equal orbitals (5b29eb9), CCSD (hash in the status table of `roadmap.md`).
+     Energy with `m = 1` minus that with πx, cc-pVDZ, mEₕ (`quant_chem_rs_testing/m15_10/pi_probe.py`), UHF / ROHF / UHF-CCSD / ROHF-UCCSD: CH 2.115 / 0.021 / 0.130 / 0.103, OH 2.216 / 0.511 / 0.086 / 0.081, NO 1.734 / 0.380 / 0.256 / 0.298.
+- **Left out:** stability analysis with this option (an input error), RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals) was never decided.

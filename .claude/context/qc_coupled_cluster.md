@@ -1,4 +1,4 @@
-<!-- synced: 074665e -->
+<!-- synced: 978c4e5 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -23,7 +23,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 ## Conventions and invariants
 
-- `ccsd.rs::assert_real` (M15.10c): the four entry points panic for `OrbitalForm::Axial`. The equations are written for such orbitals, but `closed_shell` is not (see below), and none is tested from a solution; M15.10d removes it.
+- Solutions `with_axial_orbitals` (M15.10d) need three things beside the general equations, each with a test that fails without it: Fock matrices by `BlockSource::operator_elements`; `closed_shell` takes `with_equal_pairs`, because its sets must be self-conjugate;
+  `restricted_open_shell::share_open_orbitals`, because `arranged` decides per set whether `±m` are equal, so an open orbital could have different signs as an occupied and as an empty one.
 - Orbitals with `m` in `closed_shell` (M15.6, D64): `OrbitalSpaces::tensor` gives the columns inverse spaces, so `ij|ab` holds `t_ij^āb̄` at the position of `ab`; the equations are
   unchanged. Traces, the exchange in `norm` and orbital energies go by position, because an orbital and its conjugate have the same one.
 - Orbitals with `m` in `spin_tensor`/`equations` (M15.8, D68): written for different radial parts of `+m` and `−m`. In Stanton's equations the side (bra, ket) of an index says whether it is an orbital or its conjugate: bra indices of a
@@ -35,8 +36,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - Orbitals with `m` in `restricted_open_shell` (M15.9, D68): names of indices have a star on conjugated orbitals (`"k*c|l*d"`), checked by the same `conjugated_factors` as in `SpinSum` (`OrbitalSpaces::add`, `add_permuted`, `add_trace`). With self-conjugate
   sets (`OrbitalSpaces::self_conjugate`) the stars don't change anything: layout and work as for real functions. Otherwise they decide the spaces. `closed_shell` has no stars, its sets are always self-conjugate.
   Two quantities split for different `±m`: `(ai|kc)` (`BlockIntegrals::voov`) from `(ia|kc)`, and `t_i^d (da|kc)` (`Dressed::y_exchanged`) from `Y`; else only the order of the labels matters (`(ki|bj)` in `Z`). `None` if shared.
-  Tested against `equations` for arbitrary orbitals and amplitudes, not yet with a Hartree–Fock solution (M15.10).
-- T₁ diagnostic of ROHF: `±m` have equal coefficients, so overlaps of orbitals with different irreps must be set to zero, they don't vanish as `Cᵀ S C`.
+  Tested against `equations` for arbitrary orbitals and amplitudes, and with Π states with `m = ±1`.
 - Vectors over `χ_m` (M15.7): `for_each_factor_pair` computes the products `M ≥ 0` if the sets are self-conjugate and calls `add` for the conjugate pair too. That is allowed because irreps are sorted by `|m|` first, so `b ≥ d` holds for the conjugates.
 - Possible: the parts of `d` in `for_each_block_pair` separate `m` from `−m`, so the first half of the transformation is not stored once for `±M`. Parts with both would save up to half of it.
 
@@ -89,6 +89,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   orbitals; whole energies vs. plain from the same orbitals (1e-11, equal iterations), N2 (both kinds) and CO, tilted, frozen core both ways, and PySCF (1e-9).
   The same with vectors: three updates (1e-10), ladder (1e-12), fitted energies vs. plain fitted (1e-11), Cholesky for N2 within twice the threshold.
 
+- Π states with `m = 1` (`tests/axial_orbitals`, M15.10d): OH, CH, O2⁺ cc-pVDZ, UHF, ROHF, RCCSD, without core and frozen both ways, exact and Cholesky (1e-11) vs. `reference_scripts/axial_ccsd.py` (energies 1e-9, T₁ 1e-8): PySCF's `GCCSD` equations with
+  integrals over complex orbitals, projected as in `rccsd.py` for RCCSD; the script checks itself on O2 vs. `UCCSD` and `rccsd.py` with real orbitals. CH with π− and tilted. N2 (tilted, Cartesian) and NH vs. real orbitals (1e-10).
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
 - `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `UCCSD`, projected over spin orbitals with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
   energies (D55). `project`: no part raised by `S₊` (plain sum), orthogonal, idempotent. Closed shell = RHF, no closed orbitals = `rohf_ccsd`, H2 with a distant H.
@@ -262,3 +264,6 @@ Profile of 2 molecules (SCF of the benchmark included): matrix products about 45
 
 RCCSD, M11.14 → M11.16 (2026-12-29, busy desktop, passes with a steady RHF control only): setup 2 waters 253 → 105 ms, H–H2 aug-cc-pVTZ 0.95–1.06 → 0.43–0.54 s; one iteration 2 waters about 245 → 200 ms, 1 water 9.6 → 7.5 ms,
 H–H2 about 45–50 → 35–60 ms (too noisy to tell). RHF unchanged. Not profiled.
+
+M15.10d, O2⁺ cc-pVDZ (²Πg), exact, πx with a plane → `m = 1`, criterion `ccsd_pi_state`, 1 thread, 2026-12-31, load ~4. Setup: UHF 9.4 → 6.1, RCCSD 4.8 → 4.1 ms; setup + 5 iterations: 57.3 → 40.5, 58.5 → 46.3 ms.
+Against 5b29eb9: N2 and O2 cc-pVDZ with `m`, setup 1.02 and 0.99, setup + 5 iterations O2 0.94; N2 1.12 in `bench_compare.sh`, but equal (13.0 against 12.1–13.2 ms) in 4 more rounds in turns.

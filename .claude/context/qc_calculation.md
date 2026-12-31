@@ -1,4 +1,4 @@
-<!-- synced: 074665e -->
+<!-- synced: 978c4e5 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -59,7 +59,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 - Paths in the resolved input stay as written (relative to the input's directory), with SHA-256
   beside them (author, 2026-12-21); a given hash must match.
-- `symmetry: "angular_momentum"` (M15.10b): `Integrals::compute` gives J/K builders `for_axial_densities`; with `correlation` of `"ccsd"` (until M15.10d) or `scf.stability` other than `none` an input error.
+- `symmetry: "angular_momentum"` (M15.10b): `Integrals::compute` gives J/K builders `for_axial_densities`; `scf.stability` other than `none` is an input error with it, all correlation methods work (CCSD tested for OH vs. PySCF's equations, 1e-9).
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
 - Physical memory ignores cgroup limits (todo).

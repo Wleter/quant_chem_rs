@@ -428,7 +428,7 @@ Report memory and time in M14.6. The alternative was without the pair order.
 - **D64 Convention** — decided: integrals and amplitudes without complex conjugation, details in M15. Rejected: the usual form with conjugated `p` and `r`, which loses `(pq|rs) = (qp|rs)`, so packed integrals and equations would have to be redone.
 - **D65 When `m` is used** — decided: always for linear symmetry, no input entry. Rejected: selectable, two paths for the same molecules.
 - **D66 Open-shell Π states** — decided: an option, real πx/πy with the plane as now, or `m = ±1`. Claude had recommended only πx/πy for now. Consequences: D68.
-- **D67 `±M` stored once for tensors over orbitals too** — decided: to be decided after the benchmark of M15.6. Up to 1.6 times less memory, but every contraction changes. Integrals over functions and vectors have it from the start.
+- **D67 `±M` stored once for tensors over orbitals too** — open: the author wanted to decide after the benchmark of M15.6, which is done (`qc_coupled_cluster.md`). Up to 1.6 times less memory, but every contraction changes. Integrals over functions and vectors have it from the start.
 
 ### D68 Π states with `m = ±1` — orbitals and correlated methods decided: A, general equations (author, 2026-12-30); input decided (D69–D71)
 A single electron in `χ_+1` has a density with axial symmetry, so the full linear symmetry and `Λ` are kept, unlike with πx. It is another Hartree–Fock solution, whose energy can differ from that with πx.

@@ -1,9 +1,9 @@
-<!-- synced: 074665e -->
+<!-- synced: 978c4e5 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1–M8, M10, M11 (CCSD) and M14 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2 or CCSD, single points and scans through
+built from single-point energies. M1–M8, M10, M11 (CCSD), M14 and M15 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2 or CCSD, single points and scans through
 `qc_cli`, with stability analysis, dipole moment and charges. Principles, decisions, features and
 milestones are in `roadmap.md`.
 
@@ -158,7 +158,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   (vectors per pair or in batches, exact integrals over basis functions).
 - Symmetry blocks (author, 2026-12-29, D58, D59, milestone M14, used by Hartree–Fock, MP2 and all CCSD codes): in all CCSD codes, the integrals, their transformation and J/K, and only symmetry-unique shell quartets. Irreps are parities of the real orbitals (D57); `m` of complex ones later, so only the irrep type knows how irreps multiply.
   MP2 gets blocks too; `EriTensor` and `InCoreJk` stay as reference for tests and free atoms; Cholesky is decomposed per irrep, so its energies depend on the symmetry within the threshold (author, 2026-12-29, D60–D62).
-- Symmetry blocks by `m` for linear molecules (author, 2026-12-30, D64–D67, milestone M15, in progress, used with exact integrals and vectors by all methods; the option for open-shell Π states works for Hartree–Fock and MP2, not yet for CCSD): always used for them, no input entry; integrals and amplitudes without complex conjugation, so all swaps of indices stay, and
+- Symmetry blocks by `m` for linear molecules (author, 2026-12-30, D64–D67, milestone M15, done, used with exact integrals and vectors by all methods, also the option for open-shell Π states): always used for them, no input entry; integrals and amplitudes without complex conjugation, so all swaps of indices stay, and
   a sum over an orbital pairs `m` with `−m`; open-shell Π states with πx/πy or `m = ±1` as an option, the latter with different orbitals for `+m` and `−m`; open-shell MP2 and CCSD are general enough for them at no cost for equal ones (D68).
 - Open-shell CCSD (author, 2026-12-28, D51–D56): spin-orbital equations stay for UHF and ROHF; RCCSD of Knowles et al. as `variant: "rohf_rccsd"`, default `rohf_uccsd`;
   one frozen core for both spins, from the closed ROHF orbitals, in all ROHF methods (MP2 too).
