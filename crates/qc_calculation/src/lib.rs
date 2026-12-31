@@ -12,6 +12,8 @@
 //! An input with a `scan` section resolves to a [`ResolvedScan`] instead, whose points are
 //! calculations of their own: each has a [`ResolvedInput`] and gives a [`CalculationOutput`].
 //!
+//! An [`Extrapolation`] combines the energies of two calculations that differ in the basis set.
+//!
 //! # Examples
 //!
 //! ```no_run
@@ -52,6 +54,7 @@
 //! ```
 
 mod correlation;
+mod extrapolation;
 mod input;
 mod integrals;
 mod interaction;
@@ -68,6 +71,12 @@ pub use correlation::{
     CorrelationMethod,
     CorrelationSummary,
     FrozenCoreInput,
+};
+pub use extrapolation::{
+    ExtrapolatedBasis,
+    Extrapolation,
+    ExtrapolationError,
+    ExtrapolationOutput,
 };
 pub use input::{
     CalculationInput,

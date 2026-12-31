@@ -1,5 +1,5 @@
 //! The `collect` command: tables of the energies, interaction energies and dipole moments of a
-//! scan.
+//! scan. Extrapolated scans have the same tables.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -15,11 +15,16 @@ use anyhow::{
     bail,
     ensure,
 };
+use clap::Args;
 use log::{
     info,
     warn,
 };
-use qc_calculation::Status;
+use qc_calculation::{
+    CalculationOutput,
+    ExtrapolatedBasis,
+    Status,
+};
 use qc_scan::{
     Grid,
     GridValue,
@@ -42,14 +47,24 @@ const DEFAULT_COLUMNS: &str = "theta";
 /// How many points without an energy are listed one by one in the messages.
 const N_LISTED: usize = 10;
 
-/// Which tables are written.
+/// Which tables `collect` writes, and where.
 #[derive(Debug)]
 pub(crate) struct CollectOptions {
     /// The directory of the tables; that of the scan without it.
     pub(crate) output: Option<PathBuf>,
-    /// The variable that runs across the columns of `surface.csv`.
+    pub(crate) tables: TableOptions,
+}
+
+/// The form of the tables.
+#[derive(Debug, Args)]
+pub(crate) struct TableOptions {
+    /// The variable across the columns of surface.csv [default: theta, if the scan has it and
+    /// others].
+    #[arg(long)]
     pub(crate) columns: Option<String>,
-    /// Write `points.csv` in place of `surface.csv`.
+    /// Write points.csv, with interaction energies, status and what else is known of each point,
+    /// in place of surface.csv.
+    #[arg(long, conflicts_with = "columns")]
     pub(crate) flat: bool,
 }
 
@@ -61,6 +76,11 @@ pub(crate) struct CollectOptions {
 pub(crate) struct Surface {
     /// The unit of all energies.
     energy_unit: String,
+    /// The two basis sets, the smaller one first, whose energies were extrapolated to the limit of
+    /// a complete basis set; absent if the energies are those of one basis set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "[ExtrapolatedBasis; 2]")]
+    extrapolated_from: Option<[ExtrapolatedBasis; 2]>,
     /// The variables with their values, in the order of the dimensions of `energy`.
     axes: Vec<Axis>,
     /// The total energies as nested arrays with one level per axis: with the axes `R` and `theta`,
@@ -147,7 +167,7 @@ struct MissingPoint {
 /// What is known about a point of a scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum PointStatus {
+pub(crate) enum PointStatus {
     /// There is an energy.
     Converged,
     /// The iterations ended before they met the convergence thresholds.
@@ -160,16 +180,16 @@ enum PointStatus {
 
 /// The result of a point, as far as the tables need it.
 #[derive(Clone, Copy, Debug)]
-struct PointResult {
-    status: PointStatus,
+pub(crate) struct PointResult {
+    pub(crate) status: PointStatus,
     /// The total energy, with the correlation energy if there is one.
-    energy: Option<f64>,
-    correlation_energy: Option<f64>,
-    interaction_energy: Option<f64>,
-    interaction_correlation_energy: Option<f64>,
-    t1_diagnostic: Option<f64>,
-    dipole: Option<[f64; 3]>,
-    n_iterations: Option<usize>,
+    pub(crate) energy: Option<f64>,
+    pub(crate) correlation_energy: Option<f64>,
+    pub(crate) interaction_energy: Option<f64>,
+    pub(crate) interaction_correlation_energy: Option<f64>,
+    pub(crate) t1_diagnostic: Option<f64>,
+    pub(crate) dipole: Option<[f64; 3]>,
+    pub(crate) n_iterations: Option<usize>,
 }
 
 /// Writes the tables of the scan in the directory `path`, replacing earlier ones.
@@ -191,9 +211,25 @@ pub(crate) fn collect(path: &Path, options: &CollectOptions) -> anyhow::Result<(
     let results = (0..grid.points().len())
         .map(|index| read_result(&directory, index))
         .collect::<anyhow::Result<Vec<_>>>()?;
-    report_missing(&results);
-
     let output = options.output.as_deref().unwrap_or(path);
+    write_tables(&grid, &results, None, output, &options.tables)
+}
+
+/// Writes the tables of `results`, one for each point of `grid`, to the directory `output`, as
+/// described for [`collect`]. If the energies are extrapolated, `extrapolated_from` has the basis
+/// sets.
+///
+/// # Errors
+///
+/// Returns an error if the tables can't be written or the chosen columns are impossible.
+pub(crate) fn write_tables(
+    grid: &Grid,
+    results: &[PointResult],
+    extrapolated_from: Option<&[ExtrapolatedBasis; 2]>,
+    output: &Path,
+    options: &TableOptions,
+) -> anyhow::Result<()> {
+    report_missing(results);
     fs::create_dir_all(output).with_context(|| format!("cannot create the directory `{}`", output.display()))?;
     let write_text = |name: &str, text: &str| {
         let path = output.join(name);
@@ -202,8 +238,11 @@ pub(crate) fn collect(path: &Path, options: &CollectOptions) -> anyhow::Result<(
         anyhow::Ok(())
     };
 
-    let columns = columns(&grid, options)?;
-    let surface = surface(&grid, &results, columns);
+    let columns = columns(grid, options)?;
+    let surface = surface(grid, results, columns).map(|surface| Surface {
+        extrapolated_from: extrapolated_from.cloned(),
+        ..surface
+    });
     match &surface {
         Some(surface) => {
             let path = output.join("surface.json");
@@ -217,13 +256,13 @@ pub(crate) fn collect(path: &Path, options: &CollectOptions) -> anyhow::Result<(
     }
     match (&surface, columns) {
         (Some(surface), Some(_)) => write_text("surface.csv", &surface.csv()),
-        _ => write_text("points.csv", &flat_csv(&grid, &results)),
+        _ => write_text("points.csv", &flat_csv(grid, results)),
     }
 }
 
 /// Returns the position of the variable that runs across the columns of `surface.csv`, or `None` if
 /// that table isn't wanted.
-fn columns(grid: &Grid, options: &CollectOptions) -> anyhow::Result<Option<usize>> {
+fn columns(grid: &Grid, options: &TableOptions) -> anyhow::Result<Option<usize>> {
     let position = |name: &str| grid.variables().iter().position(|variable| variable.name == name);
     let has_several = grid.variables().len() > 1;
     match &options.columns {
@@ -244,24 +283,12 @@ fn columns(grid: &Grid, options: &CollectOptions) -> anyhow::Result<Option<usize
 
 fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointResult> {
     let Some(output) = directory.read_output(index)? else {
-        return Ok(PointResult {
-            status: PointStatus::Missing,
-            energy: None,
-            correlation_energy: None,
-            interaction_energy: None,
-            interaction_correlation_energy: None,
-            t1_diagnostic: None,
-            dipole: None,
-            n_iterations: None,
-        });
+        return Ok(PointResult::without_values(PointStatus::Missing));
     };
+    let status = PointStatus::of(Some(&output));
     let interaction = output.interaction.and_then(|interaction| interaction.energy);
     Ok(PointResult {
-        status: match output.status {
-            Status::Converged => PointStatus::Converged,
-            Status::NotConverged => PointStatus::NotConverged,
-            Status::Failed => PointStatus::Failed,
-        },
+        status,
         energy: output.energy.as_ref().map(|energy| energy.total),
         correlation_energy: output.energy.and_then(|energy| energy.correlation),
         interaction_energy: interaction.as_ref().map(|energy| energy.total),
@@ -286,9 +313,35 @@ fn report_missing(results: &[PointResult]) {
     }
 }
 
+impl PointResult {
+    /// Returns a result with only the status.
+    pub(crate) fn without_values(status: PointStatus) -> Self {
+        Self {
+            status,
+            energy: None,
+            correlation_energy: None,
+            interaction_energy: None,
+            interaction_correlation_energy: None,
+            t1_diagnostic: None,
+            dipole: None,
+            n_iterations: None,
+        }
+    }
+}
+
 impl PointStatus {
+    /// Returns the status of a point with this output, if it has one.
+    pub(crate) fn of(output: Option<&CalculationOutput>) -> Self {
+        match output.map(|output| output.status) {
+            None => Self::Missing,
+            Some(Status::Converged) => Self::Converged,
+            Some(Status::NotConverged) => Self::NotConverged,
+            Some(Status::Failed) => Self::Failed,
+        }
+    }
+
     /// Returns the name in the tables.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Converged => "converged",
             Self::NotConverged => "not_converged",
@@ -336,6 +389,7 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
     let missing = results.iter().enumerate().filter(|(_, result)| result.energy.is_none());
     Some(Surface {
         energy_unit: ENERGY_UNIT.to_owned(),
+        extrapolated_from: None,
         axes: axes.collect(),
         energy: array(&|result| result.energy),
         correlation_energy: optional(|result| result.correlation_energy),

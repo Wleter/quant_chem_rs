@@ -31,8 +31,8 @@ struct ReferencePoint {
     variables: BTreeMap<String, f64>,
     /// Total energy in hartree.
     energy: f64,
-    /// Dipole moment about the origin in e bohr.
-    dipole: [f64; 3],
+    /// Dipole moment about the origin in e bohr; absent for extrapolated energies.
+    dipole: Option<[f64; 3]>,
     /// Expectation value of the squared total spin, for UHF.
     s_squared: Option<f64>,
     /// Correlation energy in hartree, which `energy` includes.
@@ -63,7 +63,7 @@ struct Surface {
     interaction_energy: Option<Value>,
     interaction_correlation_energy: Option<Value>,
     t1_diagnostic: Option<Value>,
-    dipole: Dipole,
+    dipole: Option<Dipole>,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +95,24 @@ impl Surface {
         }
         value.as_f64().unwrap()
     }
+
+    /// Compares the energies at `point` with the reference and returns the total one.
+    fn compare_energies(&self, point: &ReferencePoint) -> f64 {
+        let energy = self.value_at(&self.energy, &point.variables);
+        assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
+        for (computed, expected) in [
+            (&self.correlation_energy, point.correlation_energy),
+            (&self.interaction_energy, point.interaction_energy),
+            (&self.interaction_correlation_energy, point.interaction_correlation_energy),
+        ] {
+            assert_eq!(computed.is_some(), expected.is_some());
+            if let (Some(computed), Some(expected)) = (computed, expected) {
+                let computed = self.value_at(computed, &point.variables);
+                assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
+            }
+        }
+        energy
+    }
 }
 
 fn repository_root() -> PathBuf {
@@ -123,32 +141,21 @@ fn compare_scan_with_pyscf(name: &str, dipole_sign: DipoleSign) {
     let n_points: usize = surface.axes.iter().map(|axis| axis.values.len()).product();
     assert_eq!(n_points, reference.points.len());
     for (index, point) in reference.points.iter().enumerate() {
-        let energy = surface.value_at(&surface.energy, &point.variables);
-        assert_approx_eq!(abs => energy, point.energy, 1e-9, "{:?}", point.variables);
-        for (computed, expected) in [
-            (&surface.correlation_energy, point.correlation_energy),
-            (&surface.interaction_energy, point.interaction_energy),
-            (&surface.interaction_correlation_energy, point.interaction_correlation_energy),
-        ] {
-            assert_eq!(computed.is_some(), expected.is_some());
-            if let (Some(computed), Some(expected)) = (computed, expected) {
-                let computed = surface.value_at(computed, &point.variables);
-                assert_approx_eq!(abs => computed, expected, 1e-9, "{:?}", point.variables);
-            }
-        }
+        let energy = surface.compare_energies(point);
         assert_eq!(surface.t1_diagnostic.is_some(), point.t1_diagnostic.is_some());
         if let (Some(computed), Some(expected)) = (&surface.t1_diagnostic, point.t1_diagnostic) {
             let computed = surface.value_at(computed, &point.variables);
             assert_approx_eq!(abs => computed, expected, 1e-8, "{:?}", point.variables);
         }
-        let Dipole { x, y, z } = &surface.dipole;
+        let Dipole { x, y, z } = surface.dipole.as_ref().unwrap();
+        let reference_dipole = point.dipole.unwrap();
         let mut dipole = [x, y, z].map(|component| surface.value_at(component, &point.variables));
-        let projection: f64 = dipole.iter().zip(&point.dipole).map(|(a, b)| a * b).sum();
+        let projection: f64 = dipole.iter().zip(&reference_dipole).map(|(a, b)| a * b).sum();
         if matches!(dipole_sign, DipoleSign::Arbitrary) && projection < 0.0 {
             dipole = dipole.map(|component| -component);
         }
         // The errors are linear in the commutator, whose threshold is at most 1e-7 here.
-        assert_approx_eq!(abs iter => dipole, point.dipole, 1e-6, "{:?}", point.variables);
+        assert_approx_eq!(abs iter => dipole, reference_dipole, 1e-6, "{:?}", point.variables);
 
         // The tables don't have the spin. The references are in the order of the scan.
         let output: Value = read_json(&scan.join(format!("points/{:04}.json", index + 1)));
@@ -229,6 +236,29 @@ fn test_h_h2_rohf_ccsd_vs_pyscf() {
 #[test]
 fn test_h_h2_rohf_rccsd_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf_rccsd", DipoleSign::Definite);
+}
+
+#[test]
+fn test_he2_extrapolated_vs_pyscf() {
+    let root = repository_root();
+    let directory = empty_directory("input_files_he2_extrapolated");
+    let path = |name: &str| directory.join(name).to_str().unwrap().to_owned();
+    let (smaller, larger, limit) = (path("avtz"), path("avqz"), path("limit"));
+    for arguments in [
+        &["run", "test_inputs/he2_avtz.json5", "-o", &smaller][..],
+        &["run", "test_inputs/he2_avqz.json5", "-o", &larger],
+        &["extrapolate", &smaller, &larger, "--cardinal-numbers", "3", "4", "-o", &limit],
+    ] {
+        let process = qc_cli(&root, arguments);
+        assert_eq!(process.status.code(), Some(0), "{arguments:?}: {}", stderr(&process));
+    }
+    let surface: Surface = read_json(&directory.join("limit/surface.json"));
+    let reference: Reference = read_json(&root.join("test_inputs/reference_output/he2_extrapolated.json"));
+    assert_eq!(surface.axes[0].values.len(), reference.points.len());
+    assert!(surface.dipole.is_none() && surface.t1_diagnostic.is_none());
+    for point in &reference.points {
+        surface.compare_energies(point);
+    }
 }
 
 #[test]

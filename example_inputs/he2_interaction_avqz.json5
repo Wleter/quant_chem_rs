@@ -1,0 +1,33 @@
+// The interaction energy of two helium atoms near the minimum of their curve, with CCSD and the
+// counterpoise correction. The result is `interaction.energy` in the output.
+//
+// The calculation of `he2_interaction.json5` in a larger basis set. Together they give the energy in the limit of
+// a complete one, see example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: {
+    charge: 0,
+    multiplicity: 1,
+    unit: "bohr",
+    atoms: [
+      { element: "He", position: [0, 0, 0] },
+      { element: "He", position: [0, 0, 5.6] },
+    ],
+  },
+
+  // Each atom is computed with the basis functions of both.
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 1 },
+      { atoms: [2], charge: 0, multiplicity: 1 },
+    ],
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvqz_h_he.json" },
+
+  method: "rhf",
+  scf: { convergence: { commutator: [1e-9, "Hartree"] } },
+  correlation: { method: "ccsd" },
+}

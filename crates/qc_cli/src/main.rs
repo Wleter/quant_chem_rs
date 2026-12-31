@@ -4,6 +4,8 @@
 //!   when the calculation fails. The results of a scan are written to a directory, and several
 //!   processes started with the same input share its points.
 //! - `qc_cli collect <directory>` writes the energies and dipole moments of a scan as tables.
+//! - `qc_cli extrapolate <smaller> <larger> --cardinal-numbers X Y -o <output>` extrapolates the
+//!   energies of two finished calculations or scans to the limit of a complete basis set.
 //! - `qc_cli check <input>` checks an input file and prints it with every default filled in,
 //!   together with a summary of the molecule in its basis.
 //! - `qc_cli schema --out <dir>` writes the JSON Schemas of the input and output files.
@@ -13,6 +15,7 @@
 //! command line is invalid. What the files contain is defined in [`qc_calculation`].
 
 mod collect;
+mod extrapolate;
 mod input_file;
 mod logger;
 mod output_file;
@@ -47,6 +50,7 @@ use log::{
 use qc_calculation::{
     CalculationInput,
     CalculationOutput,
+    ExtrapolationOutput,
     ProgramInfo,
     ResolvedCalculation,
     RunInfo,
@@ -60,7 +64,9 @@ use serde::Serialize;
 use crate::collect::{
     CollectOptions,
     Surface,
+    TableOptions,
 };
+use crate::extrapolate::ExtrapolateOptions;
 use crate::input_file::InputFile;
 use crate::output_file::{
     OutputFile,
@@ -116,14 +122,32 @@ enum Command {
         /// The directory for the tables [default: the directory of the scan].
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// The variable across the columns of surface.csv [default: theta, if the scan has it and
-        /// others].
+        #[command(flatten)]
+        tables: TableOptions,
+    },
+    /// Extrapolate the energies in two basis sets to the limit of a complete basis set.
+    ///
+    /// The two calculations, or scans, differ only in the basis set, both of one family such as
+    /// aug-cc-pVXZ. The error is taken to fall off with the cardinal number X as exp(-1.63 X) for
+    /// Hartree-Fock energies and as 1/X^3 for correlation energies. Two outputs give one output
+    /// file, two scans a directory with the tables of `collect`, which replace existing ones.
+    Extrapolate {
+        /// The output file, or the directory of a scan, with the smaller basis set.
+        smaller: PathBuf,
+        /// The one with the larger basis set.
+        larger: PathBuf,
+        /// The cardinal numbers of the smaller and the larger basis set: 2 for D, 3 for T, 4 for Q,
+        /// ...
+        #[arg(short, long, required = true, num_args = 2, value_names = ["X", "Y"])]
+        cardinal_numbers: Vec<u32>,
+        /// The output file, or the directory for the tables of scans.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Overwrite an existing output file.
         #[arg(long)]
-        columns: Option<String>,
-        /// Write points.csv, with interaction energies, dipole moments, status and iterations, in
-        /// place of surface.csv.
-        #[arg(long, conflicts_with = "columns")]
-        flat: bool,
+        force: bool,
+        #[command(flatten)]
+        tables: TableOptions,
     },
     /// Check an input file; print it with all defaults and a summary of the system as JSON.
     Check {
@@ -132,7 +156,7 @@ enum Command {
     },
     /// Write the JSON Schemas of input and output files, for editors and other programs.
     Schema {
-        /// The directory for input.schema.json, output.schema.json and surface.schema.json, created
+        /// The directory for the schemas of inputs, outputs, surfaces and extrapolations, created
         /// if missing. Existing schemas are replaced.
         #[arg(long)]
         out: PathBuf,
@@ -193,11 +217,27 @@ fn main() -> ExitCode {
         Command::Collect {
             directory,
             output,
-            columns,
-            flat,
+            tables,
         } => {
-            let options = CollectOptions { output, columns, flat };
+            let options = CollectOptions { output, tables };
             collect::collect(&directory, &options).map(|()| ExitCode::SUCCESS)
+        }
+        Command::Extrapolate {
+            smaller,
+            larger,
+            cardinal_numbers,
+            output,
+            force,
+            tables,
+        } => {
+            let cardinal_numbers = <[u32; 2]>::try_from(cardinal_numbers).expect("the command line takes two numbers");
+            let options = ExtrapolateOptions {
+                cardinal_numbers,
+                output,
+                force,
+                tables,
+            };
+            extrapolate::extrapolate([&smaller, &larger], &options).map(|()| ExitCode::SUCCESS)
         }
         Command::Check { input } => check(&input).map(|()| ExitCode::SUCCESS),
         Command::Schema { out } => write_schemas(&out).map(|()| ExitCode::SUCCESS),
@@ -216,9 +256,7 @@ fn main() -> ExitCode {
 /// Returns an error if the input file can't be read, if the output can't be created or written, or
 /// if the input of a scan is invalid. Every other failure is recorded in the output.
 fn run(input: &Path, output: Option<PathBuf>, options: &ScanOptions) -> anyhow::Result<ExitCode> {
-    let run = RunInfo {
-        started: ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
-    };
+    let run = run_info();
     let input_file = InputFile::read(input)?;
     let parsed = input_file.parse();
 
@@ -246,6 +284,13 @@ fn run(input: &Path, output: Option<PathBuf>, options: &ScanOptions) -> anyhow::
         Status::Converged => ExitCode::SUCCESS,
         Status::NotConverged | Status::Failed => ExitCode::FAILURE,
     })
+}
+
+/// Returns the description of a run that starts now.
+fn run_info() -> RunInfo {
+    RunInfo {
+        started: ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
+    }
 }
 
 fn program() -> ProgramInfo {
@@ -331,7 +376,7 @@ fn check(input: &Path) -> anyhow::Result<()> {
     write_json(std::io::stdout().lock(), &report).context("cannot write to stdout")
 }
 
-/// Writes the schemas of the input, output and surface files to the directory `out`.
+/// Writes the schemas of the input, output, surface and extrapolation files to the directory `out`.
 ///
 /// # Errors
 ///
@@ -342,6 +387,7 @@ fn write_schemas(out: &Path) -> anyhow::Result<()> {
         ("input.schema.json", schema_for!(CalculationInput)),
         ("output.schema.json", schema_for!(CalculationOutput)),
         ("surface.schema.json", schema_for!(Surface)),
+        ("extrapolation.schema.json", schema_for!(ExtrapolationOutput)),
     ] {
         let path = out.join(name);
         File::create(&path)

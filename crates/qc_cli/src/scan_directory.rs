@@ -32,6 +32,9 @@ use crate::output_file::{
     write_whole,
 };
 
+/// The name of the file with the resolved input.
+const INPUT_FILE: &str = "input.json";
+
 /// The name of the file with the grid.
 const GRID_FILE: &str = "grid.json";
 
@@ -98,12 +101,11 @@ impl ScanDirectory {
             Err(error) => return Err(error).with_context(|| format!("cannot lock `{}`", path.display())),
         }
         let input = scan.input();
-        let input_path = path.join("input.json");
+        let input_path = path.join(INPUT_FILE);
         match read_if_exists(&input_path)? {
             None => write_whole(&input_path, |writer| write_json(writer, input))?,
             Some(text) => {
-                let existing: CalculationInput = serde_json::from_slice(&text)
-                    .with_context(|| format!("`{}` is not the input of a scan", input_path.display()))?;
+                let existing = parse_input(&input_path, &text)?;
                 if let Some(section) = existing.difference(input) {
                     bail!(
                         "`{}` has the results of another input: `{section}` is different; choose another directory with \
@@ -133,6 +135,17 @@ impl ScanDirectory {
         let grid: Grid =
             serde_json::from_slice(&text).with_context(|| format!("`{}` is not a grid", grid_path.display()))?;
         Ok((Self::new(path, grid.points().len()), grid))
+    }
+
+    /// Returns the resolved input of the scan.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file is missing or invalid.
+    pub(crate) fn read_input(&self) -> anyhow::Result<CalculationInput> {
+        let path = self.path.join(INPUT_FILE);
+        let text = read_if_exists(&path)?.with_context(|| format!("`{}` is missing", path.display()))?;
+        parse_input(&path, &text)
     }
 
     fn new(path: &Path, n_points: usize) -> Self {
@@ -253,7 +266,11 @@ impl ScanDirectory {
     }
 }
 
-fn not_an_output(path: &Path) -> String {
+fn parse_input(path: &Path, text: &[u8]) -> anyhow::Result<CalculationInput> {
+    serde_json::from_slice(text).with_context(|| format!("`{}` is not the input of a scan", path.display()))
+}
+
+pub(crate) fn not_an_output(path: &Path) -> String {
     format!("`{}` is not an output file", path.display())
 }
 

@@ -39,6 +39,9 @@ complete and check them. It also creates `outputs/`.
 ```sh
 target/release/qc_cli run example_inputs/li2.json5 -o example_analysis/outputs/li2.out.json
 target/release/qc_cli run example_inputs/he2_interaction.json5 -o example_analysis/outputs/he2_interaction.out.json
+target/release/qc_cli run example_inputs/he2_interaction_avqz.json5 -o example_analysis/outputs/he2_interaction_avqz.out.json
+target/release/qc_cli extrapolate example_analysis/outputs/he2_interaction.out.json \
+    example_analysis/outputs/he2_interaction_avqz.out.json --cardinal-numbers 3 4 -o example_analysis/outputs/he2_limit.json
 
 target/release/qc_cli run example_inputs/li2_scan.json5 -o example_analysis/outputs/li2_scan
 target/release/qc_cli collect example_analysis/outputs/li2_scan
@@ -87,7 +90,9 @@ target/release/qc_cli collect example_analysis/outputs/h_h2_ccsd
 continues an interrupted scan. Each scan takes up to about half a minute,
 those with CCSD several minutes. Started in several terminals at once, it shares the points between them. `collect` writes the energies,
 interaction energies and dipole moments as tables: `surface.json`, read by the scripts, and a CSV file (with
-`--flat` it always has all of them).
+`--flat` it always has all of them). `extrapolate` estimates the energies in the limit of a complete basis set from
+those in two of one family, here aug-cc-pVTZ and aug-cc-pVQZ with the cardinal numbers 3 and 4. It also takes the
+directories of two scans, and then writes the same tables as `collect`.
 
 ## 3. Plot
 

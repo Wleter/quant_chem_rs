@@ -9,6 +9,8 @@ independently of the input files, in bohr:
 - He2+ in aug-cc-pVTZ at several distances `R`, with UHF and with ROHF, following instabilities. For ROHF
   the second-order solver of PySCF continues from the rotated orbitals. It keeps the occupied orbitals,
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
+- He2 with the counterpoise-corrected MP2 interaction energy at several distances `R`, in the limit of a complete
+  basis set, from aug-cc-pVTZ and aug-cc-pVQZ;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
 - He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2, with the counterpoise-corrected
   MP2 interaction energy (`interaction.py`) and with CCSD, and H and H2
@@ -18,7 +20,7 @@ independently of the input files, in bohr:
   and to the second H of H2, at the nodes of the Gauss-Legendre rule in `cos(theta)` between 0 and 90 degrees.
 
 Each file has the points in the order of the scan: the values of the variables (bohr, degrees), the
-total energy in hartree, the Hartree-Fock dipole moment about the origin in e bohr and, where they apply, the
+total energy in hartree and, where they apply, the Hartree-Fock dipole moment about the origin in e bohr, the
 expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes,
 the interaction energy with its part of the correlation energies, and the T₁ diagnostic of CCSD (see `ccsd.py`).
 
@@ -50,11 +52,13 @@ HE2_CATION_ROHF_DISTANCES = [3.0, 3.4, 6.0]
 RBHE_CATION_DISTANCES = [4.5, 6.5, 12.0]
 HE_H2_DISTANCES = [3.0, 9.0, 20.0]
 H_H2_DISTANCES = [2.0, 4.0, 10.0]
+HE2_DISTANCES = [5.6, 8.0]
 N_ANGLES = 2
 # CCSD takes long, so its scans have only the shorter distances.
 N_CCSD_DISTANCES = 2
 CC_PVTZ_LI = BASIS_FILES / "cc-pvtz_li.json"
 AUG_CC_PVTZ_H_HE = BASIS_FILES / "aug-cc-pvtz_h_he.json"
+AUG_CC_PVQZ_H_HE = BASIS_FILES / "aug-cc-pvqz_h_he.json"
 DEF2_QZVPPD_HE_RB = BASIS_FILES / "def2-qzvppd_he_rb.json"
 
 Point = dict[str, dict[str, float] | float | list[float]]
@@ -142,6 +146,48 @@ def he2_cation_rohf_points() -> list[Point]:
             assert solver.converged and solver.e_tot < previous, f"He2+ at R = {r}"
             mf = solver
         points.append(point({"R": r}, mf))
+    return points
+
+
+def basis_set_limit(hartree_fock: list[float], correlation: list[float]) -> tuple[float, float]:
+    """Returns the limits of Hartree-Fock and correlation energies in triple- and quadruple-zeta basis sets.
+
+    They solve `E_X = E + B exp(-1.63 X)` (<https://doi.org/10.1016/S0009-2614(99)00179-7>) and
+    `E_X = E + A / X**3` (<https://doi.org/10.1063/1.473863>) for `E` with X = 3 and 4.
+    """
+    cardinal_numbers = np.array([3.0, 4.0])
+    errors = np.exp(-1.63 * cardinal_numbers), cardinal_numbers**-3
+    limits = [
+        np.linalg.solve(np.column_stack([np.ones(2), error]), np.array(energies))[0]
+        for error, energies in zip(errors, (hartree_fock, correlation), strict=True)
+    ]
+    return float(limits[0]), float(limits[1])
+
+
+def he2_extrapolated_points() -> list[Point]:
+    """Returns the points of `test_inputs/he2_avtz.json5` and `he2_avqz.json5`, extrapolated to the basis-set limit."""
+    points: list[Point] = []
+    for r in HE2_DISTANCES:
+        parts = [Part([0, 1]), Part([0]), Part([1])]
+        # For each basis set, the Hartree-Fock and correlation energies of the molecule and its fragments.
+        molecule, *fragments = np.array(
+            [
+                [energies(f"He2 at R = {r}", build(diatomic("He", r), basis, part), "rhf", "mp2") for part in parts]
+                for basis in (AUG_CC_PVTZ_H_HE, AUG_CC_PVQZ_H_HE)
+            ]
+        ).swapaxes(0, 1)
+        interaction = molecule - sum(fragments)
+        hartree_fock, correlation = basis_set_limit(*molecule.T.tolist())
+        interaction_hartree_fock, interaction_correlation = basis_set_limit(*interaction.T.tolist())
+        points.append(
+            {
+                "variables": {"R": r},
+                "energy": hartree_fock + correlation,
+                "correlation_energy": correlation,
+                "interaction_energy": interaction_hartree_fock + interaction_correlation,
+                "interaction_correlation_energy": interaction_correlation,
+            }
+        )
     return points
 
 
@@ -274,6 +320,7 @@ def main() -> None:
         "li2_triplet_rohf": li2_triplet_points,
         "he2_cation_uhf": he2_cation_points,
         "he2_cation_rohf": he2_cation_rohf_points,
+        "he2_extrapolated": he2_extrapolated_points,
         "rbhe_cation": rbhe_cation_points,
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,

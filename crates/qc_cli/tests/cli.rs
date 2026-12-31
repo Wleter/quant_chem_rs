@@ -526,6 +526,120 @@ fn test_collect_vs_pyscf() {
     assert!(run(&["collect", "."], 1).contains("not the directory of a scan"));
 }
 
+/// Returns the limit of Hartree–Fock energies with the cardinal numbers 2 and 3.
+fn hartree_fock_limit(smaller: f64, larger: f64) -> f64 {
+    larger + (larger - smaller) / (1.63f64.exp() - 1.0)
+}
+
+/// STO-3G and cc-pVDZ take the places of a double- and a triple-zeta basis set of one family.
+fn basis_sets(directory: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qc_basis/test_data");
+    fs::copy(source.join("cc-pvdz_h_o.json"), directory.join("larger.json")).unwrap();
+}
+
+#[test]
+fn test_extrapolate_outputs() {
+    let directory = directory("extrapolate_outputs", "sto-3g_h_o.json");
+    basis_sets(&directory);
+    let in_larger = H2.replace("basis.json", "larger.json");
+    for (name, text) in [
+        ("smaller", H2.to_owned()),
+        ("larger", in_larger.clone()),
+        ("uhf", in_larger.replace("rhf", "uhf")),
+        ("limited", format!("{in_larger}\n[scf.convergence]\nmax_iterations = 1\n")),
+    ] {
+        fs::write(directory.join(format!("{name}.toml")), text).unwrap();
+        qc_cli(&directory, &["run", &format!("{name}.toml")]);
+    }
+    let extrapolate = |files: [&str; 2], numbers: [&str; 2], extra: &[&str]| {
+        let [smaller, larger] = files;
+        let arguments = ["extrapolate", smaller, larger, "-o", "limit.json", "--cardinal-numbers"];
+        qc_cli(&directory, &[&arguments, &numbers[..], extra].concat())
+    };
+    let pair = ["smaller.out.json", "larger.out.json"];
+
+    let process = extrapolate(pair, ["2", "3"], &[]);
+    assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+    let limit: Value = serde_json::from_str(&fs::read_to_string(directory.join("limit.json")).unwrap()).unwrap();
+    let [smaller, larger] = pair.map(|name| read_output(&directory.join(name)).energy.unwrap());
+    let energy = limit["energy"]["total"].as_f64().unwrap();
+    assert_approx_eq!(abs => energy, hartree_fock_limit(smaller.total, larger.total), 1e-14);
+    // The nuclei repel each other with 1 / 1.4.
+    assert_approx_eq!(abs => energy - limit["energy"]["electronic"].as_f64().unwrap(), 1.0 / 1.4, 1e-14);
+    assert_eq!(limit["extrapolated_from"][1]["cardinal_number"], 3);
+    assert_eq!(limit["extrapolated_from"][1]["basis"]["file"], "larger.json");
+
+    assert_eq!(qc_cli(&directory, &["schema", "--out", "schemas"]).status.code(), Some(0));
+    let schema = fs::read_to_string(directory.join("schemas/extrapolation.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&serde_json::from_str(&schema).unwrap()).unwrap();
+    let errors: Vec<String> = validator.iter_errors(&limit).map(|error| error.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+
+    for (files, numbers, extra, message) in [
+        (pair, ["2", "3"], &[][..], "--force"),
+        (pair, ["3", "2"], &["--force"], "ascending"),
+        (pair, ["2", "3"], &["--force", "--flat"], "two scans"),
+        ([pair[0], pair[0]], ["2", "3"], &["--force"], "same basis set"),
+        ([pair[0], "uhf.out.json"], ["2", "3"], &["--force"], "`method` is different"),
+        (
+            [pair[0], "limited.out.json"],
+            ["2", "3"],
+            &["--force"],
+            "no energy: not_converged",
+        ),
+        ([pair[0], "."], ["2", "3"], &["--force"], "not one of each"),
+        ([pair[0], "basis.json"], ["2", "3"], &["--force"], "not an output file"),
+    ] {
+        let process = extrapolate(files, numbers, extra);
+        assert_eq!(process.status.code(), Some(1), "{message}");
+        assert!(stderr(&process).contains(message), "{message}: {}", stderr(&process));
+    }
+    // A calculation is never replaced.
+    let before = fs::read(directory.join(pair[1])).unwrap();
+    let arguments = ["extrapolate", pair[0], pair[1], "-c", "2", "3", "--force", "-o", pair[1]];
+    assert_eq!(qc_cli(&directory, &arguments).status.code(), Some(1));
+    assert_eq!(fs::read(directory.join(pair[1])).unwrap(), before);
+}
+
+#[test]
+fn test_extrapolate_scans() {
+    let directory = directory("extrapolate_scans", "sto-3g_h_o.json");
+    basis_sets(&directory);
+    fs::write(directory.join("smaller.json5"), H2_SCAN).unwrap();
+    fs::write(directory.join("larger.json5"), H2_SCAN.replace("basis.json", "larger.json")).unwrap();
+    let run = |arguments: &[&str], code: i32| {
+        let process = qc_cli(&directory, arguments);
+        assert_eq!(process.status.code(), Some(code), "{arguments:?}: {}", stderr(&process));
+        stderr(&process)
+    };
+    run(&["run", "smaller.json5"], 0);
+    run(&["run", "larger.json5", "-i", "1,2,4"], 0);
+
+    let arguments = ["extrapolate", "smaller.scan", "larger.scan", "-c", "2", "3", "-o"];
+    let messages = run(&[&arguments[..], &["limit"]].concat(), 0);
+    assert!(messages.contains("point 3 has no energy: missing"), "{messages}");
+    let text = fs::read_to_string(directory.join("limit/surface.json")).unwrap();
+    let surface: Value = serde_json::from_str(&text).unwrap();
+    let [smaller, larger] = ["smaller.scan", "larger.scan"].map(|scan| energies(&read_points(&directory.join(scan))));
+    for (point, in_larger) in [(0, 0), (1, 1), (3, 2)] {
+        let energy = surface["energy"][point].as_f64().unwrap();
+        assert_approx_eq!(abs => energy, hartree_fock_limit(smaller[point], larger[in_larger]), 1e-14);
+    }
+    assert_eq!(surface["energy"][2], Value::Null);
+    assert_eq!(surface["missing"][0]["status"], "missing");
+    assert_eq!(surface["extrapolated_from"][0]["cardinal_number"], 2);
+    assert!(directory.join("limit/points.csv").exists());
+
+    run(&["schema", "--out", "schemas"], 0);
+    let schema = fs::read_to_string(directory.join("schemas/surface.schema.json")).unwrap();
+    let validator = jsonschema::validator_for(&serde_json::from_str(&schema).unwrap()).unwrap();
+    let errors: Vec<String> = validator.iter_errors(&surface).map(|error| error.to_string()).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
+
+    // The tables of `collect` in the directories of the scans are not replaced.
+    assert!(run(&[&arguments[..], &["larger.scan"]].concat(), 1).contains("choose another"));
+}
+
 #[test]
 fn test_schemas_match_files() {
     let directory = directory("schemas", "sto-3g_h_o.json");
