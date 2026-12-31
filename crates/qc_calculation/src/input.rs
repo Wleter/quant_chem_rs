@@ -529,10 +529,10 @@ impl CalculationInput {
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
-    /// iterations, a variant of CCSD for a method that has only one, CCSD(T) for an open-shell
-    /// method, fragments that don't make up the molecule, invalid SCF settings or memory size, or,
-    /// without `memory`, an unknown physical memory size. In a scan, what is wrong with a geometry
-    /// is an error only if no point can be computed; otherwise the output of that point says it.
+    /// iterations, a variant of CCSD for a method that has only one, fragments that don't make up
+    /// the molecule, invalid SCF settings or memory size, or, without `memory`, an unknown physical
+    /// memory size. In a scan, what is wrong with a geometry is an error only if no point can be
+    /// computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -1111,13 +1111,8 @@ pub(crate) mod tests {
         }
 
         let triples = correlated("frozen_core: 'standard'").replace("'mp2'", "'ccsd(t)'");
-        assert!(resolve(&triples).is_ok());
-        for method in ["'uhf'", "'rohf'"] {
-            assert_eq!(
-                resolve(&triples.replace("'rhf'", method)).unwrap_err().to_string(),
-                "`correlation`: `method: \"ccsd(t)\"` is implemented only for the Hartree–Fock `method` \"rhf\"; with \
-                 \"uhf\" and \"rohf\", use \"ccsd\""
-            );
+        for method in ["'rhf'", "'uhf'", "'rohf'"] {
+            assert!(resolve(&triples.replace("'rhf'", method)).is_ok(), "{method}");
         }
 
         let follow = water_input("scf: { stability: 'follow' }");

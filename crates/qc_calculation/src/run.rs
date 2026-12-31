@@ -1008,8 +1008,13 @@ pub(crate) mod tests {
 
     #[test]
     fn test_ccsd_t_vs_pyscf() {
-        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`.
+        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`, those of
+        // RCCSD as in `restricted_reference_values.rs` there.
         let water = |entries: &str| input(H2O, "cc-pvdz_h_o", &ccsd(entries));
+        let plane = "symmetry: { plane: 'xz' }";
+        let uhf_hydroxyl = |extra: &str| uhf_input(OH, 2, &format!("{plane}, {extra}"));
+        let rohf_hydroxyl = |extra: &str| rohf_input(OH, 2, &format!("{plane}, {extra}"));
+        let rotated = "frozen_core: { O: 1 }, core_separation: 'rotated'";
         let auxiliary = "auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' }";
         let fitted = format!("integrals: {{ storage: 'density_fitting', {auxiliary} }}, {}", ccsd(""));
         for (name, input, correlation, triples, n_frozen) in [
@@ -1043,6 +1048,36 @@ pub(crate) mod tests {
                 -0.011930551966,
                 0,
             ),
+            ("OH, UHF", uhf_hydroxyl(&ccsd("")), -0.165512407396, -0.001751141809, 0),
+            ("OH, ROHF", rohf_hydroxyl(&ccsd("")), -0.169317572022, -0.001779695820, 0),
+            (
+                "OH, ROHF, rotated",
+                rohf_hydroxyl(&ccsd(rotated)),
+                -0.167472328385,
+                -0.001758056155,
+                1,
+            ),
+            (
+                "OH, ROHF, fitted",
+                rohf_hydroxyl(&fitted),
+                -0.169359803949,
+                -0.001780049752,
+                0,
+            ),
+            (
+                "OH, ROHF, RCCSD",
+                rohf_hydroxyl(&ccsd("variant: 'rohf_rccsd'")),
+                -0.169259340825,
+                -0.001788918654,
+                0,
+            ),
+            (
+                "OH, ROHF, RCCSD, rotated",
+                rohf_hydroxyl(&ccsd(&format!("variant: 'rohf_rccsd', {rotated}"))),
+                -0.167415080968,
+                -0.001767086619,
+                1,
+            ),
         ] {
             let without = run(&input).energy.unwrap();
             let output = run(&input.replace("'ccsd'", "'ccsd(t)'"));
@@ -1065,7 +1100,12 @@ pub(crate) mod tests {
             assert_eq!(json["method"], "ccsd(t)", "{name}");
             let mut entries: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
             entries.sort_unstable();
-            let expected = ["method", "n_frozen_orbitals", "n_iterations", "t1_diagnostic", "triples"];
+            let mut expected = vec!["method", "n_frozen_orbitals", "n_iterations", "t1_diagnostic", "triples"];
+            let variant = if name.contains("RCCSD") { "rohf_rccsd" } else { "rohf_uccsd" };
+            if name.contains("ROHF") {
+                expected.push("variant");
+                assert_eq!(json["variant"], variant, "{name}");
+            }
             assert_eq!(entries, expected, "{name}");
         }
     }
@@ -1379,24 +1419,27 @@ pub(crate) mod tests {
         // `qc_coupled_cluster/tests/axial_orbitals/reference_values.rs`.
         let extra = |entries: &str| format!("symmetry: 'angular_momentum', {}", ccsd(entries));
         let core = "frozen_core: 'standard', core_separation: 'rotated'";
-        for (name, input, correlation, t1_diagnostic) in [
+        for (name, input, correlation, t1_diagnostic, triples) in [
             (
                 "UHF",
                 uhf_input(OH, 2, &extra("")),
                 -0.16764215428382703,
                 0.005087139235392615,
+                -0.0018260550857613635,
             ),
             (
                 "ROHF, frozen core",
                 rohf_input(OH, 2, &extra(core)),
                 -0.1679004924141616,
                 0.005051046499203052,
+                -0.001828091484395755,
             ),
             (
                 "RCCSD",
                 rohf_input(OH, 2, &extra("variant: 'rohf_rccsd'")),
                 -0.16968672459856105,
                 0.00444391784810693,
+                -0.0018614580465447482,
             ),
         ] {
             let output = run(&input);
@@ -1404,6 +1447,13 @@ pub(crate) mod tests {
             assert_approx_eq!(abs => output.energy.unwrap().correlation.unwrap(), correlation, 1e-9, "{name}");
             let summary = output.correlation.unwrap();
             assert_approx_eq!(abs => summary.t1_diagnostic.unwrap(), t1_diagnostic, 1e-8, "{name}, T₁");
+
+            let output = run(&input.replace("'ccsd'", "'ccsd(t)'"));
+            assert_eq!(output.status, Status::Converged, "{name}, (T): {:?}", output.error);
+            assert_approx_eq!(abs => output.correlation.unwrap().triples.unwrap(), triples, 1e-9, "{name}, (T)");
+            assert_approx_eq!(
+                abs => output.energy.unwrap().correlation.unwrap(), correlation + triples, 1e-9, "{name}, (T)"
+            );
         }
     }
 
@@ -1612,6 +1662,7 @@ pub(crate) mod tests {
         let he2 = "{ element: 'He', position: [0, 0, -2.8] }, { element: 'He', position: [0, 0, 2.8] }";
         let ccsd = "correlation: { method: 'ccsd', convergence: { amplitudes: 1e-9, energy: [1e-11, 'Hartree'] } }";
         let rccsd = ccsd.replace("'ccsd',", "'ccsd', variant: 'rohf_rccsd',");
+        let [ccsd_t, rccsd_t] = [ccsd, &rccsd].map(|entries| entries.replace("'ccsd'", "'ccsd(t)'"));
         let mp2 = "correlation: { method: 'mp2' }";
         for (name, input, symmetry, correlation) in [
             ("He-H2", input(he_h2, "cc-pvdz_h_he", tight), "symmetry: 'detect'", ccsd),
@@ -1624,6 +1675,9 @@ pub(crate) mod tests {
             ("OH, ROHF-CCSD", rohf_input(OH, 2, tight), plane, ccsd),
             ("O2, UHF-CCSD", uhf_input(O2, 3, tight), "symmetry: 'detect'", ccsd),
             ("O2, RCCSD", rohf_input(O2, 3, tight), "symmetry: 'detect'", &rccsd),
+            ("OH, UHF-CCSD(T)", uhf_input(OH, 2, tight), plane, &ccsd_t),
+            ("OH, ROHF-CCSD(T)", rohf_input(OH, 2, tight), plane, &ccsd_t),
+            ("O2, RCCSD(T)", rohf_input(O2, 3, tight), "symmetry: 'detect'", &rccsd_t),
         ] {
             for (integrals, tolerance) in [
                 ("integrals: { storage: 'density_fitting' }", 1e-10),

@@ -242,6 +242,11 @@ fn test_h_h2_rohf_ccsd_vs_pyscf() {
 }
 
 #[test]
+fn test_h_h2_rohf_ccsd_t_vs_pyscf() {
+    compare_scan_with_pyscf("h_h2_rohf_ccsd_t", DipoleSign::Definite);
+}
+
+#[test]
 fn test_h_h2_rohf_rccsd_vs_pyscf() {
     compare_scan_with_pyscf("h_h2_rohf_rccsd", DipoleSign::Definite);
 }

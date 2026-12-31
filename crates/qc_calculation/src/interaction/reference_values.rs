@@ -61,12 +61,36 @@ pub(super) const H_H2_UHF_CCSD: InteractionReference = InteractionReference {
     fragments: [-0.4992887719333555, -1.1634273513053077],
 };
 
+/// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, UHF and CCSD(T).
+pub(super) const H_H2_UHF_CCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 0.0020038247707088175,
+    correlation: -0.0003794564366788322,
+    triples: Some(-1.5694061479037653e-05),
+    fragments: [-0.4992887719333555, -1.16342735130533],
+};
+
 /// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, ROHF and CCSD.
 pub(super) const H_H2_ROHF_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 0.00205382043530955,
     correlation: -0.0004137167375228984,
     triples: None,
     fragments: [-0.4992887719333555, -1.1634273513053301],
+};
+
+/// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, ROHF and CCSD(T).
+pub(super) const H_H2_ROHF_CCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 0.0020538204353108824,
+    correlation: -0.00042944914080400576,
+    triples: Some(-1.5732403258900452e-05),
+    fragments: [-0.4992887719333555, -1.1634273513053082],
+};
+
+/// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, ROHF and RCCSD(T).
+pub(super) const H_H2_RCCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 0.0020538204353104383,
+    correlation: -0.00042772641289723357,
+    triples: Some(-1.585936755037767e-05),
+    fragments: [-0.4992887719333555, -1.163427351308301],
 };
 
 /// Triplet Li2 at R = 7.9 bohr in cc-pVTZ, UHF and MP2.

@@ -479,8 +479,11 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::reference_values::{
+        H_H2_RCCSD_T,
         H_H2_ROHF_CCSD,
+        H_H2_ROHF_CCSD_T,
         H_H2_UHF_CCSD,
+        H_H2_UHF_CCSD_T,
         HE_H2_CCSD,
         HE_H2_CCSD_T,
         HE2_CCSD,
@@ -624,8 +627,47 @@ mod tests {
             "multiplicity: 2",
             1,
         );
-        for (method, reference) in [("uhf", H_H2_UHF_CCSD), ("rohf", H_H2_ROHF_CCSD)] {
-            compare(method, &text.replace("rhf", method), &reference);
+        for (method, reference, with_triples) in [
+            ("uhf", H_H2_UHF_CCSD, H_H2_UHF_CCSD_T),
+            ("rohf", H_H2_ROHF_CCSD, H_H2_ROHF_CCSD_T),
+        ] {
+            let text = text.replace("rhf", method);
+            compare(method, &text, &reference);
+            // The fragments have one and two electrons and thus no correction (T).
+            compare(&format!("{method}, (T)"), &text.replace("'ccsd'", "'ccsd(t)'"), &with_triples);
+        }
+        let restricted = text
+            .replace("rhf", "rohf")
+            .replace("method: 'ccsd'", "method: 'ccsd(t)', variant: 'rohf_rccsd'");
+        compare("RCCSD(T)", &restricted, &H_H2_RCCSD_T);
+    }
+
+    #[test]
+    fn test_size_consistency_of_variants() {
+        // Two NH molecules (quintet) with bonds of 1.0362 Å, so far apart that their dipole moments
+        // interact by less than 1e-10 Eₕ. The size-consistency errors of RCCSD and RCCSD(T) in
+        // cc-pVDZ with a frozen core are published in table I of <https://arxiv.org/abs/0909.3417>.
+        let bond = 1.0362 / 0.529177210544;
+        let atoms = [("N", 0.0), ("H", bond), ("N", 2000.0), ("H", 2000.0 + bond)]
+            .map(|(element, z)| format!("{{ element: '{element}', position: [0, 0, {z}] }}"))
+            .join(", ");
+        let fragments = "{ atoms: [1, 2], charge: 0, multiplicity: 3 }, { atoms: [3, 4], charge: 0, multiplicity: 3 }";
+        let ccsd = CCSD.replace("method", "frozen_core: 'standard', method");
+        let text = input(
+            &atoms,
+            "qc_basis/test_data/cc-pvdz_h_c_n_o.json",
+            &format!("{}, {ccsd}, {TIGHT}", interaction(fragments)),
+        )
+        .replacen("multiplicity: 1", "multiplicity: 5", 1)
+        .replace("rhf", "rohf");
+        for (method, expected) in [
+            ("'ccsd'", 0.0),
+            ("'ccsd(t)'", 0.0),
+            ("'ccsd', variant: 'rohf_rccsd'", -3.15067e-6),
+            ("'ccsd(t)', variant: 'rohf_rccsd'", -0.50946e-6),
+        ] {
+            let energy = interaction_energy(&run(&text.replace("'ccsd'", method))).total;
+            assert_approx_eq!(abs => energy, expected, 1e-9, "{method}");
         }
     }
 

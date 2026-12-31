@@ -6,7 +6,8 @@ all electrons correlated:
 
 - He2 at R = 5.6 and He-H2, T-shaped with r = 1.4 and R = 6, in cc-pVDZ: RHF with MP2, CCSD and CCSD(T);
 - linear He3 with 4 bohr between neighbours in cc-pVDZ, an outer atom and He2: RHF with CCSD(T);
-- H-H2, linear with r = 1.4 and 4 bohr from H to the nearer H, in cc-pVDZ: UHF and ROHF with CCSD;
+- H-H2, linear with r = 1.4 and 4 bohr from H to the nearer H, in cc-pVDZ: UHF and ROHF with CCSD and
+  CCSD(T), for ROHF also with the partially spin-restricted CCSD(T) of `rccsd.py`;
 - triplet Li2 at R = 7.9 in cc-pVTZ: UHF with MP2;
 - singlet Li2 at R = 5.05 in cc-pVTZ: RHF for the molecule and ROHF for the atoms;
 - RbHe+ at R = 6 in def2-SVP with an effective core potential for Rb: RHF with MP2.
@@ -19,13 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
+import numpy as np
 import pyscf
 from ao_basis import read_basis
-from ccsd import solve_ccsd
+from ccsd import solve_ccsd, triples_energy
 from core_potential_integrals import read_core_potentials
 from pyscf import cc, gto, mp, scf
-from pyscf.cc import ccsd
 from pyscf.scf import hf
+from rccsd import solve as solve_projected
 from rhf import Atoms
 from uhf import CC_PVTZ_LI, converge
 
@@ -83,20 +85,27 @@ def build(atoms: Atoms, basis_file: Path, part: Part) -> gto.Mole:
 def energies(name: str, mol: gto.Mole, method: str, correlation: str | None) -> Energies:
     """Returns the energies of `mol`.
 
-    `correlation` is `"mp2"`, `"ccsd"` or, for closed shells, `"ccsd(t)"`."""
+    `correlation` is `"mp2"`, `"ccsd"`, `"ccsd(t)"` or, with the partially spin-restricted CCSD for ROHF,
+    `"rccsd(t)"`.
+    """
     mf: hf.SCF = {"rhf": scf.RHF, "uhf": scf.UHF, "rohf": scf.ROHF}[method](mol)
     hartree_fock = converge(name, mf)
     if correlation is None:
         return Energies(hartree_fock)
-    if correlation == "ccsd":
+    if mol.nelectron == 1 and correlation != "mp2":
         # A single electron has no correlation, and PySCF can't compute its amplitudes.
-        return Energies(hartree_fock, 0.0 if mol.nelectron == 1 else solve_ccsd(name, cc.CCSD(mf)))
+        return Energies(hartree_fock, 0.0, None if correlation == "ccsd" else 0.0)
+    if correlation == "ccsd":
+        return Energies(hartree_fock, solve_ccsd(name, cc.CCSD(mf)))
     if correlation == "ccsd(t)":
         solver = cc.CCSD(mf)
-        assert isinstance(solver, ccsd.CCSD), f"{name} is not a closed shell"
         without_triples = solve_ccsd(name, solver)
-        triples = float(solver.ccsd_t())
+        triples = triples_energy(name, mf, solver)
         return Energies(hartree_fock, without_triples + triples, triples)
+    if correlation == "rccsd(t)":
+        assert isinstance(mf, scf.rohf.ROHF), name
+        solution = solve_projected(mf, np.asarray(mf.mo_coeff), 0, restricted=True)
+        return Energies(hartree_fock, solution.energy + solution.triples, solution.triples)
     solver = mp.MP2(mf)
     solver.kernel()
     energy = solver.e_corr
@@ -152,8 +161,11 @@ def main() -> None:
     h_h2: Atoms = [("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 4.0)), ("H", (0.0, 0.0, 5.4))]
     parts = [Part([0, 1, 2], multiplicity=2), Part([0], multiplicity=2), Part([1, 2])]
     for method in ["uhf", "rohf"]:
-        description = f"Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, {method.upper()} and CCSD."
-        print_system(f"H_H2_{method.upper()}_CCSD", description, h_h2, h_he, parts, method, "ccsd")
+        for name, correlation in [("CCSD", "ccsd"), ("CCSD_T", "ccsd(t)")]:
+            description = f"Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, {method.upper()} and {correlation.upper()}."
+            print_system(f"H_H2_{method.upper()}_{name}", description, h_h2, h_he, parts, method, correlation)
+    description = "Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, ROHF and RCCSD(T)."
+    print_system("H_H2_RCCSD_T", description, h_h2, h_he, parts, "rohf", "rccsd(t)")
     li2: Atoms = [("Li", (0.0, 0.0, 0.0)), ("Li", (0.0, 0.0, 7.9))]
     doublets = [Part([0], multiplicity=2), Part([1], multiplicity=2)]
     description = "Triplet Li2 at R = 7.9 bohr in cc-pVTZ, UHF and MP2."

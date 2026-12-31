@@ -1,0 +1,81 @@
+{
+  "generated_by": "reference_scripts/test_inputs.py (PySCF 2.15.1)",
+  "points": [
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 37.9381274271855,
+        "R": 2.0
+      },
+      "energy": -1.6243822301689603,
+      "dipole": [
+        -0.010987930542961308,
+        3.427555375420862e-16,
+        -0.0646130516284531
+      ],
+      "correlation_energy": -0.05889347087584371,
+      "triples_energy": -0.0005784428824422981,
+      "interaction_energy": 0.04819450698830357,
+      "interaction_correlation_energy": -0.01919366398709827,
+      "interaction_triples_energy": -0.0005784428811011136,
+      "t1_diagnostic": 0.007152401372333552
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 37.9381274271855,
+        "R": 4.0
+      },
+      "energy": -1.6692245155654102,
+      "dipole": [
+        -0.007222053849297583,
+        -7.123398242596841e-17,
+        -0.020959922508564155
+      ],
+      "correlation_energy": -0.04190601985094522,
+      "triples_energy": -9.688868059790461e-05,
+      "interaction_energy": 0.003259983115029584,
+      "interaction_correlation_energy": -0.002282122318890613,
+      "interaction_triples_energy": -9.688868052564687e-05,
+      "t1_diagnostic": 0.007201591631205583
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 77.79999595818678,
+        "R": 2.0
+      },
+      "energy": -1.6187988750310323,
+      "dipole": [
+        -0.008755306963798157,
+        6.862556691461541e-17,
+        -0.3738519242137972
+      ],
+      "correlation_energy": -0.05451099183654867,
+      "triples_energy": -0.0004867196106899491,
+      "interaction_energy": 0.053781112134132864,
+      "interaction_correlation_energy": -0.014820407952659126,
+      "interaction_triples_energy": -0.0004867196139378895,
+      "t1_diagnostic": 0.01390288920662085
+    },
+    {
+      "variables": {
+        "r": 1.4,
+        "theta": 77.79999595818678,
+        "R": 4.0
+      },
+      "energy": -1.6693000880330475,
+      "dipole": [
+        -0.0028753053524229713,
+        7.390027817885807e-16,
+        -0.04487254300253607
+      ],
+      "correlation_energy": -0.04147851531877187,
+      "triples_energy": -7.127659021950069e-05,
+      "interaction_energy": 0.0031791341150542232,
+      "interaction_correlation_energy": -0.001860996771416927,
+      "interaction_triples_energy": -7.12765902254905e-05,
+      "t1_diagnostic": 0.005610036133373658
+    }
+  ]
+}

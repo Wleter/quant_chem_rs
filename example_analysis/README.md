@@ -24,7 +24,8 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 | `he_h2_ccsd_t.json5` | The same with CCSD(T), about a minute | `he_h2.py` |
 | `h_h2.json5` | H + H2 surface, 4 angles × 16 distances, ROHF/aug-cc-pVTZ | `h_h2.py` |
 | `h_h2_mp2.json5` | H + H2 surface with MP2 from ROHF, 4 angles × 26 distances, from a Cholesky decomposition | `h_h2.py` |
-| `h_h2_ccsd.json5` | The same with CCSD, about 9 minutes | `h_h2.py` |
+| `h_h2_ccsd.json5` | The same with CCSD, about 2 minutes | `h_h2.py` |
+| `h_h2_ccsd_t.json5` | The same with CCSD(T), about 3 minutes | `h_h2.py` |
 
 Run all commands from the root of the repository.
 
@@ -105,6 +106,9 @@ target/release/qc_cli collect example_analysis/outputs/h_h2_mp2
 
 target/release/qc_cli run example_inputs/h_h2_ccsd.json5 -o example_analysis/outputs/h_h2_ccsd
 target/release/qc_cli collect example_analysis/outputs/h_h2_ccsd
+
+target/release/qc_cli run example_inputs/h_h2_ccsd_t.json5 -o example_analysis/outputs/h_h2_ccsd_t
+target/release/qc_cli collect example_analysis/outputs/h_h2_ccsd_t
 ```
 
 `run` writes one file per point and skips the points that have a result, so the same command
@@ -117,7 +121,7 @@ directories of two scans, and then writes the same tables as `collect`.
 
 ## 3. Plot
 
-`h_h2.py` compares Hartree–Fock, MP2 and CCSD, and `he_h2.py` CCSD(T) too, so they need the scans of all these methods. `he2.py` compares CCSD and
+`h_h2.py` and `he_h2.py` compare Hartree–Fock, MP2, CCSD and CCSD(T), so they need the scans of all these methods. `he2.py` compares CCSD and
 CCSD(T), and needs both basis sets and the limit of each.
 
 ```sh

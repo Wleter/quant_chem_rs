@@ -13,8 +13,11 @@ use qc_coupled_cluster::{
     rhf_ccsd,
     rhf_ccsd_t,
     rohf_ccsd,
+    rohf_ccsd_t,
     rohf_rccsd,
+    rohf_rccsd_t,
     uhf_ccsd,
+    uhf_ccsd_t,
 };
 use qc_hartree_fock::{
     RhfResult,
@@ -61,7 +64,7 @@ use crate::integrals::ComputedIntegrals;
 ///
 /// ```json5
 /// correlation: {
-///   method: "ccsd",                // or "mp2", or "ccsd(t)" for the Hartree–Fock method "rhf"
+///   method: "ccsd",                // or "mp2", or "ccsd(t)"
 ///   frozen_core: "none",           // or "standard", or orbitals per element: { O: 1 }
 ///   core_separation: "canonical",  // or "rotated"
 ///   // Only for "ccsd" and "ccsd(t)":
@@ -106,8 +109,8 @@ pub struct CorrelationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "usize")]
     pub diis_history: Option<usize>,
-    /// Only with `method: "ccsd"` for the Hartree–Fock method `"rohf"`: which of the two variants
-    /// of CCSD is used, by default `"rohf_uccsd"`.
+    /// Only with `method: "ccsd"` or `"ccsd(t)"` for the Hartree–Fock method `"rohf"`: which of the
+    /// two variants of CCSD is used, by default `"rohf_uccsd"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CcsdVariant")]
     pub variant: Option<CcsdVariant>,
@@ -162,7 +165,9 @@ pub enum CorrelationMethod {
     /// converged amplitudes (Raghavachari et al., Chem. Phys. Lett. 157, 479 (1989)). Weak
     /// interactions need it. It is zero for two electrons, and too large for stretched bonds.
     ///
-    /// Only for the Hartree–Fock method `"rhf"`.
+    /// For solutions of `"uhf"` and `"rohf"`, this is the correction of Watts, Gauss and Bartlett
+    /// (J. Chem. Phys. 98, 8718 (1993)). For `"rohf"` it uses separate orbitals for each spin, with
+    /// the amplitudes of either `variant`.
     #[serde(rename = "ccsd(t)")]
     CcsdT,
 }
@@ -179,12 +184,6 @@ pub enum CorrelationInputError {
     /// A variant of CCSD is given for a Hartree–Fock method that has only one.
     #[error("`variant` has no effect with the Hartree–Fock `method` of this input, only with \"rohf\"")]
     VariantWithoutRohf,
-    /// CCSD(T) is asked for with a Hartree–Fock method for open shells.
-    #[error(
-        "`method: \"ccsd(t)\"` is implemented only for the Hartree–Fock `method` \"rhf\"; with \"uhf\" and \"rohf\", use \
-         \"ccsd\""
-    )]
-    TriplesWithoutRhf,
     /// The unit of `convergence.energy` is not an energy unit. The schema rules this out, values
     /// built in code may not.
     #[error("`convergence.energy`: {0}")]
@@ -260,12 +259,18 @@ pub struct CorrelationSummary {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CcsdVariant {
-    /// Independent amplitudes of both spins, which don't keep the total spin exactly.
+    /// Independent amplitudes of both spins, which don't keep the total spin exactly. The energy of
+    /// molecules far apart is the sum of their energies.
     #[default]
     RohfUccsd,
     /// The partially spin-restricted RCCSD of Knowles et al. (J. Chem. Phys. 99, 5219 (1993)), the
     /// default of some programs. The amplitudes of both spins are related such that the part of
     /// the wavefunction linear in them has the total spin of the solution of `"rohf"`.
+    ///
+    /// If two molecules far apart both have unpaired electrons, their energy is not exactly the sum
+    /// of their energies, which is an error of their interaction energy. For two NH molecules in
+    /// cc-pVDZ it is −3.2 µEₕ (−0.7 cm⁻¹) with `"ccsd"` and −0.5 µEₕ (−0.1 cm⁻¹) with `"ccsd(t)"`.
+    /// It can be removed by subtracting the interaction energy at a very large distance.
     RohfRccsd,
 }
 
@@ -293,7 +298,7 @@ enum MethodSettings {
         settings: CcsdSettings,
         /// Present for a solution of restricted open-shell Hartree–Fock.
         variant: Option<CcsdVariant>,
-        /// Whether the correction (T) is added, only for a solution of restricted Hartree–Fock.
+        /// Whether the correction (T) is added.
         with_triples: bool,
     },
 }
@@ -314,8 +319,7 @@ impl CorrelationInput {
     ///
     /// # Errors
     ///
-    /// Returns a [`CorrelationInputError`] if there is an entry that is not used, or if the method
-    /// can't start from `reference`.
+    /// Returns a [`CorrelationInputError`] if there is an entry that is not used.
     pub(crate) fn fill_defaults(&mut self, reference: &MethodInput) -> Result<(), CorrelationInputError> {
         match self.method {
             CorrelationMethod::Mp2 => {
@@ -327,9 +331,6 @@ impl CorrelationInput {
                 if let Some((entry, _)) = entries.into_iter().find(|(_, is_given)| *is_given) {
                     return Err(CorrelationInputError::UnusedEntry { entry });
                 }
-            }
-            CorrelationMethod::CcsdT if !matches!(reference, MethodInput::Rhf { .. }) => {
-                return Err(CorrelationInputError::TriplesWithoutRhf);
             }
             CorrelationMethod::Ccsd | CorrelationMethod::CcsdT => {
                 self.convergence.get_or_insert_default();
@@ -396,16 +397,16 @@ impl Correlation {
     pub(crate) fn description(&self) -> &'static str {
         match self.method {
             MethodSettings::Mp2 => "MP2 correlation energy",
-            MethodSettings::Ccsd { with_triples: true, .. } => "CCSD(T) correlation energy",
-            MethodSettings::Ccsd { variant: None, .. } => "CCSD correlation energy",
             MethodSettings::Ccsd {
-                variant: Some(CcsdVariant::RohfUccsd),
-                ..
-            } => "ROHF-UCCSD correlation energy",
-            MethodSettings::Ccsd {
-                variant: Some(CcsdVariant::RohfRccsd),
-                ..
-            } => "ROHF-RCCSD correlation energy",
+                variant, with_triples, ..
+            } => match (variant, with_triples) {
+                (None, false) => "CCSD correlation energy",
+                (None, true) => "CCSD(T) correlation energy",
+                (Some(CcsdVariant::RohfUccsd), false) => "ROHF-UCCSD correlation energy",
+                (Some(CcsdVariant::RohfUccsd), true) => "ROHF-UCCSD(T) correlation energy",
+                (Some(CcsdVariant::RohfRccsd), false) => "ROHF-RCCSD correlation energy",
+                (Some(CcsdVariant::RohfRccsd), true) => "ROHF-RCCSD(T) correlation energy",
+            },
         }
     }
 
@@ -457,21 +458,36 @@ impl Correlation {
                 variant,
                 with_triples,
             } => {
-                let mut triples = None;
-                let ccsd = match reference {
-                    Reference::Rhf(result) if *with_triples => {
-                        let CcsdTResult { ccsd, triples_energy } =
-                            rhf_ccsd_t(result, core, integrals.source(), settings, budget)?;
-                        triples = Some(triples_energy);
-                        ccsd
+                let corrected = |result: CcsdTResult| (result.ccsd, Some(result.triples_energy));
+                let (ccsd, triples) = match reference {
+                    Reference::Rhf(result) => {
+                        let eri = integrals.source();
+                        if *with_triples {
+                            corrected(rhf_ccsd_t(result, core, eri, settings, budget)?)
+                        } else {
+                            (rhf_ccsd(result, core, eri, settings, budget)?, None)
+                        }
                     }
-                    Reference::Rhf(result) => rhf_ccsd(result, core, integrals.source(), settings, budget)?,
-                    Reference::Uhf(result) => uhf_ccsd(result, core, integrals.source(), settings, budget)?,
+                    Reference::Uhf(result) => {
+                        let eri = integrals.source();
+                        if *with_triples {
+                            corrected(uhf_ccsd_t(result, core, eri, settings, budget)?)
+                        } else {
+                            (uhf_ccsd(result, core, eri, settings, budget)?, None)
+                        }
+                    }
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
-                        match variant.expect("the defaults are filled in") {
-                            CcsdVariant::RohfUccsd => rohf_ccsd(&reference, core, integrals.source(), settings, budget)?,
-                            CcsdVariant::RohfRccsd => rohf_rccsd(&reference, core, integrals.source(), settings, budget)?,
+                        let eri = integrals.source();
+                        match (variant.expect("the defaults are filled in"), with_triples) {
+                            (CcsdVariant::RohfUccsd, false) => (rohf_ccsd(&reference, core, eri, settings, budget)?, None),
+                            (CcsdVariant::RohfUccsd, true) => {
+                                corrected(rohf_ccsd_t(&reference, core, eri, settings, budget)?)
+                            }
+                            (CcsdVariant::RohfRccsd, false) => (rohf_rccsd(&reference, core, eri, settings, budget)?, None),
+                            (CcsdVariant::RohfRccsd, true) => {
+                                corrected(rohf_rccsd_t(&reference, core, eri, settings, budget)?)
+                            }
                         }
                     }
                 };
@@ -582,9 +598,11 @@ mod tests {
         assert_eq!(resolve(entries.clone(), &uhf), ccsd);
         let triples = json!({ "method": "ccsd(t)", "convergence": { "amplitudes": 1e-6 } });
         ccsd["method"] = json!("ccsd(t)");
-        assert_eq!(resolve(triples, &rhf), ccsd);
-        ccsd["method"] = json!("ccsd");
+        assert_eq!(resolve(triples.clone(), &rhf), ccsd);
+        assert_eq!(resolve(triples.clone(), &uhf), ccsd);
         ccsd["variant"] = json!("rohf_uccsd");
+        assert_eq!(resolve(triples, &rohf), ccsd);
+        ccsd["method"] = json!("ccsd");
         assert_eq!(resolve(entries, &rohf), ccsd);
         ccsd["variant"] = json!("rohf_rccsd");
         assert_eq!(resolve(ccsd.clone(), &rohf), ccsd);

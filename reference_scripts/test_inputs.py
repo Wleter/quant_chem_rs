@@ -13,6 +13,7 @@ independently of the input files, in bohr:
   basis set, from aug-cc-pVTZ and aug-cc-pVQZ;
 - He2 with the counterpoise-corrected CCSD(T) interaction energy at the same distances, in aug-cc-pVTZ;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
+- H and H2 with ROHF, CCSD(T) and its counterpoise-corrected interaction energy, at the geometries described below;
 - He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2, with the counterpoise-corrected
   MP2 interaction energy (`interaction.py`) and with CCSD, and H and H2
   with ROHF, also with MP2 (`ROMP2` of PySCF, which includes single excitations) and with CCSD (separate
@@ -35,10 +36,10 @@ from pathlib import Path
 
 import numpy as np
 import pyscf
-from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic
+from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic, triples_energy
 from interaction import Part, build, energies, interaction_energies
 from pyscf import cc, df, mp, scf
-from pyscf.cc import ccsd
+from pyscf.cc.ccsd import CCSDBase
 from pyscf.mp.romp2 import ROMP2
 from rccsd import solve as solve_projected
 from rhf import Atoms
@@ -82,6 +83,33 @@ def correlated_point(variables: dict[str, float], mf: scf.hf.SCF, correlation: f
     entry = point(variables, mf)
     entry["energy"] = float(mf.e_tot + correlation)
     entry["correlation_energy"] = float(correlation)
+    return entry
+
+
+def triples_point(
+    name: str,
+    variables: dict[str, float],
+    atoms: Atoms,
+    mf: scf.hf.SCF,
+    solver: CCSDBase,
+    method: str,
+    parts: list[Part],
+) -> Point:
+    """Returns the entry of one point of a scan with CCSD(T), without the T₁ diagnostic.
+
+    It has the interaction energy of the `parts`: the whole molecule, then its fragments. Converges `solver`, which
+    belongs to the solution `mf` of the Hartree-Fock `method`."""
+    without_triples = solve_ccsd(name, solver)
+    triples = triples_energy(name, mf, solver)
+    entry = correlated_point(variables, mf, without_triples + triples)
+    entry["triples_energy"] = triples
+    molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
+    whole, *fragments = [energies(name, mol, method, "ccsd(t)") for mol in molecules]
+    interaction = interaction_energies(whole, fragments)
+    entry["interaction_energy"] = interaction.hartree_fock + interaction.correlation
+    entry["interaction_correlation_energy"] = interaction.correlation
+    assert interaction.triples is not None
+    entry["interaction_triples_energy"] = interaction.triples
     return entry
 
 
@@ -201,20 +229,8 @@ def he2_ccsd_t_points() -> list[Point]:
         atoms = diatomic("He", r)
         mf = solve(atoms, AUG_CC_PVTZ_H_HE)
         solver = cc.CCSD(mf)
-        assert isinstance(solver, ccsd.CCSD)
-        name = f"He2 at R = {r}"
-        without_triples = solve_ccsd(name, solver)
-        triples = float(solver.ccsd_t())
-        entry = correlated_point({"R": r}, mf, without_triples + triples)
-        entry["triples_energy"] = triples
         parts = [Part([0, 1]), Part([0]), Part([1])]
-        molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
-        whole, *fragments = [energies(name, mol, "rhf", "ccsd(t)") for mol in molecules]
-        interaction = interaction_energies(whole, fragments)
-        entry["interaction_energy"] = interaction.hartree_fock + interaction.correlation
-        entry["interaction_correlation_energy"] = interaction.correlation
-        assert interaction.triples is not None
-        entry["interaction_triples_energy"] = interaction.triples
+        entry = triples_point(f"He2 at R = {r}", {"R": r}, atoms, mf, solver, "rhf", parts)
         entry["t1_diagnostic"] = t1_diagnostic(solver)
         points.append(entry)
     return points
@@ -328,6 +344,19 @@ def h_h2_ccsd_points() -> list[Point]:
     return points
 
 
+def h_h2_ccsd_t_points() -> list[Point]:
+    """Returns the points of `test_inputs/h_h2_rohf_ccsd_t.json5`."""
+    points = []
+    for variables, atoms in atom_h2_geometries("H", H_H2_DISTANCES[:N_CCSD_DISTANCES]):
+        mf = converged_open_shell(atoms, 2, AUG_CC_PVTZ_H_HE, restricted=True)
+        solver = cc.CCSD(mf)
+        parts = [Part([0, 1, 2], multiplicity=2), Part([0], multiplicity=2), Part([1, 2])]
+        entry = triples_point(f"H + H2 at {variables}", variables, atoms, mf, solver, "rohf", parts)
+        entry["t1_diagnostic"] = restricted_open_t1_diagnostic(*spin_blocks(solver))
+        points.append(entry)
+    return points
+
+
 def h_h2_rccsd_points() -> list[Point]:
     """Returns the points of `test_inputs/h_h2_rohf_rccsd.json5`."""
     points = []
@@ -360,6 +389,7 @@ def main() -> None:
         "h_h2_rohf": h_h2_points,
         "h_h2_rohf_mp2": h_h2_mp2_points,
         "h_h2_rohf_ccsd": h_h2_ccsd_points,
+        "h_h2_rohf_ccsd_t": h_h2_ccsd_t_points,
         "h_h2_rohf_rccsd": h_h2_rccsd_points,
     }
     for name, compute in scans.items():

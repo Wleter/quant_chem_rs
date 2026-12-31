@@ -7,11 +7,11 @@
 # ---
 
 # %% [markdown]
-# # H + H2 surface with Hartree-Fock, MP2 and CCSD
+# # H + H2 surface with Hartree-Fock, MP2, CCSD and CCSD(T)
 #
 # All in aug-cc-pVTZ with H2 fixed at `r` = 1.4 bohr, from `h_h2.json5` (restricted open-shell Hartree-Fock),
-# `h_h2_mp2.json5` and `h_h2_ccsd.json5` in `example_inputs/`. `README.md` says how to compute the data. The
-# Hartree-Fock scan starts at 2 bohr, the others at 3 bohr with more points in the well.
+# `h_h2_mp2.json5`, `h_h2_ccsd.json5` and `h_h2_ccsd_t.json5` in `example_inputs/`. `README.md` says how to compute
+# the data. The Hartree-Fock scan starts at 2 bohr, the others at 3 bohr with more points in the well.
 #
 # The interaction energy is relative to the largest distance of the scan, at the same angle. It is not
 # corrected for the basis set superposition error. As for He + H2 (`he_h2.py`), the angles are Gauss-Legendre
@@ -31,8 +31,8 @@ from common import (
 )
 from scipy.interpolate import CubicSpline
 
-SCANS = {"Hartree-Fock": "h_h2", "MP2": "h_h2_mp2", "CCSD": "h_h2_ccsd"}
-COLORS = dict(zip(SCANS, SERIES, strict=True))
+SCANS = {"Hartree-Fock": "h_h2", "MP2": "h_h2_mp2", "CCSD": "h_h2_ccsd", "CCSD(T)": "h_h2_ccsd_t"}
+COLORS = dict(zip(SCANS, [*SERIES, "#b5307a"], strict=True))
 DEGREES = [0, 2, 4, 6]
 
 set_plot_style()
@@ -77,6 +77,7 @@ plt.show()
 
 # %% [markdown]
 # The van der Waals well, which Hartree-Fock lacks almost completely: `V_0` left and `V_2` right.
+# CCSD(T) corrects CCSD for the excitations of three electrons, which add to the dispersion.
 
 # %%
 fine = np.linspace(5, 12, 600)
