@@ -4,7 +4,9 @@
 //! are exact ones and the vectors of a Cholesky decomposition, for which `plain` is without blocks,
 //! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear molecules `axial`
 //! are integrals over functions with a definite angular momentum about the axis. `ccsd_pi_state`
-//! compares both kinds of orbitals for O₂⁺, which has one unpaired π electron.
+//! compares both kinds of orbitals for O₂⁺, which has one unpaired π electron. `ccsd_t` has the
+//! correction (T) for closed shells, as the difference between calculations with and without it
+//! that stop after one iteration.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -29,6 +31,7 @@ use qc_coupled_cluster::{
     CcsdConvergence,
     CcsdSettings,
     rhf_ccsd,
+    rhf_ccsd_t,
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,
@@ -334,5 +337,68 @@ fn bench_pi_state(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_water, bench_he_h2, bench_h_h2, bench_symmetry, bench_pi_state);
+fn bench_triples(c: &mut Criterion) {
+    let budget = MemoryBudget::unlimited();
+    let core = FrozenCore::none();
+    let mut group = c.benchmark_group("ccsd_t");
+    group.sample_size(10);
+    // Thresholds that every iteration meets.
+    let settings = CcsdSettings::new(CcsdConvergence {
+        amplitudes: f64::MAX,
+        energy: f64::MAX,
+        max_iterations: 1,
+    });
+    let water = |z| {
+        [
+            ("O", [0.0, -0.1432, z]),
+            ("H", [1.638, 1.1365, z]),
+            ("H", [-1.638, 1.1365, z]),
+        ]
+    };
+    let two_waters = [water(0.0), water(5.5)].concat();
+    let he_h2 = [("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];
+    let he2 = [("He", [0.0, 0.0, 2.8]), ("He", [0.0, 0.0, -2.8])];
+    let n2 = [("N", [0.0, 0.0, 1.037]), ("N", [0.0, 0.0, -1.037])];
+    for (name, atoms, basis_set, has_symmetry) in [
+        ("1_water", water(0.0).as_slice(), CC_PVDZ, false),
+        ("2_waters", &two_waters, CC_PVDZ, false),
+        ("he_h2/one_block", &he_h2, AUG_CC_PVTZ, false),
+        ("he_h2/blocks", &he_h2, AUG_CC_PVTZ, true),
+        ("he2/one_block", &he2, AUG_CC_PVTZ, false),
+        ("he2/axial", &he2, AUG_CC_PVTZ, true),
+        ("n2/one_block", &n2, CC_PVDZ_HCNO, false),
+        ("n2/axial", &n2, CC_PVDZ_HCNO, true),
+        ("n2_aug/axial", &n2, AUG_CC_PVTZ_N, true),
+    ] {
+        let molecule = molecule(atoms, 0, 1);
+        let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
+        let symmetry = if has_symmetry {
+            Symmetry::detect(&molecule, &basis)
+        } else {
+            Symmetry::None
+        };
+        let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        // Over real functions if the molecule is not linear.
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap());
+        let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+        group.bench_function(format!("{name}/without"), |b| {
+            b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+        });
+        group.bench_function(format!("{name}/with"), |b| {
+            b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_water,
+    bench_he_h2,
+    bench_h_h2,
+    bench_symmetry,
+    bench_pi_state,
+    bench_triples
+);
 criterion_main!(benches);

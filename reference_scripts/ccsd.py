@@ -13,6 +13,8 @@ Geometries in bohr, spherical functions:
 - `FROZEN_..._CANONICAL`, `FROZEN_..._ROTATED`: with the 1s orbital of O or C frozen in the two ways of `mp2.py`.
 - `..._FITTED`: with integrals fitted in def2-universal-JKFIT for Hartree–Fock and CCSD.
 
+For RHF there is also the correction (T), as a constant with `_TRIPLES` at the end of its name.
+
 All electrons are correlated unless a core is frozen. Each system is printed with its Hartree–Fock energy, its
 correlation energy and the T₁ diagnostic. For N correlated electrons that is
 
@@ -21,9 +23,9 @@ correlation energy and the T₁ diagnostic. For N correlated electrons that is
 - `sqrt(S / N) / 2` for ROHF, the formula of Psi4 (`ccenergy/diagnostic.cc`), where S sums `(t_alpha + t_beta)**2` over
   closed and empty orbitals, `2 t_beta**2` over closed and open and `2 t_alpha**2` over open and empty ones.
 
-The published CCSD energy of water in STO-3G, from the Crawford group's programming project 5
-(<https://github.com/CrawfordGroup/ProgrammingProjects>, `Project#05/output/h2o/STO-3G/output.txt`), is
-checked with PySCF's own copy of the basis set, because the fixture has more digits in its contraction
+The published CCSD and (T) energies of water in STO-3G, from the Crawford group's programming projects 5 and 6
+(<https://github.com/CrawfordGroup/ProgrammingProjects>, `Project#05/output/h2o/STO-3G/output.txt` and the same file of
+`Project#06`), are checked with PySCF's own copy of the basis set, because the fixture has more digits in its contraction
 coefficients (see `rhf.py`).
 
 Usage (from the repository root):
@@ -42,6 +44,7 @@ from rhf import CC_PVDZ_HCNO, CO, H2, H2O, N2, STO_3G, Atoms
 from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
 
 CRAWFORD_H2O_STO_3G_CCSD = -0.070680088376
+CRAWFORD_H2O_STO_3G_TRIPLES = -0.000099877272
 
 
 def spin_blocks(solver: ccsd.CCSDBase) -> tuple[np.ndarray, np.ndarray]:
@@ -80,6 +83,14 @@ def solve_ccsd(name: str, solver: ccsd.CCSDBase) -> float:
     energy = solver.e_corr
     assert energy is not None
     return float(energy)
+
+
+def print_triples(name: str, solver: ccsd.CCSDBase) -> None:
+    """Prints the correction (T) of the converged `solver` for a closed shell."""
+    assert isinstance(solver, ccsd.CCSD), f"{name} is not a closed shell"
+    print()
+    print(f"/// The correction (T) for [`{name}`].")
+    print(f"pub(super) const {name}_TRIPLES: f64 = {float(solver.ccsd_t())!r};")
 
 
 def full_ci_energy(name: str, mf: hf.SCF, hartree_fock: float) -> float:
@@ -124,6 +135,8 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
     restricted_open = isinstance(mf, scf.rohf.ROHF)
     diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
     print_reference(name, description, mf.mol, atoms, hartree_fock, correlation, diagnostic)
+    if isinstance(solver, ccsd.CCSD) and not exact:
+        print_triples(name, solver)
 
 
 def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n_frozen: dict[str, int]) -> None:
@@ -148,7 +161,10 @@ def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n
         restricted_open = isinstance(mf, scf.rohf.ROHF)
         diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
         text = f"{description}, {way} core."
-        print_reference(f"FROZEN_{name}_{way.upper()}", text, mol, atoms, hartree_fock, correlation, diagnostic)
+        frozen_name = f"FROZEN_{name}_{way.upper()}"
+        print_reference(frozen_name, text, mol, atoms, hartree_fock, correlation, diagnostic)
+        if mol.spin == 0:
+            print_triples(frozen_name, solver)
 
 
 def restricted_open_orbitals(
@@ -182,16 +198,18 @@ def spin_orbitals(mf: hf.SCF, n_frozen: dict[str, int]) -> dict[str, tuple[np.nd
     return {"canonical": (coefficients, frozen), "rotated": (np.stack(rotated), [list(range(n_core))] * 2)}
 
 
-def check_published_energy() -> None:
-    """Checks PySCF against the energy published for water in STO-3G."""
+def check_published_energies() -> None:
+    """Checks PySCF against the energies published for water in STO-3G."""
     mf = scf.RHF(gto.M(atom=H2O, unit="Bohr", basis="sto-3g", verbose=0))
     converge("water", mf)
-    energy = solve_ccsd("water", cc.CCSD(mf))
-    assert abs(energy - CRAWFORD_H2O_STO_3G_CCSD) < 1e-10, f"{energy} differs from the published value"
+    solver = cc.CCSD(mf)
+    energies = [solve_ccsd("water", solver), float(solver.ccsd_t())]
+    for energy, published in zip(energies, [CRAWFORD_H2O_STO_3G_CCSD, CRAWFORD_H2O_STO_3G_TRIPLES], strict=True):
+        assert abs(energy - published) < 1e-10, f"{energy} differs from the published value {published}"
 
 
 def main() -> None:
-    check_published_energy()
+    check_published_energies()
     print("//! Hartree–Fock and CCSD correlation energies in hartree from PySCF.")
     print("//!")
     print(f"//! Generated by `reference_scripts/ccsd.py` (PySCF {pyscf.__version__}). Do not edit by hand.")

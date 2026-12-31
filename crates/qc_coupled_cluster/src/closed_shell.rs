@@ -41,6 +41,7 @@ use crate::spatial_blocks::{
     add_trace,
     divide_by_energies,
 };
+use crate::triples::Triples;
 
 /// The amplitudes of the excitations of one and two electrons of a closed shell.
 #[derive(Debug)]
@@ -159,6 +160,28 @@ impl<'a> ClosedShellEquations<'a> {
         let mut tau = doubles.try_clone(spaces.budget, PURPOSE)?;
         spaces.add((&mut tau, "ijab"), 1.0, (singles, "ia"), (singles, "jb"))?;
         Ok(tau)
+    }
+
+    /// Returns the sum for the excitations of three electrons, for `amplitudes` that solve the
+    /// equations. Its batches have up to `batch_size` occupied orbitals.
+    ///
+    /// All integrals and amplitudes that it doesn't need are freed.
+    pub(crate) fn into_triples(
+        self,
+        amplitudes: ClosedShellAmplitudes<'a>,
+        batch_size: usize,
+    ) -> Result<Triples<'a>, MemoryError> {
+        let Self {
+            integrals,
+            occupied,
+            empty,
+            spaces,
+            ovov_combined,
+        } = self;
+        drop(ovov_combined);
+        let ClosedShellAmplitudes { singles, doubles, .. } = amplitudes;
+        let source = integrals.into_triples_source(singles, doubles);
+        Triples::new(source, [&occupied, &empty], &spaces, batch_size)
     }
 
     /// Returns the amplitudes with the given products of amplitudes and differences of orbital

@@ -1,7 +1,8 @@
-//! Coupled cluster with single and double excitations (CCSD), an accurate treatment of the electron
-//! correlation that Hartree–Fock theory leaves out.
+//! Coupled cluster with single and double excitations (CCSD) and with a correction for triple ones
+//! (CCSD(T)), accurate treatments of the electron correlation that Hartree–Fock theory leaves out.
 //!
 //! - [`rhf_ccsd`] computes the correlation energy for a restricted Hartree–Fock solution.
+//! - [`rhf_ccsd_t`] also computes the correction (T) for the excitations of three electrons.
 //! - [`uhf_ccsd`] computes it for an unrestricted one.
 //! - [`rohf_ccsd`] computes it for a restricted open-shell one, with independent amplitudes of both
 //!   spins.
@@ -40,13 +41,16 @@ mod ladder;
 mod restricted_open_shell;
 mod spatial_blocks;
 mod spin_tensor;
+mod triples;
 
 pub use ccsd::{
     CcsdConvergence,
     CcsdError,
     CcsdResult,
     CcsdSettings,
+    CcsdTResult,
     rhf_ccsd,
+    rhf_ccsd_t,
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,

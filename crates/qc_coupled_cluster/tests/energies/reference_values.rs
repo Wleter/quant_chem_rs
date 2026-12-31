@@ -18,6 +18,9 @@ pub(super) const H2O_STO_3G: CcsdReference = CcsdReference {
     t1_diagnostic: 0.007009761501620321,
 };
 
+/// The correction (T) for [`H2O_STO_3G`].
+pub(super) const H2O_STO_3G_TRIPLES: f64 = -9.98772688094802e-05;
+
 /// Water in cc-pVDZ, RHF.
 pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
     atoms: &[
@@ -31,6 +34,9 @@ pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
     t1_diagnostic: 0.007872082998874774,
 };
 
+/// The correction (T) for [`H2O_CC_PVDZ`].
+pub(super) const H2O_CC_PVDZ_TRIPLES: f64 = -0.0038855758033020087;
+
 /// N2 in cc-pVDZ, RHF.
 pub(super) const N2_CC_PVDZ: CcsdReference = CcsdReference {
     atoms: &[
@@ -43,6 +49,9 @@ pub(super) const N2_CC_PVDZ: CcsdReference = CcsdReference {
     t1_diagnostic: 0.009889936880308215,
 };
 
+/// The correction (T) for [`N2_CC_PVDZ`].
+pub(super) const N2_CC_PVDZ_TRIPLES: f64 = -0.011930551965971738;
+
 /// CO in cc-pVDZ, RHF.
 pub(super) const CO_CC_PVDZ: CcsdReference = CcsdReference {
     atoms: &[
@@ -54,6 +63,9 @@ pub(super) const CO_CC_PVDZ: CcsdReference = CcsdReference {
     correlation: -0.29806734427997517,
     t1_diagnostic: 0.01631317187241806,
 };
+
+/// The correction (T) for [`CO_CC_PVDZ`].
+pub(super) const CO_CC_PVDZ_TRIPLES: f64 = -0.01071316765259403;
 
 /// OH (²Π) in cc-pVDZ, UHF.
 pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
@@ -154,6 +166,9 @@ pub(super) const FROZEN_H2O_CANONICAL: CcsdReference = CcsdReference {
     t1_diagnostic: 0.008830229111389105,
 };
 
+/// The correction (T) for [`FROZEN_H2O_CANONICAL`].
+pub(super) const FROZEN_H2O_CANONICAL_TRIPLES: f64 = -0.0038612359939762158;
+
 /// Water in cc-pVDZ, RHF, rotated core.
 pub(super) const FROZEN_H2O_ROTATED: CcsdReference = CcsdReference {
     atoms: &[
@@ -166,6 +181,9 @@ pub(super) const FROZEN_H2O_ROTATED: CcsdReference = CcsdReference {
     correlation: -0.22203500769356146,
     t1_diagnostic: 0.008830200629336569,
 };
+
+/// The correction (T) for [`FROZEN_H2O_ROTATED`].
+pub(super) const FROZEN_H2O_ROTATED_TRIPLES: f64 = -0.0038612718078953005;
 
 /// OH (²Π) in cc-pVDZ, UHF, canonical core.
 pub(super) const FROZEN_OH_CANONICAL: CcsdReference = CcsdReference {
@@ -253,6 +271,9 @@ pub(super) const H2O_FITTED: CcsdReference = CcsdReference {
     correlation: -0.22394086783827621,
     t1_diagnostic: 0.007857872578596185,
 };
+
+/// The correction (T) for [`H2O_FITTED`].
+pub(super) const H2O_FITTED_TRIPLES: f64 = -0.00388642672731617;
 
 /// OH (²Π) in cc-pVDZ, UHF, fitted integrals.
 pub(super) const OH_FITTED: CcsdReference = CcsdReference {

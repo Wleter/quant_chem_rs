@@ -38,6 +38,9 @@ use crate::restricted_open_shell::RestrictedOpenShellEquations;
 use crate::spatial_blocks::to_matrix;
 use crate::spin_tensor::SpinTensor;
 
+/// The largest number of occupied orbitals in a batch of the sum over three of them.
+const TRIPLES_BATCH_SIZE: usize = 1;
+
 /// When the CCSD iterations stop.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CcsdConvergence {
@@ -118,6 +121,22 @@ pub struct CcsdResult {
     pub t1_diagnostic: f64,
     /// The number of iterations.
     pub n_iterations: usize,
+}
+
+/// A solution of the CCSD equations with the correction (T).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CcsdTResult {
+    /// The solution of the CCSD equations. Its correlation energy is without the correction.
+    pub ccsd: CcsdResult,
+    /// The correction (T) for the excitations of three electrons in Eₕ.
+    pub triples_energy: f64,
+}
+
+impl CcsdTResult {
+    /// Returns the CCSD(T) correlation energy in Eₕ, to be added to the Hartree–Fock energy.
+    pub fn correlation_energy(&self) -> f64 {
+        self.ccsd.correlation_energy + self.triples_energy
+    }
 }
 
 /// Error returned if a CCSD energy cannot be computed.
@@ -296,6 +315,58 @@ pub fn rhf_ccsd<'a>(
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
+}
+
+/// Returns the CCSD(T) correlation energy of the restricted Hartree–Fock solution `reference`.
+///
+/// This is CCSD with a correction for the excitations of three electrons, which matter for weak
+/// interactions in particular. The arguments, the iterations and the symmetry blocks are those of
+/// [`rhf_ccsd`].
+///
+/// # Method
+///
+/// The correction is computed once from the converged amplitudes, as the terms of fourth-order
+/// perturbation theory with triple excitations and one of fifth order that couples them to the
+/// single ones (Raghavachari, Trucks, Pople and Head-Gordon,
+/// <https://doi.org/10.1016/S0009-2614(89)87395-6>). It takes of the order of `n_occ³ n_empty⁴`
+/// operations. For two electrons it is zero.
+///
+/// # Accuracy
+///
+/// The correction is linear in the errors of the amplitudes. Like any perturbation theory, it
+/// fails if occupied and empty orbitals are close in energy, as in stretched bonds, where it
+/// becomes much too large.
+///
+/// # Memory
+///
+/// The integrals over four empty orbitals and the DIIS history are freed after the iterations.
+/// The correction then needs the integrals over three empty orbitals twice for a short time,
+/// `2 n_occ n_empty³` numbers, and a few times `n_empty³` numbers for each part of the sum. Both
+/// are divided by about the number of irreps. This is less than CCSD needs, unless there are many
+/// electrons in a small basis set.
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// The same as for [`rhf_ccsd`].
+pub fn rhf_ccsd_t<'a>(
+    reference: &RhfResult,
+    core: &FrozenCore,
+    eri: impl Into<BlockSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdTResult, CcsdError> {
+    let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
+    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
+    let solution = solve(&equations, settings)?;
+    let ccsd = solution.result(&equations);
+    let triples = equations.into_triples(solution.amplitudes, TRIPLES_BATCH_SIZE)?;
+    let triples_energy = triples.energy()?;
+    debug!("CCSD(T): triples correction {triples_energy:.10} Eₕ");
+    Ok(CcsdTResult { ccsd, triples_energy })
 }
 
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.

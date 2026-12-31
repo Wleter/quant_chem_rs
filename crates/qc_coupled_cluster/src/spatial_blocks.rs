@@ -63,6 +63,7 @@ use crate::spin_tensor::{
     conjugated_factors,
     conjugated_source,
 };
+use crate::triples::TriplesSource;
 
 /// What the memory of the tensors is used for, in errors.
 pub(crate) const PURPOSE: &str = "coupled-cluster tensors";
@@ -442,6 +443,23 @@ impl BlockIntegrals {
             vvov_exchanged,
             vvvv,
         })
+    }
+
+    /// Returns the integrals for the excitations of three electrons with the amplitudes `singles`
+    /// and `doubles`, and frees the others.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the sets of orbitals don't have all conjugates.
+    pub(crate) fn into_triples_source(self, singles: BlockTensor, doubles: BlockTensor) -> TriplesSource {
+        assert!(self.voov.is_none(), "the sets must have the conjugates of all orbitals");
+        TriplesSource {
+            singles,
+            doubles,
+            vvov: self.vvov_by_last,
+            ovoo: self.ovoo,
+            ovov: self.ovov,
+        }
     }
 
     /// Returns `(ai|kc)` in the order `ia*|k*c`.
