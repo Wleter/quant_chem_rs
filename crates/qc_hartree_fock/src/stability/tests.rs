@@ -1,3 +1,5 @@
+mod axial;
+
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
     STO_3G,
@@ -8,6 +10,7 @@ use qc_molecule::Molecule;
 use qc_scf::{
     Convergence,
     Guess,
+    Occupation,
     ScfError,
     ScfSettings,
     SpinOccupation,
@@ -133,18 +136,13 @@ fn analyse(
     }
 }
 
-/// As [`analyse`] by ROHF, starting from `guess`. Returns the solution instead of its energy.
+/// As [`analyse`] by ROHF with `settings`. Returns the solution instead of its energy.
 fn analyse_rohf(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
-    guess: Guess,
-    convergence: Convergence,
+    settings: &RohfSettings,
 ) -> (RohfResult, Stability, Vec<Spectrum>) {
-    let settings = RohfSettings {
-        guess,
-        ..RohfSettings::new(convergence)
-    };
-    let solution = rohf(system, jk, &settings).unwrap();
+    let solution = rohf(system, jk, settings).unwrap();
     let stability = rohf_stability(system, jk, &solution).unwrap();
     let hessian = RestrictedOpenHessian::new(system, jk, &solution);
     let spectra = spectra_of(&hessian.sets, &[RotationSpin::Restricted], |_, rotations, vectors| {
@@ -288,7 +286,11 @@ fn test_rohf_vs_pyscf() {
         for symmetry in [symmetry, Symmetry::None] {
             let name = format!("{name}, {symmetry:?}");
             let (system, mut jk) = setup_with(&molecule, &basis, &symmetry);
-            let (solution, stability, spectra) = analyse_rohf(&system, &mut jk, guess, TIGHT);
+            let settings = RohfSettings {
+                guess,
+                ..RohfSettings::new(TIGHT)
+            };
+            let (solution, stability, spectra) = analyse_rohf(&system, &mut jk, &settings);
             assert_approx_eq!(abs => solution.energy, reference.energy, PYSCF_TOLERANCE, "{name}");
             let values = all_values(&spectra);
             assert_eq!(values.len(), reference.n_rotations, "{name}");
@@ -312,7 +314,7 @@ fn test_rohf_symmetry_of_instability() {
     // From πu to πg.
     let (o2, basis) = O2_ROHF.system();
     let (system, mut jk) = setup_with(&o2, &basis, &Symmetry::detect(&o2, &basis));
-    let (_, stability, _) = analyse_rohf(&system, &mut jk, Guess::default(), SUGGESTED);
+    let (_, stability, _) = analyse_rohf(&system, &mut jk, &RohfSettings::new(SUGGESTED));
     assert_eq!(unstable(&stability), [("Δu".to_owned(), RotationSpin::Restricted)]);
     // The suggested thresholds suffice.
     assert_approx_eq!(abs => stability.lowest().unwrap().eigenvalue, O2_ROHF.lowest[0], 1e-6);
@@ -326,7 +328,7 @@ fn test_rohf_of_closed_shell() {
     let (system, mut jk) = setup_with(&n2, &basis, &symmetry);
     let (_, _, mut singlet) = analyse(&n2, &basis, &symmetry, TIGHT);
     singlet.retain(|spectrum| spectrum.spin == RotationSpin::Singlet);
-    let (_, _, open_shell) = analyse_rohf(&system, &mut jk, Guess::default(), TIGHT);
+    let (_, _, open_shell) = analyse_rohf(&system, &mut jk, &RohfSettings::new(TIGHT));
     assert_approx_eq!(abs iter => all_values(&open_shell), all_values(&singlet), EIGENVALUE_TOLERANCE);
 }
 
@@ -337,7 +339,7 @@ fn test_rohf_without_empty_orbitals() {
         let molecule = molecule(&[("H", [0.0; 3]), ("H", [0.0, 0.0, 1.5])], charge, multiplicity);
         let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
         let (system, mut jk) = setup_with(&molecule, &basis, &Symmetry::None);
-        let (_, stability, spectra) = analyse_rohf(&system, &mut jk, Guess::default(), TIGHT);
+        let (_, stability, spectra) = analyse_rohf(&system, &mut jk, &RohfSettings::new(TIGHT));
         assert_eq!(all_values(&spectra).len(), n_rotations);
         check_lowest("H2", &stability, &spectra);
     }
@@ -416,6 +418,10 @@ fn test_symmetry_display() {
         (linear(0, Some(Parity::Gerade), even), "Σg⁺", true),
         (linear(0, Some(Parity::Gerade), odd), "Σg⁻", false),
         (linear(0, Some(Parity::Ungerade), even), "Σu⁺", false),
+        // Between orbitals with a definite angular momentum.
+        (linear(0, None, None), "Σ", true),
+        (linear(0, Some(Parity::Gerade), None), "Σg", true),
+        (linear(0, Some(Parity::Ungerade), None), "Σu", false),
         (linear(1, Some(Parity::Ungerade), None), "Πu", false),
         (linear(2, None, None), "Δ", false),
         (linear(7, Some(Parity::Gerade), None), "Λ7g", false),

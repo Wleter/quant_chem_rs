@@ -47,7 +47,8 @@ use super::{
 /// A solution with open orbitals is not compared with unrestricted determinants. It is in general
 /// not a stationary point among them, so [`uhf`](crate::uhf) gives a lower energy whether or not
 /// this solution is a minimum. Without open orbitals, `rhf_stability` compares with them. Complex
-/// orbitals are not considered either.
+/// rotations are not considered either, nor are those between orbitals of different angular momenta
+/// if the orbitals have a definite one, see `rhf_stability`.
 ///
 /// The lowest eigenvalue is computed for each symmetry of rotations by
 /// [`lowest_eigenpairs`](qc_iteration::lowest_eigenpairs), with one call of `jk` per iteration, after
@@ -59,9 +60,8 @@ use super::{
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
-/// functions, or if the orbitals of `system` have a [definite angular
-/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
+/// Panics if `jk` and `system` have different bases or are for different kinds of orbitals, or if
+/// `solution` has another number of basis functions.
 pub fn rohf_stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,

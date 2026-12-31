@@ -17,7 +17,7 @@ use qc_symmetry::{
 ///
 /// A rotation that is [totally symmetric](Self::is_totally_symmetric) keeps the symmetry of the
 /// density, any other breaks it. Symmetries display in the upper case used for electronic states:
-/// `A`, `A″`, `Σg⁺`, `Σu⁻`, `Πu`.
+/// `A`, `A″`, `Σg⁺`, `Σu⁻`, `Πu`, or `Σg` between orbitals with a definite angular momentum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RotationSymmetry {
     /// The molecule is treated without symmetry.
@@ -29,7 +29,10 @@ pub enum RotationSymmetry {
         /// The behaviour under inversion, if the molecule has an inversion centre.
         parity: Option<Parity>,
         /// The behaviour under reflection in a plane through the axis: even for Σ⁺ and odd for
-        /// Σ⁻. `None` for `Λ > 0`, where there is a pair with one of each.
+        /// Σ⁻. `None` for `Λ > 0`, where there is a pair with one of each, and for rotations
+        /// between orbitals with a [definite angular
+        /// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which a reflection turns
+        /// into those of the opposite one.
         reflection: Option<Reflection>,
     },
     /// The behaviour under reflection in the plane of a planar molecule.
@@ -45,7 +48,7 @@ impl RotationSymmetry {
                 lambda,
                 parity,
                 reflection,
-            } => lambda == 0 && parity != Some(Parity::Ungerade) && reflection == Some(Reflection::Even),
+            } => lambda == 0 && parity != Some(Parity::Ungerade) && reflection != Some(Reflection::Odd),
             Self::Planar(reflection) => reflection == Reflection::Even,
         }
     }
@@ -134,6 +137,20 @@ impl<'a> OrbitalSet<'a> {
         energies[empty] - energies[occupied]
     }
 
+    /// Returns whether there are orbitals with an angular momentum `m` or `−m` about the axis,
+    /// instead of real ones. If all orbitals are σ orbitals, they are real in any case.
+    fn has_axial_orbitals(&self) -> bool {
+        self.orbitals.labels().iter().any(|label| {
+            matches!(
+                label.symmetry,
+                SymmetryLabel::Linear(LinearLabel {
+                    component: Some(Component::Plus | Component::Minus),
+                    ..
+                })
+            )
+        })
+    }
+
     fn label(&self, orbital: usize) -> SymmetryLabel {
         self.orbitals.labels()[orbital].symmetry
     }
@@ -176,7 +193,8 @@ pub(super) struct Term {
 /// Returns the rotations of all `sets` by symmetry.
 ///
 /// Of the two degenerate rotations with a `Λ > 0`, which go as `cos(Λφ)` and `sin(Λφ)`, it has only
-/// the first.
+/// the first. Between orbitals with a definite angular momentum, it has only the rotations that
+/// keep it.
 pub(super) fn rotations_by_symmetry(sets: &[OrbitalSet<'_>]) -> BTreeMap<RotationSymmetry, Vec<Rotation>> {
     let mut rotations: BTreeMap<RotationSymmetry, Vec<Rotation>> = BTreeMap::new();
     for (index, set) in sets.iter().enumerate() {
@@ -213,6 +231,20 @@ fn combinations(set: &OrbitalSet<'_>, i: usize, a: usize) -> Vec<(RotationSymmet
         (SymmetryLabel::Linear(from), SymmetryLabel::Linear(to)) => (from, to),
         _ => unreachable!("all orbitals have the symmetry of one molecule"),
     };
+
+    if set.has_axial_orbitals() {
+        let symmetry = RotationSymmetry::Linear {
+            lambda: 0,
+            parity: parity_product(from, to),
+            reflection: None,
+        };
+        let keeps_angular_momentum = (from.lambda, from.component) == (to.lambda, to.component);
+        return if keeps_angular_momentum {
+            vec![(symmetry, single)]
+        } else {
+            Vec::new()
+        };
+    }
 
     let symmetry = |lambda, reflection| RotationSymmetry::Linear {
         lambda,

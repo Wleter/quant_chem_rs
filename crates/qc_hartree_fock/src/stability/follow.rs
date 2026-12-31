@@ -90,6 +90,11 @@ pub struct FollowedRotation {
 /// don't suffice, or if the iterations after a rotation don't end in a lower solution, in which
 /// case the solution before it is returned.
 ///
+/// Orbitals with a [definite angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals)
+/// `m` keep it. The solution found is then a minimum among those with the same number of occupied
+/// orbitals for every `m`; see [`rhf_stability`](crate::rhf_stability) for the rotations that are
+/// not considered.
+///
 /// The solution found is a minimum, but not necessarily the lowest one.
 ///
 /// A failure on the way doesn't lose the solution reached before it: that solution is returned,
@@ -98,9 +103,8 @@ pub struct FollowedRotation {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
-/// functions, or if the orbitals of `system` have a [definite angular
-/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
+/// Panics if `jk` and `system` have different bases or are for different kinds of orbitals, or if
+/// `solution` has another number of basis functions.
 pub fn uhf_follow(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -123,9 +127,8 @@ pub fn uhf_follow(
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
-/// functions, or if the orbitals of `system` have a [definite angular
-/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
+/// Panics if `jk` and `system` have different bases or are for different kinds of orbitals, or if
+/// `solution` has another number of basis functions.
 pub fn rohf_follow(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,

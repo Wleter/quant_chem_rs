@@ -193,7 +193,8 @@ pub enum AccelerationInput {
 ///
 /// SCF iterations can also end in a saddle point, from which the energy decreases when the orbitals
 /// change in the right way. Examples are restricted solutions of stretched bonds. The analysis can
-/// take several times as long as the iterations.
+/// take several times as long as the iterations. For orbitals with a definite angular momentum
+/// about the axis of a linear molecule, only changes that keep it are considered.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityInput {

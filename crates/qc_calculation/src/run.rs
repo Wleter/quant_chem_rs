@@ -1877,6 +1877,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_stability_with_angular_momentum() {
+        // A stretched OH and O2⁺ with an unpaired electron in π+. Energies and eigenvalues from
+        // PySCF as `OH_STRETCHED_UHF` and `O2_CATION_UHF` in
+        // `qc_hartree_fock/src/stability/tests/axial/reference_values.rs`.
+        let extra = |stability: &str| format!("symmetry: 'angular_momentum', scf: {{ stability: '{stability}' }}");
+        let oh = "{ element: 'O', position: [0, 0, 0] }, { element: 'H', position: [0, 0, 3.0] }";
+        let (energy, eigenvalue, lower_energy) = (-75.2563585520288, -0.13315673588840377, -75.29828137441318);
+        for storage in ["exact", "cholesky"] {
+            let tolerance = if storage == "exact" { 1e-9 } else { 1e-5 };
+            let run = |stability: &str| {
+                let input = uhf_input(oh, 2, &extra(stability));
+                run(&input.replace("method:", &format!("integrals: {{ storage: '{storage}' }}, method:")))
+            };
+            let output = run("check");
+            assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+            assert_approx_eq!(abs => output.energy.unwrap().total, energy, tolerance, "{storage}");
+            let summary = output.stability.unwrap();
+            assert!(!summary.stable);
+            let lowest = summary.lowest.unwrap();
+            assert_approx_eq!(abs => lowest.eigenvalue, eigenvalue, 10.0 * tolerance.max(1e-7), "{storage}");
+            assert_eq!(lowest.symmetry, "Σ");
+            assert_eq!(output.warnings.len(), 1);
+            assert!(output.warnings[0].contains("follow\"") && !output.warnings[0].contains("plane"));
+
+            let output = run("follow");
+            assert_approx_eq!(abs => output.energy.unwrap().total, lower_energy, tolerance, "{storage}");
+            assert_eq!(output.warnings, [""; 0]);
+            let summary = output.stability.unwrap();
+            assert!(summary.stable);
+            assert_eq!(summary.followed.unwrap().len(), 1);
+        }
+
+        // The lower solution has no inversion centre.
+        let cation = "{ element: 'O', position: [0, 0, -1.055] }, { element: 'O', position: [0, 0, 1.055] }";
+        let input = uhf_input(cation, 2, &extra("follow")).replace("charge: 0", "charge: 1");
+        let output = run(&input);
+        assert_eq!(output.status, Status::Converged, "{:?}", output.error);
+        let summary = output.stability.unwrap();
+        assert_eq!((summary.stable, summary.followed), (false, Some(Vec::new())));
+        assert_eq!(summary.lowest.unwrap().symmetry, "Σu");
+        assert_eq!(output.warnings.len(), 1);
+        assert!(
+            output.warnings[0].contains("real orbitals with a plane"),
+            "{}",
+            output.warnings[0]
+        );
+    }
+
+    #[test]
     fn test_failure_after_rotation() {
         // As many iterations as the first solution needs are too few after the rotation.
         let start = run(&uhf_input(H2_STRETCHED, 1, "symmetry: 'none'"));

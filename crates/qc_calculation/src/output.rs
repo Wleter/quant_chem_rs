@@ -294,7 +294,9 @@ pub struct SpinSquared {
 /// Whether a converged solution is a minimum of the energy among those with other orbitals.
 ///
 /// A solution of `"rhf"` is compared with those that have different orbitals for the two spins too,
-/// one of `"rohf"` only with others of `"rohf"`.
+/// one of `"rohf"` only with others of `"rohf"`. With `symmetry: "angular_momentum"` only rotations
+/// between orbitals of the same angular momentum about the axis are considered, so a stable
+/// solution can have a lower one with another angular momentum or with real orbitals.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StabilitySummary {
     /// Whether no rotation of the orbitals lowers the energy.
@@ -318,7 +320,8 @@ pub struct RotationSummary {
     /// Negative if the rotation lowers the energy; above `−1e-5` hartree it counts as zero.
     pub eigenvalue: f64,
     /// The symmetry of the rotation, such as `Σu⁺`, `Πg`, `A″`, or `A` without symmetry. Only
-    /// `Σ⁺`, `Σg⁺`, `A′` and `A` keep the symmetry of the calculation.
+    /// `Σ⁺`, `Σg⁺`, `A′` and `A` keep the symmetry of the calculation, and `Σ` and `Σg`, which
+    /// stand for rotations between orbitals of the same angular momentum.
     pub symmetry: String,
     /// How the rotation acts on the electrons of the two spins.
     pub spin: RotationSpin,

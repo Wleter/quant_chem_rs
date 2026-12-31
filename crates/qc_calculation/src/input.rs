@@ -349,9 +349,6 @@ pub enum CalculationInputError {
     /// different orbitals for the two spins.
     #[error("`scf`: `stability: \"follow\"` needs the `method` \"uhf\" or \"rohf\"; \"rhf\" can only \"check\"")]
     FollowWithRhf,
-    /// The stability is to be analysed for orbitals with a definite angular momentum.
-    #[error("`scf`: `stability` can only be \"none\" with `symmetry: \"angular_momentum\"`")]
-    StabilityWithAngularMomentum,
     /// The `correlation` section is invalid.
     #[error("`correlation`: {0}")]
     Correlation(#[from] CorrelationInputError),
@@ -475,8 +472,7 @@ impl CalculationInput {
     /// Returns a [`CalculationInputError`] for the first section that is invalid: inconsistent
     /// entries, a file that can't be read, has another hash or doesn't parse, a basis set without
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
-    /// the multiplicity or the stability analysis asked for, a stability analysis with orbitals of
-    /// definite angular momentum, a frozen core of elements that the
+    /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
     /// iterations, a variant of CCSD for a method that has only one, invalid SCF settings or memory
     /// size, or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
@@ -580,15 +576,6 @@ impl ResolvedInput {
         }
         if matches!(&input.method, MethodInput::Rhf { scf } if scf.stability == StabilityInput::Follow) {
             return Err(CalculationInputError::FollowWithRhf);
-        }
-        if input.symmetry == SymmetryInput::AngularMomentum {
-            let stability = match &input.method {
-                MethodInput::Rhf { scf } => scf.stability,
-                MethodInput::Uhf { scf } | MethodInput::Rohf { scf } => scf.stability,
-            };
-            if stability != StabilityInput::None {
-                return Err(CalculationInputError::StabilityWithAngularMomentum);
-            }
         }
         let correlation = match &input.correlation {
             Some(correlation) => {
@@ -1052,16 +1039,10 @@ pub(crate) mod tests {
         let error = resolve(&follow).unwrap_err();
         assert!(matches!(error, CalculationInputError::FollowWithRhf), "{error:?}");
 
-        let angular_momentum = "symmetry: 'angular_momentum'";
-        let error = resolve(&water_input(angular_momentum)).unwrap_err();
+        let error = resolve(&water_input("symmetry: 'angular_momentum'")).unwrap_err();
         assert_eq!(
             error.to_string(),
             "`symmetry`: \"angular_momentum\" needs a linear molecule, but the atoms are not all on one line"
-        );
-        let error = resolve(&water_input(&format!("{angular_momentum}, scf: {{ stability: 'check' }}"))).unwrap_err();
-        assert!(
-            matches!(error, CalculationInputError::StabilityWithAngularMomentum),
-            "{error:?}"
         );
         for method in ["'uhf'", "'rohf'"] {
             assert!(resolve(&follow.replace("'rhf'", method)).is_ok());

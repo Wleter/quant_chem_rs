@@ -77,6 +77,7 @@ pub(crate) struct AxialFunctions {
 /// The functions of one irrep.
 #[derive(Clone, Debug)]
 struct AxialBlock {
+    irrep: Irrep,
     kind: AngularKind,
     functions: Range<usize>,
     /// The irrep of the conjugate functions.
@@ -86,6 +87,14 @@ struct AxialBlock {
 }
 
 impl AxialBlock {
+    /// Returns whether the functions have the same angular momentum as those of `other`. They can
+    /// still differ in their behaviour under inversion.
+    fn has_same_angular_momentum(&self, other: &Self) -> bool {
+        // The product of one with the conjugate of the other has the difference of the two.
+        let product = self.irrep * other.irrep.inverse();
+        product == product.inverse()
+    }
+
     /// Returns the places of the real functions `c` and `s` that these functions are made of. Both
     /// are the functions themselves if these are real.
     fn cosines_and_sines(&self) -> [Range<usize>; 2] {
@@ -167,6 +176,7 @@ impl AxialFunctions {
             let inverse = irreps.iter().position(|(other, _)| *other == irrep.inverse());
             let inverse = inverse.expect("both functions of a pair are in the basis");
             AxialBlock {
+                irrep: *irrep,
                 // The irrep with m > 0 comes before that with −m.
                 kind: match index.cmp(&inverse) {
                     Ordering::Equal => AngularKind::Zero,
@@ -266,7 +276,7 @@ impl AxialFunctions {
         parts.into_iter().filter(is_needed).collect()
     }
 
-    /// Sets the elements of `density` between functions of different irreps to zero.
+    /// Sets the elements of `density` between functions with different angular momenta to zero.
     ///
     /// # Panics
     ///
@@ -274,17 +284,17 @@ impl AxialFunctions {
     /// element of the density.
     fn remove_mixing(&self, density: &mut Matrix, largest: f64) {
         let n = density.nrows();
-        for block in &self.blocks {
-            for q in block.functions.clone() {
-                let column = &mut density.as_mut_slice()[q * n..][..n];
-                let (before, rest) = column.split_at_mut(block.functions.start);
-                let after = &mut rest[block.functions.len()..];
-                for x in before.iter_mut().chain(after) {
-                    assert!(
-                        x.abs() <= MAX_MIXING * largest || !x.is_finite() || !largest.is_finite(),
-                        "the density has elements between orbitals with different angular momenta"
-                    );
-                    *x = 0.0;
+        for block_q in &self.blocks {
+            for block_p in self.blocks.iter().filter(|block| !block.has_same_angular_momentum(block_q)) {
+                for q in block_q.functions.clone() {
+                    let column = &mut density.as_mut_slice()[q * n..][..n];
+                    for x in &mut column[block_p.functions.clone()] {
+                        assert!(
+                            x.abs() <= MAX_MIXING * largest || !x.is_finite() || !largest.is_finite(),
+                            "the density has elements between orbitals with different angular momenta"
+                        );
+                        *x = 0.0;
+                    }
                 }
             }
         }

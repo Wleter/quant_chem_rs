@@ -119,13 +119,23 @@ fn instability_warning(rotation: &LowestRotation, entries: &[&str]) -> String {
     warning
 }
 
-/// Returns the input entry for the highest symmetry that a rotation with `symmetry` keeps, or
-/// `None` if it keeps the present one.
+/// Returns the input entry for the highest symmetry in which a rotation with `symmetry` can be
+/// followed, or `None` if it keeps the present one.
 fn lower_symmetry(symmetry: RotationSymmetry) -> Option<&'static str> {
     if symmetry.is_totally_symmetric() {
         return None;
     }
     Some(match symmetry {
+        // The orbitals have an angular momentum and the rotation mixes g and u. No entry gives up
+        // only the inversion centre.
+        RotationSymmetry::Linear {
+            lambda: 0,
+            reflection: None,
+            ..
+        } => {
+            "real orbitals with a plane through the axis as the only symmetry (`symmetry: { plane: \"xz\" }`), which \
+             have no definite angular momentum"
+        }
         // Σ⁻ changes its sign under reflection in any plane through the axis. Of the others there
         // is one that doesn't for every such plane.
         RotationSymmetry::Linear {
@@ -150,6 +160,7 @@ mod tests {
         for (symmetry, entry) in [
             (RotationSymmetry::A, None),
             (linear(0, Some(Reflection::Even)), None),
+            (linear(0, None), None),
             (linear(1, None), Some("{ plane: \"xz\" }")),
             (linear(0, Some(Reflection::Odd)), Some("\"none\"")),
             (RotationSymmetry::Planar(Reflection::Even), None),

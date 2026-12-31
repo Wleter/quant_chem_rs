@@ -18,13 +18,13 @@ use qc_scf::{
 
 use crate::HartreeFockError;
 
-/// Checks that `system` has enough orbitals for its electrons.
+/// Checks that `system` and `jk` belong together.
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or if the matrices of `jk` stand for another
-/// kind of orbitals than those of `system`.
-pub(crate) fn check_system(system: &ScfSystem<'_>, jk: &dyn JkBuilder) -> Result<(), HartreeFockError> {
+/// Panics if they have different bases, or if the matrices of `jk` stand for another kind of
+/// orbitals than those of `system`.
+pub(crate) fn check_builder(system: &ScfSystem<'_>, jk: &dyn JkBuilder) {
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"
@@ -39,6 +39,15 @@ pub(crate) fn check_system(system: &ScfSystem<'_>, jk: &dyn JkBuilder) -> Result
         form,
         "the J/K builder must use the form of matrices that belongs to the orbitals of the system"
     );
+}
+
+/// Checks that `system` has enough orbitals for its electrons.
+///
+/// # Panics
+///
+/// Panics if `jk` doesn't belong to `system`, see [`check_builder`].
+pub(crate) fn check_system(system: &ScfSystem<'_>, jk: &dyn JkBuilder) -> Result<(), HartreeFockError> {
+    check_builder(system, jk);
     // There are never more spin-down than spin-up electrons.
     let n_occupied = system.n_alpha();
     let n_orbitals = system.orthogonalization().n_orbitals();

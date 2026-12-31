@@ -51,8 +51,9 @@ pub(crate) fn build_jk(builder: &mut dyn JkBuilder, density: &Matrix) -> (Matrix
 }
 
 /// Compares every request with the definition of the matrices, for densities in the form
-/// [`DensityForm::Axial`] with different blocks for `m` and `−m`: random ones, and that of a single
-/// orbital with `m > 0`. `irreps` are those of the integrals of `builder`.
+/// [`DensityForm::Axial`] with different blocks for `m` and `−m`: random ones, that of a single
+/// orbital with `m > 0`, and random ones that mix g and u functions with the same `m`. `irreps` are
+/// those of the integrals of `builder`.
 pub(crate) fn check_axial_densities(
     name: &str,
     builder: &mut dyn JkBuilder,
@@ -76,7 +77,7 @@ pub(crate) fn check_axial_densities(
     let elements: [&dyn Fn(usize, usize, usize) -> f64; 2] = [&random, &orbital];
     let tensor = EriTensor::compute(adapted.basis(), 0.0, &MemoryBudget::unlimited()).unwrap();
 
-    let over_functions = elements.map(|element| {
+    let [without_mixing, of_orbital] = elements.map(|element| {
         let mut density = Matrix::zeros(n, n);
         for (index, (_, functions)) in irreps.iter().enumerate() {
             for (i, &p) in functions.iter().enumerate() {
@@ -87,6 +88,17 @@ pub(crate) fn check_axial_densities(
         }
         density
     });
+    let mut mixed = Matrix::zeros(n, n);
+    for (irrep_q, columns) in irreps {
+        // The product of functions with m and −m has the irrep of a real function.
+        let has_same_m = |irrep: Irrep| irrep * irrep_q.inverse() == irrep.inverse() * *irrep_q;
+        for (_, rows) in irreps.iter().filter(|&&(irrep, _)| has_same_m(irrep)) {
+            for (&p, &q) in rows.iter().flat_map(|p| columns.iter().map(move |q| (p, q))) {
+                mixed[(p, q)] = random(0, p, q);
+            }
+        }
+    }
+    let over_functions = [without_mixing, of_orbital, mixed];
     let expected = over_functions
         .each_ref()
         .map(|density| axial_matrices(density, &tensor, u, irreps));

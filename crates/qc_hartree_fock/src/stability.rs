@@ -24,6 +24,7 @@ use serde::{
     Serialize,
 };
 
+use crate::common::check_builder;
 use crate::{
     RhfResult,
     UhfResult,
@@ -131,6 +132,14 @@ impl LowestRotation {
 /// exists in the direction of the eigenvector. A stretched bond typically has one for a triplet
 /// rotation. Complex orbitals, and those that mix the spins, are not considered.
 ///
+/// If the orbitals of `system` have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) `m` about the axis, they are complex,
+/// with real coefficients in functions that go as `exp(imφ)`. Then the rotations with real
+/// coefficients between orbitals of the same `m` are considered, which keep both. A solution that
+/// is stable among them can still be a saddle point for rotations that change `m`. For a Π state
+/// with one electron in `π+` this is common: the energy often decreases towards the solution with
+/// that electron in a real π orbital.
+///
 /// The lowest eigenvalue is computed for each symmetry of rotations by
 /// [`lowest_eigenpairs`], with one call of `jk` per iteration. The orbital energies of `solution`
 /// enter, so the eigenvalues have errors of the size of theirs.
@@ -141,9 +150,8 @@ impl LowestRotation {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
-/// functions, or if the orbitals of `system` have a [definite angular
-/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
+/// Panics if `jk` and `system` have different bases or are for different kinds of orbitals, or if
+/// `solution` has another number of basis functions.
 pub fn rhf_stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -168,9 +176,8 @@ pub fn rhf_stability(
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
-/// functions, or if the orbitals of `system` have a [definite angular
-/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
+/// Panics if `jk` and `system` have different bases or are for different kinds of orbitals, or if
+/// `solution` has another number of basis functions.
 pub fn uhf_stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -220,21 +227,13 @@ fn stability(
     )
 }
 
-/// Checks that `system`, `jk` and the `coefficients` of a solution belong together and that the
-/// orbitals are real.
+/// Checks that `system`, `jk` and the `coefficients` of a solution belong together.
 ///
 /// # Panics
 ///
-/// Panics if they don't or aren't.
+/// Panics if they don't.
 fn check_bases(system: &ScfSystem<'_>, jk: &dyn JkBuilder, coefficients: &Matrix) {
-    assert!(
-        !system.symmetry().has_axial_orbitals(),
-        "the stability analysis needs real orbitals, not ones with a definite angular momentum"
-    );
-    assert!(
-        jk.basis() == system.basis(),
-        "the J/K builder and the system have different bases"
-    );
+    check_builder(system, jk);
     assert!(
         coefficients.nrows() == system.n_functions(),
         "the solution and the system have different numbers of basis functions"

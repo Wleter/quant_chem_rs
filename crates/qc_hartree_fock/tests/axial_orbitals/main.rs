@@ -13,7 +13,6 @@ use qc_hartree_fock::{
     rhf,
     rohf,
     uhf,
-    uhf_stability,
 };
 use qc_integral::{
     EriBlocks,
@@ -345,20 +344,4 @@ fn test_wrong_form_panics() {
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
     let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
     let _ = uhf(&system, &mut BlockJk::new(eri), &UhfSettings::new(CONVERGENCE));
-}
-
-#[test]
-#[should_panic(expected = "the stability analysis needs real orbitals")]
-fn test_stability_panics() {
-    let (molecule, basis) = CH.system();
-    with_system(
-        &molecule,
-        &basis,
-        &axial(&molecule, &basis),
-        Integrals::Exact,
-        |system, jk| {
-            let solution = uhf(system, jk, &UhfSettings::new(CONVERGENCE)).unwrap();
-            let _ = uhf_stability(system, jk, &solution);
-        },
-    );
 }
