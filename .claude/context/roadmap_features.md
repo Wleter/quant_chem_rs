@@ -28,7 +28,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F19 | Density fitting / Cholesky ERIs | Larger systems, faster HF and MP2 | recommended | done 07c8800 |
 | F20 | Effective core potentials (ECPs) | Heavy atoms (Rb, Cs, Sr, …), scalar relativity | later | done (2026-12-27) |
 | F21 | PES scan driver | Potential curves/surfaces | core | done (M7) |
-| F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | done for single geometries (M13.1), scans in M13.2 |
+| F22 | Counterpoise correction | Accurate interaction energies (BSSE removal) | recommended | done (M13.1, M13.2) |
 | F23 | CBS extrapolation | Basis-set-limit interaction energies | recommended | open |
 | F24 | Output compatible with `coupled_chan_rs` | Feed PES into scattering calculations | recommended | open |
 | F25 | Molden/cube export | Visualise orbitals | optional | open |

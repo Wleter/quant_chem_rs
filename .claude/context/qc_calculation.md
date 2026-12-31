@@ -1,4 +1,4 @@
-<!-- synced: 3c17ad4 -->
+<!-- synced: a9ee4d9 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -22,7 +22,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `interaction` — `InteractionInput` (D72), `Fragment`: a `ResolvedInput` with the other atoms as ghosts, kept in that of the molecule; `InteractionSummary`. Reference values from `reference_scripts/interaction.py`.
 - `scan` — `ResolvedScan`: `point(index)` is a single-point `ResolvedInput`; `ScanRunner` runs points and picks their start from
   `ConvergedPoints`. `scan/reference_values.rs` from `reference_scripts/scan.py`.
-- `scan/saved_point` — `SavedPoint`: densities and occupation as `safetensors`, own minimal reader and writer, so no dependency.
+- `scan/saved_point` — `SavedPoint`: densities and occupation, those of fragments too (`fragment_1_density_alpha`), as `safetensors`, own minimal reader and writer, so no dependency.
 - `summary` — `SystemSummary`: basis, contraction schemes, functions per atom and block, point group, `n_orbitals`.
 - `output` — `CalculationOutput` (optional parts absent), `CalculationOutput::failed` for errors before a run; `ProgramInfo` and
   `RunInfo` come from the caller (git hash, clock).
@@ -37,7 +37,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
   (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
 - Interaction: fragments run before the molecule, so their memory is free again and a failed one leaves no energies; the first failure stops. Only the inversion can differ between the symmetries (`equalize`, Cholesky only).
-  `scf.occupation` is not passed on. In scans, fragments start from `scf.guess` until M13.2.
+  `scf.occupation` is not passed on. In scans, `Solution::fragments` carries their densities and occupations: each fragment starts from its own, and `occupation: "previous_point"` writes `occupation` into the fragments of the recorded input.
 - ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - CCSD (M11.5): `convergence` and `diis_history` of `correlation` are `Option`, filled in only for `"ccsd"` and an error with `"mp2"`, so MP2 inputs stay as recorded. `difference` ignores `diis_history` and `max_iterations`.
   `CorrelationSummary` has only the entries of its method; the energy itself is only in `energy.correlation`. `variant` for ROHF only (D41, D54): in the input an error elsewhere, filled in as `"rohf_uccsd"`; missing in inputs recorded before M11.15, which `has_same_result` takes as that default, so old scans continue. Unconverged CCSD: status `not_converged`, no energy, `convergence` is that of the converged SCF, the `error` says which iterations.

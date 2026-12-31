@@ -1,4 +1,4 @@
-<!-- synced: b4fd7f4 -->
+<!-- synced: a9ee4d9 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -18,7 +18,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   density before output), `read_density`. File systems without locks: a warning, no claims.
 - `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
   `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
-  `points.csv`, absent if no point has one, the same for `correlation_energy` and `t1_diagnostic`. Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  `points.csv`, absent if no point has one, the same for `correlation_energy`, `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has total energies also with an interaction. Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
@@ -45,11 +45,12 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   file in `example_inputs/`. UHF and ROHF inputs: energy ≤ 4.4e-13, dipole ≤ 7.3e-7, `⟨S²⟩` ≤ 2.2e-8 (tested 1e-6). `⟨S²⟩` of
   broken-symmetry Li2 is off by 1.6e-6 at commutator 1e-7 (2.3e-9 at 1e-9), so `li2_uhf` uses 1e-9. The dipole of He2⁺ is
   compared up to its sign: the charge may localise on either atom. `tests/common/` has the helpers of both test files.
-- `rbhe_cation`: def2-QZVPPD with an ECP. The example curve agrees with PySCF to 1e-13 Eₕ. Its tail needs the counterpoise correction: without it
-  `-2 R⁴ V` goes to 1.4–1.5 bohr³ instead of 1.32, because He uses the diffuse functions of Rb (hence the two ghost scans).
+- `rbhe_cation`: def2-QZVPPD with an ECP. The example curve agrees with PySCF to 1e-13 Eₕ. Its tail needs the counterpoise correction (`interaction`; equal to separate ghost scans within 8e-14): without it
+  `-2 R⁴ V` goes to 1.4–1.5 bohr³ instead of 1.32, because He uses the diffuse functions of Rb.
 - `he_h2_density_fitting`: the points of `he_h2` with AutoAux vs. PySCF, same tolerances. `test_inputs.py` rewrites all references with noise in the last
   digits: keep only the new ones.
 - `he_h2_mp2`: the points of `he_h2` with MP2, total and correlation energy vs. PySCF (1e-9). `h_h2_rohf_mp2`: the same for `h_h2_rohf` (≤ 5e-11).
+- `he_h2_interaction`: the points of `he_h2_mp2` with interaction energies of Hartree–Fock and MP2 vs. PySCF (1e-9).
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
 - `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
