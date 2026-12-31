@@ -13,7 +13,10 @@ Geometries in bohr, spherical functions:
 - `FROZEN_..._CANONICAL`, `FROZEN_..._ROTATED`: with the 1s orbital of O or C frozen in the two ways of `mp2.py`.
 - `..._FITTED`: with integrals fitted in def2-universal-JKFIT for Hartree–Fock and CCSD.
 
-For RHF and UHF there is also the correction (T), as a constant with `_TRIPLES` at the end of its name.
+Except for H2 there is also the correction (T), as a constant with `_TRIPLES` at the end of its name. For ROHF it is that
+of Watts, Gauss and Bartlett (<https://doi.org/10.1063/1.464480>): the converged amplitudes are rotated to the orbitals
+that diagonalise the Fock matrix of each spin within the occupied and within the empty orbitals, and the elements between
+both sets enter the correction.
 
 All electrons are correlated unless a core is frozen. Each system is printed with its Hartree–Fock energy, its
 correlation energy and the T₁ diagnostic. For N correlated electrons that is
@@ -36,8 +39,8 @@ import numpy as np
 import pyscf
 from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
-from mp2 import closed_without_core, core_orbitals, with_fitted_integrals, without_core
-from pyscf import cc, fci, gto, scf
+from mp2 import closed_without_core, core_orbitals, diagonalizing, fock_matrices, with_fitted_integrals, without_core
+from pyscf import cc, fci, gto, lib, scf
 from pyscf.cc import ccsd, uccsd
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, CO, H2, H2O, N2, STO_3G, Atoms
@@ -85,12 +88,65 @@ def solve_ccsd(name: str, solver: ccsd.CCSDBase) -> float:
     return float(energy)
 
 
-def print_triples(name: str, solver: ccsd.CCSDBase) -> None:
-    """Prints the correction (T) of the converged `solver`, whose orbitals must be those of RHF or UHF."""
-    assert isinstance(solver, (ccsd.CCSD, uccsd.UCCSD)), f"{name} has no correction (T)"
+def restricted_open_solver(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int) -> uccsd.UCCSD:
+    """Returns the unconverged CCSD of the converged `mf` for the `orbitals` of both spins. Those of each spin are the
+    frozen, the other occupied and the empty ones."""
+    occupations = [np.arange(orbitals.shape[2]) < n for n in mf.mol.nelec]
+    return cc.UCCSD(
+        mf.to_uhf(), frozen=n_frozen or None, mo_coeff=orbitals, mo_occ=np.array(occupations, dtype=float)
+    )
+
+
+def restricted_open_triples(
+    mf: scf.rohf.ROHF,
+    orbitals: np.ndarray,
+    n_frozen: int,
+    singles: tuple[np.ndarray, ...],
+    doubles: tuple[np.ndarray, ...],
+) -> float:
+    """Returns the correction (T) of the converged `mf` for CCSD amplitudes as PySCF has them, one array for each
+    combination of spins.
+
+    The columns of `orbitals`, common to both spins, are the frozen, the other closed, the open and the empty orbitals.
+    """
+    rotated, occupied, empty = [], [], []
+    for fock, n in zip(fock_matrices(mf), mf.mol.nelec, strict=True):
+        parts = orbitals[:, n_frozen:n], orbitals[:, n:]
+        new = [diagonalizing(fock, part)[0] for part in parts]
+        rotated.append(np.hstack([orbitals[:, :n_frozen], *new]))
+        for rotations, part, combinations in zip((occupied, empty), parts, new, strict=True):
+            rotations.append(part.T @ scf.hf.get_ovlp(mf.mol) @ combinations)
+    solver = restricted_open_solver(mf, np.stack(rotated), n_frozen)
+    integrals = solver.ao2mo(solver.mo_coeff)
+    new_singles = tuple(o.T @ t @ v for o, t, v in zip(occupied, singles, empty, strict=True))
+    new_doubles = tuple(
+        lib.einsum("ijab,ik,jl,ac,bd->klcd", t, occupied[s], occupied[r], empty[s], empty[r])
+        for t, (s, r) in zip(doubles, [(0, 0), (0, 1), (1, 1)], strict=True)
+    )
+    common = restricted_open_solver(mf, np.stack([orbitals] * 2), n_frozen)
+    energy = common.energy(singles, doubles, common.ao2mo(common.mo_coeff))
+    assert abs(solver.energy(new_singles, new_doubles, integrals) - energy) < 1e-10, "the rotation changed the energy"
+    singles, doubles = (tuple(np.array(t, order="C") for t in new) for new in (new_singles, new_doubles))
+    return float(solver.ccsd_t(singles, doubles, integrals))
+
+
+def print_triples(name: str, triples: float) -> None:
+    """Prints the correction (T) of the system `name`."""
     print()
     print(f"/// The correction (T) for [`{name}`].")
-    print(f"pub(super) const {name}_TRIPLES: f64 = {float(solver.ccsd_t())!r};")
+    print(f"pub(super) const {name}_TRIPLES: f64 = {triples!r};")
+
+
+def triples_energy(name: str, mf: hf.SCF, solver: ccsd.CCSDBase, n_frozen: int = 0) -> float:
+    """Returns the correction (T) of the converged `solver`, for ROHF with the first `n_frozen` orbitals as core."""
+    assert isinstance(solver, (ccsd.CCSD, uccsd.UCCSD)), f"{name} has no correction (T)"
+    if not isinstance(mf, scf.rohf.ROHF):
+        return float(solver.ccsd_t())
+    singles, doubles = solver.t1, solver.t2
+    assert isinstance(singles, tuple) and isinstance(doubles, tuple), name
+    alpha, beta = np.asarray(solver.mo_coeff)
+    assert np.array_equal(alpha, beta), "the orbitals of both spins must be the same"
+    return restricted_open_triples(mf, alpha, n_frozen, singles, doubles)
 
 
 def full_ci_energy(name: str, mf: hf.SCF, hartree_fock: float) -> float:
@@ -135,8 +191,8 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
     restricted_open = isinstance(mf, scf.rohf.ROHF)
     diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
     print_reference(name, description, mf.mol, atoms, hartree_fock, correlation, diagnostic)
-    if not restricted_open and not exact:
-        print_triples(name, solver)
+    if not exact:
+        print_triples(name, triples_energy(name, mf, solver))
 
 
 def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n_frozen: dict[str, int]) -> None:
@@ -163,8 +219,7 @@ def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n
         text = f"{description}, {way} core."
         frozen_name = f"FROZEN_{name}_{way.upper()}"
         print_reference(frozen_name, text, mol, atoms, hartree_fock, correlation, diagnostic)
-        if not restricted_open:
-            print_triples(frozen_name, solver)
+        print_triples(frozen_name, triples_energy(name, mf, solver, len(indices[0])))
 
 
 def restricted_open_orbitals(

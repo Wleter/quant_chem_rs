@@ -26,7 +26,11 @@
 //! Both sums are one product of two matrices, with a summed index `s` that runs over the empty
 //! orbitals `e` and then the occupied ones `m`: the [`Lines`] of `y` and `z` with the columns `p`,
 //! and the [`Ladder`] of `x` with the columns `qr`. Most of the time is spent on these products.
-//! In the disconnected part, `t_x^p ⟨yz‖qr⟩` takes the place of `F`.
+//! In the disconnected part, `t_x^p ⟨yz‖qr⟩ + f_xp t_yz^qr` takes the place of `F`.
+//!
+//! The orbitals have to diagonalise the Fock matrix of their spin within the occupied and within
+//! the empty ones. Its elements `f_xp` between both vanish for the orbitals of an unrestricted
+//! solution, but not for those of a restricted open-shell one.
 //!
 //! # Orbitals with a definite angular momentum
 //!
@@ -51,6 +55,7 @@ use qc_utils::memory::{
     MemoryReservation,
 };
 
+use crate::integrals::TriplesIntegrals;
 use crate::spatial_blocks::PURPOSE;
 use crate::spin_tensor::{
     Spin,
@@ -69,12 +74,9 @@ pub(crate) struct OpenShellTriplesSource {
     pub(crate) singles: SpinTensor,
     /// `t_ij^ab`
     pub(crate) doubles: SpinTensor,
-    /// `⟨mn‖ie⟩`
-    pub(crate) ooov: SpinTensor,
-    /// `⟨mn‖ef⟩`
-    pub(crate) oovv: SpinTensor,
-    /// `⟨ef‖mb⟩`
-    pub(crate) vvov: SpinTensor,
+    /// The elements `f_ia` of the Fock matrix.
+    pub(crate) coupling: SpinTensor,
+    pub(crate) integrals: TriplesIntegrals,
 }
 
 /// The energy of the excitations of three electrons, as a sum over independent tasks.
@@ -231,9 +233,10 @@ struct TripleLayout {
 struct Occupied {
     label: Label,
     energy: f64,
-    /// The number of the species with the spin and irrep of `x` and `t_x^p` for its orbitals.
-    /// `None` if there are none.
-    singles: Option<(usize, Vec<f64>)>,
+    /// The number of the species with the spin and irrep of `x`, and for its orbitals `p` the first
+    /// factors of the terms of the disconnected part: `t_x^p`, and `f_xp` unless all of these are
+    /// zero. `None` if there are no such orbitals.
+    disconnected: Option<(usize, Vec<Vec<f64>>)>,
     ladder: Ladder,
 }
 
@@ -252,9 +255,10 @@ struct Ladder {
 #[derive(Debug)]
 struct OccupiedPair {
     lines: Lines,
-    /// `⟨yz‖qr⟩` for the pairs `q < r` with the label of `y` and `z`.
-    integrals: Vec<f64>,
-    /// The share of the budget held by `lines` and `integrals`.
+    /// The second factors of the terms of the disconnected part, for the pairs `q < r` with the
+    /// label of `y` and `z`: `⟨yz‖qr⟩`, and `t_yz^qr` unless all `f_ia` are zero.
+    disconnected: Vec<Vec<f64>>,
+    /// The share of the budget held by `lines` and `disconnected`.
     _reservation: MemoryReservation,
 }
 
@@ -305,10 +309,15 @@ impl<'a> OpenShellTriples<'a> {
         let OpenShellTriplesSource {
             singles,
             doubles,
-            ooov,
-            oovv,
-            vvov,
+            coupling,
+            integrals: TriplesIntegrals { ooov, oovv, vvov },
         } = source;
+        // The factors of the terms t_x^p ⟨yz‖qr⟩ and f_xp t_yz^qr.
+        let (mut of_one, mut of_pairs) = (vec![&singles], vec![&oovv]);
+        if coupling.dot(&coupling) > 0.0 {
+            of_one.push(&coupling);
+            of_pairs.push(&doubles);
+        }
 
         let mut places = Vec::new();
         let mut occupied = Vec::new();
@@ -320,7 +329,7 @@ impl<'a> OpenShellTriples<'a> {
                 occupied.push(Occupied {
                     label,
                     energy,
-                    singles: empty.singles(&singles, x, label),
+                    disconnected: empty.elements_of_one(&of_one, x, label),
                     ladder: Ladder::new([&vvov, &doubles], (x, label), &empty, budget)?,
                 });
             }
@@ -329,7 +338,7 @@ impl<'a> OpenShellTriples<'a> {
         let mut pairs = Vec::with_capacity(places.len() * places.len().saturating_sub(1) / 2);
         for (n, &z) in places.iter().enumerate() {
             for &y in &places[..n] {
-                pairs.push(OccupiedPair::new([&doubles, &ooov, &oovv], [y, z], &empty, budget)?);
+                pairs.push(OccupiedPair::new([&doubles, &ooov], &of_pairs, [y, z], &empty, budget)?);
             }
         }
 
@@ -469,13 +478,15 @@ impl<'a> OpenShellTriples<'a> {
     /// Adds the disconnected part of `U` to `u`.
     fn add_disconnected(&self, task: Task, layout: &TripleLayout, u: &mut [f64]) {
         for (sign, x, yz) in task.terms() {
-            let Some((species, singles)) = &self.occupied[x].singles else {
+            let Some((species, of_one)) = &self.occupied[x].disconnected else {
                 continue;
             };
-            let columns = u[layout.starts[*species]..].chunks_exact_mut(singles.len());
-            for (column, integral) in columns.zip(&self.pair(yz).integrals) {
-                for (u, t) in column.iter_mut().zip(singles) {
-                    *u += sign * integral * t;
+            for (of_one, of_pairs) in of_one.iter().zip(&self.pair(yz).disconnected) {
+                let columns = u[layout.starts[*species]..].chunks_exact_mut(of_one.len());
+                for (column, of_pair) in columns.zip(of_pairs) {
+                    for (u, x) in column.iter_mut().zip(of_one) {
+                        *u += sign * of_pair * x;
+                    }
                 }
             }
         }
@@ -565,14 +576,18 @@ impl EmptyOrbitals {
         TripleLayout { len, starts, blocks }
     }
 
-    /// Returns the number of the species with the given label of an occupied orbital `x`, and
-    /// `t_x^p` for its orbitals.
-    fn singles(&self, singles: &SpinTensor, x: SpinIndex, label: Label) -> Option<(usize, Vec<f64>)> {
+    /// Returns the number of the species with the given label of an occupied orbital `x`, and for
+    /// each of the `tensors` with the indices `ia` the elements of `x` and the orbitals of this
+    /// species.
+    fn elements_of_one(&self, tensors: &[&SpinTensor], x: SpinIndex, label: Label) -> Option<(usize, Vec<Vec<f64>>)> {
         let number = self.species.iter().position(|species| species.label() == label)?;
         let species = &self.species[number];
-        let mut values = vec![0.0; species.dim()];
-        add_spin_elements(&mut values, 1.0, singles, &[x, species.index(species.dim(), 1)]);
-        Some((number, values))
+        let elements = |tensor: &&SpinTensor| {
+            let mut values = vec![0.0; species.dim()];
+            add_spin_elements(&mut values, 1.0, tensor, &[x, species.index(species.dim(), 1)]);
+            values
+        };
+        Some((number, tensors.iter().map(elements).collect()))
     }
 
     /// Calls `f` for parts of the pairs of `layout` that are together all of them, with the number
@@ -634,9 +649,11 @@ impl Ladder {
 
 impl OccupiedPair {
     /// Returns the quantities of the occupied orbitals `y < z`, given with their labels, from
-    /// `t_ij^ab`, `⟨mn‖ie⟩` and `⟨mn‖ef⟩`.
+    /// `t_ij^ab` and `⟨mn‖ie⟩`. `disconnected` are the tensors with two occupied and two empty
+    /// orbitals from which the factors of the disconnected part are taken.
     fn new(
-        [doubles, ooov, oovv]: [&SpinTensor; 3],
+        [doubles, ooov]: [&SpinTensor; 2],
+        disconnected: &[&SpinTensor],
         [(y, y_label), (z, z_label)]: [(SpinIndex, Label); 2],
         empty: &EmptyOrbitals,
         budget: &MemoryBudget,
@@ -652,7 +669,7 @@ impl OccupiedPair {
         }
         let pairs = empty.pairs.get(&label);
         let n_pairs = pairs.map_or(0, |pairs| pairs.len);
-        let reservation = budget.reserve((len + n_pairs) * size_of::<f64>(), PURPOSE)?;
+        let reservation = budget.reserve((len + disconnected.len() * n_pairs) * size_of::<f64>(), PURPOSE)?;
 
         let mut lines = vec![0.0; len];
         for (species, matrix) in empty.species.iter().zip(&matrices) {
@@ -670,13 +687,16 @@ impl OccupiedPair {
                 add_spin_elements(&mut lines[start + summed.n_empty..], 1.0, ooov, &[y, z, m, p]);
             }
         }
-        let mut integrals = vec![0.0; n_pairs];
-        empty.for_each_part(pairs, 1, |first, [q, r]| {
-            add_spin_elements(&mut integrals[first..], 1.0, oovv, &[y, z, q, r]);
-        });
+        let elements = |tensor: &&SpinTensor| {
+            let mut values = vec![0.0; n_pairs];
+            empty.for_each_part(pairs, 1, |first, [q, r]| {
+                add_spin_elements(&mut values[first..], 1.0, tensor, &[y, z, q, r]);
+            });
+            values
+        };
         Ok(Self {
             lines: Lines { values: lines, matrices },
-            integrals,
+            disconnected: disconnected.iter().map(elements).collect(),
             _reservation: reservation,
         })
     }
@@ -757,9 +777,12 @@ mod tests {
             let source = || OpenShellTriplesSource {
                 singles: irregular("ia", &spaces, 0.9),
                 doubles: irregular("ijab", &spaces, 1.8),
-                ooov: irregular("mnie", &spaces, 0.3),
-                oovv: irregular("mnef", &spaces, 2.4),
-                vvov: irregular("efmb", &spaces, 3.1),
+                coupling: irregular("ia", &spaces, 4.2),
+                integrals: TriplesIntegrals {
+                    ooov: irregular("mnie", &spaces, 0.3),
+                    oovv: irregular("mnef", &spaces, 2.4),
+                    vvov: irregular("efmb", &spaces, 3.1),
+                },
             };
             test(name, &source, [&alpha, &beta]);
         }
@@ -773,7 +796,7 @@ mod tests {
     /// disconnected amplitudes are
     ///
     /// - `D t_c = P(i/jk) P(a/bc) (Σ_e t_jk^ae ⟨ei‖bc⟩ − Σ_m t_im^bc ⟨ma‖jk⟩)`,
-    /// - `D t_d = P(i/jk) P(a/bc) t_i^a ⟨jk‖bc⟩`,
+    /// - `D t_d = P(i/jk) P(a/bc) (t_i^a ⟨jk‖bc⟩ + f_ia t_jk^bc)`,
     ///
     /// and `P(i/jk) X_ijk = X_ijk − X_jik − X_kji`.
     fn plain_energy(source: &OpenShellTriplesSource, orbitals: [&CorrelatedOrbitals; 2]) -> f64 {
@@ -801,9 +824,8 @@ mod tests {
         let OpenShellTriplesSource {
             singles,
             doubles,
-            ooov,
-            oovv,
-            vvov,
+            coupling,
+            integrals: TriplesIntegrals { ooov, oovv, vvov },
         } = source;
         let (mut energy, empty) = (0.0, triples(&v));
         for occupied in triples(&o) {
@@ -821,6 +843,7 @@ mod tests {
                             connected -= sign * doubles.element(&[i, m, b, c]) * ooov.element(&[j, k, m, a]);
                         }
                         disconnected += sign * singles.element(&[i, a]) * oovv.element(&[j, k, b, c]);
+                        disconnected += sign * coupling.element(&[i, a]) * doubles.element(&[j, k, b, c]);
                     }
                 }
                 let of = |orbitals: [SpinOrbital; 3]| orbitals.iter().map(|p| p.1).sum::<f64>();
@@ -838,6 +861,17 @@ mod tests {
             assert!(expected.abs() > 1e-3, "{name}: {expected}");
             let triples = OpenShellTriples::new(source(), orbitals, &budget).unwrap();
             assert_approx_eq!(triples.energy().unwrap(), expected, 1e-12, "{name}");
+
+            // As for unrestricted orbitals.
+            let uncoupled = || {
+                let source = source();
+                let coupling = SpinTensor::zeros("ia", &SpinSpaces::new(orbitals), &budget).unwrap();
+                OpenShellTriplesSource { coupling, ..source }
+            };
+            let without = plain_energy(&uncoupled(), orbitals);
+            assert!((without - expected).abs() > 1e-5, "{name}: {without}");
+            let triples = OpenShellTriples::new(uncoupled(), orbitals, &budget).unwrap();
+            assert_approx_eq!(triples.energy().unwrap(), without, 1e-12, "{name}, no coupling");
         });
     }
 

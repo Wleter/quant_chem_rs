@@ -6,9 +6,9 @@
 //! - [`uhf_ccsd`] computes the correlation energy for an unrestricted one, [`uhf_ccsd_t`] also the
 //!   correction (T).
 //! - [`rohf_ccsd`] computes it for a restricted open-shell one, with independent amplitudes of both
-//!   spins.
-//! - [`rohf_rccsd`] does the same with amplitudes restricted to keep the total spin as far as
-//!   possible.
+//!   spins, [`rohf_ccsd_t`] also the correction (T).
+//! - [`rohf_rccsd`] and [`rohf_rccsd_t`] do the same with amplitudes restricted to keep the total
+//!   spin as far as possible.
 //!
 //! A [`FrozenCore`](qc_orbital_integrals::FrozenCore) leaves out the core electrons. The integrals
 //! are exact or products of vectors. Both can be in symmetry blocks, and then all tensors are, see
@@ -54,7 +54,9 @@ pub use ccsd::{
     rhf_ccsd,
     rhf_ccsd_t,
     rohf_ccsd,
+    rohf_ccsd_t,
     rohf_rccsd,
+    rohf_rccsd_t,
     uhf_ccsd,
     uhf_ccsd_t,
 };

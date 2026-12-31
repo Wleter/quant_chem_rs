@@ -12,10 +12,13 @@ pub(super) const RCCSD_OH: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.390011275519,
-    correlation: -0.16925934082497027,
-    t1_diagnostic: 0.0043917389164225265,
+    hartree_fock: -75.39001127551904,
+    correlation: -0.16925934082496627,
+    t1_diagnostic: 0.0043917389164253575,
 };
+
+/// The correction (T) for [`RCCSD_OH`].
+pub(super) const RCCSD_OH_TRIPLES: f64 = -0.0017889186543646007;
 
 /// OH (²Π) in cc-pVDZ, canonical core.
 pub(super) const FROZEN_RCCSD_OH_CANONICAL: CcsdReference = CcsdReference {
@@ -24,10 +27,13 @@ pub(super) const FROZEN_RCCSD_OH_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.390011275519,
-    correlation: -0.16740720295968273,
-    t1_diagnostic: 0.004987812922636652,
+    hartree_fock: -75.39001127551904,
+    correlation: -0.16740720295968345,
+    t1_diagnostic: 0.004987812922653076,
 };
+
+/// The correction (T) for [`FROZEN_RCCSD_OH_CANONICAL`].
+pub(super) const FROZEN_RCCSD_OH_CANONICAL_TRIPLES: f64 = -0.0017669599900988942;
 
 /// OH (²Π) in cc-pVDZ, rotated core.
 pub(super) const FROZEN_RCCSD_OH_ROTATED: CcsdReference = CcsdReference {
@@ -36,10 +42,13 @@ pub(super) const FROZEN_RCCSD_OH_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.390011275519,
-    correlation: -0.16741508096771013,
-    t1_diagnostic: 0.004987750678569161,
+    hartree_fock: -75.39001127551904,
+    correlation: -0.16741508096771002,
+    t1_diagnostic: 0.004987750678585234,
 };
+
+/// The correction (T) for [`FROZEN_RCCSD_OH_ROTATED`].
+pub(super) const FROZEN_RCCSD_OH_ROTATED_TRIPLES: f64 = -0.0017670866190047446;
 
 /// Triplet CH2 in cc-pVDZ, all electrons.
 pub(super) const RCCSD_CH2: CcsdReference = CcsdReference {
@@ -49,10 +58,13 @@ pub(super) const RCCSD_CH2: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746241,
-    correlation: -0.11986532658687629,
-    t1_diagnostic: 0.0074500804806931714,
+    hartree_fock: -38.92157405746239,
+    correlation: -0.11986532658687624,
+    t1_diagnostic: 0.007450080480456365,
 };
+
+/// The correction (T) for [`RCCSD_CH2`].
+pub(super) const RCCSD_CH2_TRIPLES: f64 = -0.0018131369649655382;
 
 /// Triplet CH2 in cc-pVDZ, canonical core.
 pub(super) const FROZEN_RCCSD_CH2_CANONICAL: CcsdReference = CcsdReference {
@@ -62,10 +74,13 @@ pub(super) const FROZEN_RCCSD_CH2_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746241,
-    correlation: -0.11791909507993725,
-    t1_diagnostic: 0.008538294413591706,
+    hartree_fock: -38.92157405746239,
+    correlation: -0.1179190950799363,
+    t1_diagnostic: 0.008538294413266171,
 };
+
+/// The correction (T) for [`FROZEN_RCCSD_CH2_CANONICAL`].
+pub(super) const FROZEN_RCCSD_CH2_CANONICAL_TRIPLES: f64 = -0.0017847707039610678;
 
 /// Triplet CH2 in cc-pVDZ, rotated core.
 pub(super) const FROZEN_RCCSD_CH2_ROTATED: CcsdReference = CcsdReference {
@@ -75,10 +90,13 @@ pub(super) const FROZEN_RCCSD_CH2_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746241,
-    correlation: -0.11794516888326928,
-    t1_diagnostic: 0.00854469478213114,
+    hartree_fock: -38.92157405746239,
+    correlation: -0.11794516888326806,
+    t1_diagnostic: 0.008544694781827736,
 };
+
+/// The correction (T) for [`FROZEN_RCCSD_CH2_ROTATED`].
+pub(super) const FROZEN_RCCSD_CH2_ROTATED_TRIPLES: f64 = -0.0017854814801648302;
 
 /// Triplet O2 in cc-pVDZ, all electrons.
 pub(super) const RCCSD_O2: CcsdReference = CcsdReference {
@@ -87,7 +105,10 @@ pub(super) const RCCSD_O2: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.6080683892898,
-    correlation: -0.36976464237354156,
-    t1_diagnostic: 0.005155532895707101,
+    hartree_fock: -149.60806838928977,
+    correlation: -0.36976464237354234,
+    t1_diagnostic: 0.0051555328957028634,
 };
+
+/// The correction (T) for [`RCCSD_O2`].
+pub(super) const RCCSD_O2_TRIPLES: f64 = -0.01112148253634665;

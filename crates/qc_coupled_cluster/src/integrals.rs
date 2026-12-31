@@ -23,7 +23,6 @@ use qc_utils::memory::{
 
 use crate::block_ladder::conjugate_pair_vectors;
 use crate::ladder::OpenShellLadder;
-use crate::open_shell_triples::OpenShellTriplesSource;
 use crate::spin_tensor::{
     Space,
     Spin,
@@ -129,17 +128,10 @@ impl Integrals {
         })
     }
 
-    /// Returns the integrals for the excitations of three electrons, together with the amplitudes
-    /// `singles` and `doubles`. All others are freed.
-    pub(crate) fn into_triples_source(self, singles: SpinTensor, doubles: SpinTensor) -> OpenShellTriplesSource {
+    /// Returns the integrals for the excitations of three electrons. All others are freed.
+    pub(crate) fn into_triples_integrals(self) -> TriplesIntegrals {
         let Self { ooov, oovv, vvov, .. } = self;
-        OpenShellTriplesSource {
-            singles,
-            doubles,
-            ooov,
-            oovv,
-            vvov,
-        }
+        TriplesIntegrals { ooov, oovv, vvov }
     }
 
     /// Returns `⟨ef‖mb⟩` for sums over `e` alone.
@@ -150,6 +142,33 @@ impl Integrals {
     /// Returns `⟨ef‖mb⟩` for sums over `b` alone, or over `e`, `f` and `m`.
     pub(crate) fn vvov_by_last(&self) -> &SpinTensor {
         self.vvov_by_last.as_ref().unwrap_or(&self.vvov)
+    }
+}
+
+/// The integrals `⟨pq‖rs⟩` for the excitations of three electrons, named as in [`Integrals`].
+#[derive(Debug)]
+pub(crate) struct TriplesIntegrals {
+    /// `⟨mn‖ie⟩`
+    pub(crate) ooov: SpinTensor,
+    /// `⟨mn‖ef⟩`
+    pub(crate) oovv: SpinTensor,
+    /// `⟨ef‖mb⟩`
+    pub(crate) vvov: SpinTensor,
+}
+
+impl TriplesIntegrals {
+    /// Computes only these integrals, with the arguments of [`Integrals::new`].
+    pub(crate) fn new(
+        eri: BlockSource<'_>,
+        orbitals: [&CorrelatedOrbitals; 2],
+        spaces: &SpinSpaces,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let zeros = |labels| SpinTensor::zeros(labels, spaces, budget);
+        let (mut vvov, mut ooov, mut oovv) = (zeros("efmb")?, zeros("mnie")?, zeros("mnef")?);
+        let mut tensors = [("efmb", &mut vvov), ("mnie", &mut ooov), ("mnef", &mut oovv)];
+        add_antisymmetrized(&mut tensors, IntegralClasses::new(eri, orbitals, budget))?;
+        Ok(Self { ooov, oovv, vvov })
     }
 }
 

@@ -6,7 +6,9 @@
 //! are integrals over functions with a definite angular momentum about the axis. `ccsd_pi_state`
 //! compares both kinds of orbitals for O₂⁺, which has one unpaired π electron. `ccsd_t` has the
 //! correction (T) for closed shells and for O₂, the names with `uhf` with separate orbitals of both
-//! spins, as the difference between calculations with and without it that stop after one iteration.
+//! spins, those with `rohf` and `rccsd` with restricted open-shell orbitals and independent or
+//! restricted amplitudes, as the difference between calculations with and without it that stop
+//! after one iteration.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -33,7 +35,9 @@ use qc_coupled_cluster::{
     rhf_ccsd,
     rhf_ccsd_t,
     rohf_ccsd,
+    rohf_ccsd_t,
     rohf_rccsd,
+    rohf_rccsd_t,
     uhf_ccsd,
     uhf_ccsd_t,
 };
@@ -402,6 +406,22 @@ fn bench_triples(c: &mut Criterion) {
         group.bench_function(format!("{name}/uhf_with"), |b| {
             b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
         });
+        if !is_closed {
+            let result = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
+            let reference = result.with_fock_matrices(&system, &mut jk);
+            group.bench_function(format!("{name}/rohf_without"), |b| {
+                b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+            group.bench_function(format!("{name}/rohf_with"), |b| {
+                b.iter(|| rohf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+            group.bench_function(format!("{name}/rccsd_without"), |b| {
+                b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+            group.bench_function(format!("{name}/rccsd_with"), |b| {
+                b.iter(|| rohf_rccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+        }
     }
     group.finish();
 }

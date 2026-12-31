@@ -17,14 +17,15 @@ use crate::ccsd::{
     Equations,
 };
 use crate::integrals::Integrals;
-use crate::open_shell_triples::OpenShellTriples;
-use crate::spatial_blocks::OrbitalSpaces;
+use crate::open_shell_triples::{
+    OpenShellTriples,
+    OpenShellTriplesSource,
+};
 use crate::spin_tensor::{
-    Space,
     SpinSpaces,
     SpinSum,
     SpinTensor,
-    orbital_set,
+    arranged,
 };
 
 /// The amplitudes of the excitations of one and two electrons.
@@ -54,7 +55,45 @@ impl CcsdAmplitudes for Amplitudes<'_> {
     }
 }
 
-impl Amplitudes<'_> {
+impl<'a> Amplitudes<'a> {
+    /// Returns the amplitudes of the same wave function for other orbitals, which are combinations
+    /// of the present occupied ones and of the present empty ones.
+    ///
+    /// `occupied` has the overlaps `⟨i|m⟩` of the new occupied orbitals `i` with the present ones
+    /// `m`, and `empty` the overlaps `⟨e|a⟩` of the present empty orbitals `e` with the new ones
+    /// `a`. `spaces` are the spaces of the new orbitals, which are also those of the present ones.
+    pub(crate) fn rotated(
+        &self,
+        occupied: &SpinTensor,
+        empty: &SpinTensor,
+        spaces: &SpinSpaces,
+    ) -> Result<Self, MemoryError> {
+        let sum = |labels| SpinSum::new(labels, spaces, self.budget);
+        let mut half = sum("ie")?;
+        half.add_product("", 1.0, (occupied, "im"), (&self.singles, "me"))?;
+        let mut singles = sum("ia")?;
+        singles.add_product("", 1.0, (&half.finish(), "ie"), (empty, "ea"))?;
+
+        // One index after the other. Between the first and the last step the elements are not
+        // antisymmetric, so those for all spins are needed.
+        let partly = || SpinSum::in_order("ijab", "ij|ab", spaces, self.budget);
+        let mut first = partly()?;
+        first.add_product("", 1.0, (occupied, "im"), (&self.doubles, "mjab"))?;
+        let mut second = partly()?;
+        second.add_product("", 1.0, (occupied, "jm"), (&first.finish(), "imab"))?;
+        let mut third = partly()?;
+        third.add_product("", 1.0, (&second.finish(), "ijeb"), (empty, "ea"))?;
+        let mut last = partly()?;
+        last.add_product("", 1.0, (&third.finish(), "ijae"), (empty, "eb"))?;
+        let mut doubles = sum("ijab")?;
+        doubles.add("", 1.0, &last.finish(), "ijab");
+        Ok(Self {
+            singles: singles.finish(),
+            doubles: doubles.finish(),
+            budget: self.budget,
+        })
+    }
+
     /// Adds `factor · other`.
     pub(crate) fn add_scaled(&mut self, factor: f64, other: &Self) {
         self.singles.add_scaled(factor, &other.singles);
@@ -164,26 +203,11 @@ impl<'a> CcsdEquations<'a> {
         focks: [&Matrix; 2],
         eri: BlockSource<'_>,
     ) -> Result<SpinTensor, MemoryError> {
-        let mut elements = SpinTensor::zeros(labels, &self.spaces, self.budget)?;
-        let spaces: Vec<Space> = labels.chars().map(Space::of).collect();
-        let (row, column) = labels.split_at(1);
-        for block in &mut elements.blocks {
-            let spin = block.spins[0] as usize;
-            let CorrelatedOrbitals { occupied, empty } = &self.orbitals[spin];
-            let sets = [spaces[0], spaces[1]].map(|space| orbital_set(&self.orbitals[spin], space));
-            let matrix = eri.operator_elements(focks[spin], sets);
-            block.tensor =
-                OrbitalSpaces::new(occupied, empty, self.budget).tensor_from_matrix(&format!("{row}|{column}"), &matrix)?;
-        }
-        Ok(elements)
+        SpinTensor::of_operator(labels, focks, [self.orbitals(); 2], eri, self.budget)
     }
 
     fn new(orbitals: [&CorrelatedOrbitals; 2], eri: BlockSource<'_>, budget: &'a MemoryBudget) -> Result<Self, MemoryError> {
-        let orbitals = orbitals.map(|orbitals| CorrelatedOrbitals {
-            occupied: eri.arranged(&orbitals.occupied),
-            empty: eri.arranged(&orbitals.empty),
-        });
-        Self::from_arranged(orbitals, eri, budget)
+        Self::from_arranged(arranged(orbitals, eri), eri, budget)
     }
 
     /// Returns the equations for orbitals of spin up and spin down that are already
@@ -209,19 +233,14 @@ impl<'a> CcsdEquations<'a> {
     /// equations.
     ///
     /// All integrals and amplitudes that it doesn't need are freed.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the Fock matrix has elements between occupied and empty orbitals, whose terms are
-    /// not part of the sum.
     pub(crate) fn into_triples(self, amplitudes: Amplitudes<'a>) -> Result<OpenShellTriples<'a>, MemoryError> {
-        assert_eq!(
-            self.coupling.dot(&self.coupling),
-            0.0,
-            "occupied and empty orbitals are coupled"
-        );
         let Amplitudes { singles, doubles, .. } = amplitudes;
-        let source = self.integrals.into_triples_source(singles, doubles);
+        let source = OpenShellTriplesSource {
+            singles,
+            doubles,
+            coupling: self.coupling,
+            integrals: self.integrals.into_triples_integrals(),
+        };
         OpenShellTriples::new(source, self.orbitals.each_ref(), self.budget)
     }
 

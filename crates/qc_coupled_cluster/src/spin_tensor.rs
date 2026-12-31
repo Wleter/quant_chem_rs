@@ -1,6 +1,8 @@
 //! Tensors over spin orbitals, stored in blocks of equal spins and irreps.
 
+use qc_matrix::Matrix;
 use qc_orbital_integrals::{
+    BlockSource,
     CorrelatedOrbitals,
     OrbitalSet,
 };
@@ -19,6 +21,7 @@ use qc_utils::memory::{
 
 use crate::block_ladder::OrderedPairs;
 use crate::spatial_blocks::{
+    OrbitalSpaces,
     PURPOSE,
     divide_by_energies,
 };
@@ -59,6 +62,14 @@ pub(crate) fn orbital_set(orbitals: &CorrelatedOrbitals, space: Space) -> &Orbit
         Space::Occupied => &orbitals.occupied,
         Space::Empty => &orbitals.empty,
     }
+}
+
+/// Returns the `orbitals` of spin up and of spin down [arranged](BlockSource::arranged) for `eri`.
+pub(crate) fn arranged(orbitals: [&CorrelatedOrbitals; 2], eri: BlockSource<'_>) -> [CorrelatedOrbitals; 2] {
+    orbitals.map(|orbitals| CorrelatedOrbitals {
+        occupied: eri.arranged(&orbitals.occupied),
+        empty: eri.arranged(&orbitals.empty),
+    })
 }
 
 /// The orbitals of both spins as spaces of tensor indices.
@@ -167,6 +178,35 @@ impl SpinTensor {
         budget: &MemoryBudget,
     ) -> Result<Self, MemoryError> {
         Self::with_storage(labels, stored, false, spaces, budget)
+    }
+
+    /// Returns the elements `⟨p|A|q⟩` of a one-electron operator, where the two `labels` stand for
+    /// `p` and `q`.
+    ///
+    /// `operators` are its matrices over the basis functions for spin up and spin down. `p` is one
+    /// of the `bra` orbitals and `q` one of the `ket` orbitals, given for both spins and
+    /// [arranged](BlockSource::arranged) for `eri`. These can be different orbitals, but there must
+    /// be the same number of each irrep.
+    pub(crate) fn of_operator(
+        labels: &str,
+        operators: [&Matrix; 2],
+        [bra, ket]: [[&CorrelatedOrbitals; 2]; 2],
+        eri: BlockSource<'_>,
+        budget: &MemoryBudget,
+    ) -> Result<Self, MemoryError> {
+        let spaces = SpinSpaces::new(bra);
+        assert_eq!(spaces, SpinSpaces::new(ket), "different numbers of orbitals");
+        let mut elements = Self::zeros(labels, &spaces, budget)?;
+        let [row, column] = [elements.spaces[0], elements.spaces[1]];
+        let (row_label, column_label) = labels.split_at(1);
+        for block in &mut elements.blocks {
+            let spin = block.spins[0] as usize;
+            let sets = [orbital_set(bra[spin], row), orbital_set(ket[spin], column)];
+            let matrix = eri.operator_elements(operators[spin], sets);
+            block.tensor = OrbitalSpaces::new(&bra[spin].occupied, &bra[spin].empty, budget)
+                .tensor_from_matrix(&format!("{row_label}|{column_label}"), &matrix)?;
+        }
+        Ok(elements)
     }
 
     fn with_storage(

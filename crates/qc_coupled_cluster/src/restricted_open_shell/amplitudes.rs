@@ -15,7 +15,10 @@ use qc_utils::memory::{
 use super::SPIN_PAIRS;
 use crate::CcsdError;
 use crate::ccsd::CcsdAmplitudes;
-use crate::equations::square;
+use crate::equations::{
+    Amplitudes,
+    square,
+};
 use crate::spatial_blocks::{
     OrbitalSpaces,
     PURPOSE,
@@ -23,6 +26,8 @@ use crate::spatial_blocks::{
 use crate::spin_tensor::{
     Space,
     Spin,
+    SpinSpaces,
+    SpinTensor,
 };
 
 /// Where the orbitals of one spin and one [`Space`] are among those that both spins have together:
@@ -276,7 +281,26 @@ pub(crate) struct RestrictedOpenAmplitudes<'a> {
     pub(super) budget: &'a MemoryBudget,
 }
 
-impl RestrictedOpenAmplitudes<'_> {
+impl<'a> RestrictedOpenAmplitudes<'a> {
+    /// Returns the same amplitudes as tensors over spin orbitals, whose spaces are `spaces`.
+    pub(super) fn over_spin_orbitals(self, spaces: &SpinSpaces) -> Result<Amplitudes<'a>, MemoryError> {
+        // The blocks for the different spins have the same order and the same rows and columns.
+        let tensor = |labels, blocks: Vec<BlockTensor>| {
+            let mut tensor = SpinTensor::zeros(labels, spaces, self.budget)?;
+            assert_eq!(tensor.blocks.len(), blocks.len());
+            for (target, block) in tensor.blocks.iter_mut().zip(blocks) {
+                assert!(target.tensor.spaces().eq(block.spaces()), "different orbitals");
+                target.tensor = block;
+            }
+            Ok::<_, MemoryError>(tensor)
+        };
+        Ok(Amplitudes {
+            singles: tensor("ia", self.singles.into())?,
+            doubles: tensor("ijab", self.doubles.into())?,
+            budget: self.budget,
+        })
+    }
+
     /// Adds `factor · other`.
     pub(super) fn add_scaled(&mut self, factor: f64, other: &Self) {
         for (block, (_, other)) in self.blocks_mut().into_iter().zip(other.blocks()) {

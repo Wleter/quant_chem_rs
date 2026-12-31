@@ -27,6 +27,10 @@
 //! [`spatial_blocks`](crate::spatial_blocks#orbitals-without-their-conjugates).
 
 use qc_matrix::Matrix;
+use qc_operator::{
+    OperatorMatrix,
+    overlap,
+};
 use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
@@ -39,6 +43,11 @@ use qc_utils::memory::{
 };
 
 use crate::ccsd::Equations;
+use crate::integrals::TriplesIntegrals;
+use crate::open_shell_triples::{
+    OpenShellTriples,
+    OpenShellTriplesSource,
+};
 use crate::spatial_blocks::{
     BlockIntegrals,
     OrbitalSpaces,
@@ -46,15 +55,18 @@ use crate::spatial_blocks::{
     add_trace,
     divide_by_energies,
 };
-use crate::spin_tensor::Spin;
+use crate::spin_tensor::{
+    Spin,
+    SpinSpaces,
+    SpinTensor,
+    arranged,
+};
 
 mod amplitudes;
 mod projection;
 
-use amplitudes::{
-    OpenShellSpaces,
-    RestrictedOpenAmplitudes,
-};
+use amplitudes::OpenShellSpaces;
+pub(crate) use amplitudes::RestrictedOpenAmplitudes;
 use projection::project;
 
 /// Upper limit of the energy differences `ε_i − ε_a` and `ε_i + ε_j − ε_a − ε_b` in Eₕ by which the
@@ -111,10 +123,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         budget: &'a MemoryBudget,
     ) -> Result<Self, MemoryError> {
         // Sorting by irrep keeps the order of the closed, open and empty orbitals within an irrep.
-        let mut orbitals = [alpha, beta].map(|orbitals| CorrelatedOrbitals {
-            occupied: eri.arranged(&orbitals.occupied),
-            empty: eri.arranged(&orbitals.empty),
-        });
+        let mut orbitals = arranged([alpha, beta], eri);
         share_open_orbitals(&mut orbitals);
         Self::from_arranged(orbitals, focks, eri, budget)
     }
@@ -197,6 +206,50 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         }
         // Without electrons there are no amplitudes either.
         Ok(0.5 * (sum / self.n_electrons().max(1) as f64).sqrt())
+    }
+
+    /// Returns the sum for the excitations of three electrons, for `amplitudes` that solve the
+    /// equations.
+    ///
+    /// It needs orbitals that diagonalise the Fock matrix of their spin within the occupied and
+    /// within the empty ones. `semicanonical` are such combinations of the orbitals of the
+    /// equations, for spin up and spin down. The amplitudes are rotated to them, and the integrals
+    /// are computed from `eri` once more, because both spins now have different spatial orbitals.
+    /// `focks` are the Fock matrices of both spins over the basis functions.
+    ///
+    /// The integrals of the equations are freed before.
+    pub(crate) fn into_triples(
+        self,
+        amplitudes: RestrictedOpenAmplitudes<'a>,
+        semicanonical: [&CorrelatedOrbitals; 2],
+        focks: [&Matrix; 2],
+        eri: BlockSource<'_>,
+    ) -> Result<OpenShellTriples<'a>, MemoryError> {
+        let Self {
+            integrals,
+            focks: over_orbitals,
+            orbitals,
+            spaces,
+        } = self;
+        drop((integrals, over_orbitals));
+        let budget = spaces.budget();
+        let semicanonical = arranged(semicanonical, eri);
+        let (old, new) = (orbitals.each_ref(), semicanonical.each_ref());
+        let spaces = SpinSpaces::new(new);
+        let overlap = eri.basis().matrix(&overlap());
+        let overlaps = |labels, sets| SpinTensor::of_operator(labels, [&overlap; 2], sets, eri, budget);
+        let amplitudes = amplitudes.over_spin_orbitals(&spaces)?.rotated(
+            &overlaps("im", [new, old])?,
+            &overlaps("ea", [old, new])?,
+            &spaces,
+        )?;
+        let source = OpenShellTriplesSource {
+            singles: amplitudes.singles,
+            doubles: amplitudes.doubles,
+            coupling: SpinTensor::of_operator("ia", focks, [new; 2], eri, budget)?,
+            integrals: TriplesIntegrals::new(eri, new, &spaces, budget)?,
+        };
+        OpenShellTriples::new(source, new, budget)
     }
 
     fn tensor(&self, labels: &str) -> Result<BlockTensor, MemoryError> {

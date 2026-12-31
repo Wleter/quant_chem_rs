@@ -33,8 +33,14 @@ use qc_utils::memory::{
 use thiserror::Error;
 
 use crate::closed_shell::ClosedShellEquations;
-use crate::equations::CcsdEquations;
-use crate::restricted_open_shell::RestrictedOpenShellEquations;
+use crate::equations::{
+    Amplitudes,
+    CcsdEquations,
+};
+use crate::restricted_open_shell::{
+    RestrictedOpenAmplitudes,
+    RestrictedOpenShellEquations,
+};
 use crate::spatial_blocks::to_matrix;
 use crate::spin_tensor::SpinTensor;
 
@@ -495,16 +501,67 @@ pub fn rohf_ccsd<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
-    let eri = eri.into();
+    let (_, _, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget)?;
+    Ok(ccsd)
+}
+
+/// Returns the CCSD(T) correlation energy of the restricted open-shell Hartree–Fock solution
+/// `reference` (see
+/// [`RohfResult::with_fock_matrices`](qc_hartree_fock::RohfResult::with_fock_matrices)).
+///
+/// This is CCSD with independent amplitudes of both spins and a correction for the excitations of
+/// three electrons. The arguments, the iterations, the symmetry blocks and the orbitals of definite
+/// angular momentum are those of [`rohf_ccsd`]. For a closed shell the energy is that of
+/// [`rhf_ccsd_t`].
+///
+/// # Method
+///
+/// The correction is that of Watts, Gauss and Bartlett (<https://doi.org/10.1063/1.464480>). The
+/// orbitals of each spin diagonalise its Fock matrix within the occupied and within the empty ones
+/// (see [`CorrelatedOrbitals::semicanonical`]), and the elements between both enter the correction.
+/// So it doesn't depend on how the closed, open and empty orbitals are chosen within each of the
+/// three sets.
+///
+/// Time and memory are otherwise those of [`uhf_ccsd_t`].
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// The same as for [`rohf_ccsd`].
+pub fn rohf_ccsd_t<'a>(
+    reference: &RohfReference<'_>,
+    core: &FrozenCore,
+    eri: impl Into<BlockSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdTResult, CcsdError> {
+    let (equations, amplitudes, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget)?;
+    let triples_energy = equations.into_triples(amplitudes)?.energy()?;
+    Ok(CcsdTResult::new(ccsd, triples_energy))
+}
+
+/// Returns the equations with independent amplitudes of both spins for the semi-canonical orbitals
+/// of `reference` without `core`, and their solution.
+fn solve_restricted_open<'a>(
+    reference: &RohfReference<'_>,
+    core: &FrozenCore,
+    eri: BlockSource<'_>,
+    settings: &CcsdSettings,
+    budget: &'a MemoryBudget,
+) -> Result<(CcsdEquations<'a>, Amplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
     let solution = solve(&equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
-    Ok(CcsdResult {
+    let ccsd = CcsdResult {
         t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, equations.orbitals(), eri, &overlap),
         ..solution.result(&equations)
-    })
+    };
+    Ok((equations, solution.amplitudes, ccsd))
 }
 
 /// Returns the partially spin-restricted CCSD correlation energy (RCCSD) of the restricted
@@ -560,14 +617,80 @@ pub fn rohf_rccsd<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
+    let (_, _, ccsd) = solve_spin_restricted(reference, core, eri.into(), settings, budget)?;
+    Ok(ccsd)
+}
+
+/// Returns the correlation energy of partially spin-restricted CCSD with the correction (T),
+/// RCCSD(T), for the restricted open-shell Hartree–Fock solution `reference` (see
+/// [`RohfResult::with_fock_matrices`](qc_hartree_fock::RohfResult::with_fock_matrices)).
+///
+/// The arguments, the iterations, the symmetry blocks and the orbitals of definite angular momentum
+/// are those of [`rohf_rccsd`]. For a closed shell the energy is that of [`rhf_ccsd_t`], and
+/// without closed orbitals that of [`rohf_ccsd_t`].
+///
+/// # Method
+///
+/// The converged amplitudes are rotated to the orbitals of [`rohf_ccsd_t`], which are different for
+/// both spins, and the correction is computed from them as there. It is not restricted to keep the
+/// total spin. This is the definition behind the published energies of two distant NH molecules in
+/// <https://arxiv.org/abs/0909.3417>.
+///
+/// # Accuracy
+///
+/// The energy of two distant molecules that both have open shells is not exactly the sum of their
+/// energies, unlike for [`rohf_ccsd_t`]. For two NH molecules in cc-pVDZ the difference is
+/// −0.5 µEₕ, and −3.2 µEₕ without the correction. It vanishes if only one of the molecules has open
+/// shells.
+///
+/// # Memory
+///
+/// The integrals of [`rohf_rccsd`] are freed after the iterations. The integrals that the
+/// correction needs are then computed for the orbitals of each spin. They and the correction need
+/// up to `7 n_occ n_empty³` numbers for `n_occ` occupied orbitals of each spin, divided by about
+/// the number of irreps, as in [`uhf_ccsd_t`]. This is less than the iterations need,
+/// unless there are many electrons in a small basis set.
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// The same as for [`rohf_rccsd`].
+pub fn rohf_rccsd_t<'a>(
+    reference: &RohfReference<'_>,
+    core: &FrozenCore,
+    eri: impl Into<BlockSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdTResult, CcsdError> {
+    let eri = eri.into();
+    let (equations, amplitudes, ccsd) = solve_spin_restricted(reference, core, eri, settings, budget)?;
+    let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
+    let focks = [&reference.fock_alpha, &reference.fock_beta];
+    let triples = equations.into_triples(amplitudes, [&alpha, &beta], focks, eri)?;
+    Ok(CcsdTResult::new(ccsd, triples.energy()?))
+}
+
+/// Returns the equations with restricted amplitudes for the orbitals of `reference` without `core`,
+/// and their solution.
+fn solve_spin_restricted<'a>(
+    reference: &RohfReference<'_>,
+    core: &FrozenCore,
+    eri: BlockSource<'_>,
+    settings: &CcsdSettings,
+    budget: &'a MemoryBudget,
+) -> Result<(RestrictedOpenShellEquations<'a>, RestrictedOpenAmplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
-    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri.into(), budget)?;
+    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget)?;
     let solution = solve(&equations, settings)?;
-    Ok(CcsdResult {
+    let ccsd = CcsdResult {
         t1_diagnostic: equations.t1_diagnostic(&solution.amplitudes)?,
         ..solution.result(&equations)
-    })
+    };
+    Ok((equations, solution.amplitudes, ccsd))
 }
 
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].

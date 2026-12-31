@@ -15,7 +15,10 @@ Geometries in bohr, spherical functions:
 - `FROZEN_RCCSD_..._CANONICAL`, `FROZEN_RCCSD_..._ROTATED`: OH and CH2 with the 1s orbital of O or C frozen in the two
   ways of `mp2.py`.
 
-The T₁ diagnostic is that for ROHF in `ccsd.py`.
+The T₁ diagnostic is that for ROHF in `ccsd.py`, and so is the correction (T), a constant with `_TRIPLES` at the end of
+its name. It is computed from the restricted amplitudes, but not restricted itself. The size-consistency errors of
+RCCSD and RCCSD(T) for two distant NH molecules in cc-pVDZ, published in table I of <https://arxiv.org/abs/0909.3417>, are
+reproduced.
 
 Usage (from the repository root):
     OMP_NUM_THREADS=4 uv run reference_scripts/rccsd.py \\
@@ -28,8 +31,15 @@ from dataclasses import dataclass
 import numpy as np
 import pyscf
 from ao_basis import read_basis
-from ccsd import print_reference, restricted_open_orbitals, restricted_open_t1_diagnostic
-from pyscf import cc, gto, lib, scf
+from ccsd import (
+    print_reference,
+    print_triples,
+    restricted_open_orbitals,
+    restricted_open_solver,
+    restricted_open_t1_diagnostic,
+    restricted_open_triples,
+)
+from pyscf import gto, lib, scf
 from pyscf.cc.addons import spatial2spin, spin2spatial
 from rhf import CC_PVDZ_HCNO, Atoms
 from scipy.sparse.linalg import LinearOperator, cg
@@ -58,6 +68,10 @@ PUBLISHED = [
     PublishedEnergy("N", 1.0362, 2, -0.12998, -0.13010),
     PublishedEnergy("O", 0.9697, 1, -0.16741, -0.16747),
 ]
+
+PUBLISHED_SIZE_CONSISTENCY = (-3.15067e-6, -0.50946e-6)
+"""Energy of the quintet of two NH molecules far from each other minus twice that of one, with RCCSD and with RCCSD(T),
+in cc-pVDZ with frozen 1s orbitals and the bond length in `PUBLISHED`, in hartree."""
 
 
 def antisymmetrized(x: np.ndarray, first: int, second: int) -> np.ndarray:
@@ -164,6 +178,8 @@ class Solution:
     energy: float
     alpha: np.ndarray
     beta: np.ndarray
+    triples: float
+    """The correction (T) in hartree."""
 
 
 def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bool) -> Solution:
@@ -177,12 +193,7 @@ def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bo
     empty = [(i, spin) for i in range(n_orbitals) for spin in range(2) if i >= (n_alpha, n_beta)[spin]]
     spatial, spins = np.array(occupied + empty).T
     spatial, spins = spatial[2 * n_frozen :], spins[2 * n_frozen :]
-    solver = cc.UCCSD(
-        mf.to_uhf(),
-        frozen=n_frozen or None,
-        mo_coeff=np.array([orbitals, orbitals]),
-        mo_occ=np.array([np.arange(n_orbitals) < n_spin for n_spin in (n_alpha, n_beta)], dtype=float),
-    )
+    solver = restricted_open_solver(mf, np.stack([orbitals] * 2), n_frozen)
     integrals = solver.ao2mo(solver.mo_coeff)
     n = len(occupied) - 2 * n_frozen
     raising = SpinRaising(spins, spatial, n)
@@ -204,7 +215,8 @@ def solve(mf: scf.rohf.ROHF, orbitals: np.ndarray, n_frozen: int, restricted: bo
 
     singles, doubles = spin_blocks(iterate(update, gaps, raising, restricted))
     alpha, beta = singles
-    return Solution(float(solver.energy(singles, doubles, integrals)), alpha, beta)
+    triples = restricted_open_triples(mf, orbitals, n_frozen, singles, doubles)
+    return Solution(float(solver.energy(singles, doubles, integrals)), alpha, beta, triples)
 
 
 def check_published_energies() -> None:
@@ -219,6 +231,21 @@ def check_published_energies() -> None:
         energy = solve(mf, orbitals, 1, restricted=False).energy
         # The unrestricted energy of BeH differs by 1 in the last digit.
         assert abs(energy - reference.unrestricted) < 1.6e-5, f"{reference}: {energy}"
+
+
+def check_published_size_consistency() -> None:
+    """Checks RCCSD and RCCSD(T) against the published energies of two distant NH molecules."""
+    [distance] = [reference.distance * ANGSTROM for reference in PUBLISHED if reference.element == "N"]
+    molecule = [("N", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, distance))]
+    far = [(element, (2000.0, y, z)) for element, (_, y, z) in molecule]
+    energies = []
+    for atoms, n_open, n_frozen in [(molecule, 2, 1), (molecule + far, 4, 2)]:
+        mf = scf.ROHF(gto.M(atom=atoms, unit="Bohr", basis="cc-pvdz", spin=n_open, verbose=0))
+        converge("NH", mf)
+        solution = solve(mf, np.asarray(mf.mo_coeff), n_frozen, restricted=True)
+        energies.append(np.array([solution.energy, solution.energy + solution.triples]))
+    errors = energies[1] - 2 * energies[0]
+    assert np.allclose(errors, PUBLISHED_SIZE_CONSISTENCY, rtol=0, atol=2e-11), errors
 
 
 def print_system(name: str, description: str, atoms: Atoms, n_frozen: dict[str, int]) -> None:
@@ -236,10 +263,12 @@ def print_system(name: str, description: str, atoms: Atoms, n_frozen: dict[str, 
         diagnostic = restricted_open_t1_diagnostic(solution.alpha, solution.beta)
         text = f"{description} in cc-pVDZ, {electrons}."
         print_reference(constant, text, mf.mol, atoms, hartree_fock, solution.energy, diagnostic)
+        print_triples(constant, solution.triples)
 
 
 def main() -> None:
     check_published_energies()
+    check_published_size_consistency()
     print("//! ROHF energies and correlation energies of partially spin-restricted CCSD in hartree.")
     print("//!")
     print(f"//! Generated by `reference_scripts/rccsd.py` (PySCF {pyscf.__version__}). Do not edit by hand.")
