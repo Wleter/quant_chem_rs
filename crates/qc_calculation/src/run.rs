@@ -69,7 +69,10 @@ use qc_scf::{
 };
 use qc_symmetry::SymmetryAdaptedBasis;
 
-use self::stability::StabilityReport;
+use self::stability::{
+    OrbitalKind,
+    StabilityReport,
+};
 use crate::correlation::Reference;
 use crate::output::error_text;
 use crate::{
@@ -367,7 +370,12 @@ fn solve_rhf(
             let found = timed("stability analysis", &mut timings.stability, || {
                 rhf_stability(system, jk, &result)
             });
-            Some(StabilityReport::of_rhf(&found))
+            let occupation = SpinOccupation {
+                alpha: result.occupation(),
+                beta: result.occupation(),
+            };
+            let kind = OrbitalKind::new(system.symmetry().has_axial_orbitals(), &occupation);
+            Some(StabilityReport::of_rhf(&found, &kind))
         }
         StabilityInput::Follow => unreachable!("an input that follows from restricted Hartree–Fock isn't resolved"),
     };
@@ -389,7 +397,8 @@ fn solve_uhf(
     let result = timed("SCF iterations", &mut timings.scf, || uhf(system, jk, settings))?;
     let check = |jk: &mut dyn JkBuilder, result: &UhfResult| uhf_stability(system, jk, result);
     let follow = |jk: &mut dyn JkBuilder, result| uhf_follow(system, jk, result, settings);
-    Ok(with_stability(result, jk, stability, timings, check, follow))
+    let kind = |result: &UhfResult| OrbitalKind::new(system.symmetry().has_axial_orbitals(), &result.occupation());
+    Ok(with_stability(result, jk, stability, timings, kind, check, follow))
 }
 
 /// As [`solve_uhf`], for restricted open-shell Hartree–Fock.
@@ -403,16 +412,18 @@ fn solve_rohf(
     let result = timed("SCF iterations", &mut timings.scf, || rohf(system, jk, settings))?;
     let check = |jk: &mut dyn JkBuilder, result: &RohfResult| rohf_stability(system, jk, result);
     let follow = |jk: &mut dyn JkBuilder, result| rohf_follow(system, jk, result, settings);
-    Ok(with_stability(result, jk, stability, timings, check, follow))
+    let kind = |result: &RohfResult| OrbitalKind::new(system.symmetry().has_axial_orbitals(), &result.occupation());
+    Ok(with_stability(result, jk, stability, timings, kind, check, follow))
 }
 
 /// Returns `result` with the analysis that `stability` asks for: that of `check`, or that of
-/// `follow` with the solution it ends at.
+/// `follow` with the solution it ends at. `kind` returns the kind of the orbitals of a solution.
 fn with_stability<R: Into<HartreeFockSolution>>(
     result: R,
     jk: &mut dyn JkBuilder,
     stability: StabilityInput,
     timings: &mut Timings,
+    kind: impl FnOnce(&R) -> OrbitalKind,
     check: impl FnOnce(&mut dyn JkBuilder, &R) -> Result<Stability, DavidsonError>,
     follow: impl FnOnce(&mut dyn JkBuilder, R) -> Followed<R>,
 ) -> HartreeFockSolution {
@@ -421,11 +432,12 @@ fn with_stability<R: Into<HartreeFockSolution>>(
         StabilityInput::None => (result, None),
         StabilityInput::Check => {
             let found = timed("stability analysis", time, || check(jk, &result));
-            (result, Some(StabilityReport::of_checked(&found)))
+            let report = StabilityReport::of_checked(&found, &kind(&result));
+            (result, Some(report))
         }
         StabilityInput::Follow => {
             let followed = timed("stability analysis", time, || follow(jk, result));
-            let report = StabilityReport::of_followed(&followed);
+            let report = StabilityReport::of_followed(&followed, &kind(&followed.solution));
             (followed.solution, Some(report))
         }
     };
@@ -1903,10 +1915,19 @@ pub(crate) mod tests {
 
             let output = run("follow");
             assert_approx_eq!(abs => output.energy.unwrap().total, lower_energy, tolerance, "{storage}");
-            assert_eq!(output.warnings, [""; 0]);
+            // What is left is the rotation of π+ towards a real orbital.
             let summary = output.stability.unwrap();
-            assert!(summary.stable);
+            assert!(!summary.stable);
             assert_eq!(summary.followed.unwrap().len(), 1);
+            let lowest = summary.lowest.unwrap();
+            assert_approx_eq!(abs => lowest.eigenvalue, -0.009296981090655116, 10.0 * tolerance.max(1e-7), "{storage}");
+            assert_eq!(lowest.symmetry, "Δ");
+            assert_eq!(output.warnings.len(), 1);
+            let warning = &output.warnings[0];
+            assert!(
+                warning.contains("real orbitals with a plane") && warning.contains("expected"),
+                "{warning}"
+            );
         }
 
         // The lower solution has no inversion centre.

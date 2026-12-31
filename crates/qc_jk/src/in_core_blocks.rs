@@ -60,8 +60,8 @@ use crate::{
 /// integral and that of the conjugates of all four functions are equal but only one of them is
 /// stored. Its contributions are computed once, and copied to the conjugate functions.
 ///
-/// In the form [`DensityForm::Axial`] the density is `Z` itself. The difference between its blocks
-/// for `m` and `−m` is contracted like `Y`, and contributes only to `K`.
+/// In the form [`DensityForm::Axial`] the density is `Z` itself. The difference between its
+/// elements for `m` and those for `−m` is contracted like `Y`, and contributes only to `K`.
 ///
 /// # Examples
 ///
@@ -122,14 +122,11 @@ impl<'a> BlockJk<'a> {
     /// Returns the builder for densities and matrices in the form [`DensityForm::Axial`], which
     /// allows orbitals with different radial parts for the angular momenta `m` and `−m`.
     ///
-    /// It then takes only densities without elements between different angular momenta.
-    ///
     /// # Panics
     ///
     /// Panics unless the integrals are over functions with a
     /// [definite angular momentum](EriBlocks::compute_axial) about the axis of a linear
-    /// molecule. Later, [`build`](JkBuilder::build) panics if a density has elements between
-    /// functions with different angular momenta.
+    /// molecule.
     #[must_use]
     pub fn for_axial_densities(self) -> Self {
         let functions = self.functions.for_axial_densities(self.eri.adapted_basis());
@@ -682,19 +679,6 @@ pub(crate) mod tests {
             check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-13);
             check_equal_blocks(name, &mut builder, &adapted, 1e-13);
         }
-    }
-
-    #[test]
-    #[should_panic(expected = "between orbitals with different angular momenta")]
-    fn test_mixed_angular_momenta_panic() {
-        let molecule = molecule(&O2, 0, 1);
-        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
-        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
-        let density = symmetric_matrix(basis.n_functions(), 0);
-        BlockJk::new(eri)
-            .for_axial_densities()
-            .build(&[density.as_ref()], JkRequest::K);
     }
 
     #[test]

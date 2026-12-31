@@ -58,7 +58,8 @@ pub enum DensityForm {
     /// stored in the place of that between the `c`, and the block between the `χ_−m` in that
     /// between the `s`. An orbital with the angular momentum `m` thus has the coefficients of its
     /// `χ_m` at the functions `c`, and one with `−m` those of its `χ_−m` at the `s`. The matrices
-    /// are real, and there are no elements between functions with different angular momenta.
+    /// are real. In general there are also elements between functions with different angular
+    /// momenta, but none for a density of orbitals that each have a definite one.
     ///
     /// The overlap matrix and that of an operator with axial symmetry, such as the kinetic energy,
     /// are the same in both forms. So are energies such as `Σ_μν h_μν D_μν`, and Coulomb and

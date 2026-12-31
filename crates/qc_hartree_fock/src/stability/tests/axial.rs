@@ -23,19 +23,30 @@ use self::reference_values::{
     OH_UHF,
 };
 
-/// A doublet with the lowest eigenvalues of its orbital Hessian for the rotations between orbitals
-/// of the same angular momentum.
+/// A doublet with the lowest eigenvalues of its orbital Hessian.
 struct AxialReference {
     /// Symbols and positions in bohr.
     atoms: &'static [(&'static str, [f64; 3])],
     charge: i32,
     energy: f64,
+    /// The eigenvalues for the rotations that change the angular momentum by `±Λ`, for
+    /// `Λ` = 0, 1, …, those with `Λ > 0` once.
+    spectra: &'static [AxialSpectrum],
+    /// The solution that following the instabilities leads to, if there are any that keep the
+    /// symmetry.
+    followed: Option<AxialFollowed>,
+}
+
+struct AxialSpectrum {
     /// The number of all eigenvalues.
     n_rotations: usize,
     lowest: &'static [f64],
-    /// The energy of the solution that following the instabilities leads to, if there are any that
-    /// keep the symmetry.
-    followed: Option<f64>,
+}
+
+struct AxialFollowed {
+    energy: f64,
+    /// The lowest eigenvalue for each `Λ`.
+    lowest: &'static [f64],
 }
 
 impl AxialReference {
@@ -70,12 +81,31 @@ fn uhf_spectra(jk: &mut dyn JkBuilder, solution: &UhfResult) -> Vec<Spectrum> {
 
 fn check_vs_reference(name: &str, reference: &AxialReference, energy: f64, stability: &Stability, spectra: &[Spectrum]) {
     assert_approx_eq!(abs => energy, reference.energy, PYSCF_TOLERANCE, "{name}");
-    let values = all_values(spectra);
-    assert_eq!(values.len(), reference.n_rotations, "{name}");
-    assert_approx_eq!(
-        abs iter => values[..reference.lowest.len()], reference.lowest, EIGENVALUE_TOLERANCE, "{name}"
+    for (change, expected) in reference.spectra.iter().enumerate() {
+        let name = format!("{name}, Λ = {change}");
+        // Those of g and u together.
+        let values = spectra.iter().filter(|spectrum| lambda(spectrum.symmetry) == change);
+        let mut values: Vec<f64> = values.flat_map(|spectrum| spectrum.values.clone()).collect();
+        values.sort_by(f64::total_cmp);
+        assert_eq!(values.len(), expected.n_rotations, "{name}");
+        assert_approx_eq!(
+            abs iter => values[..expected.lowest.len()], expected.lowest, EIGENVALUE_TOLERANCE, "{name}"
+        );
+    }
+    assert!(
+        spectra
+            .iter()
+            .all(|spectrum| lambda(spectrum.symmetry) < reference.spectra.len())
     );
     check_lowest(name, stability, spectra);
+}
+
+/// The change of the angular momentum by a rotation.
+fn lambda(symmetry: RotationSymmetry) -> usize {
+    match symmetry {
+        RotationSymmetry::Linear { lambda, .. } => lambda as usize,
+        other => panic!("not linear: {other}"),
+    }
 }
 
 /// The displayed symmetries of the rotations, sorted.
@@ -92,10 +122,10 @@ fn symmetries(stability: &Stability) -> Vec<String> {
 #[test]
 fn test_axial_uhf_vs_pyscf() {
     for (name, reference, expected) in [
-        ("OH", &OH_UHF, &["Σ"][..]),
-        ("CH", &CH_UHF, &["Σ"]),
-        ("O2⁺", &O2_CATION_UHF, &["Σg", "Σu"]),
-        ("OH, 3.0", &OH_STRETCHED_UHF, &["Σ"]),
+        ("OH", &OH_UHF, &["Δ", "Π", "Σ", "Φ"][..]),
+        ("CH", &CH_UHF, &["Δ", "Π", "Σ", "Φ"]),
+        ("O2⁺", &O2_CATION_UHF, &["Δg", "Δu", "Πg", "Πu", "Σg", "Σu", "Φg", "Φu"]),
+        ("OH, 3.0", &OH_STRETCHED_UHF, &["Δ", "Π", "Σ", "Φ"]),
     ] {
         let (molecule, basis) = reference.system();
         with_axial_system(&molecule, &basis, |system, jk| {
@@ -147,7 +177,8 @@ fn axial_settings(name: &str) -> RohfSettings {
 #[test]
 fn test_axial_closed_shell_has_real_rotations() {
     // The orbitals of ±m are combinations of the real ones. The Σ⁺ rotations of these are among
-    // those that keep m, with the same eigenvalues.
+    // those that keep m, with the same eigenvalues, and those with Λ > 0 among those that change
+    // it by ±Λ. The other half of the latter are imaginary rotations of the real orbitals.
     let (n2, basis) = N2_STRETCHED.system();
     let (_, _, real) = analyse(&n2, &basis, &Symmetry::detect(&n2, &basis), TIGHT);
     with_axial_system(&n2, &basis, |system, jk| {
@@ -158,12 +189,17 @@ fn test_axial_closed_shell_has_real_rotations() {
         let mut n_compared = 0;
         for spectrum in &axial {
             let name = format!("{} {:?}", spectrum.symmetry, spectrum.spin);
-            let with_reflection = format!("{}⁺", spectrum.symmetry);
+            let is_sigma = lambda(spectrum.symmetry) == 0;
+            let with_reflection = format!("{}{}", spectrum.symmetry, if is_sigma { "⁺" } else { "" });
             let real = real
                 .iter()
                 .find(|real| real.symmetry.to_string() == with_reflection && real.spin == spectrum.spin)
                 .unwrap();
-            assert!(real.values.len() < spectrum.values.len(), "{name}");
+            if is_sigma {
+                assert!(real.values.len() < spectrum.values.len(), "{name}");
+            } else {
+                assert_eq!(2 * real.values.len(), spectrum.values.len(), "{name}");
+            }
             for value in &real.values {
                 let nearest = spectrum
                     .values
@@ -174,13 +210,14 @@ fn test_axial_closed_shell_has_real_rotations() {
             }
             n_compared += 1;
         }
-        assert_eq!(n_compared, 4);
+        // Σ, Π, Δ and Φ, each with g and u, for both spins.
+        assert_eq!(n_compared, 16);
     });
 }
 
 #[test]
 fn test_axial_rotated_density() {
-    // The J/K builder panics if a rotation mixes different angular momenta.
+    // With Λ > 0 the density after the rotation has elements between different angular momenta.
     for (name, reference) in [("OH", &OH_UHF), ("O2⁺", &O2_CATION_UHF)] {
         let (molecule, basis) = reference.system();
         with_axial_system(&molecule, &basis, |system, jk| {
@@ -190,15 +227,24 @@ fn test_axial_rotated_density() {
     }
 }
 
-/// Checks that `followed` left the solution of `reference` for the lower one, with the same
-/// numbers of orbitals.
+/// Checks that `followed` left the solution of `reference` for the lower one, and that it has only
+/// instabilities that change the angular momentum of the orbitals.
 fn check_followed<S: Followable>(name: &str, reference: &AxialReference, followed: &Followed<S>) {
     assert_approx_eq!(abs => followed.steps[0].energy, reference.energy, PYSCF_TOLERANCE, "{name}");
     let first = &followed.steps[0].rotation;
-    assert_approx_eq!(abs => first.eigenvalue, reference.lowest[0], EIGENVALUE_TOLERANCE, "{name}");
+    assert_approx_eq!(
+        abs => first.eigenvalue, reference.spectra[0].lowest[0], EIGENVALUE_TOLERANCE, "{name}"
+    );
     assert_eq!(first.symmetry.to_string(), "Σ", "{name}");
-    assert_approx_eq!(abs => followed.solution.energy(), reference.followed.unwrap(), PYSCF_TOLERANCE, "{name}");
-    assert!(followed.stability.as_ref().unwrap().is_stable(), "{name}");
+    let lower = reference.followed.as_ref().unwrap();
+    assert_approx_eq!(abs => followed.solution.energy(), lower.energy, PYSCF_TOLERANCE, "{name}");
+    let stability = followed.stability.as_ref().unwrap();
+    assert_eq!(stability.rotations.len(), lower.lowest.len(), "{name}");
+    for rotation in &stability.rotations {
+        let expected = lower.lowest[lambda(rotation.symmetry)];
+        assert_approx_eq!(abs => rotation.eigenvalue, expected, EIGENVALUE_TOLERANCE, "{name}, {}", rotation.symmetry);
+    }
+    assert!(lower.lowest[0] > 0.0 && !stability.is_stable(), "{name}");
     assert_eq!(followed.failure, None, "{name}");
 }
 
@@ -226,7 +272,7 @@ fn test_axial_follow_vs_pyscf() {
 
 #[test]
 fn test_axial_follow_keeps_inversion() {
-    // The rotation mixes πu and πg.
+    // One rotation mixes πu and πg, the other one π+ and π−.
     let (cation, basis) = O2_CATION_UHF.system();
     with_axial_system(&cation, &basis, |system, jk| {
         let settings = UhfSettings::new(TIGHT);
@@ -236,7 +282,7 @@ fn test_axial_follow_keeps_inversion() {
         assert_eq!(followed.solution.density, start.density);
         assert_eq!(
             unstable(&followed.stability.unwrap()),
-            [("Σu".to_owned(), RotationSpin::Unrestricted)]
+            ["Σu", "Δg"].map(|symmetry| (symmetry.to_owned(), RotationSpin::Unrestricted))
         );
     });
 }

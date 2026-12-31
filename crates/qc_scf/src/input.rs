@@ -193,8 +193,7 @@ pub enum AccelerationInput {
 ///
 /// SCF iterations can also end in a saddle point, from which the energy decreases when the orbitals
 /// change in the right way. Examples are restricted solutions of stretched bonds. The analysis can
-/// take several times as long as the iterations. For orbitals with a definite angular momentum
-/// about the axis of a linear molecule, only changes that keep it are considered.
+/// take several times as long as the iterations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityInput {
@@ -204,9 +203,10 @@ pub enum StabilityInput {
     /// Analyse the solution, and warn if it is not a minimum.
     Check,
     /// Analyse the solution, and if it is not a minimum, go on to a lower one, until a minimum is
-    /// reached. Only solutions with the symmetry of the calculation are found; if a lower one has
-    /// less symmetry, a warning says so. The minimum is not always the lowest one. Not for `"rhf"`,
-    /// whose lower solutions often have different orbitals for the two spins.
+    /// reached. Only solutions with the symmetry of the calculation are found, and with
+    /// `symmetry: "angular_momentum"` only those with orbitals of definite angular momentum; if a
+    /// lower one has less symmetry, a warning says so. The minimum is not always the lowest one.
+    /// Not for `"rhf"`, whose lower solutions often have different orbitals for the two spins.
     Follow,
 }
 

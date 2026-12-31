@@ -21,10 +21,10 @@
 //!
 //! # Blocks of `m` and `−m`
 //!
-//! In [`DensityForm::Axial`] the given matrix is `Z` itself, real and without elements between
-//! different `m`. It is the sum of the real part above, the average of the blocks of `m` and `−m`,
-//! and half of their difference, which is symmetric and obeys `Z_p̄q̄ = −Z_pq`. For the difference
-//! `D(r, r') = −D(r', r)`, so it has no Coulomb matrix.
+//! In [`DensityForm::Axial`] the given matrix is `Z` itself, which is real. It is the sum of the
+//! real part above, the average of `Z_pq` and `Z_p̄q̄`, and half of their difference, which is
+//! symmetric and obeys `Z_p̄q̄ = −Z_pq`. For the difference `D(r, r') = −D(r', r)`, so it has no
+//! Coulomb matrix. This holds for elements between any two angular momenta.
 //!
 //! The matrix of an operator in this form has the elements `∫ χ_p* Ĵ χ_q` between the orbitals
 //! themselves, but `L_pq` is that between their conjugates, `∫ χ_p Ĵ χ_q*` = `∫ χ_p̄* Ĵ χ_q̄`. So the
@@ -54,10 +54,6 @@ use crate::adapted::{
     BlockDensity,
 };
 
-/// Elements of a density between different angular momenta are errors of the caller above this
-/// times its largest element. Smaller ones are rounding errors and count as zero.
-const MAX_MIXING: f64 = 1e-10;
-
 /// The functions over which integrals are stored, in the order of the storage. They are real or
 /// have a definite angular momentum.
 #[derive(Debug)]
@@ -77,7 +73,6 @@ pub(crate) struct AxialFunctions {
 /// The functions of one irrep.
 #[derive(Clone, Debug)]
 struct AxialBlock {
-    irrep: Irrep,
     kind: AngularKind,
     functions: Range<usize>,
     /// The irrep of the conjugate functions.
@@ -87,14 +82,6 @@ struct AxialBlock {
 }
 
 impl AxialBlock {
-    /// Returns whether the functions have the same angular momentum as those of `other`. They can
-    /// still differ in their behaviour under inversion.
-    fn has_same_angular_momentum(&self, other: &Self) -> bool {
-        // The product of one with the conjugate of the other has the difference of the two.
-        let product = self.irrep * other.irrep.inverse();
-        product == product.inverse()
-    }
-
     /// Returns the places of the real functions `c` and `s` that these functions are made of. Both
     /// are the functions themselves if these are real.
     fn cosines_and_sines(&self) -> [Range<usize>; 2] {
@@ -136,7 +123,7 @@ pub(crate) enum Part {
     /// this times `i`.
     Imaginary,
     /// Symmetric, with the opposite sign for the conjugates of both functions: half the difference
-    /// between the blocks of `m` and `−m`.
+    /// between the elements for `m` and those for `−m`.
     Difference,
 }
 
@@ -176,7 +163,6 @@ impl AxialFunctions {
             let inverse = irreps.iter().position(|(other, _)| *other == irrep.inverse());
             let inverse = inverse.expect("both functions of a pair are in the basis");
             AxialBlock {
-                irrep: *irrep,
                 // The irrep with m > 0 comes before that with −m.
                 kind: match index.cmp(&inverse) {
                     Ordering::Equal => AngularKind::Zero,
@@ -240,8 +226,7 @@ impl AxialFunctions {
     ///
     /// # Panics
     ///
-    /// Panics if a density is not a symmetric matrix over the basis functions, or if it has
-    /// elements between different angular momenta in [`DensityForm::Axial`].
+    /// Panics if a density is not a symmetric matrix over the basis functions.
     pub(crate) fn densities(&self, densities: &[MatrixRef<'_>]) -> DensityParts {
         let parts: Vec<Vec<(Part, BlockDensity)>> = densities.iter().map(|&density| self.density(density)).collect();
         DensityParts {
@@ -252,12 +237,9 @@ impl AxialFunctions {
 
     /// Returns the parts of one density.
     fn density(&self, density: MatrixRef<'_>) -> Vec<(Part, BlockDensity)> {
-        let mut real = self.adapted.transformed_density(density);
+        let real = self.adapted.transformed_density(density);
         let irreps = &self.adapted.irreps;
         let largest = real.max_abs();
-        if self.form == DensityForm::Axial {
-            self.remove_mixing(&mut real, largest);
-        }
         if self.is_real {
             return vec![(Part::Real, BlockDensity::new(real, irreps, largest))];
         }
@@ -274,30 +256,6 @@ impl AxialFunctions {
             *part == Part::Real || density.connects.iter().flatten().any(|&connects| connects)
         };
         parts.into_iter().filter(is_needed).collect()
-    }
-
-    /// Sets the elements of `density` between functions with different angular momenta to zero.
-    ///
-    /// # Panics
-    ///
-    /// Panics if one of them is more than a rounding error compared with `largest`, the largest
-    /// element of the density.
-    fn remove_mixing(&self, density: &mut Matrix, largest: f64) {
-        let n = density.nrows();
-        for block_q in &self.blocks {
-            for block_p in self.blocks.iter().filter(|block| !block.has_same_angular_momentum(block_q)) {
-                for q in block_q.functions.clone() {
-                    let column = &mut density.as_mut_slice()[q * n..][..n];
-                    for x in &mut column[block_p.functions.clone()] {
-                        assert!(
-                            x.abs() <= MAX_MIXING * largest || !x.is_finite() || !largest.is_finite(),
-                            "the density has elements between orbitals with different angular momenta"
-                        );
-                        *x = 0.0;
-                    }
-                }
-            }
-        }
     }
 
     /// Returns the real or the imaginary part of `Z = A D A†` for the density `D` = `real` over the

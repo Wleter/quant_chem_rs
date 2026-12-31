@@ -92,8 +92,8 @@ pub struct FollowedRotation {
 ///
 /// Orbitals with a [definite angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals)
 /// `m` keep it. The solution found is then a minimum among those with the same number of occupied
-/// orbitals for every `m`; see [`rhf_stability`](crate::rhf_stability) for the rotations that are
-/// not considered.
+/// orbitals for every `m`. The rotations that change `m` are analysed but not followed, see
+/// [`rhf_stability`](crate::rhf_stability).
 ///
 /// The solution found is a minimum, but not necessarily the lowest one.
 ///

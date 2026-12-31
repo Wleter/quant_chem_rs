@@ -294,9 +294,10 @@ pub struct SpinSquared {
 /// Whether a converged solution is a minimum of the energy among those with other orbitals.
 ///
 /// A solution of `"rhf"` is compared with those that have different orbitals for the two spins too,
-/// one of `"rohf"` only with others of `"rohf"`. With `symmetry: "angular_momentum"` only rotations
-/// between orbitals of the same angular momentum about the axis are considered, so a stable
-/// solution can have a lower one with another angular momentum or with real orbitals.
+/// one of `"rohf"` only with others of `"rohf"`. With `symmetry: "angular_momentum"` the comparison
+/// includes solutions whose orbitals have no definite angular momentum about the axis. A state with
+/// an unpaired electron in `π+` is therefore often not stable: the energy decreases with the
+/// symmetry `Δ` or `Δg` towards the solution with that electron in a real π orbital.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StabilitySummary {
     /// Whether no rotation of the orbitals lowers the energy.
@@ -321,7 +322,8 @@ pub struct RotationSummary {
     pub eigenvalue: f64,
     /// The symmetry of the rotation, such as `Σu⁺`, `Πg`, `A″`, or `A` without symmetry. Only
     /// `Σ⁺`, `Σg⁺`, `A′` and `A` keep the symmetry of the calculation, and `Σ` and `Σg`, which
-    /// stand for rotations between orbitals of the same angular momentum.
+    /// stand for rotations between orbitals of the same angular momentum. Between orbitals of
+    /// definite angular momentum, `Π`, `Δ`, … change it by 1, 2, …
     pub symmetry: String,
     /// How the rotation acts on the electrons of the two spins.
     pub spin: RotationSpin,

@@ -193,8 +193,13 @@ pub(super) struct Term {
 /// Returns the rotations of all `sets` by symmetry.
 ///
 /// Of the two degenerate rotations with a `Λ > 0`, which go as `cos(Λφ)` and `sin(Λφ)`, it has only
-/// the first. Between orbitals with a definite angular momentum, it has only the rotations that
-/// keep it.
+/// the first.
+///
+/// Between orbitals with a definite angular momentum, the rotations that raise it by `Λ` and those
+/// that lower it by `Λ` belong to one symmetry, because the Hessian couples them. Their real
+/// combinations are all that is needed: the imaginary ones follow from them by a rotation of the
+/// molecule about its axis if `Λ > 0`, so every eigenvalue is there twice too. For `Λ = 0` the
+/// imaginary ones are independent, and left out.
 pub(super) fn rotations_by_symmetry(sets: &[OrbitalSet<'_>]) -> BTreeMap<RotationSymmetry, Vec<Rotation>> {
     let mut rotations: BTreeMap<RotationSymmetry, Vec<Rotation>> = BTreeMap::new();
     for (index, set) in sets.iter().enumerate() {
@@ -234,16 +239,11 @@ fn combinations(set: &OrbitalSet<'_>, i: usize, a: usize) -> Vec<(RotationSymmet
 
     if set.has_axial_orbitals() {
         let symmetry = RotationSymmetry::Linear {
-            lambda: 0,
+            lambda: angular_momentum(to).abs_diff(angular_momentum(from)),
             parity: parity_product(from, to),
             reflection: None,
         };
-        let keeps_angular_momentum = (from.lambda, from.component) == (to.lambda, to.component);
-        return if keeps_angular_momentum {
-            vec![(symmetry, single)]
-        } else {
-            Vec::new()
-        };
+        return vec![(symmetry, single)];
     }
 
     let symmetry = |lambda, reflection| RotationSymmetry::Linear {
@@ -274,6 +274,16 @@ fn combinations(set: &OrbitalSet<'_>, i: usize, a: usize) -> Vec<(RotationSymmet
         combinations.push((symmetry(0, Reflection::Odd), terms));
     }
     combinations
+}
+
+/// Returns the angular momentum `m` about the axis of functions that have a definite one.
+fn angular_momentum(label: LinearLabel) -> i32 {
+    let lambda = label.lambda as i32;
+    if label.component == Some(Component::Minus) {
+        -lambda
+    } else {
+        lambda
+    }
 }
 
 fn parity_product(from: LinearLabel, to: LinearLabel) -> Option<Parity> {

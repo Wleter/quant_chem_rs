@@ -134,11 +134,12 @@ impl LowestRotation {
 ///
 /// If the orbitals of `system` have a [definite angular
 /// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) `m` about the axis, they are complex,
-/// with real coefficients in functions that go as `exp(imφ)`. Then the rotations with real
-/// coefficients between orbitals of the same `m` are considered, which keep both. A solution that
-/// is stable among them can still be a saddle point for rotations that change `m`. For a Π state
-/// with one electron in `π+` this is common: the energy often decreases towards the solution with
-/// that electron in a real π orbital.
+/// with real coefficients in functions that go as `exp(imφ)`. The rotations considered then have
+/// real coefficients too. Those that change `m` by `Λ` and by `−Λ` have one symmetry together, and
+/// for `Λ > 0` nothing is left out: imaginary coefficients give the same eigenvalues. For `Λ = 0`
+/// they are not considered. In a Π state with one electron in `π+`, a negative eigenvalue with the
+/// symmetry Δ is common: the energy often decreases towards the solution with that electron in a
+/// real π orbital, a combination of `π+` and `π−`.
 ///
 /// The lowest eigenvalue is computed for each symmetry of rotations by
 /// [`lowest_eigenpairs`], with one call of `jk` per iteration. The orbital energies of `solution`
