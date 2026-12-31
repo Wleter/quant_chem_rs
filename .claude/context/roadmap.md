@@ -122,7 +122,7 @@ changes are noted as `Deviation: <what and why>`.
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
 | F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M16 (author, 2026-12-31), needs its own design |
-| M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
+| M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned (4d6b46f); compared with the literature with (T); Li2 with four methods in `li2.py` (done: 39f7c79) |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
 | M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done (aab9079), 13 complex rotations (asked for by the author 2026-12-31) (done: 1695bfc) |
 | M16 Open-shell CCSD(T) | agreed (2026-12-31), increments 1–5 done, all that were planned (done: 444b247) |
@@ -131,7 +131,7 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M8, M10–M12 and M14–M16 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M8 and M10–M16 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M9 Performance pass for HF
@@ -153,14 +153,6 @@ Increments, a sketch:
 2. [ ] Kernel for all `l`, tested against `EriKernel` and the mpmath values.
 3. [ ] Specialised low-`l` kernels, choice of engine per class by measured time.
 4. [ ] Symmetry-adapted, fitting and Cholesky integrals, if decided.
-
-### M13 Interaction energies and basis-set limit
-Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all) − Σ E(fragment, with the other atoms as ghosts)` at the same geometry (Boys–Bernardi), without the energy for deforming the fragments.
-1. [x] Interaction energies of single geometries: input, checks, run, output, common symmetry with Cholesky (D75). (done: 3c17ad4)
-2. [x] Scans: each fragment starts from its own density at the previous point, saved for continued scans; `collect` with the columns; RbHe⁺ example without the separate ghost scans. (done: a9ee4d9)
-3. [x] Complete-basis-set extrapolation: `qc_cli extrapolate`, `qc_calculation::Extrapolation`, D77–D80. (done: 4d6b46f)
-
-Compared with the literature with (T): see M12 in `roadmap_done.md`.
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.

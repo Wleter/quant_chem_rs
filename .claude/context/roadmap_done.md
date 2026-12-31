@@ -314,6 +314,18 @@ Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The 
 | He2 aug-cc-pVTZ, 5.6 bohr | 2, 44 | −0.0000040 | 0.57 s | 39 ms |
 | He–H2 aug-cc-pVTZ | 2, 67 | −0.0000080 | 2.4 s | 0.14 s |
 
+### M13 Interaction energies and basis-set limit
+Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all) − Σ E(fragment, with the other atoms as ghosts)` at the same geometry (Boys–Bernardi), without the energy for deforming the fragments.
+1. [x] Interaction energies of single geometries: input, checks, run, output, common symmetry with Cholesky (D75). (done: 3c17ad4)
+2. [x] Scans: each fragment starts from its own density at the previous point, saved for continued scans; `collect` with the columns; RbHe⁺ example without the separate ghost scans. (done: a9ee4d9)
+3. [x] Complete-basis-set extrapolation: `qc_cli extrapolate`, `qc_calculation::Extrapolation`, D77–D80. (done: 4d6b46f)
+
+Compared with the literature with (T): He2, 5.6 bohr, aug-cc-pV5Z: the part (T) is −1.007 cm⁻¹, literature −1.01 (run again 2026-12-31); curve and limit in M12 above.
+- **Li2** (2026-12-31, aug-cc-pCVTZ, all electrons, counterpoise, example scans `li2*_mp2`, `li2*_ccsd_t`), minimum in bohr / depth in cm⁻¹, HF, MP2, CCSD, CCSD(T), experiment:
+  X 5.261 / 1413, 5.153 / 6215, 5.073 / 8291, 5.068 / 8390, – / 8516.7 (<https://doi.org/10.1063/1.3264688>); a none, 9.94 / 50, 7.961 / 314.9, 7.933 / 323.7, 7.880 / 333.8 (<https://arxiv.org/abs/1101.1361>; both experiments from search results, papers not read).
+  aug-cc-pCVQZ lowers CCSD(T) at 7.5 bohr by 10 (X) and 8 (a) cm⁻¹. From RHF, X at 20 bohr is off by +545 (CCSD) and −402 (CCSD(T)).
+  Pitfall: with Cholesky the molecule has the symmetry of its atoms (D75), so a fixed `occupation` names `σ`, not `σg` and `σu`.
+
 ### M16 Open-shell CCSD(T) (F17) — agreed 2026-12-31, D85–D89
 All planned increments done 2026-12-31. `method: "ccsd(t)"` for `uhf` and `rohf` (both variants) in single points, scans, interaction energies and `extrapolate`; frozen core, all storages, symmetry blocks, `m = ±1`. Left out: threads, gradients, CCSD-T (D85 B).
 Method: (T) of Watts, Gauss, Bartlett over spin orbitals in the parts ααα, ααβ, αββ, βββ, with `f_ia`; for RCCSD its amplitudes rotated to semi-canonical orbitals. Independent tasks per `ijk` ("Prepared for threads" in M12). Module `open_shell_triples` in `qc_coupled_cluster.md`, with speed.
