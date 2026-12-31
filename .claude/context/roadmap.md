@@ -96,7 +96,7 @@ changes are noted as `Deviation: <what and why>`.
 | D57 | Symmetry used for blocks | M14 | decided: parities of real orbitals, prepared for `m` of complex ones, which is wanted later with high priority (2026-12-29) |
 | D58–D59 | Symmetry blocks: which CCSD codes, which integrals | M14 | decided: all CCSD codes; integrals, transformation, J/K and unique shell quartets (2026-12-29) |
 | D60–D63 | Symmetry blocks: MP2, plain integrals, Cholesky, `vvov` | M14 | decided: MP2 in blocks too; `EriTensor`/`InCoreJk` stay as reference; Cholesky per irrep; `vvov` in three orders (2026-12-29) |
-| D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors (D67) not decided yet, benchmark of M15.6 is there |
+| D64–D67 | Blocks by `m`: convention, when used, open-shell Π, `±M` stored once | M15 | decided: no complex conjugation; always for linear molecules; option πx/πy or `m = ±1`; `±M` once for orbital tensors (D67) postponed until memory is an issue (2026-12-31) |
 | D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); input: D69–D71 |
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 
