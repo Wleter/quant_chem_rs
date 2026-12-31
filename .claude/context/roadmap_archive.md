@@ -109,3 +109,9 @@ Design and increment records in full as they were in the roadmap at `claude_conf
 - **D78.** A. two points, `X⁻³` (chosen). B. exponent as an option. C. fit through three points.
 - **D79.** A. energy of the larger basis set. B. two points with `exp(−1.63 X)` (chosen).
 - **D80.** A. given explicitly (chosen). B. read from the name of the basis set.
+
+### D81–D84 (decided 2026-12-31)
+- **D81.** A. `method: "ccsd(t)"` (chosen). B. `method: "ccsd"` with `triples: "(t)"`: extends to other triples corrections, one more entry that is an error for MP2.
+- **D82.** A. fixed `ijk` (chosen). B. fixed `abc`: scratch only `~o³`, but tiny, slow products for few electrons.
+- **D83.** A. one thread, independent batches (chosen). B. implement D15 now with (T) as first user: M12 grows by a design of its own and the dependency `rayon`.
+- **D84.** A. own function (chosen). B. a flag in `CcsdSettings`: UHF and ROHF would accept it and fail at run time.

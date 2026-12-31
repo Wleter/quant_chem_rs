@@ -101,7 +101,7 @@ changes are noted as `Deviation: <what and why>`.
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 | D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
 | D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | decided: command `extrapolate` on finished results; `X⁻³`, two points; two points with `exp(−1.63 X)`; numbers given explicitly (2026-12-31) |
-| D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | open, recommendations in `roadmap_decisions.md` |
+| D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | decided: `method: "ccsd(t)"`; fixed `ijk`; one thread, but written as independent tasks so that threads are easy to add; own function `rhf_ccsd_t` (2026-12-31) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -119,7 +119,7 @@ changes are noted as `Deviation: <what and why>`.
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
-| M12 CCSD(T) | proposed, designed 2026-12-31, waits for D81–D84 |
+| M12 CCSD(T) | agreed (2026-12-31), not started |
 | F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
@@ -137,7 +137,7 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
 
 ### M12 CCSD(T)
-Designed 2026-12-31, not agreed; D81–D84 are open (`roadmap_decisions.md`).
+Agreed 2026-12-31, decisions D81–D84 in `roadmap_decisions.md`. Not started: the author wants no implementation yet, begin only when asked.
 - **Goal:** the (T) energy (Raghavachari et al., <https://doi.org/10.1016/S0009-2614(89)87395-6>) on top of `rhf_ccsd`: single points, scans, interaction energies and `extrapolate`, frozen core, all storages, symmetry
   blocks with parities and `m`. Left out: UHF and ROHF (an error that says so; own milestone later, F17), gradients, threads (D83).
 - **Method:** closed-shell equations over spatial orbitals (Rendell, Lee, Komornicki, <https://doi.org/10.1016/0009-2614(91)87003-T>; paper not read, formula checked by the probe), once after CCSD has converged:
@@ -148,13 +148,21 @@ Designed 2026-12-31, not agreed; D81–D84 are open (`roadmap_decisions.md`).
   contractions. Large batches mean fewer contractions (their fixed cost dominates for small molecules, F40), small ones less memory and less double work when batches coincide; the size is set by benchmark and budget.
   The integrals over four empty orbitals and the DIIS history are freed first, so (T) should rarely set the peak memory. Scratch: a few tensors of (batch)³ `V³` numbers, divided by about the number of irreps.
   Benchmark in `benches/ccsd.rs`, also against PySCF (below, which uses no symmetry).
+- **Prepared for threads (D83):** the energy is a sum over independent tasks, a loop over them now, a parallel map later, with no other change:
+  - Everything shared is computed before the loop and only read in it: integrals, amplitudes, orbital energies, reordered copies. Nothing is filled lazily, no `Cell` or `RefCell`.
+  - The list of tasks (batches `I ≥ J ≥ K` with their weights) is made first, the expensive ones first. One function computes one task: `&self` and the task in, `Result<f64, MemoryError>` out, all scratch its own.
+  - The energies are kept per task and added in the order of the list, so the result is bitwise the same for any number of threads.
+  - The batch size is chosen from the free memory divided by the number of workers, a parameter that is 1 for now, so that tasks running at the same time fit.
+  - Already suitable (checked 2026-12-31): `MemoryBudget` is atomic and shared, `BlockTensor` is plain data, products in `qc_matrix` are always serial inside.
+  - Limit: with 2 occupied orbitals there are only two triples (`110`, `100`), so He2 and He–H2 gain at most a factor of 2 from this. There the points of a scan are the better level (D15), or later a division of `a` too.
 - **Trap with `m`:** a batch of one irrep lacks the conjugates `−m`, so `Use::Conjugated` of `qc_tensor` is not allowed for it. Name the indices with stars, as in `restricted_open_shell`, and test against one block.
 - **Verification:** PySCF `ccsd_t` through `reference_scripts/ccsd.py` (1e-9): H2O STO-3G and cc-pVDZ, N2, CO, frozen 1s both ways, fitted; Crawford project 6 (H2O STO-3G). Identities: 0 for two electrons, two distant He = 0,
   a rotation of degenerate orbitals changes nothing, batches of any size agree, blocks (2, 4, 8 irreps, `m`) = one block, optimised = plain sums.
   Physics: He2 in aug-cc-pV5Z against the literature, −1.01 cm⁻¹ (noted in M13).
 
 Increments:
-1. [ ] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, plain sums as test reference, PySCF references, first benchmark.
+1. [ ] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, in the form of independent tasks; plain sums as test reference, PySCF references, first benchmark.
+   Tests for the threads to come: the shared data is `Sync` (checked by the compiler), tasks computed in reverse order give the same numbers.
 2. [ ] Speed: batch size, double work in equal batches, `±m` computed once, memory freed after CCSD; profile and comparison with PySCF.
 3. [ ] Input, output, schemas, scans, interaction energies, `extrapolate`; He2 example against the literature.
 
