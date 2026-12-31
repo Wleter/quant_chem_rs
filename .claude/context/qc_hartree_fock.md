@@ -1,4 +1,4 @@
-<!-- synced: aab9079 -->
+<!-- synced: 1695bfc -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -24,7 +24,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   From a density (following, scans): energies decide the occupied set and the counts per species, overlap with the previous density decides which of a
   species are closed (`closed_by_overlap`; not if the density has other electron counts there), and `separation` raises open orbitals to `OPEN_SHELL_GAP` = 0.2 Eₕ above the closed ones of
   their species. Counts use energies without it, so scans can still change configuration; it is removed from the final energies. Costs one more diagonalisation per iteration.
-- `stability` — lowest eigenvalue of the real orbital Hessian (`A + B`) per symmetry and `RotationSpin`; `stability/rotations`
+- `stability` — lowest eigenvalue of the orbital Hessian, real (`A + B`) and imaginary (`A − B`) rotations, per symmetry, `RotationKind` and `RotationSpin`; `stability/rotations`
   sorts the rotations by symmetry; `stability/follow` (`uhf_follow`, `rohf_follow` → `Followed<S>`, one loop over the private trait `Followable`) rotates along the lowest totally symmetric
   unstable eigenvector, `C exp(θκ)` from the eigenvectors of `−κ²`, and starts the SCF from that density. `stability/reference_values.rs` from `reference_scripts/stability.py`.
 - `stability/rohf` — `rohf_stability`, own Hessian (`RestrictedOpenHessian`) over three `OrbitalSet`s (closed→open, closed→empty,
@@ -69,10 +69,13 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 - Stability: in a linear molecule, rotations between two `Λ > 0` pairs are combined to definite `Λ` (Σ⁺, Σ⁻, |Λ − Λ'|, Λ + Λ'), which
   needs matching signs of the two orbitals of a pair (`Orbitals` guarantees them). Only the `cos` one of two degenerate
   rotations is computed. The diagonal given to Davidson is `ε_a − ε_i` only. Eigenvalues above −1e-5 Eₕ count as zero.
-- Stability with `m` (M15.11–12): real `κ` between orbitals of any `m`. `|M| = 0` (Σ without ±, Σg, Σu): in terms of real orbitals the real Σ⁺ rotations and the *imaginary* Σ⁻ ones; real Σ⁻ would be imaginary here and are left out.
+- Stability with `m` (M15.11–12): real `κ` between orbitals of any `m`. `|M| = 0` (Σ without ±, Σg, Σu): in terms of real orbitals the real Σ⁺ rotations and the *imaginary* Σ⁻ ones; the imaginary rotations here are the imaginary Σ⁺ and the real Σ⁻ ones.
   `|M| > 0`: `M` and `−M` in one real block, nothing left out, because imaginary `κ` are the same turned about the axis (every eigenvalue twice). For closed shells half of them are imaginary rotations of real orbitals. Only `|M| = 0` without u is followed.
   ²Π with `m = 1` is usually a saddle point towards πx (Δ), mEₕ, UHF / ROHF, cc-pVDZ:
-  OH −8.8 / −2.0, CH −8.4 / −0.08, NO −6.9 / −1.5, O2⁺ −7.2 / +1.0. O2⁺ ROHF is the exception: `m = 1` is stable and 0.26 mEₕ below πx, whose instability (−1.0) is an imaginary rotation that the analysis of real orbitals doesn't see.
+  OH −8.8 / −2.0, CH −8.4 / −0.08, NO −6.9 / −1.5, O2⁺ −7.2 / +1.0. O2⁺ ROHF is the exception: `m = 1` is stable and 0.26 mEₕ below πx, whose instability (−1.0) is an imaginary rotation.
+- Imaginary rotations (M15.13): `κ = iS` with `S` symmetric, density change `i` times antisymmetric, no J. So singlet and triplet are equal (given once, as singlet), and the two spins of UHF are uncoupled: they get separate Davidson runs (`uncoupled_parts`), because a run doesn't
+  leave the spin its start vectors are in. With `m` only `M = 0`; for `M ≠ 0` they equal the real ones (checked in `axial_stability.py`). Never followed: the SCF has only real coefficients; for real orbitals of linear molecules `"angular_momentum"` may reach the lower solution.
+  Lowest, Eₕ, cc-pVDZ, real orbitals: N2 at 3.0 bohr RHF −0.119, its followed ROHF solution −0.062 (UHF +0.228), O2 at 4.0 ROHF −0.40, O2 at 2.282 singlet RHF −0.049, UHF with a plane −0.024, triplet ROHF −9.97e-6, just above the limit −1e-5 for zero. πx: OH +0.0089 / +0.0021, O2⁺ +0.0072 / −0.0010 (UHF / ROHF).
 - ROHF stability: only against ROHF determinants. No comparison with UHF, because an open-shell ROHF solution is no stationary point
   there (`F^α` closed–empty 0.03–0.07 Eₕ). Normalised over electrons (closed→empty amplitudes times 1/√2), PySCF's operator is
   normalised over orbitals. A closed shell gives the singlet eigenvalues of `rhf_stability`; triplet instabilities aren't seen.
@@ -101,9 +104,9 @@ All vs. PySCF 2.15.1, cc-pVDZ unless noted.
 - Identities: `CᵀSC = 1`, `tr(PS) = N`, idempotency, `FC = SCε`, energy sums, rigid motion, duplicated shell, ghost atom.
 - Fixed occupations: N2 at 4.0 bohr, ground and πu→πg, vs. `irrep_nelec`; damping and level shift, each and both.
 - SAP orbital energies vs. PySCF three-centre integrals (5e-12); N2, CO differ by up to 1.2e-11 (todo, test ignored).
-- Stability: ten lowest eigenvalues vs. PySCF's complete Hessian (1e-8), RHF, UHF and ROHF; all symmetries together give the
+- Stability: ten lowest eigenvalues vs. PySCF's complete Hessian (1e-8), RHF, UHF and ROHF, real and imaginary rotations (PySCF's operator applied to `i` times unit vectors); all symmetries together give the
   complete spectrum of the calculation without symmetry; energy curvature along the eigenvectors (1e-3).
-- Stability with `m` (`stability/tests/axial.rs`, `axial_stability.py`: PySCF's Hessian operator with complex orbitals made real over `χ_m`): OH, CH, O2⁺, for each `|M|` the number of eigenvalues and the ten lowest (1e-8), curvature of the energy along each (1e-3); N2: those of the real orbitals are among them; stretched OH (UHF, −0.133 → stable) and CN ²Σ⁺ (ROHF) followed, 1e-9.
+- Stability with `m` (`stability/tests/axial.rs`, `axial_stability.py`: PySCF's Hessian operator with complex orbitals made real over `χ_m`): OH, CH, O2⁺, for each `|M|` the number of eigenvalues and the ten lowest (1e-8), curvature of the energy along each (1e-3); N2: all equal to those of real orbitals, real and imaginary ones combined; stretched OH (UHF, −0.133 → stable) and CN ²Σ⁺ (ROHF) followed, 1e-9.
   Stretched NO (2.4–3.2 bohr) and CO⁺ and CO⁻ didn't converge reliably in PySCF's UHF, so they are no references.
 - Following vs. an own loop over PySCF (energy 1e-9). Not tested: the halving of the angle, the limit of 10 steps, an SCF
   that ends higher.
@@ -134,4 +137,8 @@ Stability check vs. SCF, release, symmetry detected, default thresholds (2026-12
 ROHF (2026-12-24, cc-pVDZ): CH2 (N = 24) SCF 5 ms, stability 10 ms (23 calls); O2 (N = 28) 8 ms, 35 ms (44–47 calls).
 
 With `m`, all `|M|` (2026-12-31, cc-pVDZ, one run): O2⁺ ROHF SCF 7 ms, stability 15 ms.
+
+Imaginary rotations added (2026-12-31, cc-pVDZ, fastest of 9, desktop load), stability before → after: H2O RHF 3.9 → 5.4 ms, N2 3.0 RHF 7.5 → 11.1, O2 UHF 12.1 → 19.7, O2⁺ ROHF πx 5.3 → 9.6.
+Only the sets with rotations get a density in `hessian_product`; with the zero densities of the other spin O2 UHF took 31 ms.
+
 Run `axial_stability.py` with `OMP_NUM_THREADS=1`: 10 s instead of 2 min with threaded BLAS.

@@ -1,4 +1,4 @@
-<!-- synced: aab9079 -->
+<!-- synced: 1695bfc -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -87,7 +87,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   `occupation: { alpha, beta }` as UHF; stability only against ROHF determinants, eigenvalues normalised over electrons (author, 2026-12-24).
 - UHF (author, 2026-12-23, roadmap M8): Π states of linear molecules use only a plane as symmetry, a half-filled pair with
   full linear symmetry is an error; `occupation: { alpha, beta }`; one orbital list with `spin`.
-- Stability analysis (author, 2026-12-23, roadmap M8): Davidson on the real orbital Hessian; `scf.stability: "none" | "check" |
+- Stability analysis (author, 2026-12-23, roadmap M8): Davidson on the orbital Hessian, for real and (M15.13) imaginary rotations, the latter never followed; `scf.stability: "none" | "check" |
   "follow"`, default none; following keeps the given symmetry and fixed occupations, a warning otherwise;
   if the SCF after a rotation fails, the unstable solution is kept with a warning.
 - Orthogonalisation (D10): canonical, dropping overlap eigenvalues below ~1e-8; symmetric

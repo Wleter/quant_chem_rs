@@ -280,6 +280,7 @@ All planned increments done 2026-12-31, 11 and 12 added that day.
      Energy with `m = 1` minus that with πx, cc-pVDZ, mEₕ (`quant_chem_rs_testing/m15_10/pi_probe.py`), UHF / ROHF / UHF-CCSD / ROHF-UCCSD: CH 2.115 / 0.021 / 0.130 / 0.103, OH 2.216 / 0.511 / 0.086 / 0.081, NO 1.734 / 0.380 / 0.256 / 0.298.
   11. [x] Stability analysis with `"angular_momentum"` (F11, agreed 2026-12-31), `M = 0`: check and follow, all methods and storages. (done: fefb6c3)
      Author's choice A for 11 and 12: check all changes `|M|` of the angular momentum, follow only the totally symmetric ones. Rejected (B): only `M = 0`, where "stable" would hide instabilities that change `m`.
-  12. [x] `M ≠ 0`, check only: `M` and `−M` in one real block. J/K take densities between any `m`; the warning says that Δ towards πx is expected. (done: hash in the status table of `roadmap.md`)
-     Left out: complex rotations with `M = 0` (lowest above 0.35 Eₕ for OH, CH, NO, O2⁺). Possible, separate: complex rotations of real solutions, which would find that πx of O2⁺ (ROHF) is unstable.
+  12. [x] `M ≠ 0`, check only: `M` and `−M` in one real block. J/K take densities between any `m`; the warning says that Δ towards πx is expected. (done: aab9079)
+  13. [x] Imaginary rotations (`RotationKind`), for real orbitals of every symmetry and for orbitals with `m` where `M = 0`; checked always, never followed. (done: hash in the status table of `roadmap.md`)
+     Finds that πx of O2⁺ (ROHF) is unstable (−1.0 mEₕ). Chosen by Claude, for review: no input entry to switch it off, one more warning, `kind` in the output. Left out: SCF with complex orbitals beyond `m`, so following them.
 - **Left out:** RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals), postponed until memory is an issue (author, 2026-12-31).

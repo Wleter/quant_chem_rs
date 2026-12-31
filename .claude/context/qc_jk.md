@@ -1,4 +1,4 @@
-<!-- synced: aab9079 -->
+<!-- synced: 1695bfc -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -29,6 +29,8 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `J_μν = Σ (μν|λσ) D_λσ`, `K_μν = Σ (μλ|νσ) D_λσ`, no other factors, so independent of D8.
 - Densities must be symmetric: the K algorithm gets half of the index orders by transposition.
   Asymmetry above 1e-10 of the largest element panics; below that the density is symmetrised.
+- `antisymmetric_exchange` (M15.13, for imaginary rotations): `K[Y]` of an antisymmetric `Y`, with the kernels of `build` and the sign `IndexSymmetry` of the transpose. No J: it vanishes for real functions, and for `DensityForm::Axial` if `Y` has no elements between different `m`;
+  with such elements it doesn't, and nothing says so at run time. Over `χ_m` an antisymmetric matrix has the parts `Antisymmetric` (−, +) and `Difference` (+, −), in the axial form `Antisymmetric` and `Imaginary` (−, −): signs of transpose and conjugate.
 - One pass over the packed rows serves all densities, J and K. J works on packed pair vectors.
   K accumulates `H` with `K = H + Hᵀ` (the `ij = kl` element enters with half its value), stored
   transposed so that the inner loop is contiguous. Both use `dot_axpy` (8 lanes).
@@ -66,6 +68,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
 - `DensityForm::Axial` vs. complex orbitals written out over the basis functions with sums over `EriTensor` (1e-13, vectors 1e-12): CO, tilted Cartesian N2, O2 STO-3G, random blocks and one orbital with `m > 0`, whose own J and K cancel; equal blocks vs. `InCoreJk`.
 - `FactorizedBlockJk` vs. `FactorizedJk` with the same vectors and vs. `InCoreJk` (1e-12, fails at 1e-13): the molecules and densities of `BlockJk`, all requests.
 - `FactorizedBlockJk` with `cholesky_axial` vs. `InCoreJk` (1e-12): the same, with densities odd under the reflections; fitted O2 vs. the plain vectors.
+- `antisymmetric_exchange`: `InCoreJk` vs. direct sums (1e-14), the others vs. it for the same molecules, one density without symmetry, one per irrep, one of low rank (1e-13, vectors 1e-12, `FactorizedJk` 1e-10); axial form vs. complex orbitals written out.
 - `FactorizedJk` vs. `InCoreJk` with Cholesky vectors at 1e-13 (tested 1e-10): definite, negative, indefinite of low and full rank, zero; vs. direct
   sums over the vectors at a coarse threshold (1e-13). Energies in `qc_hartree_fock/tests/compressed_integrals`.
 
@@ -121,3 +124,5 @@ integrals in cm⁻¹, largest over the grid. Times: medians per point in ms of t
   the charge (PySCF: He −0.0050, H2 +0.0036 electrons; AutoAux about 1e-5), and `−δq δq'/R` gives 3.9 cm⁻¹ bohr, about three quarters of the
   error at 12 bohr. Not from missing diffuse functions: the error is the same with cc-pVTZ. A charge constraint would be a new feature (not planned).
 Without the check for elements between different `m` (M15.12), N2 cc-pVDZ, different blocks, vectors: 1.00 of the time at fefb6c3 (4 rounds).
+
+M15.13 (`antisymmetric_exchange`, `IndexSymmetry`) left `build` as fast as before: N2 cc-pVDZ, fastest of 3 × 150 batches, all seven builders within 6%, those with blocks within 3%. `bench_compare.sh` under a load of 12 showed up to 1.9 for the axial ones, which was noise.

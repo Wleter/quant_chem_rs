@@ -1,4 +1,4 @@
-<!-- synced: aab9079 -->
+<!-- synced: 1695bfc -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -59,6 +59,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 
 - Paths in the resolved input stay as written (relative to the input's directory), with SHA-256
   beside them (author, 2026-12-21); a given hash must match.
+- An imaginary instability (M15.13) has `kind: "imaginary"` in the output and its own warning beside that of the lowest real one, since only the latter can be followed; so `follow` can end with `stable: false` although no real rotation lowers the energy. With real orbitals the warning names `"angular_momentum"`.
 - `symmetry: "angular_momentum"` (M15.10b): `Integrals::compute` gives J/K builders `for_axial_densities`; `scf.stability` checks all changes of `m` and follows those that keep it (M15.11–12). Other instabilities get a warning that points to real orbitals with a plane (no entry gives up only the inversion centre), and for `Λ = 2m` of a half-filled pair that it is expected (`OrbitalKind`); all correlation methods work (CCSD tested for OH vs. PySCF's equations, 1e-9).
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
