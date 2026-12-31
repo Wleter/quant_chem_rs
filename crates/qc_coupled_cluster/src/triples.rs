@@ -36,7 +36,10 @@ use qc_matrix::{
 };
 use qc_orbital_integrals::OrbitalSet;
 use qc_symmetry::Irrep;
-use qc_tensor::BlockTensor;
+use qc_tensor::{
+    BlockTensor,
+    SubBlock,
+};
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -750,6 +753,11 @@ impl Index {
         }
     }
 
+    /// Returns the irrep of the orbitals.
+    pub(crate) fn irrep(self) -> Irrep {
+        self.irrep
+    }
+
     /// Returns the index for the complex conjugates of the same orbitals.
     pub(crate) fn conjugate(self) -> Self {
         Self {
@@ -766,28 +774,41 @@ impl Index {
 /// source and over their conjugates in the target only if the set of the source has both, with the
 /// same coefficients.
 pub(crate) fn add_elements(target: &mut [f64], factor: f64, source: &BlockTensor, indices: &[Index]) {
-    let irreps = indices.iter().zip(source.spaces()).map(|(index, space)| {
-        let number = space.blocks().iter().position(|&(irrep, _)| irrep == index.irrep);
+    add_sub_block(
+        target,
+        factor,
+        &sub_block(source, indices.iter().map(|index| index.irrep)),
+        indices,
+    );
+}
+
+/// Returns the elements of `source` whose indices have the given irreps.
+pub(crate) fn sub_block(source: &BlockTensor, irreps: impl Iterator<Item = Irrep>) -> SubBlock<'_> {
+    let numbers = irreps.zip(source.spaces()).map(|(irrep, space)| {
+        let number = space.blocks().iter().position(|&(other, _)| other == irrep);
         number.expect("the source has orbitals of all irreps")
     });
-    let source = source.sub_block(&Vec::from_iter(irreps));
-    let start: usize = indices
-        .iter()
-        .zip(&source.strides)
-        .map(|(index, stride)| index.start * stride)
-        .sum();
-    // Dimension and the distances in the target and in the source, the innermost loop first.
-    let mut loops = Vec::from_iter(
-        indices
-            .iter()
-            .zip(&source.strides)
-            .filter(|(index, _)| index.dim > 1)
-            .map(|(index, &stride)| (index.dim, index.stride, stride)),
-    );
+    source.sub_block(&Vec::from_iter(numbers))
+}
+
+/// Adds `factor` times the elements of `source` for the given `indices`, whose irreps are those of
+/// `source`, to `target`.
+pub(crate) fn add_sub_block(target: &mut [f64], factor: f64, source: &SubBlock<'_>, indices: &[Index]) {
+    let mut start = 0;
+    // Dimension and the distances in the target and in the source, the innermost loop first. All
+    // tensors have at most four indices.
+    let mut loops = [(1, 0, 0); 4];
+    let mut n_loops = 0;
+    for (index, &stride) in indices.iter().zip(&source.strides) {
+        start += index.start * stride;
+        if index.dim != 1 {
+            loops[n_loops] = (index.dim, index.stride, stride);
+            n_loops += 1;
+        }
+    }
+    let loops = &mut loops[..n_loops.max(1)];
     loops.sort_unstable_by_key(|&(_, target_stride, _)| target_stride);
-    let (inner, outer) = loops
-        .split_first()
-        .map_or(((1, 1, 1), &[][..]), |(&inner, outer)| (inner, outer));
+    let (&(dim, target_stride, source_stride), outer) = loops.split_first().expect("there is a loop");
     for number in 0..outer.iter().map(|&(dim, ..)| dim).product() {
         let (mut to, mut from, mut rest) = (0, start, number);
         for &(dim, target_stride, source_stride) in outer {
@@ -795,7 +816,6 @@ pub(crate) fn add_elements(target: &mut [f64], factor: f64, source: &BlockTensor
             from += rest % dim * source_stride;
             rest /= dim;
         }
-        let (dim, target_stride, source_stride) = inner;
         for n in 0..dim {
             target[to + n * target_stride] += factor * source.values[from + n * source_stride];
         }

@@ -146,8 +146,17 @@ impl MatrixMut<'_> {
     ///
     /// Panics if the inner dimensions differ or the product has another shape than this view.
     pub fn copy_from_product(self, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+        self.copy_from_scaled_product(1.0, a, b);
+    }
+
+    /// Overwrites the viewed elements with `factor · a · b`, without allocating the product.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner dimensions differ or the product has another shape than this view.
+    pub fn copy_from_scaled_product(self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         self.assert_shape_of_product("copy", a, b);
-        multiply_into(self, faer::Accum::Replace, 1.0, a, b);
+        multiply_into(self, faer::Accum::Replace, factor, a, b);
     }
 
     fn assert_shape_of_product(&self, operation: &str, a: MatrixRef<'_>, b: MatrixRef<'_>) {
@@ -336,6 +345,10 @@ mod tests {
         let mut product = Matrix::from_fn(2, 4, |_, _| f64::NAN);
         product.as_mut().copy_from_product(a.as_ref(), b.as_ref());
         assert_eq!(product, &a * &b);
+        product.as_mut_slice().fill(f64::NAN);
+        product.as_mut().copy_from_scaled_product(-2.0, a.as_ref(), b.as_ref());
+        let expected = &a * &b;
+        assert_eq!(product, Matrix::from_fn(2, 4, |i, j| -2.0 * expected[(i, j)]));
         // An empty sum is zero.
         product
             .as_mut()

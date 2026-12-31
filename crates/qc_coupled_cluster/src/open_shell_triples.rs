@@ -39,6 +39,10 @@
 
 use std::collections::BTreeMap;
 use std::ops::Mul;
+use std::{
+    array,
+    iter,
+};
 
 use qc_matrix::{
     MatrixMut,
@@ -49,6 +53,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
 };
 use qc_symmetry::Irrep;
+use qc_tensor::BlockTensor;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -63,7 +68,8 @@ use crate::spin_tensor::{
 };
 use crate::triples::{
     Index,
-    add_elements,
+    add_sub_block,
+    sub_block,
     sum_of_quotients,
 };
 
@@ -342,8 +348,11 @@ impl<'a> OpenShellTriples<'a> {
             integrals: TriplesIntegrals { ooov, oovv, vvov },
         } = source;
         // The factors of the terms t_x^p ⟨yz‖qr⟩ and f_xp t_yz^qr.
+        let has_coupling = coupling.dot(&coupling) > 0.0;
+        let [singles, coupling] = [&singles, &coupling].map(|tensor| ElementReader::new(tensor, 2));
+        let [doubles, ooov, oovv] = [&doubles, &ooov, &oovv].map(|tensor| ElementReader::new(tensor, 4));
         let (mut of_one, mut of_pairs) = (vec![&singles], vec![&oovv]);
-        if coupling.dot(&coupling) > 0.0 {
+        if has_coupling {
             of_one.push(&coupling);
             of_pairs.push(&doubles);
         }
@@ -361,6 +370,7 @@ impl<'a> OpenShellTriples<'a> {
             .into_iter()
             .flat_map(|orbitals| [&orbitals.occupied, &orbitals.empty]);
         let has_equal_conjugates = sets.into_iter().all(OrbitalSet::is_self_conjugate);
+        let vvov_elements = ElementReader::new(&vvov, 4);
         let mut places = Vec::with_capacity(all.len());
         let mut occupied = Vec::with_capacity(all.len());
         for (position, &(spin, irrep, number, energy)) in all.iter().enumerate() {
@@ -381,7 +391,7 @@ impl<'a> OpenShellTriples<'a> {
                 energy,
                 conjugate,
                 disconnected: empty.elements_of_one(&of_one, x, label),
-                ladder: Ladder::new([&vvov, &doubles], (x, label), &empty, budget)?,
+                ladder: Ladder::new([&vvov_elements, &doubles], (x, label), &empty, budget)?,
             });
         }
         drop(vvov);
@@ -513,27 +523,35 @@ impl<'a> OpenShellTriples<'a> {
 
     /// Overwrites `u` with the connected part of `U`.
     fn connected(&self, task: Task, layout: &TripleLayout, u: &mut [f64]) {
-        u.fill(0.0);
-        for (sign, x, yz) in task.terms() {
-            let ladder = &self.occupied[x].ladder;
-            let lines = &self.pair(yz).lines;
-            for ((species, &(start, n_pairs)), matrix) in
-                self.empty.species.iter().zip(&layout.matrices).zip(&lines.matrices)
-            {
-                let &Some((lines_start, summed)) = matrix else {
+        let terms = task.terms();
+        for ((p, species), &(start, n_pairs)) in self.empty.species.iter().enumerate().zip(&layout.matrices) {
+            if n_pairs == 0 {
+                continue;
+            }
+            let n_p = species.dim();
+            let u = &mut u[start..][..n_pairs * n_p];
+            let mut is_first = true;
+            for (sign, x, yz) in terms {
+                let lines = &self.pair(yz).lines;
+                let Some((lines_start, summed)) = lines.matrices[p] else {
                     continue;
                 };
-                if n_pairs == 0 {
-                    continue;
-                }
-                let (n_p, n_summed) = (species.dim(), self.empty.summed[summed].dim());
-                let lines = &lines.values[lines_start..][..n_summed * n_p];
+                let ladder = &self.occupied[x].ladder;
+                let n_summed = self.empty.summed[summed].dim();
                 let ladder = &ladder.values[ladder.starts[summed]..][..n_pairs * n_summed];
-                MatrixMut::from_column_major_slice(&mut u[start..][..n_pairs * n_p], n_pairs, n_p).add_product(
-                    sign,
-                    MatrixRef::from_column_major_slice(ladder, n_pairs, n_summed),
-                    MatrixRef::from_column_major_slice(lines, n_summed, n_p),
-                );
+                let ladder = MatrixRef::from_column_major_slice(ladder, n_pairs, n_summed);
+                let lines = &lines.values[lines_start..][..n_summed * n_p];
+                let lines = MatrixRef::from_column_major_slice(lines, n_summed, n_p);
+                let u = MatrixMut::from_column_major_slice(u, n_pairs, n_p);
+                if is_first {
+                    u.copy_from_scaled_product(sign, ladder, lines);
+                } else {
+                    u.add_product(sign, ladder, lines);
+                }
+                is_first = false;
+            }
+            if is_first {
+                u.fill(0.0);
             }
         }
     }
@@ -653,30 +671,39 @@ impl EmptyOrbitals {
     /// Returns the number of the species with the given label of an occupied orbital `x`, and for
     /// each of the `tensors` with the indices `ia` the elements of `x` and the orbitals of this
     /// species.
-    fn elements_of_one(&self, tensors: &[&SpinTensor], x: SpinIndex, label: Label) -> Option<(usize, Vec<Vec<f64>>)> {
+    fn elements_of_one(&self, tensors: &[&ElementReader<'_>], x: SpinIndex, label: Label) -> Option<(usize, Vec<Vec<f64>>)> {
         let number = self.species.iter().position(|species| species.label() == label)?;
         let species = &self.species[number];
-        let elements = |tensor: &&SpinTensor| {
+        let elements = |tensor: &&ElementReader<'_>| {
             let mut values = vec![0.0; species.dim()];
-            add_spin_elements(&mut values, 1.0, tensor, &[x, species.index(species.dim(), 1)]);
+            tensor.add_to(&mut values, 1.0, [x, species.index(species.dim(), 1)]);
             values
         };
         Some((number, tensors.iter().map(elements).collect()))
     }
 
-    /// Calls `f` for parts of the pairs of `layout` that are together all of them, with the number
-    /// of the first pair and the indices `q` and `r` for a copy in which the pairs are consecutive.
-    fn for_each_part(&self, layout: Option<&PairLayout>, mut f: impl FnMut(usize, [SpinIndex; 2])) {
-        for &([q, r], start) in layout.map_or(&[][..], |layout| &layout.parts) {
+    /// Adds `factor` times the elements of `source` for all pairs of `layout`, which are
+    /// consecutive in `target`. `indices` gives the indices of `source` for those of `q` and `r`.
+    fn add_pairs(
+        &self,
+        target: &mut [f64],
+        factor: f64,
+        source: &ElementReader<'_>,
+        layout: &PairLayout,
+        indices: impl Fn([SpinIndex; 2]) -> [SpinIndex; 4],
+    ) {
+        for &([q, r], start) in &layout.parts {
             let (is_same, q, r) = (q == r, &self.species[q], &self.species[r]);
             if is_same {
                 // The number of orbitals q is different for each r, and zero for the first one.
-                for number in 1..r.dim() {
+                let parts = (1..r.dim()).map(|number| {
                     let first = start + pair_number(true, q.dim(), number);
-                    f(first, [q.index(number, 1), r.orbital(number)]);
-                }
+                    (first, indices([q.index(number, 1), r.orbital(number)]))
+                });
+                source.add_parts_to(target, factor, parts);
             } else {
-                f(start, [q.index(q.dim(), 1), r.index(r.dim(), q.dim())]);
+                let all = indices([q.index(q.dim(), 1), r.index(r.dim(), q.dim())]);
+                source.add_to(&mut target[start..], factor, all);
             }
         }
     }
@@ -686,7 +713,7 @@ impl Ladder {
     /// Returns the ladder of the occupied orbital `x`, given with its label, from `⟨ef‖mb⟩` and
     /// `t_ij^ab`.
     fn new(
-        [integrals, doubles]: [&SpinTensor; 2],
+        [integrals, doubles]: [&ElementReader<'_>; 2],
         (x, label): (SpinIndex, Label),
         empty: &EmptyOrbitals,
         budget: &MemoryBudget,
@@ -700,18 +727,19 @@ impl Ladder {
         }
         let (mut values, reservation) = budget.filled_vec(len, 0.0, PURPOSE)?;
         for (summed, start) in empty.summed.iter().zip(&starts) {
-            let n_pairs = pairs(summed).map_or(0, |pairs| pairs.len);
-            let [e, m] = summed.indices(n_pairs);
-            empty.for_each_part(pairs(summed), |first, [q, r]| {
-                let values = &mut values[start + first..];
-                if let Some(e) = e {
-                    // ⟨ex‖qr⟩ = −⟨qr‖xe⟩
-                    add_spin_elements(values, -1.0, integrals, &[q, r, x, e]);
-                }
-                if let Some(m) = m {
-                    add_spin_elements(&mut values[summed.n_empty * n_pairs..], -1.0, doubles, &[x, m, q, r]);
-                }
-            });
+            let Some(pairs) = pairs(summed) else {
+                continue;
+            };
+            let values = &mut values[*start..];
+            let [e, m] = summed.indices(pairs.len);
+            if let Some(e) = e {
+                // ⟨ex‖qr⟩ = −⟨qr‖xe⟩
+                empty.add_pairs(values, -1.0, integrals, pairs, |[q, r]| [q, r, x, e]);
+            }
+            if let Some(m) = m {
+                let values = &mut values[summed.n_empty * pairs.len..];
+                empty.add_pairs(values, -1.0, doubles, pairs, |[q, r]| [x, m, q, r]);
+            }
         }
         Ok(Self {
             values,
@@ -726,8 +754,8 @@ impl OccupiedPair {
     /// `t_ij^ab` and `⟨mn‖ie⟩`. `disconnected` are the tensors with two occupied and two empty
     /// orbitals from which the factors of the disconnected part are taken.
     fn new(
-        [doubles, ooov]: [&SpinTensor; 2],
-        disconnected: &[&SpinTensor],
+        [doubles, ooov]: [&ElementReader<'_>; 2],
+        disconnected: &[&ElementReader<'_>],
         [(y, y_label), (z, z_label)]: [(SpinIndex, Label); 2],
         empty: &EmptyOrbitals,
         budget: &MemoryBudget,
@@ -754,18 +782,18 @@ impl OccupiedPair {
             let p = species.index(species.dim(), summed.dim());
             let [e, m] = summed.indices(1);
             if let Some(e) = e {
-                add_spin_elements(&mut lines[start..], 1.0, doubles, &[y, z, p, e]);
+                doubles.add_to(&mut lines[start..], 1.0, [y, z, p, e]);
             }
             if let Some(m) = m {
                 // ⟨mp‖yz⟩ = ⟨yz‖mp⟩
-                add_spin_elements(&mut lines[start + summed.n_empty..], 1.0, ooov, &[y, z, m, p]);
+                ooov.add_to(&mut lines[start + summed.n_empty..], 1.0, [y, z, m, p]);
             }
         }
-        let elements = |tensor: &&SpinTensor| {
+        let elements = |tensor: &&ElementReader<'_>| {
             let mut values = vec![0.0; n_pairs];
-            empty.for_each_part(pairs, |first, [q, r]| {
-                add_spin_elements(&mut values[first..], 1.0, tensor, &[y, z, q, r]);
-            });
+            if let Some(pairs) = pairs {
+                empty.add_pairs(&mut values, 1.0, tensor, pairs, |[q, r]| [y, z, q, r]);
+            }
             values
         };
         Ok(Self {
@@ -776,20 +804,58 @@ impl OccupiedPair {
     }
 }
 
-/// Adds `factor` times the elements of `source` for the given `indices`, one for each of its own,
-/// to `target`. The irreps of the indices are those of the orbitals, also for the indices of the
-/// ket, which stand for the conjugates in `source`.
-fn add_spin_elements(target: &mut [f64], factor: f64, source: &SpinTensor, indices: &[SpinIndex]) {
-    let spins: Vec<Spin> = indices.iter().map(|&(spin, _)| spin).collect();
-    let (sign, tensor, order) = source.stored(&spins).expect("the spins are conserved");
-    let indices: Vec<Index> = order
-        .into_iter()
-        .map(|k| {
-            let index = indices[k].1;
-            if k < indices.len() / 2 { index } else { index.conjugate() }
-        })
-        .collect();
-    add_elements(target, factor * sign, tensor, &indices);
+/// The elements of a [`SpinTensor`], with the places of all combinations of spins found once.
+#[derive(Debug)]
+struct ElementReader<'a> {
+    /// What [`SpinTensor::stored`] gives for the spins with the number [`spin_number`].
+    stored: Vec<Option<(f64, &'a BlockTensor, Vec<usize>)>>,
+}
+
+impl<'a> ElementReader<'a> {
+    /// Returns the elements of `tensor`, which has `n_indices` indices.
+    fn new(tensor: &'a SpinTensor, n_indices: usize) -> Self {
+        let combinations = 0..1_usize << n_indices;
+        let stored = combinations.map(|number| {
+            let spins = (0..n_indices).map(|k| Spin::BOTH[number >> k & 1]);
+            tensor.stored(&Vec::from_iter(spins))
+        });
+        Self {
+            stored: stored.collect(),
+        }
+    }
+
+    /// Adds `factor` times the elements for the given `indices`, one for each of the tensor, to
+    /// `target`. The irreps of the indices are those of the orbitals, also for the indices of the
+    /// ket, which stand for the conjugates in the tensor.
+    fn add_to<const N: usize>(&self, target: &mut [f64], factor: f64, indices: [SpinIndex; N]) {
+        self.add_parts_to(target, factor, [(0, indices)].into_iter());
+    }
+
+    /// Does the same as [`add_to`](Self::add_to) for several `parts` of the elements, given by their
+    /// positions in `target` and their indices. All have the same spins and irreps.
+    fn add_parts_to<const N: usize>(
+        &self,
+        target: &mut [f64],
+        factor: f64,
+        mut parts: impl Iterator<Item = (usize, [SpinIndex; N])>,
+    ) {
+        let Some(first) = parts.next() else {
+            return;
+        };
+        let number: usize = first.1.iter().enumerate().map(|(k, &(spin, _))| (spin as usize) << k).sum();
+        let (sign, tensor, order) = self.stored[number].as_ref().expect("the spins are conserved");
+        let stored = |indices: [SpinIndex; N]| -> [Index; N] {
+            array::from_fn(|position| {
+                let k = order[position];
+                let index = indices[k].1;
+                if k < N / 2 { index } else { index.conjugate() }
+            })
+        };
+        let source = sub_block(tensor, stored(first.1).iter().map(|index| index.irrep()));
+        for (start, indices) in iter::once(first).chain(parts) {
+            add_sub_block(&mut target[start..], factor * sign, &source, &stored(indices));
+        }
+    }
 }
 
 #[cfg(test)]
