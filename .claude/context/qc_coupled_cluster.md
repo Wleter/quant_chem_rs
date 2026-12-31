@@ -1,4 +1,4 @@
-<!-- synced: 36a71f4 -->
+<!-- synced: 9acf912 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -105,7 +105,8 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
   The same with vectors: three updates (1e-10), ladder (1e-12), fitted energies vs. plain fitted (1e-11), Cholesky for N2 within twice the threshold.
 
 - Π states with `m = 1` (`tests/axial_orbitals`, M15.10d): OH, CH, O2⁺ cc-pVDZ, UHF, ROHF, RCCSD, without core and frozen both ways, exact and Cholesky (1e-11) vs. `reference_scripts/axial_ccsd.py` (energies 1e-9, T₁ 1e-8): PySCF's `GCCSD` equations with
-  integrals over complex orbitals, projected as in `rccsd.py` for RCCSD; the script checks itself on O2 vs. `UCCSD` and `rccsd.py` with real orbitals. CH with π− and tilted. N2 (tilted, Cartesian) and NH vs. real orbitals (1e-10).
+  integrals over complex orbitals, projected as in `rccsd.py` for RCCSD; the script checks itself on O2 vs. `UCCSD` and `rccsd.py` with real orbitals.
+  (T) in all of these too (M16.3, 1e-9): PySCF's `gccsd_t` after rotating the converged amplitudes to semi-canonical spin orbitals; same check on O2 (1e-9). CH with π− and tilted. N2 (tilted, Cartesian) and NH vs. real orbitals (1e-10).
 - Energy and new amplitudes vs. plain sums over spin orbitals, term by term as published, for irregular orbitals, amplitudes and `f_ia`, open shell (1e-13).
 - `rohf_rccsd` vs. `reference_scripts/rccsd.py` (PySCF `UCCSD`, projected over spin orbitals with conjugate gradients; 1e-9): OH, CH2, O2 cc-pVDZ, frozen 1s both ways for OH and CH2. The script reproduces the five published RCCSD
   energies (D55). `project`: no part raised by `S₊` (plain sum), orthogonal, idempotent. Closed shell = RHF, no closed orbitals = `rohf_ccsd`, H2 with a distant H.
