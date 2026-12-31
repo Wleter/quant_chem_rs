@@ -150,7 +150,7 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
    Deviation: `m = ±1` came with it, because looking up the tensors by the irreps of the orbitals covers it; tested against the plain sum. Increment 3 is only the reference values.
 2. [x] ROHF-UCCSD(T) with `f_ia`, RCCSD(T) with rotated amplitudes; reference scripts. (done: 36a71f4)
 3. [x] Π states with `m = ±1` vs. PySCF (`axial_ccsd.py` with (T)) for all three methods. (done: 9acf912)
-4. [x] Profile and speed; skip tasks with conjugate orbitals where `±m` are equal. The energy sum over `abc` 2.0–3.1 times faster with `m`, 1.04–1.11 without symmetry, where matrix products dominate; half the scratch. (done: 873d52a)
+4. [x] Profile and speed; skip tasks with conjugate orbitals where `±m` are equal. The energy sum over `abc` 2.0–3.1 times faster with `m`, 1.04–1.11 without symmetry, where matrix products dominate; half the scratch. (873d52a) Then ladders and pairs 1.1–2 times faster. (done: 2ee26ac)
 5. [ ] Input, output, scans, interaction energies, H–H2 example; document the size-consistency error of `rohf_rccsd` (D86) at the variant.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine

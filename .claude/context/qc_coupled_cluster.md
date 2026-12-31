@@ -1,4 +1,4 @@
-<!-- synced: 873d52a -->
+<!-- synced: 2ee26ac -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -161,8 +161,22 @@ The table is from M16.1. M16.4, `OpenShellTriples::energy` alone (without making
 | O2 cc-pVDZ, `m` | 8.2 → 2.7 | 8.5 → 3.0 |
 | N2 aug-cc-pVTZ, `m` | 121 → 60 | |
 
-Whole calculations with one iteration (`bench_compare.sh`, 2 rounds): `m` 0.76–0.85, one block 0.92–1.01. Now the products take 55–85 % without symmetry and about 60 % for N2 aug-cc-pVTZ, the sum over `abc` most of the rest;
+Whole calculations with one iteration (`bench_compare.sh`, 2 rounds): `m` 0.76–0.85, one block 0.92–1.01. Now the products take 70–90 % without symmetry and about 60 % for N2 aug-cc-pVTZ, the sum over `abc` most of the rest;
 for O2 and N2 cc-pVDZ with `m` about half each. Phases timed in runs minutes apart had shown 1.33 for 2 H2O: compare builds only in turns.
+
+Follow-up, against 873d52a, ms, builds in turns with a rotating start (the CPU slows down when warm, by up to 25 %, so only compare within a row; best of 3–8 single runs):
+
+| System | Ladders and pairs, UHF | ROHF | Energy, UHF |
+|---|---|---|---|
+| O2 cc-pVDZ, `m` | 3.5 → 2.1 | 3.8 → 2.7 | 3.0 → 2.9 |
+| O2 cc-pVDZ, one block | 1.9 → 1.1 | 2.4 → 1.2 | 35.7 → 34.2 |
+| N2 aug-cc-pVTZ, `m` | 9.6 → 7.0 | | 79 → 72 |
+| 2 H2O cc-pVDZ, one block | 13.1 → 9.3 | | 813 → 779 |
+| He–H2 aug-cc-pVTZ, one block | 5.7 → 5.2 | | 29.0 → 28.3 |
+
+`ElementReader` finds the block of each combination of spins once per tensor, and a sub-block once per pair of species, not per orbital. The first product overwrites `U` instead of zeroing it first.
+Limits: products of the shapes in (T) (703–1444 × 38, summed 48) reach 40–46 GF/s, 512³ 47–49, so better matrix code gains at most about 10 %; layouts with `p` or the pairs fastest are equal there.
+Tried without gain: adding three factor pairs of the disconnected part in one loop. Left: fewer operations (none known for separate spins) or threads (D15).
 
 M16.2, (T) of the three methods, ms, 1 thread, 2026-12-31, load 5–7, best in 1.5 s, one iteration with − without (T):
 
