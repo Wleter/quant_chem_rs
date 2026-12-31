@@ -7,6 +7,8 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 |-------|-------------|-------|
 | `li2.json5` | Li2 at 5.051 bohr, RHF/cc-pVTZ | none |
 | `he2_interaction.json5` | Interaction energy of He2 at 5.6 bohr, CCSD/aug-cc-pVTZ | none |
+| `he2_interaction_avqz.json5` | The same in aug-cc-pVQZ, for the extrapolation to the basis-set limit | none |
+| `he2_scan_avtz.json5`, `he2_scan_avqz.json5` | Interaction energy of He2, 22 distances, CCSD in aug-cc-pVTZ and aug-cc-pVQZ, for the extrapolation to the basis-set limit | `he2.py` |
 | `li2_scan.json5` | Li2 curve, 31 distances, RHF/cc-pVTZ | `li2.py` |
 | `li2_scan_uhf.json5` | The same curve with UHF, which dissociates correctly | `li2.py` |
 | `li2_triplet_scan.json5` | Lowest triplet state of Li2, the same distances, ROHF/cc-pVTZ | `li2.py` |
@@ -42,6 +44,13 @@ target/release/qc_cli run example_inputs/he2_interaction.json5 -o example_analys
 target/release/qc_cli run example_inputs/he2_interaction_avqz.json5 -o example_analysis/outputs/he2_interaction_avqz.out.json
 target/release/qc_cli extrapolate example_analysis/outputs/he2_interaction.out.json \
     example_analysis/outputs/he2_interaction_avqz.out.json --cardinal-numbers 3 4 -o example_analysis/outputs/he2_limit.json
+
+target/release/qc_cli run example_inputs/he2_scan_avtz.json5 -o example_analysis/outputs/he2_scan_avtz
+target/release/qc_cli collect example_analysis/outputs/he2_scan_avtz
+target/release/qc_cli run example_inputs/he2_scan_avqz.json5 -o example_analysis/outputs/he2_scan_avqz
+target/release/qc_cli collect example_analysis/outputs/he2_scan_avqz
+target/release/qc_cli extrapolate example_analysis/outputs/he2_scan_avtz example_analysis/outputs/he2_scan_avqz \
+    --cardinal-numbers 3 4 -o example_analysis/outputs/he2_scan_limit
 
 target/release/qc_cli run example_inputs/li2_scan.json5 -o example_analysis/outputs/li2_scan
 target/release/qc_cli collect example_analysis/outputs/li2_scan
@@ -100,6 +109,7 @@ directories of two scans, and then writes the same tables as `collect`.
 
 ```sh
 uv run --group analysis example_analysis/li2.py
+uv run --group analysis example_analysis/he2.py
 uv run --group analysis example_analysis/he2_cation.py
 uv run --group analysis example_analysis/rbhe_cation.py
 uv run --group analysis example_analysis/he_h2.py
