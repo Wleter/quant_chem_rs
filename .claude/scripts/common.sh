@@ -8,6 +8,11 @@
 #    one, and hides Nix's own start-up warnings. Override the flake with `QC_NIX_SHELL`.
 # 3. Changes to the chosen checkout and sets `main_root` to the main worktree (where the Python
 #    `.venv` lives).
+#
+# `script_path` is the absolute path of the calling script. Use it instead of `$0`, which is no longer
+# valid after the change of directory if the script was called by a relative path.
+
+script_path="$(readlink -f "$0")"
 
 if [[ "${1:-}" == "--repo" ]]; then
     if [[ $# -lt 2 || ! -d "$2" ]]; then
@@ -20,7 +25,7 @@ if [[ "${1:-}" == "--repo" ]]; then
 fi
 
 if [[ -z "${IN_NIX_SHELL:-}" ]]; then
-    exec nix develop "${QC_NIX_SHELL:-$HOME/Documents/nixos#rust}" --command "$0" "$@" \
+    exec nix develop "${QC_NIX_SHELL:-$HOME/Documents/nixos#rust}" --command "$script_path" "$@" \
         2> >(grep --line-buffered -vE \
             '^(warning: (Git tree|ignoring)|Using saved setting|Run `man nix.conf`)' >&2)
 fi

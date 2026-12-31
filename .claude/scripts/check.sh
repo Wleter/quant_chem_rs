@@ -31,7 +31,7 @@ skip=()
 only=()
 
 usage() {
-    sed -n '2,/^$/s/^# \{0,1\}//p' "$(readlink -f "$0")" >&2
+    sed -n '2,/^$/s/^# \{0,1\}//p' "$script_path" >&2
     exit 2
 }
 
@@ -83,11 +83,10 @@ without_progress() {
 # Runs this script once for each step. The steps wait for each other only while cargo builds in the
 # same directory; their output is printed in the usual order.
 if [[ -n "$parallel" ]]; then
-    self="$(readlink -f "$0")"
     outputs="$(mktemp -d)"
     trap 'rm -f "$log" "$outputs"/*; rmdir "$outputs"' EXIT
     status=0
-    run_step() { "$self" "${packages[@]}" "${release[@]}" --only "$1"; }
+    run_step() { "$script_path" "${packages[@]}" "${release[@]}" --only "$1"; }
     if wanted fmt; then run_step fmt || status=1; fi
     declare -A pids=()
     for step in test clippy doc py; do

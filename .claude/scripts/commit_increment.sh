@@ -17,7 +17,7 @@ if [[ $# -ne 2 || -z "$1" || -z "$2" ]]; then
     echo "error: expected <code message> <context message>" >&2
     exit 2
 fi
-config_root="$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)"
+config_root="$(git -C "$(dirname "$script_path")" rev-parse --show-toplevel)"
 context=".claude/context"
 
 require_branch() { # <checkout> <branch>
