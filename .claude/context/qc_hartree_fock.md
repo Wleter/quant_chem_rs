@@ -1,4 +1,4 @@
-<!-- synced: 67e5410 -->
+<!-- synced: 96009b7 -->
 # qc_hartree_fock
 
 Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with DIIS from the SAP guess
@@ -6,7 +6,7 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
 `rhf_stability`, `uhf_stability`, `rohf_stability`, `uhf_follow`, `rohf_follow`, `HartreeFockError`.
 
 **Depends on (internal):** `qc_scf`, `qc_iteration`, `qc_jk`, `qc_integral`, `qc_core_potential`, `qc_matrix`, `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils`
-(dev: `qc_basis`, `qc_operator`) · **Used by:** `qc_calculation`, `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
+(dev: `qc_basis`, `qc_operator`, `qc_properties`) · **Used by:** `qc_calculation`, `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
 
 ## Modules
 
@@ -35,6 +35,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   iteration (after the guess, so `Guess::Density` has spent one Fock build).
 
 ## Conventions and invariants
+
+- Π states with `m = ±1` (M15.10b): `uhf` and `rohf` unchanged; `check_system` panics if `JkBuilder::density_form` doesn't belong to the symmetry of the system. Which of π+ and π− is filled by aufbau is decided by rounding,
+  equal energies. `rhf` with unequal occupations of `±m` (¹Δ) is `HartreeFockError::AngularMomentum`, only checked after convergence. Stability functions panic for such orbitals (not implemented).
 
 - `rhf` itself knows no symmetry: blocks come with the `ScfSystem`. The convergence test takes the
   largest element of `Xᵀ(FPS − SPF)X`, which depends on the choice of `X`, so iteration counts of
@@ -74,6 +77,9 @@ Hartree–Fock methods on top of `qc_scf` (R5): restricted Hartree–Fock with D
   `uhf_follow` and `rohf_follow` return no `Result`: a failed SCF is in `Followed::failure`, a failed Davidson in `stability`, the solution is kept.
 
 ## Verification
+
+- `tests/axial_orbitals` (`axial_orbitals.py`: PySCF's UHF and ROHF with complex densities, orbitals diagonalised per `m`): OH, CH, O2⁺, energies 1e-9, orbital energies, `⟨S²⟩` and dipole 1e-8, exact and Cholesky (1e-11).
+  O2 and CO equal to real orbitals (1e-10), both kinds of functions; OH tilted; start from the density with πx and from another direction. NO by the CLI vs. the probe of the roadmap: 5e-11.
 
 - ECPs (`tests/core_potentials`, `reference_scripts/core_potential_energies.py`), def2-SVP vs. PySCF: HI, Sr, RbHe⁺, Rb2 (RHF), Rb (UHF, ROHF). RHF energies within 1e-12 Eₕ, orbital
   energies 5e-10, SAP orbital energies 1.1e-11 (tested 1e-9). RHF iterations to 1e-10 from SAP / core guess: 12/14, 8/13, 10/11, 13/14.

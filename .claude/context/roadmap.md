@@ -200,7 +200,8 @@ Current milestone (author), before M12.
        energy, `⟨S²⟩`, dipole along the axis, saved densities need no change. J is the usual one of the average of both blocks. Only K is another sum. Checked numerically (`identity.py`, 4e-15). Replaces the Hermitian matrices of D68.
      - **Increments:**
        a. [x] J/K for such densities, `BlockJk` and `FactorizedBlockJk` (`for_axial_densities`, `DensityForm::Axial`). (done: 5a41e70)
-       Left: b. UHF and ROHF, labels `π+`, `π−`, input, output, scans; c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
+       b. [x] UHF and ROHF, labels `π+`, `π−`, input, output, scans. With `correlation` or a stability analysis still an input error. (done: 96009b7)
+       Left: c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
      - **Left out at first:** stability analysis (an error with this option), RHF with an occupied `+m` without `−m` (¹Δ).
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)

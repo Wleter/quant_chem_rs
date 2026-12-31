@@ -44,6 +44,9 @@ Remove an entry once it is fixed (mention the fix in the change summary).
 - [ ] **scripts** `.claude/scripts/check.sh:86`, `commit_increment.sh` (`config_root`; a relative call stops with "is on 'dev', expected 'dev_context'", nothing is committed) — `--parallel` finds itself with `readlink -f "$0"` after `common.sh` has changed the directory, so a relative call from anywhere but the code repo runs
   no step ("command not found"). Workaround: absolute path. Fix: set `self` before sourcing `common.sh`. (found: 1e012e8)
 
+- [ ] **scripts** `.claude/scripts/check.sh` (`self=`) — `--parallel` called by a relative path from another directory than the code repo runs no step: `$0` is resolved after `common.sh` changed the directory.
+  It prints only "command not found", and its exit status was not looked at. Absolute paths work. Possible fix: resolve `$0` before sourcing `common.sh`. (found: 5a41e70)
+
 ## Planned work (author's requests)
 
 - [ ] **qc_tensor** — postponed (author, 2026-12-31; roadmap F40): plans of contractions and reordered copies that are made once and reused, in all iterations and in further calculations with the same

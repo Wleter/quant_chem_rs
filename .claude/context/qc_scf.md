@@ -1,4 +1,4 @@
-<!-- synced: 67e5410 -->
+<!-- synced: 96009b7 -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -31,6 +31,9 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 ## Conventions and invariants
 
 - `ScfSystem::new` takes `&CorePotentials` (default: none), adds them to h and panics if they don't fit `Atom::core_electrons` of the molecule.
+- Orbitals with angular momentum (M15.10b): nothing in the loop changes, matrices are blocks as before. `Guess::Density` goes through `ScfSystem::without_mixing` then, because J/K panics on elements between
+  different `m` (density with πx/πy mixing, or of a molecule in another direction in a scan). `ScfSystem::symmetry()` tells the form.
+- `OccupationError::NotSpecies` names a species the orbitals have (`π+` for `π`, and the other way round).
 - `ScfSystem` borrows its `AoBasis` like `EriTensor` (R3). It panics if `UᵀhU` couples blocks above 1e-8 relative (symmetry
   of another molecule).
 - `Orthogonalization`: the overlap threshold is absolute and an explicit argument (no default).
