@@ -186,7 +186,19 @@ Current milestone (author), before M12.
   8. [x] UHF and ROHF-UCCSD, written for different orbitals of `+m` and `−m` (D68), which share all data if the radial parts are the same. Benchmark: not slower or larger than without this generality.
      Tested with different radial parts by arbitrary orbitals, against direct sums over spin orbitals. (done: b75496b) N2 aug-cc-pVTZ, UHF, 5 iterations 828 → 460 ms, 149 → 83 MB; cc-pVDZ as fast as parities.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
-  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68): Hartree–Fock with `F_+m ≠ F_−m`, MP2, CCSD, input. Own design first, probably several increments; input entry and default to be asked.
+  10. [ ] Option for open-shell Π states: πx/πy (plane) or `m = ±1` (D66, D68). Design proposed 2026-12-31, not agreed; input entry, default and occupation keys are open.
+     - **Probe** (`quant_chem_rs_testing/m15_10/pi_probe.py`, own SCF and Stanton equations, cc-pVDZ; πx agrees with PySCF, HF to 1e-10, CCSD to 1e-9; CH 2.116, OH 1.832, NO 2.175 bohr). Energy with `m = 1` minus that with πx, mEₕ:
+
+       | | UHF | ROHF | UHF-CCSD | ROHF-UCCSD |
+       |---|---|---|---|---|
+       | CH | 2.115 | 0.021 | 0.130 | 0.103 |
+       | OH | 2.216 | 0.511 | 0.086 | 0.081 |
+       | NO | 1.734 | 0.380 | 0.256 | 0.298 |
+
+     - **Idea:** real matrices over the basis functions as now, with the block of `+m` in the place of the x functions and that of `−m` in that of the y functions (as `OrbitalSet` does for orbitals). S and h stay the same; Fock matrices, densities, DIIS, commutator,
+       energy, `⟨S²⟩`, dipole along the axis, saved densities need no change. J is the usual one of the average of both blocks. Only K is another sum. Checked numerically (`identity.py`, 4e-15). Replaces the Hermitian matrices of D68.
+     - **Increments:** a. J/K for such densities, `BlockJk` and `FactorizedBlockJk`; b. UHF and ROHF, labels `π+`, `π−`, input, output, scans; c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
+     - **Left out at first:** stability analysis (an error with this option), RHF with an occupied `+m` without `−m` (¹Δ).
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.
