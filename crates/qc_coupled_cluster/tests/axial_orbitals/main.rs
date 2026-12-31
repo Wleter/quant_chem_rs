@@ -1,5 +1,6 @@
-//! CCSD with orbitals of definite angular momentum about the axis of a linear molecule, for Π
-//! states against equations over complex spin orbitals and for other states against real orbitals.
+//! CCSD and CCSD(T) with orbitals of definite angular momentum about the axis of a linear molecule,
+//! for Π states against equations over complex spin orbitals and for other states against real
+//! orbitals.
 
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
@@ -8,12 +9,13 @@ use qc_basis::test_utils::{
 };
 use qc_coupled_cluster::{
     CcsdConvergence,
-    CcsdResult,
     CcsdSettings,
-    rhf_ccsd,
-    rohf_ccsd,
-    rohf_rccsd,
+    CcsdTResult,
+    rhf_ccsd_t,
+    rohf_ccsd_t,
+    rohf_rccsd_t,
     uhf_ccsd,
+    uhf_ccsd_t,
 };
 use qc_hartree_fock::{
     RohfSettings,
@@ -79,22 +81,24 @@ const TIGHT: CcsdSettings = CcsdSettings {
     diis_history: 8,
 };
 
+/// The CCSD correlation energy in Eₕ, the T₁ diagnostic and the correction (T) in Eₕ.
+type Numbers = [f64; 3];
+
 /// A ²Π state in cc-pVDZ (spherical) with one electron more in orbitals with `m = 1` than in those
-/// with `m = −1`, with the CCSD correlation energies in Eₕ and the T₁ diagnostics, for the cores in
-/// the order of [`cores`].
+/// with `m = −1`, with its results for the cores in the order of [`cores`].
 struct AxialReference {
     /// Symbols and positions in bohr.
     atoms: &'static [(&'static str, [f64; 3])],
     charge: i32,
-    uhf: [[f64; 2]; 3],
-    rohf: [[f64; 2]; 3],
+    uhf: [Numbers; 3],
+    rohf: [Numbers; 3],
     /// With restricted amplitudes.
-    rohf_restricted: [[f64; 2]; 3],
+    rohf_restricted: [Numbers; 3],
 }
 
 impl AxialReference {
     /// The results in the order of [`solve`].
-    fn results(&self) -> Vec<[[f64; 2]; 3]> {
+    fn results(&self) -> Vec<[Numbers; 3]> {
         vec![self.uhf, self.rohf, self.rohf_restricted]
     }
 }
@@ -118,9 +122,9 @@ fn axial(molecule: &Molecule, basis: &AoBasis) -> Symmetry {
     }
 }
 
-/// The energies and T₁ diagnostics of UHF-CCSD, ROHF-CCSD and RCCSD, and of RHF-CCSD for a singlet,
-/// each for all [`cores`], with exact integrals and with Cholesky vectors for the same orbitals.
-fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: &SpinOccupation) -> [Vec<[[f64; 2]; 3]>; 2] {
+/// The results of UHF-CCSD(T), ROHF-CCSD(T) and RCCSD(T), and of RHF-CCSD(T) for a singlet, each
+/// for all [`cores`], with exact integrals and with Cholesky vectors for the same orbitals.
+fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: &SpinOccupation) -> [Vec<[Numbers; 3]>; 2] {
     let budget = MemoryBudget::unlimited();
     let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -144,37 +148,38 @@ fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: 
     let restricted = (molecule.multiplicity() == 1).then(|| rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap());
 
     let cores = cores(&system);
-    let numbers = |ccsd: CcsdResult| [ccsd.correlation_energy, ccsd.t1_diagnostic];
+    let numbers = |CcsdTResult { ccsd, triples_energy }| [ccsd.correlation_energy, ccsd.t1_diagnostic, triples_energy];
     [BlockSource::from(jk.eri()), BlockSource::from(&factors)].map(|eri| {
         let mut results = vec![
             cores
                 .each_ref()
-                .map(|core| numbers(uhf_ccsd(&unrestricted, core, eri, &TIGHT, &budget).unwrap())),
+                .map(|core| numbers(uhf_ccsd_t(&unrestricted, core, eri, &TIGHT, &budget).unwrap())),
             cores
                 .each_ref()
-                .map(|core| numbers(rohf_ccsd(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
+                .map(|core| numbers(rohf_ccsd_t(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
             cores
                 .each_ref()
-                .map(|core| numbers(rohf_rccsd(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
+                .map(|core| numbers(rohf_rccsd_t(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
         ];
         if let Some(restricted) = &restricted {
             results.push(
                 cores
                     .each_ref()
-                    .map(|core| numbers(rhf_ccsd(restricted, core, eri, &TIGHT, &budget).unwrap())),
+                    .map(|core| numbers(rhf_ccsd_t(restricted, core, eri, &TIGHT, &budget).unwrap())),
             );
         }
         results
     })
 }
 
-fn compare(name: &str, computed: &[[[f64; 2]; 3]], expected: &[[[f64; 2]; 3]], tolerance: f64) {
+fn compare(name: &str, computed: &[[Numbers; 3]], expected: &[[Numbers; 3]], tolerance: f64) {
     assert_eq!(computed.len(), expected.len(), "{name}");
     for (method, (computed, expected)) in computed.iter().zip(expected).enumerate() {
-        for (&[energy, t1], &[expected_energy, expected_t1]) in computed.iter().zip(expected) {
+        for (&[energy, t1, triples], &[expected_energy, expected_t1, expected_triples]) in computed.iter().zip(expected) {
             assert_approx_eq!(abs => energy, expected_energy, tolerance, "{name}, method {method}");
             // Not variational, so its error is that of the amplitudes.
             assert_approx_eq!(abs => t1, expected_t1, 10.0 * tolerance, "{name}, method {method}, T₁");
+            assert_approx_eq!(abs => triples, expected_triples, tolerance, "{name}, method {method}, (T)");
         }
     }
 }
