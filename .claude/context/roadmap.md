@@ -119,20 +119,14 @@ changes are noted as `Deviation: <what and why>`.
 | M12 CCSD(T) | proposed |
 | M13 Interaction energies (counterpoise, CBS) | proposed |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
-| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31), 11 done (done: fefb6c3) |
+| M15 Symmetry blocks by `m` for linear molecules | agreed (2026-12-30), increments 1–10 done (978c4e5); 11–12 stability analysis with `m` (agreed 2026-12-31) done, all that were planned (done: aab9079) |
 
 ---
 
 ## Milestones
 
-M0–M8, M10, M11, M14 and M15 (except increments 11 and 12, below) are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M8, M10, M11, M14 and M15 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
-
-### M15.11–12 Stability analysis with `symmetry: "angular_momentum"` (F11) — agreed 2026-12-31
-Author's choice A: check all changes of the angular momentum `|M|`, follow only the totally symmetric ones. Rejected (B): only `M = 0`, where "stable" would hide instabilities that change `m`.
-11. [x] `M = 0`, check and follow, all methods and storages. Deviation: J/K had to allow g/u mixing with the same `m`, for Σu. (done: fefb6c3)
-12. [ ] `M ≠ 0`, check only: `M` and `−M` in one real block; J/K for densities between different `m` (on paper the parts `Real` and `Difference` cover them, not tested; first eigenvalues in `quant_chem_rs_testing/m15_stability/probe.py`); the output has to say that Δ towards πx is expected.
-Left out: complex rotations with `M = 0` (lowest above 0.35 Eₕ for OH, CH, NO, O2⁺). Possible, separate: complex rotations of real solutions, which would find that πx of O2⁺ (ROHF) is unstable.
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a

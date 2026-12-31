@@ -1,4 +1,4 @@
-<!-- synced: fefb6c3 -->
+<!-- synced: aab9079 -->
 # qc_jk
 
 Coulomb and exchange matrices from densities, the only way SCF code reaches the ERIs (D7). Moved
@@ -39,7 +39,7 @@ touching SCF code. Entry points: trait `JkBuilder`, `JkRequest`, `Jk`, `InCoreJk
   `Z_r̄s` and gives `L_pq̄`. `Re Z` (symmetric, from cc and ss) and `Im Z` (antisymmetric, from cs) are contracted as separate densities; the latter is absent for axially symmetric ones. Triangles with `M ≠ 0` are stored once, so K of them is added
   for the conjugate functions at the end; those with `M = 0` have both and count half before that. Not used: with `M = 0` a pair and its conjugate give the same contributions, both are computed.
 - `DensityForm::Axial` (M15.10a, D68; `for_axial_densities` of both block builders, `density_form` tells callers): the block of `χ_m` in the place of the cosines, that of `χ_−m` in the place of the sines, all real. S, h and energies as usual. The density is `Z` itself = average + `Part::Difference`;
-  the latter has no J, only K. Trap: `L_pq` is the element between the conjugate orbitals, so the difference gets the sign −1 on the way back; without it `+m` and `−m` are swapped and only a test with different blocks notices. Elements between different `m` above 1e-10 panic; g and u functions with the same `m` may mix (Σu rotations of the stability analysis, M15.11), tested against the definition. SCF densities never have such blocks above the 8 ε (counted: 0 of 1640 parts, O2, O2⁺, OH, CH, CO), so SCF does no extra work.
+  the latter has no J, only K. Trap: `L_pq` is the element between the conjugate orbitals, so the difference gets the sign −1 on the way back; without it `+m` and `−m` are swapped and only a test with different blocks notices. Elements between any `m` are allowed (stability analysis, M15.12), tested against the definition with random full matrices; so J/K no longer notices a density in the wrong form. SCF densities never have such blocks above the 8 ε (counted: 0 of 1640 parts, O2, O2⁺, OH, CH, CO), so SCF does no extra work.
   A caller has to check that the form fits its orbitals, as `check_system` of `qc_hartree_fock` does: with the wrong form the energy is silently wrong.
 - `FactorizedBlockJk` over `χ_m` (M15.7): the same `Part`s (`DensityParts` keeps which belong to which density) and the same rule for K (weight ½ for vectors with `M = 0`, then the conjugates added). The antisymmetric `Im Z` has no terms `± c cᵀ`, so it is written as
   `Σ_a (Y d_a) d_aᵀ` with the eigenvectors `d_a` of `YᵀY`, exact for any orthonormal `d_a`. Possible: for `M = 0` and an axial density, the terms of `m` and `−m` give the same, both are computed.
@@ -120,3 +120,4 @@ integrals in cm⁻¹, largest over the grid. Times: medians per point in ms of t
 - JKFIT is unusable in the tail: its error exceeds the interaction (at most 0.33 cm⁻¹ from R = 9) and decreases about as 1/R. The fit does not conserve
   the charge (PySCF: He −0.0050, H2 +0.0036 electrons; AutoAux about 1e-5), and `−δq δq'/R` gives 3.9 cm⁻¹ bohr, about three quarters of the
   error at 12 bohr. Not from missing diffuse functions: the error is the same with cc-pVTZ. A charge constraint would be a new feature (not planned).
+Without the check for elements between different `m` (M15.12), N2 cc-pVDZ, different blocks, vectors: 1.00 of the time at fefb6c3 (4 rounds).

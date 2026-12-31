@@ -255,7 +255,7 @@ All planned increments done 2026-12-30.
      In `EriBlocks`: He2 19.0 → 11.2, N2 14.0 → 8.8 ms. The vectors (7) already left out equivalent pairs of shells.
 
 ### M15 Symmetry blocks by `m` for linear molecules (F18) — agreed 2026-12-30; D57 B, D64–D71
-All planned increments done 2026-12-31.
+All planned increments done 2026-12-31, 11 and 12 added that day.
 - **Goal:** the same energies for linear molecules with smaller blocks than the parities of M14, in all methods, and Π states with `m = ±1` as an option (`symmetry: "angular_momentum"`). Left out: `Ω`, general groups, (T).
 - **Idea (D64):** `χ_±m = (c_m ± i s_m)/√2` from the cosine and sine type functions, `χ_0` real, so `χ_m* = χ_−m`. All tensors are without conjugation, `[pq|rs] = ∫∫ p q r s / r₁₂`, amplitudes likewise. They are the present
   real tensors in other coordinates: real numbers, all swaps of indices kept, equations unchanged. The only new rule: in a sum over an orbital, `m` in one tensor meets `−m` in the other. Nonzero only if all `m` add up to 0
@@ -278,4 +278,8 @@ All planned increments done 2026-12-31.
   9. [x] RCCSD, likewise; all methods use `m`, so `needs_real_functions` is gone. N2 aug-cc-pVTZ, 5 iterations 348 → 245 ms, 44 → 25 MB; cc-pVDZ up to 11 % slower than parities, with less memory. (done: c1b2bd0)
   10. [x] Option for open-shell Π states with `m = ±1` (D66, D68–D71): J/K (5a41e70), UHF and ROHF (96009b7), MP2 (074665e), shared integrals of equal orbitals (5b29eb9), CCSD (hash in the status table of `roadmap.md`).
      Energy with `m = 1` minus that with πx, cc-pVDZ, mEₕ (`quant_chem_rs_testing/m15_10/pi_probe.py`), UHF / ROHF / UHF-CCSD / ROHF-UCCSD: CH 2.115 / 0.021 / 0.130 / 0.103, OH 2.216 / 0.511 / 0.086 / 0.081, NO 1.734 / 0.380 / 0.256 / 0.298.
+  11. [x] Stability analysis with `"angular_momentum"` (F11, agreed 2026-12-31), `M = 0`: check and follow, all methods and storages. (done: fefb6c3)
+     Author's choice A for 11 and 12: check all changes `|M|` of the angular momentum, follow only the totally symmetric ones. Rejected (B): only `M = 0`, where "stable" would hide instabilities that change `m`.
+  12. [x] `M ≠ 0`, check only: `M` and `−M` in one real block. J/K take densities between any `m`; the warning says that Δ towards πx is expected. (done: hash in the status table of `roadmap.md`)
+     Left out: complex rotations with `M = 0` (lowest above 0.35 Eₕ for OH, CH, NO, O2⁺). Possible, separate: complex rotations of real solutions, which would find that πx of O2⁺ (ROHF) is unstable.
 - **Left out:** RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals), postponed until memory is an issue (author, 2026-12-31).
