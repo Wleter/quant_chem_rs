@@ -119,7 +119,7 @@ changes are noted as `Deviation: <what and why>`.
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
-| M12 CCSD(T) | agreed (2026-12-31), increment 1 done |
+| M12 CCSD(T) | agreed (2026-12-31), increments 1, 2 done |
 | F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
@@ -164,7 +164,8 @@ Increments:
 1. [x] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, in the form of independent tasks; plain sums as test reference, PySCF references, first benchmark.
    Tests for the threads to come: the shared data is `Sync` (checked by the compiler), tasks computed in reverse order give the same numbers. (done: 470b108)
    Batches of one orbital for now, not yet chosen from the memory (increment 2). Timings in `qc_coupled_cluster.md`.
-2. [ ] Speed: profile first (2 H2O takes 1.8 times as long as PySCF, small N2 is limited by the work per contraction); batch size from the memory and per molecule, double work in equal batches, `±m` computed once, memory freed after CCSD; profile and comparison with PySCF.
+2. [x] Speed: reordered copies, not products, took most of the time, so `W` is now computed directly from factors stored for it, one `ijk` at a time. No batches any more (slower except for small N2 with `m`, 37 → 20 ms, now 6), so no size to choose from the memory; `±m` computed once, half the products for two equal orbitals. (done: 5fd265a)
+   Scratch is made once per worker and passed to `energy_of`, the rest of the plan for threads is unchanged. Timings in `qc_coupled_cluster.md`.
 3. [ ] Input, output, schemas, scans, interaction energies, `extrapolate`; He2 example against the literature.
 
 Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The formula above in numpy agrees with PySCF to 4e-13 Eₕ (H2O, N2, He2, 2 H2O). Error of (T) at our default CCSD thresholds: at most 3.4e-10 Eₕ, so D42 stays.
