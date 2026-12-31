@@ -1,4 +1,4 @@
-<!-- synced: c1b2bd0 -->
+<!-- synced: 074665e -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd`, `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -23,6 +23,7 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 
 ## Conventions and invariants
 
+- `ccsd.rs::assert_real` (M15.10c): the four entry points panic for `OrbitalForm::Axial`. The equations are written for such orbitals, but `closed_shell` is not (see below), and none is tested from a solution; M15.10d removes it.
 - Orbitals with `m` in `closed_shell` (M15.6, D64): `OrbitalSpaces::tensor` gives the columns inverse spaces, so `ij|ab` holds `t_ij^āb̄` at the position of `ab`; the equations are
   unchanged. Traces, the exchange in `norm` and orbital energies go by position, because an orbital and its conjugate have the same one.
 - Orbitals with `m` in `spin_tensor`/`equations` (M15.8, D68): written for different radial parts of `+m` and `−m`. In Stanton's equations the side (bra, ket) of an index says whether it is an orbital or its conjugate: bra indices of a

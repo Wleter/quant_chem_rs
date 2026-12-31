@@ -1,4 +1,4 @@
-<!-- synced: a5b409d -->
+<!-- synced: 074665e -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
@@ -22,8 +22,9 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
   (0.002 cm⁻¹); tests to 1e-9 need 1e-9 or tighter.
 - With `EriBlocks` and a tight budget the occupied orbitals `j` of `(ia|jb)` are taken in parts (`(ib|ja)` has the same `j`); the least is one `j` with all `b`, more than the plain transformation needs. If all fit, pass
   the orbital sets themselves, not copies: `transform` of vectors recognises equal pairs by address (a copy made Cholesky MP2 1.8 times slower, only the benchmark shows it).
-- Orbitals with `m` (M15.5): the tensor is `(ia|j̄b̄)`; its squares give the opposite-spin part as before, but the exchange partner is `(ib̄|j̄a)`, the sub-block `[i, b̄, j, ā]`, not `[i, b, j, a]`. This needs
-  the same radial parts for `±m`; with different ones (D68, M15.10) the exchange is another class of integrals. The singles use the real orbitals.
+- Orbitals with `m` (M15.5, M15.10c): the sets are `ī, a, j, b̄`, so the tensor is the physical integral `(īa|j̄b)`, and its exchange partner `(īb|j̄a)` is in the same tensor, also with different radial parts for `±m` (D68).
+  No second class of integrals, unlike the plan. For sets with equal pairs `conjugated` gives the set itself (not a copy, see above), which is what M15.5 computed. The singles use the orbitals of the solution.
+- With `"angular_momentum"` also closed shells take the general path: their `±m` are equal only up to rounding and signs. Cost not measured.
 - `arranged` panics if the energies of a pair differ by more than 1e-6 Eₕ. Not reachable from input files as far as seen: N2, O2, C2 (RHF, UHF, ROHF; 1.8–12 bohr) differ by ≤ 1.1e-14 at default thresholds, scans have one
   symmetry for all points. A library caller can start a linear system from a density without axial symmetry.
 - Possible: for UHF the half-transformed integrals of `jβ bβ` are computed twice (ββ and αβ).
@@ -31,6 +32,9 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
 
 ## Verification
+
+- `tests/axial_orbitals` (`axial_mp2.py`: the formulas of `mp2.py` with complex orbitals, checked there for CO and O2 against real ones, 1e-9; PySCF's MP2 is real only): OH, CH, O2⁺, UHF and ROHF, all parts, three cores, exact and
+  Cholesky 1e-11, all 1e-9; `m = ±1`, tilted; N2 and O2 equal to real orbitals (1e-10, Cartesian too); parts by the budget (1e-13); plain and real integrals panic.
 
 - vs. PySCF 2.15.1, both spin parts (tested 1e-9 Eₕ): H2O STO-3G and cc-pVDZ; Li cc-pVTZ, CH2, O2, OH cc-pVDZ. O2 also with D∞h.
 - Fitted in def2-universal-JKFIT, SCF and MP2: H2O RHF and OH UHF vs. PySCF with fitted integrals in memory (1e-9). Cholesky vs. exact, both spin parts within the
@@ -46,6 +50,8 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
+
+Conjugated sets (M15.10c) against 96009b7, 2026-12-31, load 4–9, lowest median of 3 rounds, new/old: water 1.03, He2 and N2 with `m` exact 1.00 and 1.01, vectors 1.02 and 1.05 (N2, 181 → 191 µs, spread 1.02; not profiled).
 
 Parities → `m` (M15.5), RHF, exact, 2026-12-30, load 3–6, lowest median of 3 runs, µs: He2 aug-cc-pVTZ 464 → 325, N2 cc-pVDZ 304 → 238. Real functions as fast as at debffd0 (0.92–0.94, within the spread). The gain is smaller than that of the transformation alone; not profiled, probably the many small sub-blocks of the energy sum.
 

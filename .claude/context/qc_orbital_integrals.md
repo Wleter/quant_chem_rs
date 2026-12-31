@@ -1,4 +1,4 @@
-<!-- synced: b75496b -->
+<!-- synced: 074665e -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
@@ -27,6 +27,8 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - Orbitals with `m` (M15.4, D64): `OrbitalSet`s of a solution are real, but have the irreps with `m` (`axial_irrep`), so rotations are per label and σ and δ don't mix. `BlockSource::arranged` converts them: irreps of real
   functions, or `±m`, where both orbitals of a pair get the coefficients of the x function (`√2 Re ψ`). It panics if a pair is incomplete or its energies differ by more than 1e-6 Eₕ. Never pass sets that are not arranged to blocks.
   One-electron matrices as `Cᵀ F C` are then right within an irrep only; between `m` and `−m` they are not zero.
+- `OrbitalSet::form` (M15.10c): `Axial` for solutions `with_axial_orbitals`, whose `−m` columns are in the places of the sines; irreps alone can't tell `πy` from `π−`. `arranged` moves them to the cosines (`over_cosines`, by
+  `U⁻¹` and `U` of the integrals' basis) and gives form `Real`; pairs may differ or be incomplete. Plain integrals and those over real functions panic. The frozen core needs no change: its projector is the same matrix in both forms.
 - Tensors over such orbitals are `(pq|r̄s̄)`, columns with inverse spaces. `BlockHalfTransformed` doesn't need the conjugates in the sets (D68, sets lacking some). If the sets have them with exactly equal coefficients
   (`is_self_conjugate`), `±M` is stored once in the first half, and in the second half `−M` is copied from `M`. Mixed cases (only bra or only ket) work too.
   `OrbitalSet::conjugated` gives the set of the conjugates, sorted by irrep: same coefficients, inverse irreps (M15.8).

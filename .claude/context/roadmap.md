@@ -201,7 +201,8 @@ Current milestone (author), before M12.
      - **Increments:**
        a. [x] J/K for such densities, `BlockJk` and `FactorizedBlockJk` (`for_axial_densities`, `DensityForm::Axial`). (done: 5a41e70)
        b. [x] UHF and ROHF, labels `π+`, `π−`, input, output, scans. With `correlation` or a stability analysis still an input error. (done: 96009b7)
-       Left: c. MP2 (second class of exchange integrals), frozen core; d. CCSD (equations are general since 8 and 9), reference values.
+       c. [x] MP2 of all references, frozen core. No second class of exchange integrals needed (`qc_mp2.md`). (done: 074665e)
+       Left: d. CCSD (equations are general since 8 and 9), reference values.
      - **Left out at first:** stability analysis (an error with this option), RHF with an occupied `+m` without `−m` (¹Δ).
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
