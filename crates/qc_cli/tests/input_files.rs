@@ -43,6 +43,8 @@ struct ReferencePoint {
     interaction_energy: Option<f64>,
     /// The part of the correlation energies in it.
     interaction_correlation_energy: Option<f64>,
+    /// The part of the correction (T) in it.
+    interaction_triples_energy: Option<f64>,
     /// T₁ diagnostic of CCSD.
     t1_diagnostic: Option<f64>,
 }
@@ -65,6 +67,7 @@ struct Surface {
     triples_energy: Option<Value>,
     interaction_energy: Option<Value>,
     interaction_correlation_energy: Option<Value>,
+    interaction_triples_energy: Option<Value>,
     t1_diagnostic: Option<Value>,
     dipole: Option<Dipole>,
 }
@@ -108,6 +111,7 @@ impl Surface {
             (&self.triples_energy, point.triples_energy),
             (&self.interaction_energy, point.interaction_energy),
             (&self.interaction_correlation_energy, point.interaction_correlation_energy),
+            (&self.interaction_triples_energy, point.interaction_triples_energy),
         ] {
             assert_eq!(computed.is_some(), expected.is_some());
             if let (Some(computed), Some(expected)) = (computed, expected) {
@@ -268,6 +272,57 @@ fn test_he2_extrapolated_vs_pyscf() {
 #[test]
 fn test_he2_ccsd_t_vs_pyscf() {
     compare_scan_with_pyscf("he2_ccsd_t", DipoleSign::Definite);
+}
+
+/// The correction (T) is extrapolated like the correlation energy, in scans and single outputs.
+#[test]
+fn test_extrapolated_triples() {
+    let root = repository_root();
+    let directory = empty_directory("input_files_extrapolated_triples");
+    let path = |name: &str| directory.join(name).to_str().unwrap().to_owned();
+    let input = fs::read_to_string(root.join("test_inputs/he2_ccsd_t.json5"))
+        .unwrap()
+        .replace("../basis_files", root.join("basis_files").to_str().unwrap());
+    fs::write(path("avtz.json5"), &input).unwrap();
+    fs::write(path("avqz.json5"), input.replace("aug-cc-pvtz", "aug-cc-pvqz")).unwrap();
+    let (smaller, larger) = (path("avtz"), path("avqz"));
+    let first_points = [&smaller, &larger].map(|scan| format!("{scan}/points/0001.json"));
+    let numbers = ["--cardinal-numbers", "3", "4", "-o"];
+    for arguments in [
+        &["run", &path("avtz.json5"), "-o", &smaller][..],
+        &["run", &path("avqz.json5"), "-o", &larger],
+        &["collect", &smaller],
+        &["collect", &larger],
+        &[&["extrapolate", &smaller, &larger], &numbers[..], &[&path("limit")]].concat(),
+        &[
+            &["extrapolate", &first_points[0], &first_points[1]],
+            &numbers[..],
+            &[&path("limit.json")],
+        ]
+        .concat(),
+    ] {
+        let process = qc_cli(&root, arguments);
+        assert_eq!(process.status.code(), Some(0), "{arguments:?}: {}", stderr(&process));
+    }
+    let [smaller, larger, limit] =
+        ["avtz", "avqz", "limit"].map(|name| read_json::<Surface>(&directory.join(name).join("surface.json")));
+    let single: Value = read_json(&directory.join("limit.json"));
+    type Quantity = fn(&Surface) -> &Option<Value>;
+    let quantities: [(Quantity, &Value); 2] = [
+        (|surface| &surface.triples_energy, &single["triples"]),
+        (
+            |surface| &surface.interaction_triples_energy,
+            &single["interaction_energy"]["triples"],
+        ),
+    ];
+    for (quantity, of_first_point) in quantities {
+        let [smaller, larger, limit] = [&smaller, &larger, &limit].map(|surface| quantity(surface).as_ref().unwrap());
+        for point in 0..2 {
+            let [smaller, larger, limit] = [smaller, larger, limit].map(|array| array[point].as_f64().unwrap());
+            assert_approx_eq!(limit, (64.0 * larger - 27.0 * smaller) / 37.0, 1e-12);
+        }
+        assert_eq!(of_first_point, &limit[0]);
+    }
 }
 
 #[test]

@@ -94,7 +94,7 @@ pub(crate) struct Surface {
     #[schemars(with = "Vec<Value>")]
     correlation_energy: Option<Value>,
     /// The part of the correction (T) of CCSD(T) in `correlation_energy`, as an array like
-    /// `energy`; absent if no point has one, and for extrapolated energies.
+    /// `energy`; absent if no point has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
     triples_energy: Option<Value>,
@@ -108,6 +108,11 @@ pub(crate) struct Surface {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
     interaction_correlation_energy: Option<Value>,
+    /// The part of the correction (T) of CCSD(T) in `interaction_correlation_energy`, as an array
+    /// like `energy`; absent if no point has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<Value>")]
+    interaction_triples_energy: Option<Value>,
     /// The T₁ diagnostics of CCSD, as an array like `energy`; absent if no point has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Vec<Value>")]
@@ -194,6 +199,8 @@ pub(crate) struct PointResult {
     pub(crate) triples_energy: Option<f64>,
     pub(crate) interaction_energy: Option<f64>,
     pub(crate) interaction_correlation_energy: Option<f64>,
+    /// The part of the correction (T) in `interaction_correlation_energy`.
+    pub(crate) interaction_triples_energy: Option<f64>,
     pub(crate) t1_diagnostic: Option<f64>,
     pub(crate) dipole: Option<[f64; 3]>,
     pub(crate) n_iterations: Option<usize>,
@@ -300,7 +307,8 @@ fn read_result(directory: &ScanDirectory, index: usize) -> anyhow::Result<PointR
         correlation_energy: output.energy.and_then(|energy| energy.correlation),
         triples_energy: output.correlation.as_ref().and_then(|correlation| correlation.triples),
         interaction_energy: interaction.as_ref().map(|energy| energy.total),
-        interaction_correlation_energy: interaction.and_then(|energy| energy.correlation),
+        interaction_correlation_energy: interaction.as_ref().and_then(|energy| energy.correlation),
+        interaction_triples_energy: interaction.and_then(|energy| energy.triples),
         t1_diagnostic: output.correlation.and_then(|correlation| correlation.t1_diagnostic),
         dipole: output.dipole,
         n_iterations: output.convergence.map(|convergence| convergence.n_iterations),
@@ -331,6 +339,7 @@ impl PointResult {
             triples_energy: None,
             interaction_energy: None,
             interaction_correlation_energy: None,
+            interaction_triples_energy: None,
             t1_diagnostic: None,
             dipole: None,
             n_iterations: None,
@@ -405,6 +414,7 @@ fn surface(grid: &Grid, results: &[PointResult], columns: Option<usize>) -> Opti
         triples_energy: optional(|result| result.triples_energy),
         interaction_energy: optional(|result| result.interaction_energy),
         interaction_correlation_energy: optional(|result| result.interaction_correlation_energy),
+        interaction_triples_energy: optional(|result| result.interaction_triples_energy),
         t1_diagnostic: optional(|result| result.t1_diagnostic),
         dipole: has_dipoles(results).then(|| DipoleSurface {
             unit: DIPOLE_UNIT.to_owned(),
@@ -490,7 +500,7 @@ impl Surface {
 
 /// Returns the table with one row per point: number, status, variables, weights, energy, iterations
 /// and, if any point has them, the correlation energy, the part of the correction (T) in it, the
-/// interaction energy with its part of the correlation energies, the T₁ diagnostic and the dipole
+/// interaction energy with its parts of both, the T₁ diagnostic and the dipole
 /// moment.
 fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
     let variables = grid.variables();
@@ -512,6 +522,9 @@ fn flat_csv(grid: &Grid, results: &[PointResult]) -> String {
         ("interaction energy", Some(ENERGY_UNIT), |result| result.interaction_energy),
         ("interaction correlation energy", Some(ENERGY_UNIT), |result| {
             result.interaction_correlation_energy
+        }),
+        ("interaction triples energy", Some(ENERGY_UNIT), |result| {
+            result.interaction_triples_energy
         }),
         ("T1 diagnostic", None, |result| result.t1_diagnostic),
     ];
@@ -613,6 +626,7 @@ mod tests {
                 triples_energy: None,
                 interaction_energy: None,
                 interaction_correlation_energy: None,
+                interaction_triples_energy: None,
                 t1_diagnostic: None,
                 dipole: None,
                 n_iterations: Some(7),
@@ -712,12 +726,13 @@ mod tests {
 
     #[test]
     fn test_interaction_energies() {
-        // An eighth and 1/64 of the energy; point 4 has no result.
+        // An eighth, 1/64 and 1/512 of the energy; point 4 has no result.
         let grid = three_variables();
         let mut results = results(&grid, 3);
         for result in &mut results {
             result.interaction_energy = result.energy.map(|energy| energy / 8.0);
             result.interaction_correlation_energy = result.energy.map(|energy| energy / 64.0);
+            result.interaction_triples_energy = result.energy.map(|energy| energy / 512.0);
         }
         let surface = surface(&grid, &results, Some(0)).unwrap();
         assert_eq!(
@@ -733,16 +748,20 @@ mod tests {
             surface["interaction_correlation_energy"],
             json!([[[-0.03125, null, -0.09375], [-0.015625, -0.046875, -0.078125]]])
         );
+        assert_eq!(
+            surface["interaction_triples_energy"],
+            json!([[[-0.00390625, null, -0.01171875], [-0.001953125, -0.005859375, -0.009765625]]])
+        );
 
         let flat = flat_csv(&grid, &results);
         let lines: Vec<&str> = flat.lines().collect();
         assert_eq!(
             lines[0],
             "point,status,theta [deg],x,R [bohr],energy [Hartree],iterations,interaction energy [Hartree],\
-             interaction correlation energy [Hartree]"
+             interaction correlation energy [Hartree],interaction triples energy [Hartree]"
         );
-        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,-0.375,-0.046875");
-        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,,");
+        assert_eq!(lines[3], "3,converged,45,0.5,4,-3,7,-0.375,-0.046875,-0.005859375");
+        assert_eq!(lines[4], "4,failed,45,0.5,3,,7,,,");
     }
 
     #[test]

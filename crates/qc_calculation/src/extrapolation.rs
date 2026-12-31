@@ -63,6 +63,11 @@ pub struct ExtrapolationOutput {
     pub extrapolated_from: [ExtrapolatedBasis; 2],
     /// The extrapolated energy.
     pub energy: Energies,
+    /// The part of the correction (T) in the extrapolated correlation energy; absent if the method
+    /// is not CCSD(T).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub triples: Option<f64>,
     /// The extrapolated interaction energy; absent if the calculations have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "InteractionEnergy")]
@@ -140,6 +145,7 @@ impl Extrapolation {
             total,
             hartree_fock,
             correlation,
+            triples: _,
         } = self.parts(energies.map(|energy| (energy.total, energy.hartree_fock, energy.correlation)));
         Energies {
             total,
@@ -151,11 +157,24 @@ impl Extrapolation {
 
     /// Returns the extrapolated interaction energy.
     pub fn interaction_energy(&self, energies: [&InteractionEnergy; 2]) -> InteractionEnergy {
-        self.parts(energies.map(|energy| (energy.total, energy.hartree_fock, energy.correlation)))
+        InteractionEnergy {
+            triples: self.triples(energies.map(|energy| energy.triples)),
+            ..self.parts(energies.map(|energy| (energy.total, energy.hartree_fock, energy.correlation)))
+        }
+    }
+
+    /// Returns the extrapolated part of the correction (T) in a correlation energy, or `None` if
+    /// one is missing.
+    ///
+    /// It is extrapolated like the correlation energy, so that the difference of both is the
+    /// extrapolated energy of CCSD.
+    pub fn triples(&self, energies: [Option<f64>; 2]) -> Option<f64> {
+        let [smaller, larger] = energies;
+        Some(self.correlation_limit([smaller?, larger?]))
     }
 
     /// Extrapolates the parts of energies, given as total, Hartree–Fock and correlation energy. The
-    /// last two are absent if the total energy is that of Hartree–Fock.
+    /// last two are absent if the total energy is that of Hartree–Fock. `triples` is left out.
     fn parts(&self, energies: [(f64, Option<f64>, Option<f64>); 2]) -> InteractionEnergy {
         let hartree_fock = self.hartree_fock_limit(energies.map(|(total, hartree_fock, _)| hartree_fock.unwrap_or(total)));
         let [(.., smaller), (.., larger)] = energies;
@@ -166,6 +185,7 @@ impl Extrapolation {
             total: hartree_fock + correlation.unwrap_or(0.0),
             hartree_fock: correlation.map(|_| hartree_fock),
             correlation,
+            triples: None,
         }
     }
 
@@ -236,6 +256,19 @@ mod tests {
         // (64 E₄ − 27 E₃) / 37
         let limit = extrapolation([3, 4]).correlation_limit([-0.037, -0.074]);
         assert_approx_eq!(abs => limit, -0.101, 1e-15);
+
+        let energy = |correlation, triples| InteractionEnergy {
+            total: 1.0 + correlation,
+            hartree_fock: Some(1.0),
+            correlation: Some(correlation),
+            triples,
+        };
+        let limit =
+            |smaller, larger| extrapolation([3, 4]).interaction_energy([&energy(-0.37, smaller), &energy(-0.74, larger)]);
+        let with_triples = limit(Some(-0.037), Some(-0.074));
+        assert_approx_eq!(abs => with_triples.triples.unwrap(), -0.101, 1e-15);
+        assert_approx_eq!(abs => with_triples.correlation.unwrap(), -1.01, 1e-14);
+        assert_eq!(limit(None, None).triples, None);
     }
 
     #[test]
@@ -244,6 +277,7 @@ mod tests {
             total,
             hartree_fock: None,
             correlation: None,
+            triples: None,
         };
         let extrapolation = extrapolation([3, 4]);
         let limit = extrapolation.interaction_energy([&energy(2e-5), &energy(1e-5)]);

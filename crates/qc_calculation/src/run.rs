@@ -220,7 +220,7 @@ impl ResolvedInput {
         let solution = match result {
             Ok(solution) => {
                 if let (Some(interaction), Some(energy)) = (&mut output.interaction, &output.energy) {
-                    interaction.add_energy(energy);
+                    interaction.add_energy(energy, output.correlation.as_ref());
                 }
                 Some(Solution { fragments, ..solution })
             }

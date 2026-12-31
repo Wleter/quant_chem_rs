@@ -9,6 +9,7 @@ use super::tests::InteractionReference;
 pub(super) const HE2_MP2: InteractionReference = InteractionReference {
     hartree_fock: 2.6498374806394054e-05,
     correlation: -5.1095180892135605e-06,
+    triples: None,
     fragments: [-2.8810017877129757, -2.881001787712972],
 };
 
@@ -16,6 +17,7 @@ pub(super) const HE2_MP2: InteractionReference = InteractionReference {
 pub(super) const HE2_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 2.649837480817041e-05,
     correlation: -4.406421514238645e-06,
+    triples: None,
     fragments: [-2.887608239703599, -2.887608239703611],
 };
 
@@ -23,6 +25,7 @@ pub(super) const HE2_CCSD: InteractionReference = InteractionReference {
 pub(super) const HE2_CCSD_T: InteractionReference = InteractionReference {
     hartree_fock: 2.6498374804617697e-05,
     correlation: -4.482751635573323e-06,
+    triples: Some(-7.633010541727656e-08),
     fragments: [-2.8876082397036167, -2.8876082397035887],
 };
 
@@ -30,6 +33,7 @@ pub(super) const HE2_CCSD_T: InteractionReference = InteractionReference {
 pub(super) const HE_H2_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 7.235415896200692e-05,
     correlation: -1.5301971084541455e-05,
+    triples: None,
     fragments: [-2.88763793172763, -1.1634002921432356],
 };
 
@@ -37,13 +41,23 @@ pub(super) const HE_H2_CCSD: InteractionReference = InteractionReference {
 pub(super) const HE_H2_CCSD_T: InteractionReference = InteractionReference {
     hartree_fock: 7.235415896333919e-05,
     correlation: -1.588842412277025e-05,
+    triples: Some(-5.864530380423538e-07),
     fragments: [-2.88763793172763, -1.1634002921432351],
+};
+
+/// Linear He3 with 4 bohr between neighbours in cc-pVDZ, an outer atom and He2, RHF and CCSD(T).
+pub(super) const HE3_CCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 0.0012929830637613549,
+    correlation: 6.4062412118565115e-06,
+    triples: Some(-2.480959360025304e-06),
+    fragments: [-2.8876858584141982, -5.774169505752946],
 };
 
 /// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, UHF and CCSD.
 pub(super) const H_H2_UHF_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 0.0020038247707092616,
     correlation: -0.0003637623752224331,
+    triples: None,
     fragments: [-0.4992887719333555, -1.1634273513053077],
 };
 
@@ -51,6 +65,7 @@ pub(super) const H_H2_UHF_CCSD: InteractionReference = InteractionReference {
 pub(super) const H_H2_ROHF_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 0.00205382043530955,
     correlation: -0.0004137167375228984,
+    triples: None,
     fragments: [-0.4992887719333555, -1.1634273513053301],
 };
 
@@ -58,6 +73,7 @@ pub(super) const H_H2_ROHF_CCSD: InteractionReference = InteractionReference {
 pub(super) const LI2_TRIPLET_MP2: InteractionReference = InteractionReference {
     hartree_fock: 0.0014360772663479793,
     correlation: -0.0012977163579089568,
+    triples: None,
     fragments: [-7.444027856499074, -7.444027856499029],
 };
 
@@ -65,6 +81,7 @@ pub(super) const LI2_TRIPLET_MP2: InteractionReference = InteractionReference {
 pub(super) const LI2_SINGLET: InteractionReference = InteractionReference {
     hartree_fock: -0.005973645662946225,
     correlation: 0.0,
+    triples: None,
     fragments: [-7.432681812781593, -7.432681812781608],
 };
 
@@ -72,5 +89,6 @@ pub(super) const LI2_SINGLET: InteractionReference = InteractionReference {
 pub(super) const RBHE_CATION_MP2: InteractionReference = InteractionReference {
     hartree_fock: -0.00012347449707306168,
     correlation: -0.00010637592541946905,
+    triples: None,
     fragments: [-23.707435317906853, -2.8807926963454538],
 };

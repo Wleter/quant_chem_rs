@@ -25,6 +25,7 @@ use crate::{
     CalculationInput,
     CalculationInputError,
     ConvergenceSummary,
+    CorrelationSummary,
     Energies,
     MethodInput,
     OccupationPerSymmetry,
@@ -205,6 +206,10 @@ pub struct InteractionEnergy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub correlation: Option<f64>,
+    /// The part of the correction (T) in `correlation`; absent if the method is not CCSD(T).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub triples: Option<f64>,
 }
 
 /// The calculation of one fragment in the basis functions of the whole molecule.
@@ -224,6 +229,10 @@ pub struct FragmentSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Energies")]
     pub energy: Option<Energies>,
+    /// The correlation energy in detail, if there is one and the calculation converged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "CorrelationSummary")]
+    pub correlation: Option<CorrelationSummary>,
     /// The state of the last SCF iteration, if there was one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ConvergenceSummary")]
@@ -413,6 +422,7 @@ pub(crate) fn run_fragments(
             error: output.error,
             warnings: output.warnings,
             energy: output.energy,
+            correlation: output.correlation,
             convergence: output.convergence,
         });
         match solution {
@@ -436,19 +446,25 @@ impl InteractionSummary {
         })
     }
 
-    /// Adds the interaction energy, with the energy `whole` of the molecule. All fragments must
-    /// have converged.
-    pub(crate) fn add_energy(&mut self, whole: &Energies) {
+    /// Adds the interaction energy, with the energy `whole` of the molecule and the details of its
+    /// `correlation` energy. All fragments must have converged.
+    pub(crate) fn add_energy(&mut self, whole: &Energies, correlation: Option<&CorrelationSummary>) {
         // Each part is missing in all calculations or in none, as they have the same method.
         let difference = |part: fn(&Energies) -> Option<f64>| {
             self.fragments
                 .iter()
                 .try_fold(part(whole)?, |rest, fragment| Some(rest - part(fragment.energy.as_ref()?)?))
         };
+        let triples = correlation.and_then(|whole| {
+            self.fragments.iter().try_fold(whole.triples?, |rest, fragment| {
+                Some(rest - fragment.correlation.as_ref()?.triples?)
+            })
+        });
         self.energy = difference(|energy| Some(energy.total)).map(|total| InteractionEnergy {
             total,
             hartree_fock: difference(|energy| energy.hartree_fock),
             correlation: difference(|energy| energy.correlation),
+            triples,
         });
     }
 }
@@ -470,6 +486,7 @@ mod tests {
         HE2_CCSD,
         HE2_CCSD_T,
         HE2_MP2,
+        HE3_CCSD_T,
         LI2_SINGLET,
         LI2_TRIPLET_MP2,
         RBHE_CATION_MP2,
@@ -495,6 +512,8 @@ mod tests {
     pub(super) struct InteractionReference {
         pub(super) hartree_fock: f64,
         pub(super) correlation: f64,
+        /// The part of the correction (T) in `correlation`, for CCSD(T).
+        pub(super) triples: Option<f64>,
         pub(super) fragments: [f64; 2],
     }
 
@@ -559,12 +578,17 @@ mod tests {
         assert_approx_eq!(abs => hartree_fock, reference.hartree_fock, 1e-9, "{name}, Hartree–Fock");
         assert_approx_eq!(abs => energy.correlation.unwrap_or(0.0), reference.correlation, 1e-9, "{name}, correlation");
         assert_approx_eq!(abs => energy.total, reference.hartree_fock + reference.correlation, 1e-9, "{name}");
+        assert_eq!(energy.triples.is_some(), reference.triples.is_some(), "{name}");
+        if let (Some(triples), Some(expected)) = (energy.triples, reference.triples) {
+            assert_approx_eq!(abs => triples, expected, 1e-10, "{name}, (T)");
+        }
 
         let fragments = &output.interaction.as_ref().unwrap().fragments;
         assert_eq!(fragments.len(), 2, "{name}");
         for (fragment, expected) in fragments.iter().zip(reference.fragments) {
             assert_eq!(fragment.status, Status::Converged, "{name}");
             assert!(fragment.convergence.is_some(), "{name}");
+            assert_eq!(fragment.correlation.is_some(), has_correlation, "{name}");
             assert_approx_eq!(abs => fragment.energy.as_ref().unwrap().total, expected, 1e-9, "{name}, fragment");
         }
     }
@@ -583,6 +607,13 @@ mod tests {
             &HE2_CCSD_T,
         );
         compare("He–H2, CCSD(T)", &with_triples(he_h2), &HE_H2_CCSD_T);
+        // A fragment with more than two electrons has a correction (T) itself.
+        let he3 = [0, 4, 8]
+            .map(|z| format!("{{ element: 'He', position: [0, 0, {z}] }}"))
+            .join(", ");
+        let fragments = "{ atoms: [1], charge: 0, multiplicity: 1 }, { atoms: [2, 3], charge: 0, multiplicity: 1 }";
+        let he3 = with_triples(input(&he3, CC_PVDZ, &format!("{}, {CCSD}, {TIGHT}", interaction(fragments))));
+        compare("He–He2, CCSD(T)", &he3, &HE3_CCSD_T);
     }
 
     #[test]

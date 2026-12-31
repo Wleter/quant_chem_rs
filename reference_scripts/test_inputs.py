@@ -24,7 +24,7 @@ Each file has the points in the order of the scan: the values of the variables (
 total energy in hartree and, where they apply, the Hartree-Fock dipole moment about the origin in e bohr, the
 expectation value of the squared total spin (UHF), the correlation energy, which the total energy includes,
 the part of the correction (T) in it,
-the interaction energy with its part of the correlation energies, and the T₁ diagnostic of CCSD (see `ccsd.py`).
+the interaction energy with its parts of the correlation energies and of (T), and the T₁ diagnostic of CCSD (see `ccsd.py`).
 
 Usage (from the repository root):
     uv run reference_scripts/test_inputs.py
@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pyscf
 from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic
-from interaction import Part, build, energies
+from interaction import Part, build, energies, interaction_energies
 from pyscf import cc, df, mp, scf
 from pyscf.cc import ccsd
 from pyscf.mp.romp2 import ROMP2
@@ -175,7 +175,7 @@ def he2_extrapolated_points() -> list[Point]:
         # For each basis set, the Hartree-Fock and correlation energies of the molecule and its fragments.
         molecule, *fragments = np.array(
             [
-                [energies(f"He2 at R = {r}", build(diatomic("He", r), basis, part), "rhf", "mp2") for part in parts]
+                [energies(f"He2 at R = {r}", build(diatomic("He", r), basis, part), "rhf", "mp2")[:2] for part in parts]
                 for basis in (AUG_CC_PVTZ_H_HE, AUG_CC_PVQZ_H_HE)
             ]
         ).swapaxes(0, 1)
@@ -210,9 +210,11 @@ def he2_ccsd_t_points() -> list[Point]:
         parts = [Part([0, 1]), Part([0]), Part([1])]
         molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
         whole, *fragments = [energies(name, mol, "rhf", "ccsd(t)") for mol in molecules]
-        correlation = whole[1] - sum(energy for _, energy in fragments)
-        entry["interaction_energy"] = whole[0] - sum(energy for energy, _ in fragments) + correlation
-        entry["interaction_correlation_energy"] = correlation
+        interaction = interaction_energies(whole, fragments)
+        entry["interaction_energy"] = interaction.hartree_fock + interaction.correlation
+        entry["interaction_correlation_energy"] = interaction.correlation
+        assert interaction.triples is not None
+        entry["interaction_triples_energy"] = interaction.triples
         entry["t1_diagnostic"] = t1_diagnostic(solver)
         points.append(entry)
     return points
@@ -276,9 +278,9 @@ def he_h2_interaction_points() -> list[Point]:
         parts = [Part([0, 1, 2]), Part([0]), Part([1, 2])]
         molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
         whole, *fragments = [energies(f"He + H2 at {variables}", mol, "rhf", "mp2") for mol in molecules]
-        correlation = whole[1] - sum(energy for _, energy in fragments)
-        entry["interaction_energy"] = whole[0] - sum(energy for energy, _ in fragments) + correlation
-        entry["interaction_correlation_energy"] = correlation
+        interaction = interaction_energies(whole, fragments)
+        entry["interaction_energy"] = interaction.hartree_fock + interaction.correlation
+        entry["interaction_correlation_energy"] = interaction.correlation
     return points
 
 

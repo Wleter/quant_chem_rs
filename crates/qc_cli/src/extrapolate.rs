@@ -106,6 +106,7 @@ fn extrapolate_outputs(paths: [&Path; 2], options: &ExtrapolateOptions) -> anyho
         energy_unit: unit.clone(),
         extrapolated_from: extrapolation.basis_sets().clone(),
         energy,
+        triples: triples(&extrapolation, [first, second]),
         interaction_energy,
     })?;
     info!("output written to `{}`", options.output.display());
@@ -147,10 +148,13 @@ fn extrapolate_scans(paths: [&Path; 2], options: &ExtrapolateOptions) -> anyhow:
 /// the status of the first output that lacks one.
 fn point_result(extrapolation: &Extrapolation, outputs: [Option<&CalculationOutput>; 2]) -> PointResult {
     let extrapolated = match outputs {
-        [Some(smaller), Some(larger)] => limits(extrapolation, [smaller, larger]),
+        [Some(smaller), Some(larger)] => {
+            let outputs = [smaller, larger];
+            limits(extrapolation, outputs).map(|limits| (limits, triples(extrapolation, outputs)))
+        }
         _ => None,
     };
-    let Some((energy, interaction)) = extrapolated else {
+    let Some(((energy, interaction), triples_energy)) = extrapolated else {
         let status = outputs
             .map(PointStatus::of)
             .into_iter()
@@ -160,8 +164,10 @@ fn point_result(extrapolation: &Extrapolation, outputs: [Option<&CalculationOutp
     PointResult {
         energy: Some(energy.total),
         correlation_energy: energy.correlation,
+        triples_energy,
         interaction_energy: interaction.as_ref().map(|energy| energy.total),
-        interaction_correlation_energy: interaction.and_then(|energy| energy.correlation),
+        interaction_correlation_energy: interaction.as_ref().and_then(|energy| energy.correlation),
+        interaction_triples_energy: interaction.and_then(|energy| energy.triples),
         ..PointResult::without_values(PointStatus::Converged)
     }
 }
@@ -180,6 +186,12 @@ fn limits(
         (Some(_), None) | (None, Some(_)) => return None,
     };
     Some((energies, interaction))
+}
+
+/// Returns the extrapolated part of the correction (T) in the correlation energy of a molecule, or
+/// `None` without one.
+fn triples(extrapolation: &Extrapolation, outputs: [&CalculationOutput; 2]) -> Option<f64> {
+    extrapolation.triples(outputs.map(|output| output.correlation.as_ref()?.triples))
 }
 
 fn extrapolation(
