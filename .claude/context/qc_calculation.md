@@ -1,4 +1,4 @@
-<!-- synced: eb996ac -->
+<!-- synced: b9a1d74 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -43,7 +43,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
 - CCSD (M11.5): `convergence` and `diis_history` of `correlation` are `Option`, filled in only for `"ccsd"` and an error with `"mp2"`, so MP2 inputs stay as recorded. `difference` ignores `diis_history` and `max_iterations`.
   `CorrelationSummary` has only the entries of its method; the energy itself is only in `energy.correlation`. `variant` for ROHF only (D41, D54): in the input an error elsewhere, filled in as `"rohf_uccsd"`; missing in inputs recorded before M11.15, which `has_same_result` takes as that default, so old scans continue. Unconverged CCSD: status `not_converged`, no energy, `convergence` is that of the converged SCF, the `error` says which iterations.
-- CCSD(T) (M12.3): `method: "ccsd(t)"` takes the entries of `"ccsd"` except `variant`; `TriplesWithoutRhf` for `uhf` and `rohf`. The part (T) is only in `correlation.triples`: not in `InteractionEnergy`, the summaries of fragments or the tables of `collect` (left to the author).
+- CCSD(T) (M12.3): `method: "ccsd(t)"` takes the entries of `"ccsd"` except `variant`; `TriplesWithoutRhf` for `uhf` and `rohf`. The part (T) is only in `correlation.triples`: not in `InteractionEnergy` or the summaries of fragments (left to the author); `collect` has it for the total energy.
 - The frozen core is computed before the integrals, so that its errors come early and its memory is free again; elements are checked in `resolve`.
 - Charges are computed before any result is written, since their `EigenError` makes the output `failed` (no energy).
 - `Units` has `serde(default)`, so that outputs written before an entry was added can still be read (old scans).

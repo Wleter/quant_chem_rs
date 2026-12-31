@@ -1,4 +1,4 @@
-<!-- synced: eb996ac -->
+<!-- synced: b9a1d74 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -18,7 +18,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   density before output), `read_density`. File systems without locks: a warning, no claims.
 - `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
   `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
-  `points.csv`, absent if no point has one, the same for `correlation_energy`, `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has the interaction energies if there are any, otherwise the total ones (author, 2026-12-31). Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  `points.csv`, absent if no point has one, the same for `correlation_energy`, `triples_energy` (not extrapolated), `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has the interaction energies if there are any, otherwise the total ones (author, 2026-12-31). Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `extrapolate` — two output files → one file (`ExtrapolationOutput`, `extrapolation.schema.json`), or two scan directories → the tables of `collect` (`collect::write_tables`), with
   `extrapolated_from` in `surface.json`. `--output` is required and never one of the calculations, so tables of a single basis set are not replaced. A point without an energy in either scan is a gap with that status;
@@ -57,6 +57,8 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - `he2_avtz`, `he2_avqz`: MP2 interaction energies, extrapolated vs. PySCF with the equations solved numerically (`he2_extrapolated.json`, 1e-9). CCSD example `he2_interaction` + `_avqz`: 6.416 − 12.326 = −5.910 cm⁻¹, as the probe in D79.
   Curve `example_analysis/he2.py` (CCSD, T / Q / limit): minimum 5.808 / 5.756 / 5.716 bohr, 5.22 / 5.66 / 6.02 cm⁻¹ deep; nearly all of the change is correlation.
 - `he2_ccsd_t`: He2 aug-cc-pVTZ with the CCSD(T) interaction energy at 5.6 and 8 bohr vs. PySCF (1e-9). Example scans `he2_scan_*_ccsd_t`: T 2 s, Q 16 s; results in M12 of `roadmap_done.md`.
+- Example `he_h2_ccsd_t` (156 points, 72 s of computing; `he_h2_ccsd` 68 s), aug-cc-pVTZ without counterpoise, lowest point HF / MP2 / CCSD / CCSD(T): −0.33 / −9.52 / −10.65 / −12.33 cm⁻¹. CCSD from the (T) scan equals a CCSD scan within 6e-10 Eₕ;
+  scans from before the symmetry blocks (2026-12-28) differ by 4e-7, from Cholesky vectors without symmetry.
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
 - `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested

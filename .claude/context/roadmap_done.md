@@ -290,7 +290,8 @@ All planned increments done 2026-12-31. The correction (T) on top of `rhf_ccsd` 
 Method and storage: module `triples` in `qc_coupled_cluster.md`. The paper of Rendell, Lee and Komornicki (<https://doi.org/10.1016/0009-2614(91)87003-T>) was not read, the formula was checked by the probe.
 1. [x] Energy in the library. (done: 470b108)
 2. [x] Speed: `W` directly from factors stored for it, one `ijk` at a time, no batches. (done: 5fd265a)
-3. [x] Input, output, scans, He2 example. (done: hash in the status table of `roadmap.md`)
+3. [x] Input, output, scans, He2 example. (done: eb996ac)
+4. [x] `triples_energy` in the tables of `collect` (author, 2026-12-31), CCSD(T) in `he_h2.py`. (done: hash in the status table of `roadmap.md`)
 - **Prepared for threads (D83):** the energy is a sum over independent tasks, a loop over them now, a parallel map later, with no other change:
   - Everything shared is computed before the loop and only read in it: integrals, amplitudes, orbital energies, reordered copies. Nothing is filled lazily, no `Cell` or `RefCell`.
   - The list of tasks (`i ≥ j ≥ k`) is made first. One function computes one task and only reads what is shared; scratch is made once per worker and passed to it.
