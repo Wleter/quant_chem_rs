@@ -100,6 +100,7 @@ changes are noted as `Deviation: <what and why>`.
 | D68 | Π states with `m = ±1` | M15.8, M15.10 | decided: different orbitals for `+m` and `−m`, open-shell MP2 and CCSD general, at no cost for equal ones (2026-12-30); input: D69–D71 |
 | D69–D71 | Input for `m = ±1`, default, occupations | M15.10b | decided: `symmetry: "angular_momentum"`; `"detect"` stays an error for a half-filled pair and names both options; `"pi+"`, `"pi-"` in `scf.occupation` (2026-12-31) |
 | D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
+| D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | open, explained in M13 below (2026-12-31) |
 
 | Milestone | Status |
 |-----------|--------|
@@ -141,7 +142,24 @@ Increment size: about 400 changed lines of non-test code as a guide (see the ski
 Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all) − Σ E(fragment, with the other atoms as ghosts)` at the same geometry (Boys–Bernardi), without the energy for deforming the fragments.
 1. [x] Interaction energies of single geometries: input, checks, run, output, common symmetry with Cholesky (D75). (done: 3c17ad4)
 2. [x] Scans: each fragment starts from its own density at the previous point, saved for continued scans; `collect` with the columns; RbHe⁺ example without the separate ghost scans. (done: a9ee4d9)
-3. [ ] Complete-basis-set extrapolation (two-point `X^-3` for the correlation energy), own design. Verification: He2 or Ar2 interaction energies vs. literature.
+3. [ ] Complete-basis-set extrapolation. Design proposed 2026-12-31, D77–D80 open; nothing implemented.
+
+Design of increment 3. The correlation energy converges as `X⁻³` with the cardinal number `X` of a basis set (cc-pVXZ: D 2, T 3, Q 4): `E∞ = (Y³E_Y − X³E_X)/(Y³ − X³)` (<https://doi.org/10.1063/1.473863>).
+It is linear, so extrapolating interaction energies or total ones gives the same.
+Probe (PySCF, counterpoise, aug-cc-pVXZ, cm⁻¹): interaction energy of Hartree–Fock / CCSD correlation.
+
+| | D | T | Q | 5 | DT | TQ | Q5 |
+|---|---|---|---|---|---|---|---|
+| He2, 5.6 bohr, HF | 6.650 | 6.373 | 6.408 | 6.415 | | | |
+| He2, correlation | −8.954 | −11.256 | −11.875 | −12.238 | −12.226 | −12.327 | −12.620 |
+| He–H2 T-shaped, 6.5 bohr, HF | 8.105 | 8.212 | 8.227 | – | | | |
+| He–H2, correlation | −14.308 | −15.991 | −16.495 | – | −16.700 | −16.863 | |
+
+- **D77 Where** — open. A (recommended): a command `qc_cli extrapolate <smaller> <larger>` that combines finished results (outputs or scan directories). B: several basis sets in one input, all run together.
+- **D78 Correlation energy** — open. A (recommended): two points, `X⁻³`. B: exponent as an option. C: fit through three points.
+- **D79 Hartree–Fock energy** — open. A (recommended): that of the larger basis set. B: two points with `exp(−1.63 X)` (formula from memory, to be checked in the literature): He2 TQ 6.416, a change of 0.008 cm⁻¹.
+- **D80 Cardinal numbers** — open. A (recommended): given explicitly. B: read from the name of the basis set.
+- Needs aug-cc-pVDZ and aug-cc-pVQZ for H and He in `basis_files/`. Verification: PySCF per basis set and the formula by hand; the literature needs (T) (M12): −1.01 cm⁻¹ for He2 in aug-cc-pV5Z.
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.

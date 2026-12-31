@@ -1,4 +1,4 @@
-<!-- synced: a9ee4d9 -->
+<!-- synced: 977cc07 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -18,7 +18,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   density before output), `read_density`. File systems without locks: a warning, no claims.
 - `collect` — reads `grid.json` and `points/`, writes `surface.json` (`Surface`, schema `surface.schema.json`),
   `surface.csv` (energies only), `points.csv`. Dipole components in `surface.json` (`dipole.{x,y,z}`, like `energy`) and
-  `points.csv`, absent if no point has one, the same for `correlation_energy`, `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has total energies also with an interaction. Axes ascending, order of the grid with the column variable last. Angles in degrees,
+  `points.csv`, absent if no point has one, the same for `correlation_energy`, `interaction_energy`, `interaction_correlation_energy` and `t1_diagnostic`. `surface.csv` has the interaction energies if there are any, otherwise the total ones (author, 2026-12-31). Axes ascending, order of the grid with the column variable last. Angles in degrees,
   with the fewest digits that give the same radians. Exit status 0 also with gaps (warnings).
 - `selection` — `PointSelection`, `-i 1-5,8`.
 - `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
