@@ -284,3 +284,30 @@ All planned increments done 2026-12-31, 11 and 12 added that day.
   13. [x] Imaginary rotations (`RotationKind`), for real orbitals of every symmetry and for orbitals with `m` where `M = 0`; checked always, never followed. (done: hash in the status table of `roadmap.md`)
      Finds that πx of O2⁺ (ROHF) is unstable (−1.0 mEₕ). Chosen by Claude, for review: no input entry to switch it off, one more warning, `kind` in the output. Left out: SCF with complex orbitals beyond `m`, so following them.
 - **Left out:** RHF with an occupied `+m` without `−m` (¹Δ). D67 (`±M` once for tensors over orbitals), postponed until memory is an issue (author, 2026-12-31).
+
+### M12 CCSD(T) — agreed 2026-12-31, D81–D84
+All planned increments done 2026-12-31. The correction (T) on top of `rhf_ccsd` in single points, scans, interaction energies and `extrapolate`; frozen core, all storages, parities and `m`. Left out: UHF and ROHF (an error that says so; F17), gradients, threads (D83).
+Method and storage: module `triples` in `qc_coupled_cluster.md`. The paper of Rendell, Lee and Komornicki (<https://doi.org/10.1016/0009-2614(91)87003-T>) was not read, the formula was checked by the probe.
+1. [x] Energy in the library. (done: 470b108)
+2. [x] Speed: `W` directly from factors stored for it, one `ijk` at a time, no batches. (done: 5fd265a)
+3. [x] Input, output, scans, He2 example. (done: hash in the status table of `roadmap.md`)
+- **Prepared for threads (D83):** the energy is a sum over independent tasks, a loop over them now, a parallel map later, with no other change:
+  - Everything shared is computed before the loop and only read in it: integrals, amplitudes, orbital energies, reordered copies. Nothing is filled lazily, no `Cell` or `RefCell`.
+  - The list of tasks (`i ≥ j ≥ k`) is made first. One function computes one task and only reads what is shared; scratch is made once per worker and passed to it.
+  - The energies are kept per task and added in the order of the list, so the result is bitwise the same for any number of threads.
+  - Already suitable (checked 2026-12-31): `MemoryBudget` is atomic and shared, `BlockTensor` is plain data, products in `qc_matrix` are always serial inside.
+  - Limit: with 2 occupied orbitals there are only two triples (`110`, `100`), so He2 and He–H2 gain at most a factor of 2 from this. There the points of a scan are the better level (D15), or later a division of `a` too.
+- **He2, 5.6 bohr, counterpoise, cm⁻¹** (2026-12-31), CCSD(T) in T / Q / 5 / limit from Q and 5: −5.770 / −6.434 / −6.831 / −7.252; the part (T) −0.887 / −0.967 / −1.007, as the −1.01 noted in M13 (its source was not recorded).
+  Literature, limit (van Mourik and Dunning, <https://doi.org/10.1063/1.479839>, abstract): well 10.68 ± 0.02 K = 7.42 with CCSD(T), 11.00 K = 7.65 exact; its CCSDT − CCSD of 1.74 K gives (T) = 1.44 K = 1.00.
+  Curve, limit from T and Q: minimum 5.647 bohr, 6.96 cm⁻¹ deep (CCSD 5.716, 6.02); T 5.746, 5.95; Q 5.690, 6.51. aug-cc-pV5Z single point with both atoms: 7.4 s.
+
+Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The formula above in numpy agrees with PySCF to 4e-13 Eₕ (H2O, N2, He2, 2 H2O). Error of (T) at our default CCSD thresholds: at most 3.4e-10 Eₕ, so D42 stays.
+
+| System | o, V | (T), Eₕ | PySCF CCSD, 1e-10 | PySCF (T) |
+|---|---|---|---|---|
+| H2O cc-pVDZ | 5, 19 | −0.003061 | 0.39 s | 13 ms |
+| 2 H2O cc-pVDZ | 10, 38 | −0.006285 | 3.0 s | 0.44 s |
+| N2 cc-pVDZ | 7, 21 | −0.011865 | 0.67 s | 31 ms |
+| N2 aug-cc-pVTZ | 7, 85 | −0.019488 | 27 s | 4.2 s |
+| He2 aug-cc-pVTZ, 5.6 bohr | 2, 44 | −0.0000040 | 0.57 s | 39 ms |
+| He–H2 aug-cc-pVTZ | 2, 67 | −0.0000080 | 2.4 s | 0.14 s |

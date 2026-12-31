@@ -1,9 +1,9 @@
-<!-- synced: 5fd265a -->
+<!-- synced: eb996ac -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1–M8, M10, M11 (CCSD), M14 and M15 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2 or CCSD, single points and scans through
+built from single-point energies. M1–M8, M10, M11 (CCSD), M12 (closed-shell CCSD(T)), M14 and M15 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2, CCSD or (RHF) CCSD(T), single points and scans through
 `qc_cli`, with stability analysis, dipole moment and charges. Principles, decisions, features and
 milestones are in `roadmap.md`.
 
@@ -32,7 +32,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | `qc_scf` | The SCF procedure independent of the Hamiltonian: `ScfSystem`, `Orbitals`, `Density`, guesses, settings |
 | `qc_hartree_fock` | Hartree–Fock methods: `rhf`, `uhf`, `rohf`, stability analysis, spherical free atoms (`free_atom`) |
 | `qc_mp2` | MP2 correlation energies of RHF and UHF solutions: `rhf_mp2`, `uhf_mp2` |
-| `qc_coupled_cluster` | CCSD correlation energies: RHF and ROHF-RCCSD over spatial orbitals, UHF and ROHF-UCCSD with spin-blocked tensors: `rhf_ccsd`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` |
+| `qc_coupled_cluster` | CCSD correlation energies: RHF and ROHF-RCCSD over spatial orbitals, UHF and ROHF-UCCSD with spin-blocked tensors: `rhf_ccsd`, `rhf_ccsd_t`, `uhf_ccsd`, `rohf_ccsd`, `rohf_rccsd` |
 | `qc_properties` | Properties from a density: dipole moment, Mulliken and Löwdin charges |
 | `qc_cli` | The command line program: `run`, `collect`, `extrapolate`, `check`, `schema` |
 | `qc_scan` | Which geometries a potential energy scan computes: grids of named variables and coordinates (diatomic, Jacobi, formulas, geometry lists) |
@@ -156,7 +156,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Coupled cluster (D16, 2026-12-26): spin-orbital first, then closed-shell spin-adapted, then open-shell.
 - CCSD (author, 2026-12-27, D39–D43): `⟨pq‖rs⟩ = (pr|qs) − (ps|qr)` inside the CC crate only; tensors in spin blocks αα, αβ, ββ; `method: "ccsd"` for RHF, UHF and ROHF
   (separate α and β amplitudes); defaults amplitudes 1e-7, energy 1e-9 Eₕ, 100 iterations, DIIS history 8; T₁ diagnostic always in the output, for UHF `√(Σ t²/(2N))` over spin orbitals, for ROHF Psi4's formula without the spin polarisation of closed shells (D44) (2026-12-28).
-- CCSD(T) (author, 2026-12-31, D81–D84, milestone M12, in the library, not yet in the input): closed shell first; `method: "ccsd(t)"`, `energy.correlation` includes (T), its part in `correlation.triples`; function `rhf_ccsd_t`; occupied
+- CCSD(T) (author, 2026-12-31, D81–D84, milestone M12, done): closed shell first; `method: "ccsd(t)"`, `energy.correlation` includes (T), its part in `correlation.triples`; function `rhf_ccsd_t`; occupied
   triples as independent tasks on one thread, so that threads can be added without changing them.
 - Closed-shell CCSD (author, 2026-12-28, D46–D50): over spatial orbitals with T₁-dressed integrals and `(ac|bd)` stored as sums and differences over pairs (done). Not implemented: not storing them at all
   (vectors per pair or in batches, exact integrals over basis functions).

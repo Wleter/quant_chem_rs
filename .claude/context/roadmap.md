@@ -119,7 +119,7 @@ changes are noted as `Deviation: <what and why>`.
 | M9 Performance pass for HF | proposed, postponed after M10 (author, 2026-12-27) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
-| M12 CCSD(T) | agreed (2026-12-31), increments 1, 2 done |
+| M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (done: eb996ac) |
 | F30 Obara–Saika / Head-Gordon–Pople integral engine | proposed, next after M12 (author, 2026-12-31), needs its own design |
 | M13 Interaction energies (counterpoise, CBS) | agreed (2026-12-31), increments 1–3 done, all that were planned |
 | M14 Symmetry for speed | agreed (2026-12-29), increments 1–10 done, all that were planned (done: d8f8267) |
@@ -129,55 +129,12 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M8, M10, M11, M14 and M15 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M8, M10–M12, M14 and M15 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
 
 ### M9 Performance pass for HF
 1. Profiling of the RHF/UHF pipeline, parallel Fock build, benchmarks vs. PySCF timings on a
    medium molecule (e.g. ~200 basis functions). Record numbers in the crate context.
-
-### M12 CCSD(T)
-Agreed 2026-12-31, decisions D81–D84 in `roadmap_decisions.md`.
-- **Goal:** the (T) energy (Raghavachari et al., <https://doi.org/10.1016/S0009-2614(89)87395-6>) on top of `rhf_ccsd`: single points, scans, interaction energies and `extrapolate`, frozen core, all storages, symmetry
-  blocks with parities and `m`. Left out: UHF and ROHF (an error that says so; own milestone later, F17), gradients, threads (D83).
-- **Method:** closed-shell equations over spatial orbitals (Rendell, Lee, Komornicki, <https://doi.org/10.1016/0009-2614(91)87003-T>; paper not read, formula checked by the probe), once after CCSD has converged:
-  - `W_ijk^abc = P [Σ_d (bd|ai) t_kj^cd − Σ_l (ck|jl) t_il^ab]`, `P`: the sum over the 6 orders of the pairs `ia`, `jb`, `kc`; `V = W + t_i^a (jb|kc) + t_j^b (ia|kc) + t_k^c (ia|jb)`
-  - `E = ⅓ Σ_{i≥j≥k} n_ijk Σ_abc W^abc (4 V^abc + V^bca + V^cab − 2 V^acb − 2 V^bac − 2 V^cba) / (ε_i + ε_j + ε_k − ε_a − ε_b − ε_c)`, `n` = 6, 3, 1 for 3, 2, 1 different orbitals. `i = j = k` gives 0 and is skipped.
-- **Placement:** new module `triples` in `qc_coupled_cluster`, over `BlockIntegrals` (`vvov`, `ovoo`, `ovov`), `BlockTensor` and `add_block_contraction`; no new integrals, no new dependencies. Interface D84, input D81.
-- **Performance:** about `2 o³V⁴ + 2 o⁴V³` operations without symmetry, all in matrix products. Batches of `i`, `j`, `k`, each within one irrep, so `W` is a small `BlockTensor` `ijk|abc` and symmetry comes from the existing
-  contractions. Large batches mean fewer contractions (their fixed cost dominates for small molecules, F40), small ones less memory and less double work when batches coincide; the size is set by benchmark and budget.
-  The integrals over four empty orbitals and the DIIS history are freed first, so (T) should rarely set the peak memory. Scratch: a few tensors of (batch)³ `V³` numbers, divided by about the number of irreps.
-  Benchmark in `benches/ccsd.rs`, also against PySCF (below, which uses no symmetry).
-- **Prepared for threads (D83):** the energy is a sum over independent tasks, a loop over them now, a parallel map later, with no other change:
-  - Everything shared is computed before the loop and only read in it: integrals, amplitudes, orbital energies, reordered copies. Nothing is filled lazily, no `Cell` or `RefCell`.
-  - The list of tasks (batches `I ≥ J ≥ K` with their weights) is made first, the expensive ones first. One function computes one task: `&self` and the task in, `Result<f64, MemoryError>` out, all scratch its own.
-  - The energies are kept per task and added in the order of the list, so the result is bitwise the same for any number of threads.
-  - The batch size is chosen from the free memory divided by the number of workers, a parameter that is 1 for now, so that tasks running at the same time fit.
-  - Already suitable (checked 2026-12-31): `MemoryBudget` is atomic and shared, `BlockTensor` is plain data, products in `qc_matrix` are always serial inside.
-  - Limit: with 2 occupied orbitals there are only two triples (`110`, `100`), so He2 and He–H2 gain at most a factor of 2 from this. There the points of a scan are the better level (D15), or later a division of `a` too.
-- **Trap with `m`:** a batch of one irrep lacks the conjugates `−m`, so `Use::Conjugated` of `qc_tensor` is not allowed for it. Name the indices with stars, as in `restricted_open_shell`, and test against one block.
-- **Verification:** PySCF `ccsd_t` through `reference_scripts/ccsd.py` (1e-9): H2O STO-3G and cc-pVDZ, N2, CO, frozen 1s both ways, fitted; Crawford project 6 (H2O STO-3G). Identities: 0 for two electrons, two distant He = 0,
-  a rotation of degenerate orbitals changes nothing, batches of any size agree, blocks (2, 4, 8 irreps, `m`) = one block, optimised = plain sums.
-  Physics: He2 in aug-cc-pV5Z against the literature, −1.01 cm⁻¹ (noted in M13).
-
-Increments:
-1. [x] (T) energy in the library: `W`, `V`, energy in batches over `BlockTensor`, all symmetries, in the form of independent tasks; plain sums as test reference, PySCF references, first benchmark.
-   Tests for the threads to come: the shared data is `Sync` (checked by the compiler), tasks computed in reverse order give the same numbers. (done: 470b108)
-   Batches of one orbital for now, not yet chosen from the memory (increment 2). Timings in `qc_coupled_cluster.md`.
-2. [x] Speed: reordered copies, not products, took most of the time, so `W` is now computed directly from factors stored for it, one `ijk` at a time. No batches any more (slower except for small N2 with `m`, 37 → 20 ms, now 6), so no size to choose from the memory; `±m` computed once, half the products for two equal orbitals. (done: 5fd265a)
-   Scratch is made once per worker and passed to `energy_of`, the rest of the plan for threads is unchanged. Timings in `qc_coupled_cluster.md`.
-3. [ ] Input, output, schemas, scans, interaction energies, `extrapolate`; He2 example against the literature.
-
-Probe (2026-12-31, PySCF, i7-9750H, 1 thread, load 1–2.5; all electrons). The formula above in numpy agrees with PySCF to 4e-13 Eₕ (H2O, N2, He2, 2 H2O). Error of (T) at our default CCSD thresholds: at most 3.4e-10 Eₕ, so D42 stays.
-
-| System | o, V | (T), Eₕ | PySCF CCSD, 1e-10 | PySCF (T) |
-|---|---|---|---|---|
-| H2O cc-pVDZ | 5, 19 | −0.003061 | 0.39 s | 13 ms |
-| 2 H2O cc-pVDZ | 10, 38 | −0.006285 | 3.0 s | 0.44 s |
-| N2 cc-pVDZ | 7, 21 | −0.011865 | 0.67 s | 31 ms |
-| N2 aug-cc-pVTZ | 7, 85 | −0.019488 | 27 s | 4.2 s |
-| He2 aug-cc-pVTZ, 5.6 bohr | 2, 44 | −0.0000040 | 0.57 s | 39 ms |
-| He–H2 aug-cc-pVTZ | 2, 67 | −0.0000080 | 2.4 s | 0.14 s |
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine
 Next after M12 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.
@@ -201,7 +158,7 @@ Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all
 2. [x] Scans: each fragment starts from its own density at the previous point, saved for continued scans; `collect` with the columns; RbHe⁺ example without the separate ghost scans. (done: a9ee4d9)
 3. [x] Complete-basis-set extrapolation: `qc_cli extrapolate`, `qc_calculation::Extrapolation`, D77–D80. (done: 4d6b46f)
 
-With (T) (M12), compare with the literature: −1.01 cm⁻¹ for He2 in aug-cc-pV5Z.
+Compared with the literature with (T): see M12 in `roadmap_done.md`.
 
 ### F40 Reusable plans of tensor contractions (postponed by the author, 2026-12-31)
 Design not agreed, kept for later. The share of the gain falls with the size of the basis set, because the cost of planning depends on the number of sub-blocks only; it helps scans of small linear molecules.

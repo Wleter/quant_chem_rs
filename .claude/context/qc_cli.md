@@ -1,4 +1,4 @@
-<!-- synced: 2b7a34e -->
+<!-- synced: eb996ac -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -56,6 +56,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - `he_h2_interaction`: the points of `he_h2_mp2` with interaction energies of Hartree–Fock and MP2 vs. PySCF (1e-9).
 - `he2_avtz`, `he2_avqz`: MP2 interaction energies, extrapolated vs. PySCF with the equations solved numerically (`he2_extrapolated.json`, 1e-9). CCSD example `he2_interaction` + `_avqz`: 6.416 − 12.326 = −5.910 cm⁻¹, as the probe in D79.
   Curve `example_analysis/he2.py` (CCSD, T / Q / limit): minimum 5.808 / 5.756 / 5.716 bohr, 5.22 / 5.66 / 6.02 cm⁻¹ deep; nearly all of the change is correlation.
+- `he2_ccsd_t`: He2 aug-cc-pVTZ with the CCSD(T) interaction energy at 5.6 and 8 bohr vs. PySCF (1e-9). Example scans `he2_scan_*_ccsd_t`: T 2 s, Q 16 s; results in M12 of `roadmap_done.md`.
 - `he_h2_ccsd`, `h_h2_rohf_ccsd`: CCSD at the two shorter distances, also T₁ (1e-8). Together about 25 s of the tests, 1.5–4.5 s per point; hence not all distances.
 - `h_h2_rohf_rccsd`: the same with `variant: "rohf_rccsd"`, vs. the projection of `rccsd.py` (its four points take about 5 min of `test_inputs.py`).
 - `tests/cli.rs` runs the binary in `target/tmp`: H2O cc-pVDZ from JSON5 vs. PySCF (3e-13 Eₕ, tested
