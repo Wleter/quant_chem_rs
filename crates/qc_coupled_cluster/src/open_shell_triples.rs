@@ -177,9 +177,9 @@ impl SummedSpecies {
     }
 
     /// Returns the index for all empty orbitals, and that for all occupied ones, each `None` if
-    /// there are none.
-    fn indices(&self) -> [Option<SpinIndex>; 2] {
-        [self.n_empty, self.n_occupied].map(|dim| (dim > 0).then(|| (self.spin, Index::all(self.irrep, dim, 1))))
+    /// there are none. The distance of neighbours in a copy is `stride`.
+    fn indices(&self, stride: usize) -> [Option<SpinIndex>; 2] {
+        [self.n_empty, self.n_occupied].map(|dim| (dim > 0).then(|| (self.spin, Index::all(self.irrep, dim, stride))))
     }
 }
 
@@ -222,10 +222,20 @@ fn pair_number(is_same: bool, n_first: usize, r: usize) -> usize {
 #[derive(Clone, Debug)]
 struct TripleLayout {
     len: usize,
-    /// For each species of `p` the position of the matrix with the rows `p` and the columns `qr`.
-    starts: Vec<usize>,
-    /// The numbers of the species of `a < b < c`.
-    blocks: Vec<[usize; 3]>,
+    /// For each species of `p` the position of the matrix with the rows `qr` and the columns `p`,
+    /// and its number of rows.
+    matrices: Vec<(usize, usize)>,
+    blocks: Vec<TripleBlock>,
+}
+
+/// The elements with the same three species of `a < b < c`.
+#[derive(Clone, Copy, Debug)]
+struct TripleBlock {
+    /// The numbers of the species of `a`, `b` and `c`.
+    species: [usize; 3],
+    /// For `a`, `b` and `c` in the place of `p` the position of the first pair of the other two
+    /// among all pairs with their label.
+    pairs: [usize; 3],
 }
 
 /// An occupied orbital `x` with the quantities that have only this one.
@@ -233,6 +243,9 @@ struct TripleLayout {
 struct Occupied {
     label: Label,
     energy: f64,
+    /// The position of the orbital whose tasks have the same energies, because all orbitals and
+    /// their complex conjugates are equal. Otherwise, and for a real orbital, that of `x` itself.
+    conjugate: usize,
     /// The number of the species with the spin and irrep of `x`, and for its orbitals `p` the first
     /// factors of the terms of the disconnected part: `t_x^p`, and `f_xp` unless all of these are
     /// zero. `None` if there are no such orbitals.
@@ -240,12 +253,12 @@ struct Occupied {
     ladder: Ladder,
 }
 
-/// `⟨ex‖qr⟩` in the rows `e` and `−t_xm^qr` in the rows `m` below, with the pairs `q < r` as
-/// columns, for an occupied orbital `x`.
+/// `⟨ex‖qr⟩` in the columns `e` and `−t_xm^qr` in the columns `m` after them, with the pairs `q <
+/// r` as rows, for an occupied orbital `x`.
 #[derive(Debug)]
 struct Ladder {
     values: Vec<f64>,
-    /// For each species of the rows the position of its matrix.
+    /// For each species of the columns the position of its matrix.
     starts: Vec<usize>,
     /// The share of the budget held by `values`.
     _reservation: MemoryReservation,
@@ -272,16 +285,33 @@ struct Lines {
     matrices: Vec<Option<(usize, usize)>>,
 }
 
-/// The part of the sum with the occupied orbitals `i < j < k`.
+/// The part of the sum with the occupied orbitals `i < j < k`, or with these and with the
+/// conjugates of all of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Task([usize; 3]);
+struct Task {
+    orbitals: [usize; 3],
+    /// How many parts of the sum have this energy, 1 or 2.
+    count: f64,
+}
 
 impl Task {
     /// Returns the sign, `x` and `[y, z]` for the three terms of `U`.
     fn terms(self) -> [(f64, usize, [usize; 2]); 3] {
-        let [i, j, k] = self.0;
+        let [i, j, k] = self.orbitals;
         [(1.0, i, [j, k]), (-1.0, j, [i, k]), (1.0, k, [i, j])]
     }
+}
+
+/// A term `± (t_x^p ⟨yz‖qr⟩ + f_xp t_yz^qr)` of the disconnected part of `U(p, qr)`.
+#[derive(Clone, Copy, Debug)]
+struct DisconnectedTerm<'a> {
+    sign: f64,
+    /// The number of the species of `p`.
+    species: usize,
+    /// The first factors of the products, for all `p`.
+    of_one: &'a [Vec<f64>],
+    /// The second factors, for all pairs `qr`.
+    of_pairs: &'a [Vec<f64>],
 }
 
 /// Memory for the intermediate results of a task, which can be used for one after the other.
@@ -289,12 +319,11 @@ impl Task {
 struct Scratch {
     /// The connected part of `U`.
     connected: Vec<f64>,
-    /// The sum of the connected and the disconnected part of `U`.
-    total: Vec<f64>,
-    /// The antisymmetrised elements of both for all `a` with the same `b` and `c`.
+    /// The antisymmetrised elements of the connected part, and of its sum with the disconnected
+    /// part, for all `a` with the same `b` and `c`.
     runs: [Vec<f64>; 2],
-    /// The share of the budget held by `connected` and `total`.
-    _reservations: [MemoryReservation; 2],
+    /// The share of the budget held by `connected`.
+    _reservation: MemoryReservation,
 }
 
 impl<'a> OpenShellTriples<'a> {
@@ -319,20 +348,41 @@ impl<'a> OpenShellTriples<'a> {
             of_pairs.push(&doubles);
         }
 
-        let mut places = Vec::new();
-        let mut occupied = Vec::new();
+        let mut all = Vec::new();
         for (spin, irrep, energies) in species(orbitals.map(|orbitals| &orbitals.occupied)) {
-            for (number, &energy) in energies.iter().enumerate() {
-                let x = (spin, Index::one((irrep, number)));
-                let label = Label::new(spin, irrep);
-                places.push((x, label));
-                occupied.push(Occupied {
-                    label,
-                    energy,
-                    disconnected: empty.elements_of_one(&of_one, x, label),
-                    ladder: Ladder::new([&vvov, &doubles], (x, label), &empty, budget)?,
-                });
-            }
+            all.extend(
+                energies
+                    .into_iter()
+                    .enumerate()
+                    .map(|(number, energy)| (spin, irrep, number, energy)),
+            );
+        }
+        let sets = orbitals
+            .into_iter()
+            .flat_map(|orbitals| [&orbitals.occupied, &orbitals.empty]);
+        let has_equal_conjugates = sets.into_iter().all(OrbitalSet::is_self_conjugate);
+        let mut places = Vec::with_capacity(all.len());
+        let mut occupied = Vec::with_capacity(all.len());
+        for (position, &(spin, irrep, number, energy)) in all.iter().enumerate() {
+            let conjugate = if has_equal_conjugates {
+                let conjugate = (spin, irrep.inverse(), number);
+                let position = all
+                    .iter()
+                    .position(|&(spin, irrep, number, _)| (spin, irrep, number) == conjugate);
+                position.expect("the set has the conjugates of all orbitals")
+            } else {
+                position
+            };
+            let x = (spin, Index::one((irrep, number)));
+            let label = Label::new(spin, irrep);
+            places.push((x, label));
+            occupied.push(Occupied {
+                label,
+                energy,
+                conjugate,
+                disconnected: empty.elements_of_one(&of_one, x, label),
+                ladder: Ladder::new([&vvov, &doubles], (x, label), &empty, budget)?,
+            });
         }
         drop(vvov);
         let mut pairs = Vec::with_capacity(places.len() * places.len().saturating_sub(1) / 2);
@@ -370,13 +420,22 @@ impl<'a> OpenShellTriples<'a> {
         Ok(energies.collect::<Vec<f64>>().iter().sum())
     }
 
-    /// Returns the tasks for which there are empty orbitals with the same label.
+    /// Returns the tasks for which there are empty orbitals with the same label, one of each two
+    /// with conjugate orbitals and equal energies.
     fn tasks(&self) -> Vec<Task> {
         let mut tasks = Vec::new();
         for k in 0..self.occupied.len() {
             for j in 0..k {
-                let with_orbitals = (0..j).map(|i| Task([i, j, k]));
-                tasks.extend(with_orbitals.filter(|&task| !self.layouts[&self.label(task)].blocks.is_empty()));
+                for i in 0..j {
+                    let orbitals = [i, j, k];
+                    let mut conjugates = orbitals.map(|x| self.occupied[x].conjugate);
+                    conjugates.sort_unstable();
+                    let count = if conjugates == orbitals { 1.0 } else { 2.0 };
+                    let task = Task { orbitals, count };
+                    if conjugates >= orbitals && !self.layouts[&self.label(task)].blocks.is_empty() {
+                        tasks.push(task);
+                    }
+                }
             }
         }
         tasks
@@ -386,13 +445,11 @@ impl<'a> OpenShellTriples<'a> {
     fn scratch(&self) -> Result<Scratch, MemoryError> {
         let len = self.layouts.values().map(|layout| layout.len).max().unwrap_or(0);
         let largest = self.empty.species.iter().map(Species::dim).max().unwrap_or(0);
-        let (connected, first) = self.budget.filled_vec(len, 0.0, PURPOSE)?;
-        let (total, second) = self.budget.filled_vec(len, 0.0, PURPOSE)?;
+        let (connected, reservation) = self.budget.filled_vec(len, 0.0, PURPOSE)?;
         Ok(Scratch {
             connected,
-            total,
             runs: [vec![0.0; largest], vec![0.0; largest]],
-            _reservations: [first, second],
+            _reservation: reservation,
         })
     }
 
@@ -400,53 +457,58 @@ impl<'a> OpenShellTriples<'a> {
     /// is the connected and `V` the disconnected numerator, and
     /// `D = ε_i + ε_j + ε_k − ε_a − ε_b − ε_c`.
     fn energy_of(&self, task: Task, scratch: &mut Scratch) -> f64 {
-        let label = self.label(task);
-        let layout = &self.layouts[&label];
+        let layout = &self.layouts[&self.label(task)];
         let Scratch {
-            connected,
-            total,
-            runs: [w, v],
-            ..
+            connected, runs: [w, v], ..
         } = scratch;
-        let (connected, total) = (&mut connected[..layout.len], &mut total[..layout.len]);
-        self.connected(task, layout, connected);
-        total.copy_from_slice(connected);
-        self.add_disconnected(task, layout, total);
+        let u = &mut connected[..layout.len];
+        self.connected(task, layout, u);
+        let disconnected = self.disconnected(task);
 
-        let occupied: f64 = task.0.iter().map(|&x| self.occupied[x].energy).sum();
+        let occupied: f64 = task.orbitals.iter().map(|&x| self.occupied[x].energy).sum();
         let mut sum = 0.0;
-        for &block in &layout.blocks {
-            let [a, b, c] = block;
-            let [a_species, b_species, c_species] = block.map(|p| &self.empty.species[p]);
-            let (n_a, n_b, n_c) = (a_species.dim(), b_species.dim(), c_species.dim());
-            // The first element of U(p, qr) with these species.
-            let start = |p: usize, pair: [usize; 2]| {
-                let species = &self.empty.species[p];
-                let pairs = &self.empty.pairs[&label.without(species.label())];
-                layout.starts[p] + species.dim() * pairs.start(pair)
-            };
-            let [of_a, of_b, of_c] = [start(a, [b, c]), start(b, [a, c]), start(c, [a, b])];
+        for block in &layout.blocks {
+            let [a, b, c] = block.species;
+            let [a_species, b_species, c_species] = block.species.map(|p| &self.empty.species[p]);
+            let (n_a, n_b) = (a_species.dim(), b_species.dim());
+            let [(a_start, bc_len), (b_start, ac_len), (c_start, ab_len)] = block.species.map(|p| layout.matrices[p]);
+            let [bc_start, ac_start, ab_start] = block.pairs;
             for (r, c_energy) in c_species.energies.iter().enumerate() {
-                let bc = pair_number(b == c, n_b, r);
-                let ac = pair_number(a == c, n_a, r);
+                let bc = bc_start + pair_number(b == c, n_b, r);
+                let ac = ac_start + pair_number(a == c, n_a, r);
                 let n_q = if b == c { r } else { n_b };
                 for (q, b_energy) in b_species.energies[..n_q].iter().enumerate() {
-                    let ab = pair_number(a == b, n_a, q);
+                    let ab = ab_start + pair_number(a == b, n_a, q);
                     let n_p = if a == b { q } else { n_a };
-                    for (u, run) in [(&*connected, &mut *w), (&*total, &mut *v)] {
-                        let first = &u[of_a + n_a * (bc + q)..][..n_p];
-                        let second = u[of_b + q + n_b * ac..].iter().step_by(n_b);
-                        let third = u[of_c + r + n_c * ab..].iter().step_by(n_c);
-                        for (((run, first), second), third) in run.iter_mut().zip(first).zip(second).zip(third) {
-                            *run = first - second + third;
+                    if n_p == 0 {
+                        continue;
+                    }
+                    let (w, v) = (&mut w[..n_p], &mut v[..n_p]);
+                    let first = u[a_start + bc + q..].iter().step_by(bc_len);
+                    let second = &u[b_start + ac_len * q + ac..][..n_p];
+                    let third = &u[c_start + ab_len * r + ab..][..n_p];
+                    for ((((w, v), first), second), third) in w.iter_mut().zip(&mut *v).zip(first).zip(second).zip(third) {
+                        *w = first - second + third;
+                        *v = *w;
+                    }
+                    for term in disconnected.iter().flatten() {
+                        for (of_one, of_pairs) in term.of_one.iter().zip(term.of_pairs) {
+                            if term.species == a {
+                                add_scaled(v, term.sign * of_pairs[bc + q], &of_one[..n_p]);
+                            }
+                            if term.species == b {
+                                add_scaled(v, -term.sign * of_one[q], &of_pairs[ac..][..n_p]);
+                            }
+                            if term.species == c {
+                                add_scaled(v, term.sign * of_one[r], &of_pairs[ab..][..n_p]);
+                            }
                         }
                     }
-                    let difference = occupied - b_energy - c_energy;
-                    sum += sum_of_quotients(&w[..n_p], &v[..n_p], difference, &a_species.energies[..n_p]);
+                    sum += sum_of_quotients(w, v, occupied - b_energy - c_energy, &a_species.energies[..n_p]);
                 }
             }
         }
-        sum
+        task.count * sum
     }
 
     /// Overwrites `u` with the connected part of `U`.
@@ -455,41 +517,39 @@ impl<'a> OpenShellTriples<'a> {
         for (sign, x, yz) in task.terms() {
             let ladder = &self.occupied[x].ladder;
             let lines = &self.pair(yz).lines;
-            for ((species, start), matrix) in self.empty.species.iter().zip(&layout.starts).zip(&lines.matrices) {
+            for ((species, &(start, n_pairs)), matrix) in
+                self.empty.species.iter().zip(&layout.matrices).zip(&lines.matrices)
+            {
                 let &Some((lines_start, summed)) = matrix else {
                     continue;
                 };
-                let pairs = self.occupied[x].label * self.empty.summed[summed].label();
-                let Some(pairs) = self.empty.pairs.get(&pairs) else {
+                if n_pairs == 0 {
                     continue;
-                };
+                }
                 let (n_p, n_summed) = (species.dim(), self.empty.summed[summed].dim());
                 let lines = &lines.values[lines_start..][..n_summed * n_p];
-                let ladder = &ladder.values[ladder.starts[summed]..][..n_summed * pairs.len];
-                MatrixMut::from_column_major_slice(&mut u[*start..][..n_p * pairs.len], n_p, pairs.len).add_product(
+                let ladder = &ladder.values[ladder.starts[summed]..][..n_pairs * n_summed];
+                MatrixMut::from_column_major_slice(&mut u[start..][..n_pairs * n_p], n_pairs, n_p).add_product(
                     sign,
-                    MatrixRef::from_column_major_slice(lines, n_summed, n_p).transpose(),
-                    MatrixRef::from_column_major_slice(ladder, n_summed, pairs.len),
+                    MatrixRef::from_column_major_slice(ladder, n_pairs, n_summed),
+                    MatrixRef::from_column_major_slice(lines, n_summed, n_p),
                 );
             }
         }
     }
 
-    /// Adds the disconnected part of `U` to `u`.
-    fn add_disconnected(&self, task: Task, layout: &TripleLayout, u: &mut [f64]) {
-        for (sign, x, yz) in task.terms() {
-            let Some((species, of_one)) = &self.occupied[x].disconnected else {
-                continue;
-            };
-            for (of_one, of_pairs) in of_one.iter().zip(&self.pair(yz).disconnected) {
-                let columns = u[layout.starts[*species]..].chunks_exact_mut(of_one.len());
-                for (column, of_pair) in columns.zip(of_pairs) {
-                    for (u, x) in column.iter_mut().zip(of_one) {
-                        *u += sign * of_pair * x;
-                    }
-                }
-            }
-        }
+    /// Returns the three terms of the disconnected part, `None` for those that vanish because no
+    /// empty orbital has the spin and irrep of `x`.
+    fn disconnected(&self, task: Task) -> [Option<DisconnectedTerm<'_>>; 3] {
+        task.terms().map(|(sign, x, yz)| {
+            let (species, of_one) = self.occupied[x].disconnected.as_ref()?;
+            Some(DisconnectedTerm {
+                sign,
+                species: *species,
+                of_one,
+                of_pairs: &self.pair(yz).disconnected,
+            })
+        })
     }
 
     /// Returns the quantities of the occupied orbitals `y < z`.
@@ -497,8 +557,16 @@ impl<'a> OpenShellTriples<'a> {
         &self.pairs[y + z * (z - 1) / 2]
     }
 
-    fn label(&self, Task([i, j, k]): Task) -> Label {
+    fn label(&self, task: Task) -> Label {
+        let [i, j, k] = task.orbitals;
         self.occupied[i].label * self.occupied[j].label * self.occupied[k].label
+    }
+}
+
+/// Adds `factor` times `other` to `values`.
+fn add_scaled(values: &mut [f64], factor: f64, other: &[f64]) {
+    for (value, other) in values.iter_mut().zip(other) {
+        *value += factor * other;
     }
 }
 
@@ -561,19 +629,25 @@ impl EmptyOrbitals {
 
     /// Returns the order of the elements of `U` with the given `label` of the empty orbitals.
     fn triples(&self, label: Label) -> TripleLayout {
+        let pairs_of = |species: usize| self.pairs.get(&label.without(self.species[species].label()));
         let mut len = 0;
-        let mut starts = Vec::with_capacity(self.species.len());
+        let mut matrices = Vec::with_capacity(self.species.len());
         let mut blocks = Vec::new();
         for (a, species) in self.species.iter().enumerate() {
-            starts.push(len);
-            let Some(pairs) = self.pairs.get(&label.without(species.label())) else {
-                continue;
-            };
-            len += species.dim() * pairs.len;
-            let parts = pairs.parts.iter().filter(|([b, _], _)| a <= *b);
-            blocks.extend(parts.map(|&([b, c], _)| [a, b, c]));
+            let pairs = pairs_of(a);
+            let n_pairs = pairs.map_or(0, |pairs| pairs.len);
+            matrices.push((len, n_pairs));
+            len += species.dim() * n_pairs;
+            let parts = pairs.map_or(&[][..], |pairs| &pairs.parts);
+            for &([b, c], start) in parts.iter().filter(|([b, _], _)| a <= *b) {
+                let start_of = |p: usize, pair| pairs_of(p).expect("the pair has this label").start(pair);
+                blocks.push(TripleBlock {
+                    species: [a, b, c],
+                    pairs: [start, start_of(b, [a, c]), start_of(c, [a, b])],
+                });
+            }
         }
-        TripleLayout { len, starts, blocks }
+        TripleLayout { len, matrices, blocks }
     }
 
     /// Returns the number of the species with the given label of an occupied orbital `x`, and for
@@ -591,19 +665,18 @@ impl EmptyOrbitals {
     }
 
     /// Calls `f` for parts of the pairs of `layout` that are together all of them, with the number
-    /// of the first pair and the indices `q` and `r`. The distance of consecutive pairs in a copy
-    /// is `stride`.
-    fn for_each_part(&self, layout: Option<&PairLayout>, stride: usize, mut f: impl FnMut(usize, [SpinIndex; 2])) {
+    /// of the first pair and the indices `q` and `r` for a copy in which the pairs are consecutive.
+    fn for_each_part(&self, layout: Option<&PairLayout>, mut f: impl FnMut(usize, [SpinIndex; 2])) {
         for &([q, r], start) in layout.map_or(&[][..], |layout| &layout.parts) {
             let (is_same, q, r) = (q == r, &self.species[q], &self.species[r]);
             if is_same {
                 // The number of orbitals q is different for each r, and zero for the first one.
                 for number in 1..r.dim() {
                     let first = start + pair_number(true, q.dim(), number);
-                    f(first, [q.index(number, stride), r.orbital(number)]);
+                    f(first, [q.index(number, 1), r.orbital(number)]);
                 }
             } else {
-                f(start, [q.index(q.dim(), stride), r.index(r.dim(), stride * q.dim())]);
+                f(start, [q.index(q.dim(), 1), r.index(r.dim(), q.dim())]);
             }
         }
     }
@@ -627,15 +700,16 @@ impl Ladder {
         }
         let (mut values, reservation) = budget.filled_vec(len, 0.0, PURPOSE)?;
         for (summed, start) in empty.summed.iter().zip(&starts) {
-            let [e, m] = summed.indices();
-            empty.for_each_part(pairs(summed), summed.dim(), |first, [q, r]| {
-                let values = &mut values[start + summed.dim() * first..];
+            let n_pairs = pairs(summed).map_or(0, |pairs| pairs.len);
+            let [e, m] = summed.indices(n_pairs);
+            empty.for_each_part(pairs(summed), |first, [q, r]| {
+                let values = &mut values[start + first..];
                 if let Some(e) = e {
                     // ⟨ex‖qr⟩ = −⟨qr‖xe⟩
                     add_spin_elements(values, -1.0, integrals, &[q, r, x, e]);
                 }
                 if let Some(m) = m {
-                    add_spin_elements(&mut values[summed.n_empty..], -1.0, doubles, &[x, m, q, r]);
+                    add_spin_elements(&mut values[summed.n_empty * n_pairs..], -1.0, doubles, &[x, m, q, r]);
                 }
             });
         }
@@ -678,7 +752,7 @@ impl OccupiedPair {
             };
             let summed = empty.summed[summed];
             let p = species.index(species.dim(), summed.dim());
-            let [e, m] = summed.indices();
+            let [e, m] = summed.indices(1);
             if let Some(e) = e {
                 add_spin_elements(&mut lines[start..], 1.0, doubles, &[y, z, p, e]);
             }
@@ -689,7 +763,7 @@ impl OccupiedPair {
         }
         let elements = |tensor: &&SpinTensor| {
             let mut values = vec![0.0; n_pairs];
-            empty.for_each_part(pairs, 1, |first, [q, r]| {
+            empty.for_each_part(pairs, |first, [q, r]| {
                 add_spin_elements(&mut values[first..], 1.0, tensor, &[y, z, q, r]);
             });
             values
@@ -726,6 +800,9 @@ mod tests {
     use qc_utils::assert_approx_eq;
 
     use super::*;
+    use crate::ccsd::Equations;
+    use crate::equations::CcsdEquations;
+    use crate::spatial_blocks::tests::for_each_linear_molecule;
     use crate::spin_tensor::SpinSpaces;
     use crate::spin_tensor::tests::irregular;
 
@@ -872,6 +949,36 @@ mod tests {
             assert!((without - expected).abs() > 1e-5, "{name}: {without}");
             let triples = OpenShellTriples::new(uncoupled(), orbitals, &budget).unwrap();
             assert_approx_eq!(triples.energy().unwrap(), without, 1e-12, "{name}, no coupling");
+        });
+    }
+
+    #[test]
+    fn test_conjugate_orbitals_are_computed_once() {
+        let budget = MemoryBudget::unlimited();
+        for_each_linear_molecule(|name, [axial, ..], alpha| {
+            // Spin down without the occupied orbitals that have an angular momentum.
+            let set = &alpha.occupied;
+            let without = |&i: &usize| set.irreps[i] == set.irreps[i].inverse();
+            let beta = CorrelatedOrbitals {
+                occupied: set.select(&Vec::from_iter((0..set.len()).filter(without))),
+                empty: alpha.empty.clone(),
+            };
+            assert!(beta.occupied.len() < set.len(), "{name}");
+            let equations = CcsdEquations::unrestricted(alpha, &beta, axial, &budget).unwrap();
+            let amplitudes = equations.first_order_amplitudes().unwrap();
+            let amplitudes = equations.updated(&amplitudes).unwrap();
+            let mut triples = equations.into_triples(amplitudes).unwrap();
+            let tasks = triples.tasks();
+            let energy = triples.energy().unwrap();
+            assert!(energy.abs() > 1e-6, "{name}: {energy}");
+
+            for (position, x) in triples.occupied.iter_mut().enumerate() {
+                x.conjugate = position;
+            }
+            let all = triples.tasks();
+            assert!(tasks.len() < all.len(), "{name}");
+            assert_eq!(tasks.iter().map(|task| task.count).sum::<f64>(), all.len() as f64, "{name}");
+            assert_approx_eq!(energy, triples.energy().unwrap(), 1e-12, "{name}");
         });
     }
 
