@@ -18,6 +18,17 @@
 //! The integrals are real, so the matrix of each part of the density is the same part of the
 //! matrix. If all functions are real, there is only the real part, and it is the matrix over the
 //! adapted functions itself.
+//!
+//! # Blocks of `m` and `−m`
+//!
+//! In [`DensityForm::Axial`] the given matrix is `Z` itself, real and without elements between
+//! different `m`. It is the sum of the real part above, the average of the blocks of `m` and `−m`,
+//! and half of their difference, which is symmetric and obeys `Z_p̄q̄ = −Z_pq`. For the difference
+//! `D(r, r') = −D(r', r)`, so it has no Coulomb matrix.
+//!
+//! The matrix of an operator in this form has the elements `∫ χ_p* Ĵ χ_q` between the orbitals
+//! themselves, but `L_pq` is that between their conjugates, `∫ χ_p Ĵ χ_q*` = `∫ χ_p̄* Ĵ χ_q̄`. So the
+//! result is `L_p̄q̄`: the real part of `L` minus its part for the difference.
 
 use std::cmp::Ordering;
 use std::f64::consts::{
@@ -33,13 +44,19 @@ use qc_matrix::{
 };
 use qc_symmetry::{
     Irrep,
+    Symmetry,
     SymmetryAdaptedBasis,
 };
 
+use crate::DensityForm;
 use crate::adapted::{
     AdaptedFunctions,
     BlockDensity,
 };
+
+/// Elements of a density between different angular momenta are errors of the caller above this
+/// times its largest element. Smaller ones are rounding errors and count as zero.
+const MAX_MIXING: f64 = 1e-10;
 
 /// The functions over which integrals are stored, in the order of the storage. They are real or
 /// have a definite angular momentum.
@@ -53,6 +70,8 @@ pub(crate) struct AxialFunctions {
     conjugates: Vec<usize>,
     /// Whether all functions are real.
     is_real: bool,
+    /// What the matrices over the basis functions stand for.
+    form: DensityForm,
 }
 
 /// The functions of one irrep.
@@ -99,22 +118,33 @@ impl AngularKind {
     }
 }
 
-/// Whether a matrix is the real or the imaginary part of a Hermitian one.
+/// The part of a Hermitian matrix over the functions that a real matrix is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     /// Symmetric, the same for the conjugates of both functions.
     Real,
-    /// Antisymmetric, with the opposite sign for the conjugates of both functions.
+    /// Antisymmetric, with the opposite sign for the conjugates of both functions. The matrix is
+    /// this times `i`.
     Imaginary,
+    /// Symmetric, with the opposite sign for the conjugates of both functions: half the difference
+    /// between the blocks of `m` and `−m`.
+    Difference,
 }
 
 impl Part {
-    /// Returns the factor that an element gets if its indices are exchanged, or if both functions
-    /// are replaced by their conjugates.
-    pub(crate) fn sign(self) -> f64 {
+    /// Returns the factor that an element gets if its indices are exchanged.
+    pub(crate) fn sign_of_transpose(self) -> f64 {
+        match self {
+            Self::Real | Self::Difference => 1.0,
+            Self::Imaginary => -1.0,
+        }
+    }
+
+    /// Returns the factor that an element gets if both functions are replaced by their conjugates.
+    pub(crate) fn sign_of_conjugate(self) -> f64 {
         match self {
             Self::Real => 1.0,
-            Self::Imaginary => -1.0,
+            Self::Imaginary | Self::Difference => -1.0,
         }
     }
 }
@@ -153,9 +183,41 @@ impl AxialFunctions {
         Self {
             conjugates: blocks.iter().flat_map(|block| block.conjugates.clone()).collect(),
             is_real: blocks.iter().all(|block| block.kind == AngularKind::Zero),
+            form: DensityForm::Real,
             blocks,
             adapted,
         }
+    }
+
+    /// Returns the functions for densities in [`DensityForm::Axial`]. `adapted` are those that they
+    /// were made for.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `adapted` doesn't have the symmetry of a linear molecule, or if these are real
+    /// functions in spite of an angular momentum.
+    pub(crate) fn for_axial_densities(self, adapted: &SymmetryAdaptedBasis<'_>) -> Self {
+        assert!(
+            matches!(adapted.symmetry(), Symmetry::Linear(_)),
+            "only the orbitals of a linear molecule have an angular momentum about its axis"
+        );
+        let has_angular_momentum = adapted.blocks().iter().any(|block| {
+            let irrep = block.label().axial_irrep();
+            irrep != irrep.inverse()
+        });
+        assert!(
+            has_angular_momentum != self.is_real,
+            "the integrals must be over functions with a definite angular momentum"
+        );
+        Self {
+            form: DensityForm::Axial,
+            ..self
+        }
+    }
+
+    /// Returns what the matrices over the basis functions stand for.
+    pub(crate) fn form(&self) -> DensityForm {
+        self.form
     }
 
     /// Returns whether all functions are real.
@@ -168,7 +230,8 @@ impl AxialFunctions {
     ///
     /// # Panics
     ///
-    /// Panics if a density is not a symmetric matrix over the basis functions.
+    /// Panics if a density is not a symmetric matrix over the basis functions, or if it has
+    /// elements between different angular momenta in [`DensityForm::Axial`].
     pub(crate) fn densities(&self, densities: &[MatrixRef<'_>]) -> DensityParts {
         let parts: Vec<Vec<(Part, BlockDensity)>> = densities.iter().map(|&density| self.density(density)).collect();
         DensityParts {
@@ -179,23 +242,56 @@ impl AxialFunctions {
 
     /// Returns the parts of one density.
     fn density(&self, density: MatrixRef<'_>) -> Vec<(Part, BlockDensity)> {
-        let real = self.adapted.transformed_density(density);
+        let mut real = self.adapted.transformed_density(density);
         let irreps = &self.adapted.irreps;
         let largest = real.max_abs();
+        if self.form == DensityForm::Axial {
+            self.remove_mixing(&mut real, largest);
+        }
         if self.is_real {
             return vec![(Part::Real, BlockDensity::new(real, irreps, largest))];
         }
-        let parts = [Part::Real, Part::Imaginary].map(|part| {
-            let matrix = self.hermitian_part(part, &real);
-            (part, BlockDensity::new(matrix, irreps, largest))
-        });
+        let parts = match self.form {
+            DensityForm::Real => [Part::Real, Part::Imaginary].map(|part| (part, self.hermitian_part(part, &real))),
+            DensityForm::Axial => [Part::Real, Part::Difference].map(|part| {
+                let mut matrix = self.with_conjugate(part, &real);
+                matrix.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
+                (part, matrix)
+            }),
+        };
+        let parts = parts.map(|(part, matrix)| (part, BlockDensity::new(matrix, irreps, largest)));
         let is_needed = |(part, density): &(Part, BlockDensity)| {
             *part == Part::Real || density.connects.iter().flatten().any(|&connects| connects)
         };
         parts.into_iter().filter(is_needed).collect()
     }
 
-    /// Returns a part of `Z = A D A†` for the density `D` = `real` over the real functions.
+    /// Sets the elements of `density` between functions of different irreps to zero.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one of them is more than a rounding error compared with `largest`, the largest
+    /// element of the density.
+    fn remove_mixing(&self, density: &mut Matrix, largest: f64) {
+        let n = density.nrows();
+        for block in &self.blocks {
+            for q in block.functions.clone() {
+                let column = &mut density.as_mut_slice()[q * n..][..n];
+                let (before, rest) = column.split_at_mut(block.functions.start);
+                let after = &mut rest[block.functions.len()..];
+                for x in before.iter_mut().chain(after) {
+                    assert!(
+                        x.abs() <= MAX_MIXING * largest || !x.is_finite() || !largest.is_finite(),
+                        "the density has elements between orbitals with different angular momenta"
+                    );
+                    *x = 0.0;
+                }
+            }
+        }
+    }
+
+    /// Returns the real or the imaginary part of `Z = A D A†` for the density `D` = `real` over the
+    /// real functions.
     ///
     /// Since `c = (χ_m + χ_−m)/√2` and `s = −i (χ_m − χ_−m)/√2`, the row of `A` for `χ_±m` has the
     /// elements `1/√2` for `c` and `∓i/√2` for `s`.
@@ -220,6 +316,7 @@ impl AxialFunctions {
                             (&column(real, s_q)[c_p], factor * block_q.kind.sign()),
                             (&column(real, c_q)[s_p], -factor * block_p.kind.sign()),
                         ),
+                        Part::Difference => unreachable!("no part of a density over real functions"),
                     };
                     write_sum(&mut target[block_p.functions.clone()], x, y);
                 }
@@ -243,8 +340,9 @@ impl AxialFunctions {
     fn matrix(&self, parts: &[(Part, Matrix)]) -> Matrix {
         let mut real = Matrix::zeros(self.conjugates.len(), self.conjugates.len());
         for (part, matrix) in parts {
-            if self.is_real {
-                real.add_scaled(1.0, matrix);
+            if self.is_real || self.form == DensityForm::Axial {
+                // L_p̄q̄ in the second case.
+                real.add_scaled(part.sign_of_conjugate(), matrix);
             } else {
                 self.add_real_matrix(*part, matrix, &mut real);
             }
@@ -291,9 +389,11 @@ impl AxialFunctions {
         }
     }
 
-    /// Returns whether the pairs in `block` contribute to the Coulomb matrix of `density`.
-    pub(crate) fn is_needed_for_coulomb(&self, density: &BlockDensity, block: &PairBlock) -> bool {
-        density.connects[self.blocks[block.p].inverse][block.q]
+    /// Returns whether the pairs in `block` contribute to the Coulomb matrix of `density`, the
+    /// given `part` of a whole one.
+    pub(crate) fn is_needed_for_coulomb(&self, (part, density): &(Part, BlockDensity), block: &PairBlock) -> bool {
+        // The two orders of a pair cancel each other for the difference between m and −m.
+        *part != Part::Difference && density.connects[self.blocks[block.p].inverse][block.q]
     }
 
     /// Returns the density for sums over the integrals `(pq|r̄s̄)` with the stored `pairs` `rs`:
@@ -315,8 +415,8 @@ impl AxialFunctions {
             matrix[(p, conjugate_q)] = value;
             matrix[(q, conjugate_p)] = value;
             if !self.is_real {
-                matrix[(conjugate_p, q)] = part.sign() * value;
-                matrix[(conjugate_q, p)] = part.sign() * value;
+                matrix[(conjugate_p, q)] = part.sign_of_conjugate() * value;
+                matrix[(conjugate_q, p)] = part.sign_of_conjugate() * value;
             }
         }
     }
@@ -332,7 +432,7 @@ impl AxialFunctions {
             for block in &self.blocks {
                 let conjugate = &conjugate[block.conjugates.clone()];
                 for (target, x) in target[block.functions.clone()].iter_mut().zip(conjugate) {
-                    *target += part.sign() * x;
+                    *target += part.sign_of_conjugate() * x;
                 }
             }
         }
@@ -368,7 +468,6 @@ mod tests {
     };
     use qc_integral::EriBlocks;
     use qc_shell::ShellKind;
-    use qc_symmetry::Symmetry;
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
 
@@ -434,8 +533,8 @@ mod tests {
                 assert!(matrix.max_abs() > 0.1);
                 for (p, q) in (0..n).flat_map(|p| (0..n).map(move |q| (p, q))) {
                     let conjugate = matrix[(functions.conjugates[p], functions.conjugates[q])];
-                    assert_eq!(conjugate, part.sign() * matrix[(p, q)], "{part:?} {p}, {q}");
-                    assert_eq!(matrix[(q, p)], part.sign() * matrix[(p, q)], "{part:?} {p}, {q}");
+                    assert_eq!(conjugate, part.sign_of_conjugate() * matrix[(p, q)], "{part:?} {p}, {q}");
+                    assert_eq!(matrix[(q, p)], part.sign_of_transpose() * matrix[(p, q)], "{part:?} {p}, {q}");
                 }
             }
         });

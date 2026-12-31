@@ -26,14 +26,44 @@ pub trait JkBuilder {
     /// Returns the matrices selected by `request` for each of `densities`, in the same order.
     ///
     /// Densities are symmetric `N × N` matrices over the `N` functions of the
-    /// [`basis`](Self::basis), and the returned matrices are symmetric too. Passing several
+    /// [`basis`](Self::basis), and the returned matrices are symmetric too. What both stand for is
+    /// given by [`density_form`](Self::density_form). Passing several
     /// densities at once (e.g. of α and β electrons) lets an implementation go through the
     /// integrals only once.
     ///
     /// # Panics
     ///
-    /// Panics if a density is not `N × N` or not symmetric up to rounding errors.
+    /// Panics if a density is not `N × N`, not symmetric up to rounding errors, or not in the form
+    /// [`density_form`](Self::density_form).
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk>;
+
+    /// Returns what the densities and matrices of [`build`](Self::build) stand for, which is
+    /// [`DensityForm::Real`] unless a builder says otherwise.
+    fn density_form(&self) -> DensityForm {
+        DensityForm::Real
+    }
+}
+
+/// What the matrices over the basis functions stand for in [`JkBuilder::build`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DensityForm {
+    /// The matrices themselves, for real orbitals.
+    #[default]
+    Real,
+    /// Matrices over functions with a definite angular momentum about the axis of a linear
+    /// molecule, for orbitals whose radial parts can differ between `m` and `−m`.
+    ///
+    /// The basis functions that go as `cos(mφ)` and `sin(mφ)` with the azimuth `φ`, written `c` and
+    /// `s`, make up the functions `χ_±m = (c ± i s)/√2`. The block of a matrix between the `χ_m` is
+    /// stored in the place of that between the `c`, and the block between the `χ_−m` in that
+    /// between the `s`. An orbital with the angular momentum `m` thus has the coefficients of its
+    /// `χ_m` at the functions `c`, and one with `−m` those of its `χ_−m` at the `s`. The matrices
+    /// are real, and there are no elements between functions with different angular momenta.
+    ///
+    /// The overlap matrix and that of an operator with axial symmetry, such as the kinetic energy,
+    /// are the same in both forms. So are energies such as `Σ_μν h_μν D_μν`, and Coulomb and
+    /// exchange matrices if the blocks of `m` and `−m` are equal.
+    Axial,
 }
 
 /// Which matrices [`JkBuilder::build`] computes.

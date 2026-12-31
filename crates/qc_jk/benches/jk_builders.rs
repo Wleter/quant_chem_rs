@@ -41,6 +41,7 @@ use qc_shell::{
 use qc_symmetry::{
     Symmetry,
     SymmetryAdaptedBasis,
+    SymmetryLabel,
 };
 use qc_utils::memory::MemoryBudget;
 
@@ -127,7 +128,8 @@ fn bench_jk_builders(c: &mut Criterion) {
 /// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
 /// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`), each also
 /// with the vectors of a Cholesky decomposition. For linear molecules also with both over functions
-/// with a definite angular momentum (`axial`).
+/// with a definite angular momentum (`axial`), and for a density with different blocks for `m` and
+/// `−m` (`axial_different_m`).
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -135,15 +137,20 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     // Random orbitals, a fifth of those with each label. They are the same for both components of
     // a degenerate pair, so that the density has the full symmetry of a linear molecule.
     let n = basis.n_functions();
-    let mut density = Matrix::zeros(n, n);
-    for functions in adapted.blocks().iter().map(|block| block.functions()) {
-        let coefficients = |i: usize, a: usize| {
-            let position = functions.clone().position(|function| function == i);
-            position.map_or(0.0, |k| ((k * (a + 1)) as f64 + 0.3 * k as f64).sin())
-        };
-        let orbitals = adapted.transform() * &Matrix::from_fn(n, functions.len().div_ceil(5), coefficients);
-        density.add_product(1.0, orbitals.as_ref(), orbitals.transpose());
-    }
+    let density = |factor: &dyn Fn(SymmetryLabel) -> f64| {
+        let mut density = Matrix::zeros(n, n);
+        for block in adapted.blocks() {
+            let (functions, factor) = (block.functions(), factor(block.label()));
+            let coefficients = |i: usize, a: usize| {
+                let position = functions.clone().position(|function| function == i);
+                position.map_or(0.0, |k| ((k * (a + 1)) as f64 + 0.3 * factor * k as f64).sin())
+            };
+            let orbitals = adapted.transform() * &Matrix::from_fn(n, functions.len().div_ceil(5), coefficients);
+            density.add_product(1.0, orbitals.as_ref(), orbitals.transpose());
+        }
+        density
+    };
+    let symmetric = density(&|_| 1.0);
 
     let without = SymmetryAdaptedBasis::new(&Symmetry::None, basis);
     let one_block = EriBlocks::compute(&without, 0.0, &budget).unwrap();
@@ -170,10 +177,26 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     }
     let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
     group.sample_size(20);
-    for (kind, builder) in &mut builders {
-        group.bench_function(*kind, |b| {
+    let mut bench = |kind: &str, builder: &mut dyn JkBuilder, density: &Matrix| {
+        group.bench_function(kind, |b| {
             b.iter(|| builder.build(black_box(&[density.as_ref()]), JkRequest::JK))
         });
+    };
+    for (kind, builder) in &mut builders {
+        bench(kind, builder.as_mut(), &symmetric);
+    }
+    if matches!(symmetry, Symmetry::Linear(_)) {
+        // Other orbitals for the functions in the places of the sines, which stand for −m.
+        let different = density(&|label| {
+            let irrep = label.axial_irrep();
+            if irrep > irrep.inverse() { 2.0 } else { 1.0 }
+        });
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        let mut builder = BlockJk::new(eri).for_axial_densities();
+        bench("axial_different_m", &mut builder, &different);
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+        let mut builder = FactorizedBlockJk::new(factors).for_axial_densities();
+        bench("vectors/axial_different_m", &mut builder, &different);
     }
     group.finish();
 }

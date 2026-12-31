@@ -30,6 +30,7 @@ use crate::factorized::{
     signed_terms,
 };
 use crate::{
+    DensityForm,
     Jk,
     JkBuilder,
     JkRequest,
@@ -68,6 +69,9 @@ use crate::{
 /// density has the symmetry of the molecule. The antisymmetric `Y` is written as `Σ_a c_a d_aᵀ`
 /// with different vectors `c_a` and `d_a`. The contributions to `K̃` of the vectors that are not
 /// stored, those for angular momenta `−M`, are copied from those for `M`.
+///
+/// In the form [`DensityForm::Axial`] the density is `Z` itself. The difference between its blocks
+/// for `m` and `−m` is contracted separately, and contributes only to `K`.
 ///
 /// # Panics
 ///
@@ -134,6 +138,23 @@ impl<'a> FactorizedBlockJk<'a> {
         }
     }
 
+    /// Returns the builder for densities and matrices in the form [`DensityForm::Axial`], which
+    /// allows orbitals with different radial parts for the angular momenta `m` and `−m`.
+    ///
+    /// It then takes only densities without elements between different angular momenta.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the vectors are over functions with a
+    /// [definite angular momentum](EriFactorBlocks::cholesky_axial) about the axis of a linear
+    /// molecule. Later, [`build`](JkBuilder::build) panics if a density has elements between
+    /// functions with different angular momenta.
+    #[must_use]
+    pub fn for_axial_densities(self) -> Self {
+        let functions = self.functions.for_axial_densities(self.factors.adapted_basis());
+        Self { functions, ..self }
+    }
+
     /// Returns the vectors.
     pub fn factors(&self) -> &EriFactorBlocks<'a> {
         &self.factors
@@ -152,6 +173,10 @@ impl JkBuilder for FactorizedBlockJk<'_> {
         let exchange = request.includes_k().then(|| over_basis(self.exchange(&parts.parts)));
         by_density(densities.len(), coulomb, exchange)
     }
+
+    fn density_form(&self) -> DensityForm {
+        self.functions.form()
+    }
 }
 
 impl FactorizedBlockJk<'_> {
@@ -160,11 +185,11 @@ impl FactorizedBlockJk<'_> {
         let n = self.basis().n_functions();
         let mut coulomb = vec![Matrix::zeros(n, n); densities.len()];
         for (block, pairs) in self.factors.blocks().zip(&self.pairs) {
-            let is_needed = |density: &BlockDensity| {
+            let is_needed = |density: &(Part, BlockDensity)| {
                 let mut pair_blocks = block.pair_blocks.iter();
                 pair_blocks.any(|pairs| self.functions.is_needed_for_coulomb(density, pairs))
             };
-            let needed: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d].1)).collect();
+            let needed: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d])).collect();
             if needed.is_empty() || block.vectors.ncols() == 0 {
                 continue;
             }
@@ -275,7 +300,7 @@ impl BlockTerms {
             parts.collect()
         };
         match part {
-            Part::Real => {
+            Part::Real | Part::Difference => {
                 let terms = signed_terms(&blocks).into_iter().zip(&sets);
                 let terms = terms.flat_map(|(terms, set)| {
                     terms.into_iter().map(|SignedTerms { sign, vectors }| Self {
@@ -544,6 +569,7 @@ mod tests {
         CO,
         H2O,
         N2,
+        N2_TILTED,
         O2,
         densities,
         part_of_irrep,
@@ -551,6 +577,8 @@ mod tests {
     };
     use crate::test_utils::{
         build_jk,
+        check_axial_densities,
+        check_equal_blocks,
         four_s,
         symmetric_matrix,
     };
@@ -735,6 +763,47 @@ mod tests {
         let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
         assert!(!factors.has_real_functions());
         check("O2, axial", &mut FactorizedBlockJk::new(factors), &mut plain, &densities);
+    }
+
+    #[test]
+    fn test_different_blocks_of_m_vs_definition() {
+        for (name, atoms, basis_set, kind) in [
+            ("CO", CO.as_slice(), CC_PVDZ_HCNO, ShellKind::Spherical),
+            ("tilted N2", &N2_TILTED, CC_PVDZ_HCNO, ShellKind::Cartesian),
+            ("O2", &O2, STO_3G, ShellKind::Spherical),
+        ] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, basis_set, kind);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+            let irreps = factors.irreps().to_vec();
+            let mut builder = FactorizedBlockJk::new(factors).for_axial_densities();
+            check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-12);
+            check_equal_blocks(name, &mut builder, &adapted, 1e-12);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "between orbitals with different angular momenta")]
+    fn test_mixed_angular_momenta_panic() {
+        let molecule = molecule(&O2, 0, 1);
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        let density = symmetric_matrix(basis.n_functions(), 0);
+        FactorizedBlockJk::new(factors)
+            .for_axial_densities()
+            .build(&[density.as_ref()], JkRequest::K);
+    }
+
+    #[test]
+    #[should_panic(expected = "over functions with a definite angular momentum")]
+    fn test_axial_densities_need_axial_functions() {
+        let molecule = molecule(&O2, 0, 1);
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        let _ = FactorizedBlockJk::new(factors).for_axial_densities();
     }
 
     #[test]

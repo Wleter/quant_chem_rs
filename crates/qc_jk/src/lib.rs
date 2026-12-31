@@ -29,6 +29,7 @@ pub use factorized_blocks::FactorizedBlockJk;
 pub use in_core::InCoreJk;
 pub use in_core_blocks::BlockJk;
 pub use jk::{
+    DensityForm,
     Jk,
     JkBuilder,
     JkRequest,

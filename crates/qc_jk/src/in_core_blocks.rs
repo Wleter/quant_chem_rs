@@ -25,6 +25,7 @@ use crate::in_core::{
     dot_axpy,
 };
 use crate::{
+    DensityForm,
     Jk,
     JkBuilder,
     JkRequest,
@@ -58,6 +59,9 @@ use crate::{
 /// contracted separately, and there is no `Y` if the density has the symmetry of the molecule. An
 /// integral and that of the conjugates of all four functions are equal but only one of them is
 /// stored. Its contributions are computed once, and copied to the conjugate functions.
+///
+/// In the form [`DensityForm::Axial`] the density is `Z` itself. The difference between its blocks
+/// for `m` and `−m` is contracted like `Y`, and contributes only to `K`.
 ///
 /// # Examples
 ///
@@ -115,6 +119,23 @@ impl<'a> BlockJk<'a> {
         Self { eri, functions, pairs }
     }
 
+    /// Returns the builder for densities and matrices in the form [`DensityForm::Axial`], which
+    /// allows orbitals with different radial parts for the angular momenta `m` and `−m`.
+    ///
+    /// It then takes only densities without elements between different angular momenta.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the integrals are over functions with a
+    /// [definite angular momentum](EriBlocks::compute_axial) about the axis of a linear
+    /// molecule. Later, [`build`](JkBuilder::build) panics if a density has elements between
+    /// functions with different angular momenta.
+    #[must_use]
+    pub fn for_axial_densities(self) -> Self {
+        let functions = self.functions.for_axial_densities(self.eri.adapted_basis());
+        Self { functions, ..self }
+    }
+
     /// Returns the integrals.
     pub fn eri(&self) -> &EriBlocks<'a> {
         &self.eri
@@ -157,7 +178,7 @@ impl JkBuilder for BlockJk<'_> {
         }
 
         let exchange = exchange.into_iter().zip(densities).map(|(exchange, &(part, _))| {
-            let exchange = exchange?.into_matrix_with_sign(part.sign());
+            let exchange = exchange?.into_matrix_with_sign(part.sign_of_transpose());
             Some(if self.functions.is_real() {
                 exchange
             } else {
@@ -168,6 +189,10 @@ impl JkBuilder for BlockJk<'_> {
         let [coulomb, exchange]: [Option<Vec<Matrix>>; 2] = [coulomb.into_iter().collect(), exchange.collect()];
         let [coulomb, exchange] = [coulomb, exchange].map(|matrices| Some(self.functions.matrices(&all_parts, matrices?)));
         by_density(n_densities, coulomb, exchange)
+    }
+
+    fn density_form(&self) -> DensityForm {
+        self.functions.form()
     }
 }
 
@@ -202,10 +227,10 @@ impl BlockJk<'_> {
         let mut packed: Vec<Option<Coulomb>> = densities
             .iter()
             .zip(&*coulomb)
-            .map(|((_, density), coulomb)| {
+            .map(|(density, coulomb)| {
                 let is_needed = |block| self.functions.is_needed_for_coulomb(density, block);
                 let is_needed = coulomb.is_some() && blocks.iter().any(is_needed);
-                is_needed.then(|| Coulomb::new(self.functions.packed_density(&density.matrix, pairs)))
+                is_needed.then(|| Coulomb::new(self.functions.packed_density(&density.1.matrix, pairs)))
             })
             .collect();
 
@@ -427,6 +452,8 @@ pub(crate) mod tests {
     };
     use crate::test_utils::{
         build_jk,
+        check_axial_densities,
+        check_equal_blocks,
         four_s,
         symmetric_matrix,
     };
@@ -441,7 +468,7 @@ pub(crate) mod tests {
     pub(crate) const CO: [(&str, [f64; 3]); 2] = [("C", [0.0, 0.0, -1.2]), ("O", [0.0, 0.0, 0.93])];
     pub(crate) const N2: [(&str, [f64; 3]); 2] = [("N", [0.0, 0.0, -1.037]), ("N", [0.0, 0.0, 1.037])];
     /// Off the origin and along (1, 2, 2).
-    const N2_TILTED: [(&str, [f64; 3]); 2] = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
+    pub(crate) const N2_TILTED: [(&str, [f64; 3]); 2] = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
     pub(crate) const O2: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, -1.141]), ("O", [0.0, 0.0, 1.141])];
     pub(crate) const ATOM: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
 
@@ -637,6 +664,56 @@ pub(crate) mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn test_different_blocks_of_m_vs_definition() {
+        for (name, atoms, basis_set, kind) in [
+            ("CO", CO.as_slice(), CC_PVDZ_HCNO, ShellKind::Spherical),
+            ("tilted N2", &N2_TILTED, CC_PVDZ_HCNO, ShellKind::Cartesian),
+            ("O2", &O2, STO_3G, ShellKind::Spherical),
+        ] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, basis_set, kind);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let irreps = eri.irreps().to_vec();
+            let mut builder = BlockJk::new(eri).for_axial_densities();
+            check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-13);
+            check_equal_blocks(name, &mut builder, &adapted, 1e-13);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "between orbitals with different angular momenta")]
+    fn test_mixed_angular_momenta_panic() {
+        let molecule = molecule(&O2, 0, 1);
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let density = symmetric_matrix(basis.n_functions(), 0);
+        BlockJk::new(eri)
+            .for_axial_densities()
+            .build(&[density.as_ref()], JkRequest::K);
+    }
+
+    #[test]
+    #[should_panic(expected = "over functions with a definite angular momentum")]
+    fn test_axial_densities_need_axial_functions() {
+        let molecule = molecule(&O2, 0, 1);
+        let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+        let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let _ = BlockJk::new(eri).for_axial_densities();
+    }
+
+    #[test]
+    #[should_panic(expected = "only the orbitals of a linear molecule")]
+    fn test_axial_densities_need_a_linear_molecule() {
+        let basis = four_s();
+        let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let _ = BlockJk::new(eri).for_axial_densities();
     }
 
     #[test]
