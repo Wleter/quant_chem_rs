@@ -38,6 +38,7 @@ complete and check them. It also creates `outputs/`.
 
 ```sh
 target/release/qc_cli run example_inputs/li2.json5 -o example_analysis/outputs/li2.out.json
+target/release/qc_cli run example_inputs/he2_interaction.json5 -o example_analysis/outputs/he2_interaction.out.json
 
 target/release/qc_cli run example_inputs/li2_scan.json5 -o example_analysis/outputs/li2_scan
 target/release/qc_cli collect example_analysis/outputs/li2_scan

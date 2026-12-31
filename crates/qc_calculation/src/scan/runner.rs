@@ -10,7 +10,6 @@ use super::{
 };
 use crate::run::Solution;
 use crate::{
-    CalculationInput,
     CalculationOutput,
     MethodInput,
     OccupationPerSymmetry,
@@ -61,7 +60,7 @@ impl<'a> ScanRunner<'a> {
     /// Returns [`SavedPointError::OtherScan`] if the scan has no such point, its basis another
     /// number of functions, or only one of the two has an occupation for each spin. A point doesn't
     /// tell which method for open shells it is from; compare the inputs of the scans for that
-    /// ([`CalculationInput::difference`]).
+    /// ([`CalculationInput::difference`](crate::CalculationInput::difference)).
     pub fn start_from(&mut self, saved: SavedPoint) -> Result<(), SavedPointError> {
         let SavedPoint { index, solution } = saved;
         let same_occupation_form = matches!(
@@ -106,7 +105,8 @@ impl<'a> ScanRunner<'a> {
 
         let start = self.converged.as_ref().map(|converged| converged.start_for(&atoms).0);
         if let (ScanOccupation::PreviousPoint, Some(start)) = (self.scan.occupation, start) {
-            set_occupation(&mut input, &start.solution);
+            let has_form = input.method.set_occupation(Some(start.solution.occupation.clone()));
+            assert!(has_form, "all points of a scan have the same method");
         }
 
         let number = index + 1;
@@ -155,17 +155,6 @@ impl<'a> ScanRunner<'a> {
                 previous: point,
             },
         });
-    }
-}
-
-/// Writes the occupation of `solution` into the settings of the method.
-fn set_occupation(input: &mut CalculationInput, solution: &Solution) {
-    match (&mut input.method, &solution.occupation) {
-        (MethodInput::Rhf { scf }, OccupationPerSymmetry::ClosedShell(counts)) => scf.occupation = Some(counts.clone()),
-        (MethodInput::Uhf { scf } | MethodInput::Rohf { scf }, OccupationPerSymmetry::PerSpin(counts)) => {
-            scf.occupation = Some(counts.clone())
-        }
-        _ => unreachable!("all points of a scan have the same method"),
     }
 }
 

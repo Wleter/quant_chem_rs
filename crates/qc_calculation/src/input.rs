@@ -66,11 +66,18 @@ use thiserror::Error;
 
 use crate::correlation::Correlation;
 use crate::integrals::Integrals;
+use crate::interaction::{
+    Fragment,
+    equalize,
+};
 use crate::{
     CorrelationInput,
     CorrelationInputError,
     IntegralsInput,
     IntegralsInputError,
+    InteractionInput,
+    InteractionInputError,
+    OccupationPerSymmetry,
     ResolvedScan,
 };
 
@@ -94,6 +101,11 @@ use crate::{
 ///   scf: { /* see qc_scf::input */ },
 ///   // Optional, for the correlation energy; see CorrelationInput:
 ///   correlation: { method: "mp2", frozen_core: "none", core_separation: "canonical" },
+///   // Optional, for the interaction energy between parts of the molecule; see InteractionInput:
+///   interaction: { fragments: [
+///     { atoms: [1], charge: 0, multiplicity: 1 },
+///     { atoms: [2, 3], charge: 0, multiplicity: 1 },
+///   ] },
 /// }
 /// ```
 ///
@@ -152,6 +164,12 @@ pub struct CalculationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CorrelationInput")]
     pub correlation: Option<CorrelationInput>,
+    /// The parts of the molecule between which the interaction energy is computed, with the
+    /// counterpoise correction. Each takes a calculation of its own, about as long as that of the
+    /// molecule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "InteractionInput")]
+    pub interaction: Option<InteractionInput>,
     /// Which results are written to the output file.
     #[serde(default)]
     pub output: OutputInput,
@@ -277,6 +295,24 @@ pub enum MethodInput {
     },
 }
 
+impl MethodInput {
+    /// Sets the `occupation` in the settings, or removes it. Returns `false` without a change if it
+    /// doesn't have the form for the method.
+    pub(crate) fn set_occupation(&mut self, occupation: Option<OccupationPerSymmetry>) -> bool {
+        match (self, occupation) {
+            (Self::Rhf { scf }, None) => scf.occupation = None,
+            (Self::Rhf { scf }, Some(OccupationPerSymmetry::ClosedShell(counts))) => scf.occupation = Some(counts),
+            (Self::Uhf { scf } | Self::Rohf { scf }, None) => scf.occupation = None,
+            (Self::Uhf { scf } | Self::Rohf { scf }, Some(OccupationPerSymmetry::PerSpin(counts))) => {
+                scf.occupation = Some(counts);
+            }
+            (Self::Rhf { .. }, Some(OccupationPerSymmetry::PerSpin(_)))
+            | (Self::Uhf { .. } | Self::Rohf { .. }, Some(OccupationPerSymmetry::ClosedShell(_))) => return false,
+        }
+        true
+    }
+}
+
 /// The method of a [`ResolvedInput`], with its settings converted from the input.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Method {
@@ -355,6 +391,9 @@ pub enum CalculationInputError {
     /// The frozen core doesn't fit the atoms of the molecule.
     #[error("`correlation.frozen_core`: {0}")]
     FrozenCore(#[from] FrozenCoreError),
+    /// The `interaction` section is invalid, or a fragment can't be computed.
+    #[error("`interaction`: {0}")]
+    Interaction(#[from] InteractionInputError),
     /// The `basis` section is invalid or its file can't be read.
     #[error("`basis`: {0}")]
     Basis(#[from] BasisInputError),
@@ -419,6 +458,8 @@ pub struct ResolvedInput {
     symmetry: Symmetry,
     integrals: Integrals<AoBasis>,
     correlation: Option<Correlation>,
+    /// The parts of the molecule for the interaction energy, empty if the input asks for none.
+    fragments: Vec<Fragment>,
     memory: MemoryBudget,
     method: Method,
 }
@@ -452,6 +493,7 @@ impl CalculationInput {
             ("symmetry", self.symmetry == other.symmetry),
             ("integrals", self.integrals == other.integrals),
             ("correlation", is_same_correlation),
+            ("interaction", self.interaction == other.interaction),
             ("method", is_same_method),
             ("scf", is_same_scf),
         ]
@@ -474,10 +516,10 @@ impl CalculationInput {
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
-    /// iterations, a variant of CCSD for a method that has only one, invalid SCF settings or memory
-    /// size, or, without `memory`, an unknown physical memory size. In a scan, what is wrong with a
-    /// geometry is an error only if no point can be computed; otherwise the output of that point
-    /// says it.
+    /// iterations, a variant of CCSD for a method that has only one, fragments that don't make up
+    /// the molecule, invalid SCF settings or memory size, or, without `memory`, an unknown physical
+    /// memory size. In a scan, what is wrong with a geometry is an error only if no point can be
+    /// computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -584,10 +626,18 @@ impl ResolvedInput {
             }
             None => None,
         };
+        let mut fragments = match &input.interaction {
+            Some(interaction) => interaction.to_fragments(&input, &molecule, &basis_set, integrals, &memory)?,
+            None => Vec::new(),
+        };
         let ao_basis = basis_set.ao_basis(&molecule)?;
         let core_potentials = CorePotentials::new(&molecule, |element| basis_set.core_potential(element))?;
         let integrals = integrals.on_molecule(&molecule)?;
-        let symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
+        let mut symmetry = input.symmetry.to_symmetry(&molecule, &ao_basis)?;
+        if let (Integrals::Cholesky { .. }, false) = (&integrals, fragments.is_empty()) {
+            let of_fragments = fragments.iter_mut().map(|fragment| &mut fragment.calculation.symmetry);
+            equalize(&mut of_fragments.chain([&mut symmetry]).collect::<Vec<_>>());
+        }
         let method = match &input.method {
             MethodInput::Rhf { scf } => Method::Rhf {
                 settings: scf.to_settings()?,
@@ -615,6 +665,7 @@ impl ResolvedInput {
             symmetry,
             integrals,
             correlation,
+            fragments,
             memory,
             method,
         })
@@ -669,6 +720,11 @@ impl ResolvedInput {
     /// Returns the correlation energy to compute, if any.
     pub(crate) fn correlation(&self) -> Option<&Correlation> {
         self.correlation.as_ref()
+    }
+
+    /// Returns the parts of the molecule for the interaction energy, if any.
+    pub(crate) fn fragments(&self) -> &[Fragment] {
+        &self.fragments
     }
 
     /// Returns the memory budget the large arrays of the calculation are reserved from.

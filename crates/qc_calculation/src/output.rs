@@ -22,6 +22,7 @@ use crate::{
     CalculationInput,
     CorrelationSummary,
     IntegralsSummary,
+    InteractionSummary,
     SystemSummary,
 };
 
@@ -73,6 +74,11 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CorrelationSummary")]
     pub correlation: Option<CorrelationSummary>,
+    /// The interaction energy between parts of the molecule, if the input asks for it. If one of
+    /// their calculations fails, the whole calculation counts as failed for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "InteractionSummary")]
+    pub interaction: Option<InteractionSummary>,
     /// The parts of the Hartree–Fock energy, if the calculation converged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "EnergyComponents")]
@@ -413,6 +419,10 @@ pub struct Timings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub correlation: Option<f64>,
+    /// The calculations of the fragments for the interaction energy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub fragments: Option<f64>,
     /// The whole calculation after the input was resolved.
     pub total: f64,
 }
@@ -443,6 +453,7 @@ impl CalculationOutput {
             integrals: None,
             energy: None,
             correlation: None,
+            interaction: None,
             energy_components: None,
             convergence: None,
             history: None,

@@ -273,6 +273,12 @@ fn report(output: &CalculationOutput) {
     for warning in &output.warnings {
         warn!("{warning}");
     }
+    let fragments = output.interaction.iter().flat_map(|interaction| &interaction.fragments);
+    for (fragment, number) in fragments.zip(1..) {
+        for warning in &fragment.warnings {
+            warn!("fragment {number}: {warning}");
+        }
+    }
     if let Some(error) = &output.error {
         error!("{error}");
     }
@@ -287,6 +293,13 @@ fn report(output: &CalculationOutput) {
             "converged in {} iterations, total energy {:.10} {}{parts}",
             convergence.n_iterations, energy.total, output.units.energy
         );
+    }
+    if let Some(energy) = output
+        .interaction
+        .as_ref()
+        .and_then(|interaction| interaction.energy.as_ref())
+    {
+        info!("interaction energy {:.10} {}", energy.total, output.units.energy);
     }
 }
 

@@ -86,7 +86,8 @@ pub enum IntegralStorage {
     /// A Cholesky decomposition, which approximates the integrals to a given accuracy with fewer
     /// numbers. The energy has steps of about the size of its error along a scan. Numbers that
     /// vanish by symmetry are left out as for `exact`, and the `symmetry` changes the energy by
-    /// about its error.
+    /// about its error. With an `interaction`, the molecule and its fragments therefore all have
+    /// the symmetry they share: the orbitals of He2 are not g or u then.
     Cholesky,
     /// Products of basis functions expanded in an auxiliary basis set. The error depends on that
     /// basis set and is smooth along a scan. Numbers that vanish by symmetry are left out as for

@@ -74,6 +74,7 @@ use self::stability::{
     StabilityReport,
 };
 use crate::correlation::Reference;
+use crate::interaction::run_fragments;
 use crate::output::error_text;
 use crate::{
     AtomicCharges,
@@ -81,6 +82,7 @@ use crate::{
     ConvergenceSummary,
     Energies,
     EnergyComponents,
+    InteractionSummary,
     IterationSummary,
     Method,
     OccupationPerSymmetry,
@@ -178,23 +180,47 @@ impl ResolvedInput {
     }
 
     /// Runs the calculation and returns its output, and the solution if it converged.
+    ///
+    /// The fragments for the interaction energy come first: the memory of each is free again for
+    /// the next, and nothing is computed for a molecule that lacks one of them.
     pub(crate) fn run_to_solution(&self, program: ProgramInfo, run: RunInfo) -> (CalculationOutput, Option<Solution>) {
         let start = Instant::now();
         let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
         let mut timings = Timings::default();
-        let solution = match self.run_method(&mut output, &mut timings) {
-            Ok(solution) => Some(solution),
-            Err(error) => {
+        if !self.fragments().is_empty() {
+            output.interaction = Some(timed("fragments", &mut timings.fragments, || {
+                run_fragments(self.fragments(), &output.program, &output.run)
+            }));
+        }
+        let failed_fragment = output.interaction.as_ref().and_then(InteractionSummary::failure);
+        if output.interaction.is_some() && failed_fragment.is_none() {
+            info!("whole molecule");
+        }
+        let result = match failed_fragment {
+            Some(failure) => Err(failure),
+            None => self.run_method(&mut output, &mut timings).map_err(|error| {
                 let is_not_converged = matches!(
                     error.downcast_ref(),
                     Some(HartreeFockError::Scf(ScfError::NotConverged { .. }))
                 ) || matches!(error.downcast_ref(), Some(CcsdError::NotConverged { .. }));
-                output.status = if is_not_converged {
+                let status = if is_not_converged {
                     Status::NotConverged
                 } else {
                     Status::Failed
                 };
-                output.error = Some(error_text(&*error));
+                (status, error_text(&*error))
+            }),
+        };
+        let solution = match result {
+            Ok(solution) => {
+                if let (Some(interaction), Some(energy)) = (&mut output.interaction, &output.energy) {
+                    interaction.add_energy(energy);
+                }
+                Some(solution)
+            }
+            Err((status, error)) => {
+                output.status = status;
+                output.error = Some(error);
                 None
             }
         };
