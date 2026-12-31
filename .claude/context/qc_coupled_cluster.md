@@ -1,4 +1,4 @@
-<!-- synced: 9acf912 -->
+<!-- synced: 873d52a -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -36,9 +36,10 @@ The input section, the output and the D42 defaults are in `qc_calculation::corre
 - `triples`: `add_elements` matches the irreps of the functions, right only because the source sets are self-conjugate. Ladders, `a*`, `b*`, `c*` as in the module docs: `Γ_a Γ_b Γ_c = Γ_i Γ_j Γ_k`, `Γ_s = Γ_y Γ_z Γ_c⁻¹`.
   Tasks with conjugate orbitals have equal energies (`count` doubled), also only for self-conjugate sets. With `i = j` or `j = k` three terms are transposes of the others (`add_exchanged`); the kept ones avoid the products with `b` alone, which go plane by plane.
   Memory: `2 o (V+o) V²` for the ladders, with `(bd|kc)` (`o V³`) still there while they are made; scratch `2 V³`, once per worker. For many occupied orbitals (2 H2O cc-pVDZ, `V/o` ≈ 4) this can exceed the peak of CCSD (estimated, not measured).
-- `open_shell_triples`: `U(p, qr)` only for `q < r`, so ladders of equal spins are triangles; the antisymmetrisation over `abc` is done while the energy is summed. Memory: `7 o V³` while the ladders are made (`⟨ef‖mb⟩` 4, ladders 3), then `3 o V³`, scratch `3 V³`.
-  Ket indices of a `SpinTensor` are looked up by the inverse irrep (`Index::conjugate`), so different orbitals for `±m` work without further code. Tasks with conjugate orbitals of equal `±m` are not skipped yet (`triples` does), up to a factor of 2 for `m`.
-  Disconnected part: a list of factor pairs, `t_x^p ⟨yz‖qr⟩` and `f_xp t_yz^qr`; the second is left out if all `f_ia` are zero (UHF).
+- `open_shell_triples`: `U(p, qr)` only for `q < r`, so ladders of equal spins are triangles; the antisymmetrisation over `abc` is done while the energy is summed. Memory: `7 o V³` while the ladders are made (`⟨ef‖mb⟩` 4, ladders 3), then `3 o V³`, scratch `1.5 V³`.
+  `U` and the ladders have the pairs `qr` running fastest: then for `a < b < c` two of the three terms are contiguous in `a`, only `U(a, bc)` has a stride.
+  Ket indices of a `SpinTensor` are looked up by the inverse irrep (`Index::conjugate`), so different orbitals for `±m` work without further code. Of two tasks with conjugate orbitals only one is computed (`count` 2), if all four sets of orbitals are self-conjugate (`has_equal_conjugates`), so not for Π states.
+  Disconnected part: never stored, added to each run over `a` while the energy is summed; a list of factor pairs, `t_x^p ⟨yz‖qr⟩` and `f_xp t_yz^qr`; the second is left out if all `f_ia` are zero (UHF).
 - `rohf_rccsd_t` (D86): `RestrictedOpenShellEquations::into_triples` frees its integrals, rotates the amplitudes with the overlaps `⟨i|m⟩`, `⟨e|a⟩` between common and semi-canonical orbitals (`Amplitudes::rotated`,
   `SpinTensor::of_operator`) and computes only `ooov`, `oovv`, `vvov` for the orbitals of each spin (`TriplesIntegrals::new`). Overlaps, not eigenvectors, so signs and degenerate orbitals don't matter.
   References: `ccsd.py` solves ROHF-UCCSD in the common orbitals and rotates, the Rust code solves in the semi-canonical ones; `rccsd.py` checks the NH–NH values of D86 (to 2e-11 Eₕ). All within 1e-9 of PySCF.
@@ -151,7 +152,17 @@ Open shells, `uhf_with` − `uhf_without`, ms, 1 thread, 2026-12-31, load 2–5,
 | N2 aug-cc-pVTZ, `m` | 130 | 63 | – |
 | O2 cc-pVDZ, one block / `m` | 37 / 15 | – | 230 |
 
-Not profiled yet (M16.4).
+The table is from M16.1. M16.4, `OpenShellTriples::energy` alone (without making ladders and lines), ms, 1 thread, 2026-12-31, load 1–3, both builds in turns, best of 3 rounds, 9acf912 → after:
+
+| System | UHF | ROHF |
+|---|---|---|
+| 2 H2O cc-pVDZ, one block | 693 → 649 | |
+| O2 cc-pVDZ, one block | 38.1 → 34.2 | 39.9 → 38.5 |
+| O2 cc-pVDZ, `m` | 8.2 → 2.7 | 8.5 → 3.0 |
+| N2 aug-cc-pVTZ, `m` | 121 → 60 | |
+
+Whole calculations with one iteration (`bench_compare.sh`, 2 rounds): `m` 0.76–0.85, one block 0.92–1.01. Now the products take 55–85 % without symmetry and about 60 % for N2 aug-cc-pVTZ, the sum over `abc` most of the rest;
+for O2 and N2 cc-pVDZ with `m` about half each. Phases timed in runs minutes apart had shown 1.33 for 2 H2O: compare builds only in turns.
 
 M16.2, (T) of the three methods, ms, 1 thread, 2026-12-31, load 5–7, best in 1.5 s, one iteration with − without (T):
 
