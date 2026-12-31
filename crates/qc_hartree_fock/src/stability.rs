@@ -141,8 +141,9 @@ impl LowestRotation {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or if `solution` has another number of basis
-/// functions.
+/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
+/// functions, or if the orbitals of `system` have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
 pub fn rhf_stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -167,8 +168,9 @@ pub fn rhf_stability(
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or if `solution` has another number of basis
-/// functions.
+/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
+/// functions, or if the orbitals of `system` have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
 pub fn uhf_stability(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -218,12 +220,17 @@ fn stability(
     )
 }
 
-/// Checks that `system`, `jk` and the `coefficients` of a solution belong together.
+/// Checks that `system`, `jk` and the `coefficients` of a solution belong together and that the
+/// orbitals are real.
 ///
 /// # Panics
 ///
-/// Panics if they don't.
+/// Panics if they don't or aren't.
 fn check_bases(system: &ScfSystem<'_>, jk: &dyn JkBuilder, coefficients: &Matrix) {
+    assert!(
+        !system.symmetry().has_axial_orbitals(),
+        "the stability analysis needs real orbitals, not ones with a definite angular momentum"
+    );
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"

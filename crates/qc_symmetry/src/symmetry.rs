@@ -43,12 +43,17 @@ pub struct PlanarSymmetry {
 /// Rotations about the axis and reflections in planes containing it are symmetry operations.
 /// The [`perpendicular`](Self::perpendicular) direction fixes which of the two functions of a pair
 /// with `Λ > 0` is which.
+///
+/// The orbitals of a pair are real, such as `πx` and `πy`, or have a definite angular momentum
+/// about the axis, such as `π+` and `π−`, see [`with_axial_orbitals`](Self::with_axial_orbitals).
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinearSymmetry {
     origin: [f64; 3],
     /// Perpendicular, second perpendicular and axis direction.
     frame: Frame,
     inversion_center: Option<[f64; 3]>,
+    /// Whether orbitals have a definite angular momentum.
+    axial_orbitals: bool,
 }
 
 impl Symmetry {
@@ -61,6 +66,12 @@ impl Symmetry {
             Self::Linear(_) => "C∞v",
             Self::Planar(_) => "Cs",
         }
+    }
+
+    /// Returns whether orbitals have a definite angular momentum about the axis of a linear
+    /// molecule, see [`LinearSymmetry::with_axial_orbitals`].
+    pub fn has_axial_orbitals(&self) -> bool {
+        matches!(self, Self::Linear(linear) if linear.has_axial_orbitals())
     }
 
     /// Returns the symmetry of `molecule` in `basis`, in the coordinates they are given in.
@@ -108,6 +119,7 @@ impl Symmetry {
             origin,
             frame: frame_about(axis),
             inversion_center: None,
+            axial_orbitals: false,
         };
         if points.iter().all(|&point| linear.contains(point)) {
             return Self::Linear(LinearSymmetry {
@@ -199,6 +211,31 @@ impl LinearSymmetry {
     pub fn without_inversion(self) -> Self {
         Self {
             inversion_center: None,
+            ..self
+        }
+    }
+
+    /// Returns whether orbitals have a definite angular momentum about the axis, see
+    /// [`with_axial_orbitals`](Self::with_axial_orbitals).
+    pub fn has_axial_orbitals(&self) -> bool {
+        self.axial_orbitals
+    }
+
+    /// Returns the symmetry with orbitals that go as `exp(imφ)` with the azimuth `φ` about the
+    /// axis, instead of real ones that go as `cos(mφ)` and `sin(mφ)`.
+    ///
+    /// A single electron in an orbital `π+` has a density with the full symmetry of the molecule
+    /// and a definite angular momentum, unlike one in `πx`. The orbitals of `m` and `−m` are then
+    /// different, and have the labels [`Component::Plus`](crate::Component::Plus) and
+    /// [`Component::Minus`](crate::Component::Minus).
+    ///
+    /// Matrices over the basis functions stay real. The block of the functions with `m > 0` is
+    /// stored in the place of that of the cosines, and the block of those with `−m` in the place of
+    /// that of the sines. So the [`SymmetryAdaptedBasis`](crate::SymmetryAdaptedBasis) has the same
+    /// real functions as without this choice, only with these labels.
+    pub fn with_axial_orbitals(self) -> Self {
+        Self {
+            axial_orbitals: true,
             ..self
         }
     }
@@ -364,6 +401,12 @@ mod tests {
         assert_vector(symmetry.perpendicular(), [1.0, 0.0, 0.0]);
         assert_vector(symmetry.inversion_center().unwrap(), [0.0, 0.0, 0.035]);
         assert_eq!(symmetry.clone().without_inversion().inversion_center(), None);
+
+        assert!(!Symmetry::Linear(symmetry.clone()).has_axial_orbitals());
+        let axial = symmetry.clone().with_axial_orbitals();
+        assert_ne!(axial, symmetry);
+        assert_eq!(axial.inversion_center(), symmetry.inversion_center());
+        assert!(Symmetry::Linear(axial).has_axial_orbitals());
     }
 
     #[test]

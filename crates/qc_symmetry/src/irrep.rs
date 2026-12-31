@@ -165,6 +165,9 @@ impl PartialOrd for Irrep {
 impl SymmetryLabel {
     /// Returns the irrep of the real functions with this label.
     ///
+    /// For functions with a definite angular momentum, such as `πu+`, it is that of the real
+    /// functions whose place they take, see [`axial_irrep`](Self::axial_irrep).
+    ///
     /// # Panics
     ///
     /// Panics for a species that stands for both functions of a `Λ > 0` pair, such as `πu`, because
@@ -182,8 +185,9 @@ impl SymmetryLabel {
     ///
     /// The two functions `c` and `s` of a `Λ > 0` pair, which go as `cos(Λφ)` and `sin(Λφ)`, are
     /// combined into `(c ± i s)/√2`, which go as `exp(±iΛφ)`. The one with `m = Λ` takes the place
-    /// of `c` ([`Component::X`]), and the one with `m = −Λ` that of `s` ([`Component::Y`]). All
-    /// other functions stay real. Without a linear symmetry this is the same as
+    /// of `c` ([`Component::X`]), and the one with `m = −Λ` that of `s` ([`Component::Y`]). The
+    /// labels [`Component::Plus`] and [`Component::Minus`] are those of these complex functions
+    /// themselves. All other functions stay real. Without a linear symmetry this is the same as
     /// [`irrep`](Self::irrep).
     ///
     /// # Panics
@@ -217,7 +221,8 @@ impl SymmetryLabel {
             "{self} stands for two functions with different irreps"
         );
         let m = i32::try_from(lambda).expect("Λ is at most the largest angular momentum of a shell");
-        Irrep::axial(if component == Some(Component::Y) { -m } else { m }, parity)
+        let is_negative = matches!(component, Some(Component::Y | Component::Minus));
+        Irrep::axial(if is_negative { -m } else { m }, parity)
     }
 }
 
@@ -326,6 +331,8 @@ mod tests {
             ("πy", Irrep::axial(-1, None)),
             ("δgx", Irrep::axial(2, Some(Gerade))),
             ("φuy", Irrep::axial(-3, Some(Ungerade))),
+            ("π+", Irrep::axial(1, None)),
+            ("δg−", Irrep::axial(-2, Some(Gerade))),
         ] {
             assert_eq!(label.parse::<SymmetryLabel>().unwrap().axial_irrep(), irrep, "{label}");
         }

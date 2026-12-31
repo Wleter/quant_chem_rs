@@ -18,6 +18,7 @@
 //!   stability: "none",     // or "check", or "follow" except for "rhf"
 //!   // Optional, without defaults:
 //!   occupation: { "σg": 3, "σu": 2, "πu": 1 },   // or "sigma_g", "pi_u", …
+//!   // With `symmetry: "angular_momentum"`, π+ and π− are counted separately: "pi+", "pi_u-", …
 //!   // With orbitals per spin: occupation: { alpha: { "σg": 3, "πu": 1 }, beta: { "σg": 3 } },
 //!   damping: { factor: 0.5, until_iteration: 10 },
 //!   level_shift: { shift: [0.3, "Hartree"], while_commutator_above: [1e-2, "Hartree"] },
@@ -87,11 +88,13 @@ pub struct ScfInput<O = BTreeMap<String, usize>> {
     pub stability: StabilityInput,
     /// The number of occupied orbitals of each symmetry species, written as in the output (`"σg"`,
     /// `"πu"`, `"a′"`) or in ASCII (`"sigma_g"`, `"pi_u"`, `"a'"`); a `π` or `δ` species counts
-    /// both orbitals of a pair as one. Closed-shell methods (`"rhf"`) take one map, whose counts
-    /// must add up to the electron pairs; open-shell ones (`"uhf"`, `"rohf"`) a map for each spin,
-    /// `{ alpha: { … }, beta: { … } }`, whose counts must add up to the electrons of that spin.
-    /// With `"rohf"`, no count of `beta` may be above that of `alpha`. Without it, the orbitals of
-    /// lowest energy are occupied (aufbau).
+    /// both orbitals of a pair as one. With `symmetry: "angular_momentum"`, the orbitals of a pair
+    /// are counted separately, as `"π+"` and `"π−"` or `"pi+"` and `"pi-"` (`"pi_u+"`).
+    /// Closed-shell methods (`"rhf"`) take one map, whose counts must add up to the electron pairs;
+    /// open-shell ones (`"uhf"`, `"rohf"`) a map for each spin, `{ alpha: { … }, beta: { … } }`,
+    /// whose counts must add up to the electrons of that spin. With `"rohf"`, no count of `beta`
+    /// may be above that of `alpha`. Without it, the orbitals of lowest energy are occupied
+    /// (aufbau).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "O")]
     pub occupation: Option<O>,

@@ -15,8 +15,8 @@ use crate::{
     Symmetry,
 };
 
-/// The `symmetry` entry of an input file: `"detect"`, `"none"` or a plane such as
-/// `{ plane: "xz" }`.
+/// The `symmetry` entry of an input file: `"detect"`, `"angular_momentum"`, `"none"` or a plane
+/// such as `{ plane: "xz" }`.
 ///
 /// # Examples
 ///
@@ -40,6 +40,11 @@ pub enum SymmetryInput {
     /// Use the symmetry found in the molecule and its basis: linear or planar, otherwise none.
     #[default]
     Detect,
+    /// Use the symmetry of a linear molecule with orbitals of definite angular momentum about its
+    /// axis, such as π+ and π− instead of πx and πy. A single electron in a π orbital, as in OH or
+    /// NO, then keeps the full symmetry. Its energy differs from that with a plane as the only
+    /// symmetry, where the electron is in πx or πy. An error for other molecules.
+    AngularMomentum,
     /// Use no symmetry.
     None,
     /// Use only the reflection in the plane through the atoms parallel to this coordinate plane,
@@ -64,6 +69,9 @@ pub enum PlaneInput {
 /// Error returned by [`SymmetryInput::to_symmetry`].
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum SymmetryInputError {
+    /// Orbitals are to have an angular momentum about the axis of a molecule that has none.
+    #[error("\"angular_momentum\" needs a linear molecule, but the atoms are not all on one line")]
+    NotLinear,
     /// The atoms don't lie in one plane of the given orientation.
     #[error("the atoms are not all in one plane parallel to the {} plane: atoms 1 and {atom} are not", .plane.name())]
     NotInPlane {
@@ -79,10 +87,16 @@ impl SymmetryInput {
     ///
     /// # Errors
     ///
-    /// Returns [`SymmetryInputError::NotInPlane`] if the molecule doesn't lie in the given plane.
+    /// Returns [`SymmetryInputError::NotInPlane`] if the molecule doesn't lie in the given plane,
+    /// and [`SymmetryInputError::NotLinear`] if it is not linear but its orbitals are to have an
+    /// angular momentum.
     pub fn to_symmetry(self, molecule: &Molecule, basis: &AoBasis) -> Result<Symmetry, SymmetryInputError> {
         match self {
             Self::Detect => Ok(Symmetry::detect(molecule, basis)),
+            Self::AngularMomentum => match Symmetry::detect(molecule, basis) {
+                Symmetry::Linear(linear) => Ok(Symmetry::Linear(linear.with_axial_orbitals())),
+                Symmetry::Planar(_) | Symmetry::None => Err(SymmetryInputError::NotLinear),
+            },
             Self::None => Ok(Symmetry::None),
             Self::Plane(plane) => {
                 let atoms = molecule.atoms();
@@ -144,6 +158,9 @@ mod tests {
         ));
         assert_eq!(SymmetryInput::None.to_symmetry(&water, &basis), Ok(Symmetry::None));
 
+        let error = SymmetryInput::AngularMomentum.to_symmetry(&water, &basis).unwrap_err();
+        assert_eq!(error, SymmetryInputError::NotLinear);
+
         let plane = SymmetryInput::Plane(PlaneInput::Yz).to_symmetry(&water, &basis);
         assert_eq!(plane, Ok(Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]))));
         let error = SymmetryInput::Plane(PlaneInput::Xz).to_symmetry(&water, &basis).unwrap_err();
@@ -169,6 +186,10 @@ mod tests {
             assert_eq!(symmetry, Ok(Symmetry::Planar(PlanarSymmetry::new([1.0, 2.0, 0.0], normal))));
         }
         assert!(SymmetryInput::Plane(PlaneInput::Xy).to_symmetry(&h2, &basis).is_err());
+
+        let symmetry = SymmetryInput::AngularMomentum.to_symmetry(&h2, &basis).unwrap();
+        assert!(symmetry.has_axial_orbitals());
+        assert_eq!(symmetry.point_group(), "D∞h");
     }
 
     #[test]
@@ -182,7 +203,12 @@ mod tests {
         };
         assert_eq!(
             violations[0].message,
-            r#""linear" is not one of the allowed values: "detect", "none""#
+            r#""linear" is not one of the allowed values: "detect", "angular_momentum", "none""#
+        );
+
+        assert_eq!(
+            deserialize_validated::<SymmetryInput>(json!("angular_momentum")).unwrap(),
+            SymmetryInput::AngularMomentum
         );
 
         let plane = SymmetryInput::Plane(PlaneInput::Xz);

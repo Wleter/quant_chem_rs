@@ -112,10 +112,10 @@ impl Orthogonalization {
         let mut previous: Option<(SymmetryLabel, Matrix)> = None;
         for block in adapted.blocks() {
             let range = block.functions();
-            let species = block.label().species();
+            let pair = block.label().without_component();
             // The blocks of a pair follow each other and have equal overlap matrices.
             let x_block = match previous.take() {
-                Some((previous_species, x_block)) if previous_species == species => x_block,
+                Some((previous_pair, x_block)) if previous_pair == pair => x_block,
                 _ => {
                     let block_overlap = Matrix::from_fn(range.len(), range.len(), |i, j| {
                         adapted_overlap[(range.start + i, range.start + j)]
@@ -124,7 +124,7 @@ impl Orthogonalization {
                 }
             };
             block_matrices.push(u.columns(range) * &x_block);
-            previous = Some((species, x_block));
+            previous = Some((pair, x_block));
         }
 
         let n_orbitals = block_matrices.iter().map(Matrix::ncols).sum();

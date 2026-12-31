@@ -2,6 +2,7 @@
 
 use std::collections::{
     BTreeMap,
+    BTreeSet,
     HashMap,
 };
 use std::fmt;
@@ -31,6 +32,11 @@ use crate::{
 /// rotation among them. Orbitals of equal energy but different symmetry, such as the two of a π
 /// pair, come in either order. The signs of the two orbitals of a `Λ > 0` pair match: they go as
 /// `f cos(Λφ)` and `f sin(Λφ)` with the same `f`.
+///
+/// In a linear symmetry [`with_axial_orbitals`](qc_symmetry::LinearSymmetry::with_axial_orbitals),
+/// the orbitals go as `f_+ exp(iΛφ)` and `f_− exp(−iΛφ)`, with different energies in general. The
+/// coefficients of the former are stored at the functions that go as `cos(Λφ)`, and those of the
+/// latter at the ones that go as `sin(Λφ)`. The matrix `F` has the same form.
 #[derive(Clone, Debug)]
 pub struct Orbitals {
     energies: Vec<f64>,
@@ -91,8 +97,8 @@ impl Orbitals {
             });
             let SymmetricEigen { values, mut vectors } = block_fock.as_ref().symmetric_eigen()?;
             // The blocks of a pair follow each other, and their functions correspond.
-            let species = block.label().species();
-            if let Some((_, partner)) = previous.take().filter(|(label, _)| *label == species) {
+            let pair = block.label().without_component();
+            if let Some((_, partner)) = previous.take().filter(|(label, _)| *label == pair) {
                 match_signs(&mut vectors, &partner);
             }
             found.extend(
@@ -102,7 +108,7 @@ impl Orbitals {
                     .map(|(k, energy)| (energy, block.label(), index, k)),
             );
             block_coefficients.push(x.columns(range) * &vectors);
-            previous = Some((species, vectors));
+            previous = Some((pair, vectors));
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -199,8 +205,8 @@ impl Orbitals {
     /// # Errors
     ///
     /// Returns an [`OccupationError`] if `occupation` has counts per symmetry that don't fit
-    /// these orbitals: a count for one function of a pair, more orbitals of a species than there
-    /// are, or a sum other than `n`.
+    /// these orbitals: a count for a label that is not a species, more orbitals of a species than
+    /// there are, or a sum other than `n`.
     ///
     /// # Panics
     ///
@@ -219,8 +225,20 @@ impl Orbitals {
         }
         let mut given = 0;
         for (&symmetry, &requested) in counts {
-            if symmetry.species() != symmetry {
-                return Err(OccupationError::NotSpecies { symmetry });
+            // The species of the orbitals with this Λ and parity: one, or two with an angular
+            // momentum.
+            let same_pair = sizes
+                .keys()
+                .filter(|label| label.without_component() == symmetry.without_component());
+            let mut species: BTreeSet<SymmetryLabel> = same_pair.map(|label| label.species()).collect();
+            if species.is_empty() {
+                species.insert(symmetry.species());
+            }
+            if let Some(&first) = species.first().filter(|_| !species.contains(&symmetry)) {
+                return Err(OccupationError::NotSpecies {
+                    symmetry,
+                    species: first,
+                });
             }
             let components = symmetry.components();
             let available = components
@@ -680,6 +698,46 @@ mod tests {
     }
 
     #[test]
+    fn test_axial_orbitals() {
+        let oh = molecule(&[("O", [0.0; 3]), ("H", [0.0, 0.0, 1.8])], 0, 2);
+        let basis = ao_basis(&oh, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let Symmetry::Linear(linear) = Symmetry::detect(&oh, &basis) else {
+            panic!("OH is linear");
+        };
+        let system = |symmetry| ScfSystem::new(&oh, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let real = system(Symmetry::Linear(linear.clone()));
+        let axial = system(Symmetry::Linear(linear.with_axial_orbitals()));
+        // An operator with the full symmetry has the same matrix in both forms.
+        let [real, axial] = [&real, &axial].map(|system| Orbitals::of(system, &system.sap_hamiltonian()).unwrap());
+        assert_approx_eq!(abs iter => axial.energies(), real.energies(), 1e-12);
+        let names = |orbitals: &Orbitals, n: usize| occupied_names(orbitals, &(0..n).collect::<Vec<_>>());
+        assert_eq!(names(&real, 5), ["1πx", "1πy", "1σ", "2σ", "3σ"]);
+        assert_eq!(names(&axial, 5), ["1π+", "1π−", "1σ", "2σ", "3σ"]);
+
+        // Each orbital of a pair is counted on its own.
+        let counts = |counts: &[(&str, usize)]| {
+            Occupation::PerSymmetry(counts.iter().map(|&(name, n)| (name.parse().unwrap(), n)).collect())
+        };
+        let hole = counts(&[("σ", 3), ("π−", 1)]);
+        let occupied = axial.occupied(&hole, 4).unwrap();
+        assert_eq!(occupied_names(&axial, &occupied), ["1π−", "1σ", "2σ", "3σ"]);
+        assert_eq!(axial.occupation(&occupied), hole);
+        assert_eq!(axial.half_filled_pair(&occupied), None);
+
+        // The error names a species that the orbitals have.
+        for (orbitals, given, species) in [
+            (&axial, "π", "π+"),
+            (&axial, "πx", "π+"),
+            (&real, "π+", "π"),
+            (&real, "πy", "π"),
+        ] {
+            let error = orbitals.occupied(&counts(&[(given, 1)]), 1).unwrap_err();
+            let [symmetry, species] = [given, species].map(|label| label.parse().unwrap());
+            assert_eq!(error, OccupationError::NotSpecies { symmetry, species });
+        }
+    }
+
+    #[test]
     fn test_occupation_errors() {
         let orbitals = n2_sap_orbitals();
         let pi_ux = orbitals
@@ -690,7 +748,10 @@ mod tests {
             .symmetry;
         assert_eq!(
             orbitals.occupied(&Occupation::PerSymmetry([(pi_ux, 1)].into()), 1),
-            Err(OccupationError::NotSpecies { symmetry: pi_ux })
+            Err(OccupationError::NotSpecies {
+                symmetry: pi_ux,
+                species: pi_ux.species(),
+            })
         );
 
         let sigma = |parity| {

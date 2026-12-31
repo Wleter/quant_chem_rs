@@ -98,8 +98,9 @@ pub struct FollowedRotation {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or if `solution` has another number of basis
-/// functions.
+/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
+/// functions, or if the orbitals of `system` have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
 pub fn uhf_follow(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,
@@ -122,8 +123,9 @@ pub fn uhf_follow(
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or if `solution` has another number of basis
-/// functions.
+/// Panics if `jk` and `system` have different bases, if `solution` has another number of basis
+/// functions, or if the orbitals of `system` have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals).
 pub fn rohf_follow(
     system: &ScfSystem<'_>,
     jk: &mut dyn JkBuilder,

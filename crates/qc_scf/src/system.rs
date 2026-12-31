@@ -21,8 +21,11 @@ use qc_symmetry::{
     SymmetryAdaptedBasis,
 };
 
-use crate::Orthogonalization;
 use crate::sap::screening_potential;
+use crate::{
+    Density,
+    Orthogonalization,
+};
 
 /// A molecule in a basis: everything an SCF method needs besides the electron repulsion.
 ///
@@ -34,6 +37,7 @@ pub struct ScfSystem<'a> {
     atoms: Vec<Atom>,
     basis: &'a AoBasis,
     core_potentials: CorePotentials,
+    symmetry: Symmetry,
     overlap_threshold: f64,
     overlap: Matrix,
     core_hamiltonian: Matrix,
@@ -93,6 +97,7 @@ impl<'a> ScfSystem<'a> {
             atoms: molecule.atoms().to_vec(),
             basis,
             core_potentials: core_potentials.clone(),
+            symmetry: symmetry.clone(),
             overlap_threshold,
             overlap,
             core_hamiltonian,
@@ -112,6 +117,11 @@ impl<'a> ScfSystem<'a> {
     /// Returns the effective core potentials.
     pub fn core_potentials(&self) -> &CorePotentials {
         &self.core_potentials
+    }
+
+    /// Returns the symmetry of the orbitals.
+    pub fn symmetry(&self) -> &Symmetry {
+        &self.symmetry
     }
 
     /// Returns the overlap eigenvalue below which combinations of basis functions are left out.
@@ -171,15 +181,37 @@ impl<'a> ScfSystem<'a> {
         let product = x.transpose() * (fock * density * &self.overlap) * x;
         let transposed = product.transpose().to_owned();
         let mut commutator = product - transposed;
+        self.remove_mixing(&mut commutator);
+        commutator
+    }
+
+    /// Returns `density` without its elements between orbitals of different symmetry.
+    ///
+    /// Parts of the density outside the space of the [`orthogonalization`](Self::orthogonalization)
+    /// are lost too.
+    pub(crate) fn without_mixing(&self, density: &Density) -> Density {
+        let x = self.orthogonalization.matrix();
+        let sx = &self.overlap * x;
+        let [alpha, beta] = [density.alpha(), density.beta()].map(|of_spin| {
+            // Over the orthonormal functions of X, the density is XᵀS P SX.
+            let mut orthonormal = sx.transpose() * of_spin * &sx;
+            self.remove_mixing(&mut orthonormal);
+            x * &orthonormal * x.transpose()
+        });
+        Density::from_alpha_beta(alpha, beta)
+    }
+
+    /// Sets the elements of `matrix`, which is over the orthonormal functions, between different
+    /// symmetry blocks to zero.
+    fn remove_mixing(&self, matrix: &mut Matrix) {
         for block in self.orthogonalization.blocks() {
             let functions = block.functions();
             for j in functions.clone() {
-                for i in (0..commutator.nrows()).filter(|i| !functions.contains(i)) {
-                    commutator[(i, j)] = 0.0;
+                for i in (0..matrix.nrows()).filter(|i| !functions.contains(i)) {
+                    matrix[(i, j)] = 0.0;
                 }
             }
         }
-        commutator
     }
 
     /// Returns the nuclear repulsion energy in Eₕ.

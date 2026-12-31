@@ -1,6 +1,7 @@
 //! What the Hartree–Fock methods share.
 
 use qc_jk::{
+    DensityForm,
     Jk,
     JkBuilder,
     JkRequest,
@@ -21,11 +22,22 @@ use crate::HartreeFockError;
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases.
+/// Panics if `jk` and `system` have different bases, or if the matrices of `jk` stand for another
+/// kind of orbitals than those of `system`.
 pub(crate) fn check_system(system: &ScfSystem<'_>, jk: &dyn JkBuilder) -> Result<(), HartreeFockError> {
     assert!(
         jk.basis() == system.basis(),
         "the J/K builder and the system have different bases"
+    );
+    let form = if system.symmetry().has_axial_orbitals() {
+        DensityForm::Axial
+    } else {
+        DensityForm::Real
+    };
+    assert_eq!(
+        jk.density_form(),
+        form,
+        "the J/K builder must use the form of matrices that belongs to the orbitals of the system"
     );
     // There are never more spin-down than spin-up electrons.
     let n_occupied = system.n_alpha();

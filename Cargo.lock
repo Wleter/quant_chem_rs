@@ -1479,6 +1479,7 @@ dependencies = [
  "qc_matrix",
  "qc_molecule",
  "qc_operator",
+ "qc_properties",
  "qc_scf",
  "qc_shell",
  "qc_symmetry",

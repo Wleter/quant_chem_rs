@@ -60,7 +60,9 @@ pub enum Occupation {
     /// lowest orbitals of both `πux` and `πuy`, `2n` orbitals in all, so that the result keeps the
     /// symmetry of the molecule. Species that aren't listed stay empty, so the counts must add up
     /// to the number of electrons of the spin. A molecule without symmetry has the single species
-    /// [`SymmetryLabel::A`].
+    /// [`SymmetryLabel::A`]. If orbitals have a [definite angular
+    /// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), `π+` and `π−` are species of
+    /// their own with one orbital per count.
     ///
     /// This keeps the iterations, and with the counts of the previous point the points of a scan,
     /// in one electronic configuration.
@@ -118,9 +120,15 @@ impl std::fmt::Display for Spin {
 /// Why an [`Occupation`] doesn't fit the orbitals it is applied to.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum OccupationError {
-    /// A count was given for one function of a `Λ > 0` pair instead of the species.
-    #[error("occupations are given per species, such as {}, not for {symmetry}", symmetry.species())]
-    NotSpecies { symmetry: SymmetryLabel },
+    /// A count was given for a label that is no species of the orbitals: for one real function of
+    /// a `Λ > 0` pair, for the whole pair if its orbitals have a definite angular momentum, or for
+    /// an angular momentum if they are real.
+    #[error("occupations are given per species, such as {species}, not for {symmetry}")]
+    NotSpecies {
+        symmetry: SymmetryLabel,
+        /// A species of the orbitals with the same `Λ` and parity.
+        species: SymmetryLabel,
+    },
     /// A species has fewer orbitals than are to be occupied, or none.
     #[error("{requested} orbitals of symmetry {symmetry} are to be occupied, but there are only {available}")]
     TooFewOrbitals {

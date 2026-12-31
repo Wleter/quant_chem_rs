@@ -1187,6 +1187,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_angular_momentum_vs_pyscf() {
+        // Total energies and dipole moments along z of OH with an unpaired electron in π+, from
+        // PySCF as `OH` in `qc_hartree_fock/tests/axial_orbitals/reference_values.rs`.
+        let extra = "symmetry: 'angular_momentum', output: { energy_components: true }";
+        for (name, input, energy, dipole) in [
+            ("UHF", uhf_input(OH, 2, extra), -75.39163098048662, 0.710284885),
+            ("ROHF", rohf_input(OH, 2, extra), -75.38950004287604, 0.71064466),
+        ] {
+            for (storage, tolerance) in [("exact", 1e-9), ("cholesky", 1e-5)] {
+                let input = input.replace("method:", &format!("integrals: {{ storage: '{storage}' }}, method:"));
+                let output = run(&input);
+                assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+                assert_eq!(output.system.unwrap().point_group, "C∞v");
+                let total = output.energy.unwrap().total;
+                assert_approx_eq!(abs => total, energy, tolerance, "{name}, {storage}");
+                assert_approx_eq!(abs => output.dipole.unwrap()[2], dipole, 10.0 * tolerance.max(1e-7), "{name}");
+                let parts = output.energy_components.unwrap();
+                let sum =
+                    parts.kinetic + parts.nuclear_attraction + parts.coulomb + parts.exchange + parts.nuclear_repulsion;
+                assert_approx_eq!(abs => sum, total, 1e-11, "{name}, {storage}");
+                let labels: Vec<String> = output.orbitals.unwrap().into_iter().map(|orbital| orbital.label).collect();
+                assert!(labels.iter().any(|label| label == "1π+") && labels.iter().any(|label| label == "1π−"));
+
+                // The occupation in the output is a valid `scf.occupation` for the same state.
+                let occupation = output.occupation_per_symmetry.unwrap();
+                let OccupationPerSymmetry::PerSpin(SpinOccupationInput { alpha, beta }) = &occupation else {
+                    panic!("an occupation for each spin");
+                };
+                assert_eq!(*alpha, counts([("σ", 3), ("π+", 1), ("π−", 1)]), "{name}");
+                assert!([counts([("σ", 3), ("π+", 1)]), counts([("σ", 3), ("π−", 1)])].contains(beta));
+                let scf = format!(
+                    "scf: {{ occupation: {} }}, method:",
+                    serde_json::to_string(&occupation).unwrap()
+                );
+                let fixed = run(&input.replace("method:", &scf));
+                assert_eq!(fixed.occupation_per_symmetry, Some(occupation), "{name}, {storage}");
+                assert_approx_eq!(abs => fixed.energy.unwrap().total, total, 1e-9, "{name}, {storage}");
+            }
+        }
+
+        // One count for both orbitals of the pair is no species here.
+        let scf = "scf: { occupation: { alpha: { sigma: 3, pi: 1 }, beta: { sigma: 3, 'pi+': 1 } } }";
+        let output = run(&uhf_input(OH, 2, &format!("symmetry: 'angular_momentum', {scf}")));
+        let error = output.error.unwrap();
+        assert!(error.contains("such as π+, not for π"), "{error}");
+    }
+
+    #[test]
     fn test_uhf_orbitals_and_occupation() {
         let output = run(&uhf_input(O2, 3, ""));
         let orbitals = output.orbitals.unwrap();
@@ -1217,7 +1265,11 @@ pub(crate) mod tests {
         // A Π state needs a lower symmetry than that of the linear molecule.
         let output = run(&uhf_input(OH, 2, "output: { history: true }"));
         assert_eq!((output.status, &output.energy), (Status::Failed, &None));
-        assert!(output.error.unwrap().contains("plane: \"xz\""));
+        let error = output.error.unwrap();
+        assert!(
+            error.contains("plane: \"xz\"") && error.contains("symmetry: \"angular_momentum\""),
+            "{error}"
+        );
         assert!(!output.history.unwrap().is_empty());
 
         // The error names the spin.

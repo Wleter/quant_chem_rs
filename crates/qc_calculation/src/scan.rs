@@ -569,6 +569,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_scan_with_angular_momentum() {
+        // The electron of CH stays in the orbital given for the first point.
+        let coordinates = format!(
+            "{}, occupation: 'previous_point'",
+            diatomic("C", "[2.116, 2.3]").replace("['C', 'C']", "['C', 'H']")
+        );
+        let extra = "symmetry: 'angular_momentum',
+            scf: { occupation: { alpha: { sigma: 3, 'pi-': 1 }, beta: { sigma: 3 } } }";
+        let outputs = run(&uhf_input(&coordinates, 2, "cc-pvdz_h_c_n_o", extra));
+        // From PySCF as `CH` in `qc_hartree_fock/tests/axial_orbitals/reference_values.rs`.
+        assert_approx_eq!(abs => energy(&outputs[0]), -38.270489278242366, 1e-9);
+        assert_eq!(start_points(&outputs), [None, Some(1)]);
+        let counts = |counts: &[(&str, usize)]| counts.iter().map(|&(s, n)| (s.to_owned(), n)).collect();
+        let expected = OccupationPerSymmetry::PerSpin(SpinOccupationInput {
+            alpha: counts(&[("σ", 3), ("π−", 1)]),
+            beta: counts(&[("σ", 3)]),
+        });
+        for output in &outputs {
+            assert_eq!(output.occupation_per_symmetry.as_ref(), Some(&expected));
+        }
+        // The density of the first point gives the same solution as the guess.
+        let alone = coordinates.replace("[2.116, 2.3]", "[2.3]");
+        let alone = run(&uhf_input(&alone, 2, "cc-pvdz_h_c_n_o", extra));
+        assert_approx_eq!(abs => energy(&outputs[1]), energy(&alone[0]), 1e-9);
+    }
+
     /// Checks that every point ends in a minimum with the energy of `points`, given with the bond
     /// length, after `n_followed` rotations.
     fn check_followed(name: &str, outputs: &[CalculationOutput], points: &[(f64, f64)], n_followed: &[usize]) {

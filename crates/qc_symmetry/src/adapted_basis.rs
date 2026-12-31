@@ -45,6 +45,10 @@ use crate::symmetry::{
 /// shells are split into `r^{2k} S_{l−2k,m}` (with [`Symmetry::None`] too), e.g. a d shell into
 /// five d functions and the s-type `r²`, which are orthonormal within the shell.
 ///
+/// In a linear symmetry [`with_axial_orbitals`](LinearSymmetry::with_axial_orbitals), a function
+/// labelled `π+` or `π−` is the real function in whose place the matrix elements of the complex one
+/// are stored.
+///
 /// It borrows the basis, so that matrices can be checked to belong to it.
 #[derive(Clone, Debug)]
 pub struct SymmetryAdaptedBasis<'a> {
@@ -265,6 +269,7 @@ fn no_symmetry_columns(basis: &AoBasis) -> Vec<Column> {
 /// centre. `functions` are those of each shell.
 fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, functions: &[Vec<AxialFunction>]) -> Vec<Column> {
     let mut columns = Vec::with_capacity(basis.n_functions());
+    let axial_orbitals = linear.has_axial_orbitals();
     for (shell_index, (shell, functions)) in basis.shells().iter().zip(functions).enumerate() {
         assert!(linear.contains(shell.center()), "shell {shell_index} is not on the axis");
         let own = basis.functions(shell_index);
@@ -272,9 +277,11 @@ fn linear_columns(linear: &LinearSymmetry, basis: &AoBasis, functions: &[Vec<Axi
             SymmetryLabel::Linear(LinearLabel {
                 lambda: m.unsigned_abs(),
                 parity,
-                component: match m.signum() {
-                    1 => Some(Component::X),
-                    -1 => Some(Component::Y),
+                component: match (m.signum(), axial_orbitals) {
+                    (1, false) => Some(Component::X),
+                    (-1, false) => Some(Component::Y),
+                    (1, true) => Some(Component::Plus),
+                    (-1, true) => Some(Component::Minus),
                     _ => None,
                 },
             })
@@ -482,6 +489,26 @@ mod tests {
         assert_eq!(adapted.blocks()[0].functions().len(), 7);
         assert_eq!(adapted.blocks()[1].functions().len(), 7);
         check(&molecule, &adapted);
+    }
+
+    #[test]
+    fn test_axial_orbitals() {
+        // The same functions as for real orbitals, only the labels differ.
+        let n2 = molecule(&[("N", [0.0, 0.0, -1.035]), ("N", [0.0, 0.0, 1.035])], 0, 1);
+        let basis = ao_basis(&n2, CC_PVDZ_HCNO, ShellKind::Spherical);
+        let Symmetry::Linear(linear) = Symmetry::detect(&n2, &basis) else {
+            panic!("N2 is linear");
+        };
+        let axial = SymmetryAdaptedBasis::new(&Symmetry::Linear(linear.clone().with_axial_orbitals()), &basis);
+        let real = SymmetryAdaptedBasis::new(&Symmetry::Linear(linear), &basis);
+        assert_eq!(axial.transform(), real.transform());
+        let labels: Vec<String> = axial.blocks().iter().map(|block| block.label().to_string()).collect();
+        assert_eq!(labels, ["σg", "σu", "πg+", "πg−", "πu+", "πu−", "δg+", "δg−", "δu+", "δu−"]);
+        for (axial, real) in axial.blocks().iter().zip(real.blocks()) {
+            assert_eq!(axial.functions(), real.functions());
+            assert_eq!(axial.label().axial_irrep(), real.label().axial_irrep());
+            assert_eq!(axial.label().irrep(), real.label().irrep());
+        }
     }
 
     #[test]

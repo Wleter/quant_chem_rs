@@ -180,11 +180,15 @@ pub enum ScfError {
     ///
     /// The density is then not symmetric about the axis. Its Fock matrix mixes orbitals of
     /// different `Λ`, which orbitals of definite `Λ` cannot follow, so the iterations usually don't
-    /// converge.
+    /// converge. Orbitals with a [definite angular
+    /// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) have symmetric densities, so
+    /// this doesn't concern them.
     #[error(
         "only one orbital of a degenerate {species} pair is occupied after {} iterations, so the electron density \
          doesn't have the symmetry of the linear molecule: use a plane through the axis as the only symmetry \
-         (`symmetry: {{ plane: \"xz\" }}` in input files), or an occupation per symmetry without such a pair",
+         (`symmetry: {{ plane: \"xz\" }}` in input files), which puts the electron in a real orbital such as πx, \
+         orbitals with a definite angular momentum such as π+ (`symmetry: \"angular_momentum\"`), whose energy is \
+         different, or an occupation per symmetry without such a pair",
         history.len()
     )]
     HalfFilledPair {
@@ -212,6 +216,11 @@ pub enum ScfError {
 /// The iterations have converged when the energy change and the largest element of all commutators
 /// are below the thresholds of [`ScfSettings::convergence`]. Every iteration is logged at debug
 /// level. [`ScfSettings::occupation`] is left to [`ScfMethod::occupy`].
+///
+/// If the orbitals have a [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), the elements of the density of
+/// [`Guess::Density`] between different angular momenta are left out. It can so be a density of
+/// real orbitals or, in a scan, one for another direction of the axis.
 ///
 /// # Errors
 ///
@@ -247,7 +256,11 @@ pub fn iterate<O>(
                 system.n_functions(),
                 "the guessed density and the system have different numbers of basis functions"
             );
-            method.evaluate(density).focks
+            if system.symmetry().has_axial_orbitals() {
+                method.evaluate(&system.without_mixing(density)).focks
+            } else {
+                method.evaluate(density).focks
+            }
         }
     };
     assert_eq!(effective_focks.len(), n_sets, "one Fock matrix per set of orbitals");

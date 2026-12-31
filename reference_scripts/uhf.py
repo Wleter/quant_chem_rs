@@ -41,12 +41,23 @@ O_ELECTRONS = {"A1g": (2, 2), "A1u": (1, 1), "E1ux": (1, 0), "E1uy": (1, 0)}
 
 
 def build_molecule(
-    name: str, atoms: Atoms, basis: dict[str, list[PyscfShell]], multiplicity: int, symmetry: str | None = None
+    name: str,
+    atoms: Atoms,
+    basis: dict[str, list[PyscfShell]],
+    multiplicity: int,
+    symmetry: str | None = None,
+    charge: int = 0,
 ) -> gto.Mole:
     """Returns the molecule `name` with the point group `symmetry` if given."""
     used_basis = {symbol: basis[symbol] for symbol, _ in atoms}
     mol = gto.M(
-        atom=atoms, unit="Bohr", basis=used_basis, spin=multiplicity - 1, symmetry=symmetry or False, verbose=0
+        atom=atoms,
+        unit="Bohr",
+        basis=used_basis,
+        charge=charge,
+        spin=multiplicity - 1,
+        symmetry=symmetry or False,
+        verbose=0,
     )
     if symmetry is not None:
         assert mol.groupname == symmetry, f"{name}: PySCF found {mol.groupname}"

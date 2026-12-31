@@ -248,8 +248,8 @@ fn expansions(adapted: &SymmetryAdaptedBasis<'_>, kind: FunctionKind, conjugates
         };
         match component {
             None => vec![(u, [1.0, 0.0])],
-            Some(Component::X) => vec![(u, [C, 0.0]), (conjugates[u], [C, 0.0])],
-            Some(Component::Y) => vec![(conjugates[u], [0.0, C]), (u, [0.0, -C])],
+            Some(Component::X | Component::Plus) => vec![(u, [C, 0.0]), (conjugates[u], [C, 0.0])],
+            Some(Component::Y | Component::Minus) => vec![(conjugates[u], [0.0, C]), (u, [0.0, -C])],
         }
     };
     let blocks = adapted.blocks().iter();

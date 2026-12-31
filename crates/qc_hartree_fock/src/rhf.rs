@@ -76,6 +76,9 @@ impl RhfResult {
 ///
 /// - [`HartreeFockError::NotSinglet`] if the molecule has unpaired electrons.
 /// - [`HartreeFockError::BasisTooSmall`] if there are fewer orbitals than electron pairs.
+/// - [`HartreeFockError::AngularMomentum`] if the orbitals have a [definite angular
+///   momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) and those of `m` and `−m` don't
+///   end up equally occupied.
 /// - [`HartreeFockError::Scf`] if the iterations fail: [`ScfSettings::occupation`] doesn't fit the
 ///   orbitals, the thresholds of [`ScfSettings::convergence`] are not met in time, only one orbital
 ///   of a degenerate pair ends up occupied, or a Fock matrix cannot be extrapolated or
@@ -83,7 +86,7 @@ impl RhfResult {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or the density of
+/// Panics if `jk` and `system` have different bases or forms of the matrices, or the density of
 /// [`Guess::Density`](qc_scf::Guess::Density) and `system` different numbers of basis functions.
 ///
 /// # Examples
@@ -168,6 +171,7 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
     let (Some(orbitals), Some(occupied)) = (solution.orbitals.pop(), solution.occupied.pop()) else {
         unreachable!("restricted Hartree–Fock has one set of orbitals");
     };
+    check_angular_momentum(&orbitals, &occupied.full)?;
     Ok(RhfResult {
         energy: solution.energy,
         electronic_energy: solution.electronic_energy,
@@ -178,6 +182,20 @@ pub fn rhf(system: &ScfSystem<'_>, jk: &mut dyn JkBuilder, settings: &ScfSetting
         history: solution.history,
         n_dropped: system.orthogonalization().n_dropped(),
     })
+}
+
+/// Checks that the `occupied` ones of `orbitals` with a definite angular momentum come in pairs of
+/// `m` and `−m`.
+fn check_angular_momentum(orbitals: &Orbitals, occupied: &[usize]) -> Result<(), HartreeFockError> {
+    let count = |symmetry| {
+        let has_symmetry = |&&i: &&usize| orbitals.labels()[i].symmetry == symmetry;
+        occupied.iter().filter(has_symmetry).count()
+    };
+    let mut symmetries = occupied.iter().map(|&i| orbitals.labels()[i].symmetry);
+    match symmetries.find(|&symmetry| count(symmetry) > count(symmetry.conjugate())) {
+        Some(species) => Err(HartreeFockError::AngularMomentum { species }),
+        None => Ok(()),
+    }
 }
 
 /// Restricted Hartree–Fock as an [`ScfMethod`]: one set of orbitals, each holding two electrons.

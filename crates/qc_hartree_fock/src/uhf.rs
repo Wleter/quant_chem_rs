@@ -100,12 +100,18 @@ impl UhfResult {
 /// solution is that of [`rhf`](crate::rhf), even where one with different orbitals is lower, as for
 /// stretched bonds.
 ///
-/// In a linear molecule, a single electron or hole in a pair of `Λ > 0` orbitals (a Π state such as
-/// the ground state of OH) has no cylindrical density, which its symmetry cannot describe.
-/// `system` must then be created with a plane through the axis as its only symmetry, or none.
+/// In a linear molecule, a single electron or hole in a pair of real `Λ > 0` orbitals (a Π state
+/// such as the ground state of OH) has no cylindrical density, which its symmetry cannot describe.
+/// `system` must then be created with a plane through the axis as its only symmetry, or none, or
+/// with [orbitals of definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals). These are different solutions with
+/// different energies: with a plane the electron is in a real orbital such as πx, and otherwise in
+/// π+ or π−, whichever comes first in energy up to rounding errors. The solutions with π+ and with
+/// π− are mirror images of equal energy.
 ///
-/// `jk` supplies the electron repulsion and must use the same basis as `system`. Every iteration is
-/// logged at debug level.
+/// `jk` supplies the electron repulsion and must use the same basis as `system`, and matrices of
+/// the form that its orbitals have (see [`JkBuilder::density_form`]). Every iteration is logged at
+/// debug level.
 ///
 /// # Errors
 ///
@@ -117,7 +123,7 @@ impl UhfResult {
 ///
 /// # Panics
 ///
-/// Panics if `jk` and `system` have different bases, or the density of
+/// Panics if `jk` and `system` have different bases or forms of the matrices, or the density of
 /// [`Guess::Density`](qc_scf::Guess::Density) and `system` different numbers of basis functions.
 ///
 /// # Examples

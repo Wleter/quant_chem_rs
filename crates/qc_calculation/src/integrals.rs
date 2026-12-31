@@ -278,6 +278,8 @@ impl Integrals<AoBasis> {
     /// They are held in the symmetry blocks of `adapted`. The integrals themselves are over
     /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules,
     /// which takes about half the memory of [real functions](EriBlocks::compute), and so are vectors.
+    /// The matrices built from them have the form that belongs to the orbitals of the symmetry of
+    /// `adapted` (see [`JkBuilder::density_form`]).
     ///
     /// The last result is a warning if auxiliary functions were left out as linearly dependent.
     pub(crate) fn compute<'a>(
@@ -285,6 +287,7 @@ impl Integrals<AoBasis> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         budget: &MemoryBudget,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
+        let has_axial_orbitals = adapted.symmetry().has_axial_orbitals();
         let exact = |elements: &[f64]| IntegralsSummary {
             storage: IntegralStorage::Exact,
             memory_bytes: size_of_val(elements),
@@ -299,15 +302,22 @@ impl Integrals<AoBasis> {
                 n_vectors: Some(factors.n_vectors()),
                 n_auxiliary_functions,
             };
-            let jk = Box::new(FactorizedBlockJk::new(factors));
-            (ComputedIntegrals::Factorized(jk), summary)
+            let mut jk = FactorizedBlockJk::new(factors);
+            if has_axial_orbitals {
+                jk = jk.for_axial_densities();
+            }
+            (ComputedIntegrals::Factorized(Box::new(jk)), summary)
         };
         let mut warning = None;
         let (integrals, summary) = match self {
             &Self::Exact { schwarz_threshold } => {
                 let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
-                (ComputedIntegrals::Exact(Box::new(BlockJk::new(eri))), summary)
+                let mut jk = BlockJk::new(eri);
+                if has_axial_orbitals {
+                    jk = jk.for_axial_densities();
+                }
+                (ComputedIntegrals::Exact(Box::new(jk)), summary)
             }
             &Self::Cholesky { threshold } => {
                 let factors = EriFactorBlocks::cholesky_axial(adapted, threshold, budget)?;

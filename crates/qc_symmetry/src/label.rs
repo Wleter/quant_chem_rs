@@ -8,7 +8,8 @@ use thiserror::Error;
 /// The symmetry species of a block of functions or of an orbital.
 ///
 /// Labels are ordered, and [`SymmetryAdaptedBasis`](crate::SymmetryAdaptedBasis) sorts its blocks
-/// in this order. They display in the lower case used for orbitals: `a`, `σg`, `πux`, `δy`, `a′`.
+/// in this order. They display in the lower case used for orbitals: `a`, `σg`, `πux`, `δy`, `πu+`,
+/// `a′`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SymmetryLabel {
     /// No symmetry: every function belongs to one block.
@@ -38,14 +39,17 @@ pub struct LinearLabel {
     /// The behaviour under inversion, if the molecule has an inversion centre.
     pub parity: Option<Parity>,
     /// Which of the two functions of a `Λ > 0` pair, `None` for `Λ = 0` and for the pair as a
-    /// whole (see [`SymmetryLabel::species`]).
+    /// whole.
     pub component: Option<Component>,
 }
 
 impl SymmetryLabel {
-    /// Returns the symmetry species: the label without the [`Component`], which both functions of
-    /// a `Λ > 0` pair share, such as `πu` for `πux` and `πuy`. Other labels are returned
-    /// unchanged.
+    /// Returns the symmetry species, whose functions have equal energies.
+    ///
+    /// The real functions of a `Λ > 0` pair share one, the label
+    /// [`without_component`](Self::without_component): `πu` for `πux` and `πuy`. Functions with a
+    /// definite angular momentum, such as `πu+` and `πu−`, can have different energies, so each
+    /// label is its own species. Other labels are returned unchanged too.
     ///
     /// # Examples
     ///
@@ -66,6 +70,18 @@ impl SymmetryLabel {
     /// ```
     pub fn species(self) -> Self {
         match self {
+            Self::Linear(LinearLabel {
+                component: Some(Component::Plus | Component::Minus),
+                ..
+            }) => self,
+            _ => self.without_component(),
+        }
+    }
+
+    /// Returns the label without the [`Component`], which is that of a `Λ > 0` pair as a whole:
+    /// `πu` for `πux`, `πuy`, `πu+` and `πu−`. Other labels are returned unchanged.
+    pub fn without_component(self) -> Self {
+        match self {
             Self::Linear(label) => Self::Linear(LinearLabel {
                 component: None,
                 ..label
@@ -74,11 +90,29 @@ impl SymmetryLabel {
         }
     }
 
-    /// Returns the labels of the functions of the species of `self`: those of both components
-    /// for a `Λ > 0` pair, such as `πux` and `πuy` for `πu` or `πuy`, otherwise the species
-    /// itself.
-    pub fn components(self) -> Vec<Self> {
+    /// Returns the label of the complex conjugate functions: `πu−` for `πu+` and the other way
+    /// round. Real functions keep their label.
+    pub fn conjugate(self) -> Self {
+        let component = |component| match component {
+            Component::Plus => Component::Minus,
+            Component::Minus => Component::Plus,
+            real => real,
+        };
         match self {
+            Self::Linear(label) => Self::Linear(LinearLabel {
+                component: label.component.map(component),
+                ..label
+            }),
+            other => other,
+        }
+    }
+
+    /// Returns the labels of the functions of the [`species`](Self::species) of `self`: those of
+    /// both real functions of a `Λ > 0` pair, such as `πux` and `πuy` for `πu` or `πuy`, otherwise
+    /// the species itself.
+    pub fn components(self) -> Vec<Self> {
+        match self.species() {
+            species @ Self::Linear(LinearLabel { component: Some(_), .. }) => vec![species],
             Self::Linear(label) if label.lambda > 0 => [Component::X, Component::Y]
                 .map(|component| {
                     Self::Linear(LinearLabel {
@@ -101,18 +135,25 @@ pub enum Parity {
     Ungerade,
 }
 
-/// One of the two functions of a pair with `Λ > 0`, which have equal energies.
+/// One of the two functions of a pair with `Λ > 0`.
 ///
 /// With `φ` the azimuth about the axis, measured from
-/// [`LinearSymmetry::perpendicular`](crate::LinearSymmetry::perpendicular), a function goes as
-/// `cos(Λφ)` or `sin(Λφ)`. Every operator that commutes with the symmetry has no elements between
-/// the two, and equal matrices within each.
+/// [`LinearSymmetry::perpendicular`](crate::LinearSymmetry::perpendicular), the functions go as
+/// `cos(Λφ)` and `sin(Λφ)`, or as `exp(iΛφ)` and `exp(−iΛφ)` in a symmetry
+/// [`with_axial_orbitals`](crate::LinearSymmetry::with_axial_orbitals). An operator that commutes
+/// with all operations of the symmetry has no elements between the two, and equal matrices within
+/// each. The Fock matrix of electrons with an angular momentum about the axis commutes with the
+/// rotations but not with the reflections, so its matrices for `Λ` and `−Λ` differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Component {
     /// `cos(Λφ)`, even under reflection in the plane of the axis and the perpendicular direction.
     X,
     /// `sin(Λφ)`, odd under that reflection.
     Y,
+    /// `exp(iΛφ)`, with the angular momentum `m = Λ` about the axis.
+    Plus,
+    /// `exp(−iΛφ)`, with the angular momentum `m = −Λ` about the axis.
+    Minus,
 }
 
 impl fmt::Display for SymmetryLabel {
@@ -143,6 +184,8 @@ impl fmt::Display for LinearLabel {
         match self.component {
             Some(Component::X) => f.write_str("x"),
             Some(Component::Y) => f.write_str("y"),
+            Some(Component::Plus) => f.write_str("+"),
+            Some(Component::Minus) => f.write_str("−"),
             None => Ok(()),
         }
     }
@@ -151,8 +194,8 @@ impl fmt::Display for LinearLabel {
 /// Error returned when parsing a [`SymmetryLabel`] from a string.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error(
-    "`{0}` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx) or in \
-     ASCII (a', a'', sigma_g, pi_u, delta_x)"
+    "`{0}` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx, π+) or in \
+     ASCII (a', a'', sigma_g, pi_u, delta_x, pi+)"
 )]
 pub struct ParseSymmetryLabelError(pub String);
 
@@ -160,12 +203,12 @@ impl FromStr for SymmetryLabel {
     type Err = ParseSymmetryLabelError;
 
     /// Parses a label in the form [`Display`](fmt::Display) writes it, such as `a′` (U+2032),
-    /// `a″` (U+2033), `σg`, `πu` or `πux`, or in its ASCII form, for typing:
+    /// `a″` (U+2033), `σg`, `πu`, `πux` or `π−` (U+2212), or in its ASCII form, for typing:
     ///
     /// - `a'` and `a''` for `a′` and `a″`;
     /// - the name of the Greek letter (`sigma`, `pi`, `delta`, `phi`, `gamma`, `eta`, `iota`, and
     ///   `lambda7` for `Λ7`), followed by `_` and the rest if there is one: `sigma_g`, `pi_ux`,
-    ///   `delta_x`, `sigma`.
+    ///   `delta_x`, `sigma`. A sign alone needs no `_`: `pi+`, `pi-`, but `pi_u+`.
     ///
     /// # Examples
     ///
@@ -203,7 +246,7 @@ fn parse_linear(text: &str) -> Option<LinearLabel> {
             let (lambda, rest) = split_lambda(text, &LAMBDA_NAMES, "lambda")?;
             match rest.strip_prefix('_') {
                 Some(suffix) if !suffix.is_empty() => (lambda, suffix),
-                None if rest.is_empty() => (lambda, rest),
+                None if ["", "+", "-", "−"].contains(&rest) => (lambda, rest),
                 _ => return None,
             }
         }
@@ -218,6 +261,8 @@ fn parse_linear(text: &str) -> Option<LinearLabel> {
         "" => None,
         "x" if lambda > 0 => Some(Component::X),
         "y" if lambda > 0 => Some(Component::Y),
+        "+" if lambda > 0 => Some(Component::Plus),
+        "−" | "-" if lambda > 0 => Some(Component::Minus),
         _ => return None,
     };
 
@@ -265,7 +310,13 @@ mod tests {
                 let components: &[Option<Component>] = if lambda == 0 {
                     &[None]
                 } else {
-                    &[None, Some(Component::X), Some(Component::Y)]
+                    &[
+                        None,
+                        Some(Component::X),
+                        Some(Component::Y),
+                        Some(Component::Plus),
+                        Some(Component::Minus),
+                    ]
                 };
                 labels.extend(components.iter().map(|&component| linear(lambda, parity, component)));
             }
@@ -292,6 +343,12 @@ mod tests {
             ("iota_uy", "ιuy"),
             ("lambda7", "Λ7"),
             ("lambda12_gx", "Λ12gx"),
+            ("pi+", "π+"),
+            ("pi-", "π−"),
+            ("pi−", "π−"),
+            ("π-", "π−"),
+            ("pi_u+", "πu+"),
+            ("delta_g-", "δg−"),
         ] {
             assert_eq!(ascii.parse::<SymmetryLabel>(), greek.parse(), "{ascii}");
             assert_eq!(ascii.parse::<SymmetryLabel>().unwrap().to_string(), greek, "{ascii}");
@@ -302,7 +359,8 @@ mod tests {
     fn test_parse_rejects() {
         for text in [
             "", "A", "a'''", "a′'", "σx", "σgy", "πz", "πgg", "πxg", "Λ", "Λ1", "Λ07", "Λ7z", "σ g", "πu ", "σ_g", "sigmag",
-            "sigma_", "sigma_x", "pi_", "pix", "pi__u", "Sigma_g", "lambda1", "lambda07", "lambda", "Λ7_g",
+            "sigma_", "sigma_x", "pi_", "pix", "pi__u", "Sigma_g", "lambda1", "lambda07", "lambda", "Λ7_g", "σ+", "sigma-",
+            "sigma_g+", "pi++", "piu+", "πx+", "π+u",
         ] {
             assert_eq!(
                 text.parse::<SymmetryLabel>(),
@@ -312,8 +370,8 @@ mod tests {
         }
         assert_eq!(
             ParseSymmetryLabelError("pu".to_owned()).to_string(),
-            "`pu` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx) or in ASCII (a', a'', \
-             sigma_g, pi_u, delta_x)"
+            "`pu` is not a symmetry label; write labels as in the output (a, a′, a″, σg, πu, δx, π+) or in ASCII \
+             (a', a'', sigma_g, pi_u, delta_x, pi+)"
         );
     }
 
@@ -347,6 +405,8 @@ mod tests {
         labels.sort();
         let names: Vec<String> = labels.iter().map(ToString::to_string).collect();
         assert_eq!(names, ["σg", "σu", "πgx", "πgy"]);
+        // Functions with ±Λ take the places of the real ones, see `SymmetryLabel::axial_irrep`.
+        assert!(linear(1, None, Some(Component::Plus)) < linear(1, None, Some(Component::Minus)));
     }
 
     #[test]
@@ -364,5 +424,21 @@ mod tests {
         assert_eq!(a_prime.species(), a_prime);
         assert_eq!(a_prime.components(), [a_prime]);
         assert_eq!(SymmetryLabel::A.components(), [SymmetryLabel::A]);
+    }
+
+    #[test]
+    fn test_species_with_angular_momentum() {
+        let [plus, minus] =
+            [Component::Plus, Component::Minus].map(|component| linear(1, Some(Parity::Gerade), Some(component)));
+        for (label, conjugate) in [(plus, minus), (minus, plus)] {
+            assert_eq!(label.species(), label);
+            assert_eq!(label.components(), [label]);
+            assert_eq!(label.conjugate(), conjugate);
+            assert_eq!(label.without_component(), linear(1, Some(Parity::Gerade), None));
+        }
+        for label in ["σg", "πux", "πuy", "a″", "a"] {
+            let label: SymmetryLabel = label.parse().unwrap();
+            assert_eq!(label.conjugate(), label);
+        }
     }
 }
