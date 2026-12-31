@@ -13,13 +13,13 @@ pub(super) const H2O_STO_3G: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -74.94207995404277,
-    correlation: -0.07068008880788686,
-    t1_diagnostic: 0.007009761501620321,
+    hartree_fock: -74.9420799540428,
+    correlation: -0.07068008880792968,
+    t1_diagnostic: 0.00700976150153532,
 };
 
 /// The correction (T) for [`H2O_STO_3G`].
-pub(super) const H2O_STO_3G_TRIPLES: f64 = -9.98772688094802e-05;
+pub(super) const H2O_STO_3G_TRIPLES: f64 = -9.98772688094595e-05;
 
 /// Water in cc-pVDZ, RHF.
 pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
@@ -29,13 +29,13 @@ pub(super) const H2O_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98979581991826,
-    correlation: -0.2239100123867902,
-    t1_diagnostic: 0.007872082998874774,
+    hartree_fock: -75.98979581991827,
+    correlation: -0.22391001238679267,
+    t1_diagnostic: 0.007872082998925407,
 };
 
 /// The correction (T) for [`H2O_CC_PVDZ`].
-pub(super) const H2O_CC_PVDZ_TRIPLES: f64 = -0.0038855758033020087;
+pub(super) const H2O_CC_PVDZ_TRIPLES: f64 = -0.003885575803300042;
 
 /// N2 in cc-pVDZ, RHF.
 pub(super) const N2_CC_PVDZ: CcsdReference = CcsdReference {
@@ -44,13 +44,13 @@ pub(super) const N2_CC_PVDZ: CcsdReference = CcsdReference {
         ("N", [0.0, 0.0, 1.037]),
     ],
     multiplicity: 1,
-    hartree_fock: -108.95415346689663,
-    correlation: -0.3130408053266419,
-    t1_diagnostic: 0.009889936880308215,
+    hartree_fock: -108.95415346689654,
+    correlation: -0.31304080532624695,
+    t1_diagnostic: 0.00988993688010229,
 };
 
 /// The correction (T) for [`N2_CC_PVDZ`].
-pub(super) const N2_CC_PVDZ_TRIPLES: f64 = -0.011930551965971738;
+pub(super) const N2_CC_PVDZ_TRIPLES: f64 = -0.01193055196596715;
 
 /// CO in cc-pVDZ, RHF.
 pub(super) const CO_CC_PVDZ: CcsdReference = CcsdReference {
@@ -59,13 +59,13 @@ pub(super) const CO_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 2.132]),
     ],
     multiplicity: 1,
-    hartree_fock: -112.74929226284164,
-    correlation: -0.29806734427997517,
-    t1_diagnostic: 0.01631317187241806,
+    hartree_fock: -112.74929226284169,
+    correlation: -0.2980673442800247,
+    t1_diagnostic: 0.01631317187256785,
 };
 
 /// The correction (T) for [`CO_CC_PVDZ`].
-pub(super) const CO_CC_PVDZ_TRIPLES: f64 = -0.01071316765259403;
+pub(super) const CO_CC_PVDZ_TRIPLES: f64 = -0.010713167652588628;
 
 /// OH (²Π) in cc-pVDZ, UHF.
 pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
@@ -74,10 +74,13 @@ pub(super) const OH_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732505,
-    correlation: -0.16551240739579084,
-    t1_diagnostic: 0.0050735307931079705,
+    hartree_fock: -75.39384686732504,
+    correlation: -0.16551240739579037,
+    t1_diagnostic: 0.005073530793107439,
 };
+
+/// The correction (T) for [`OH_CC_PVDZ`].
+pub(super) const OH_CC_PVDZ_TRIPLES: f64 = -0.0017511418092315313;
 
 /// OH (²Π) in cc-pVDZ, ROHF.
 pub(super) const ROHF_OH_CC_PVDZ: CcsdReference = CcsdReference {
@@ -86,9 +89,9 @@ pub(super) const ROHF_OH_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.390011275519,
-    correlation: -0.16931757202168166,
-    t1_diagnostic: 0.004410470570149481,
+    hartree_fock: -75.39001127551903,
+    correlation: -0.16931757202168551,
+    t1_diagnostic: 0.004410470576122797,
 };
 
 /// Triplet CH2 in cc-pVDZ, UHF.
@@ -99,10 +102,13 @@ pub(super) const CH2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.926807615372105,
-    correlation: -0.11482767114957436,
-    t1_diagnostic: 0.007709043227397196,
+    hartree_fock: -38.92680761537208,
+    correlation: -0.11482767114957451,
+    t1_diagnostic: 0.007709043227396265,
 };
+
+/// The correction (T) for [`CH2_CC_PVDZ`].
+pub(super) const CH2_CC_PVDZ_TRIPLES: f64 = -0.0017523906103943995;
 
 /// Triplet CH2 in cc-pVDZ, ROHF.
 pub(super) const ROHF_CH2_CC_PVDZ: CcsdReference = CcsdReference {
@@ -112,9 +118,9 @@ pub(super) const ROHF_CH2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.921574057462365,
-    correlation: -0.12001593436022157,
-    t1_diagnostic: 0.007558084527167667,
+    hartree_fock: -38.92157405746241,
+    correlation: -0.12001593436021883,
+    t1_diagnostic: 0.007558084526937128,
 };
 
 /// Triplet O2 in cc-pVDZ, UHF.
@@ -124,10 +130,13 @@ pub(super) const O2_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.62774296985737,
-    correlation: -0.3518132714877592,
-    t1_diagnostic: 0.01183941237245684,
+    hartree_fock: -149.62774296985745,
+    correlation: -0.35181327148783303,
+    t1_diagnostic: 0.011839412374503698,
 };
+
+/// The correction (T) for [`O2_CC_PVDZ`].
+pub(super) const O2_CC_PVDZ_TRIPLES: f64 = -0.009767766093197187;
 
 /// Triplet O2 in cc-pVDZ, ROHF.
 pub(super) const ROHF_O2_CC_PVDZ: CcsdReference = CcsdReference {
@@ -136,9 +145,9 @@ pub(super) const ROHF_O2_CC_PVDZ: CcsdReference = CcsdReference {
         ("O", [0.0, 0.0, 1.141]),
     ],
     multiplicity: 3,
-    hartree_fock: -149.60806838928985,
-    correlation: -0.3703448312425211,
-    t1_diagnostic: 0.005074329129546494,
+    hartree_fock: -149.60806838928963,
+    correlation: -0.3703448312425224,
+    t1_diagnostic: 0.005074329129549577,
 };
 
 /// H2 in cc-pVDZ, RHF, full configuration interaction.
@@ -148,9 +157,9 @@ pub(super) const H2_CC_PVDZ: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.4]),
     ],
     multiplicity: 1,
-    hartree_fock: -1.1287094489798921,
-    correlation: -0.03468928301725205,
-    t1_diagnostic: 0.005159795308807632,
+    hartree_fock: -1.1287094489798926,
+    correlation: -0.034689283017251604,
+    t1_diagnostic: 0.005159795308809072,
 };
 
 /// Water in cc-pVDZ, RHF, canonical core.
@@ -162,12 +171,12 @@ pub(super) const FROZEN_H2O_CANONICAL: CcsdReference = CcsdReference {
     ],
     multiplicity: 1,
     hartree_fock: -75.98979581991829,
-    correlation: -0.22202980776699555,
-    t1_diagnostic: 0.008830229111389105,
+    correlation: -0.22202980776699668,
+    t1_diagnostic: 0.008830229111418411,
 };
 
 /// The correction (T) for [`FROZEN_H2O_CANONICAL`].
-pub(super) const FROZEN_H2O_CANONICAL_TRIPLES: f64 = -0.0038612359939762158;
+pub(super) const FROZEN_H2O_CANONICAL_TRIPLES: f64 = -0.003861235993978682;
 
 /// Water in cc-pVDZ, RHF, rotated core.
 pub(super) const FROZEN_H2O_ROTATED: CcsdReference = CcsdReference {
@@ -178,12 +187,12 @@ pub(super) const FROZEN_H2O_ROTATED: CcsdReference = CcsdReference {
     ],
     multiplicity: 1,
     hartree_fock: -75.98979581991829,
-    correlation: -0.22203500769356146,
-    t1_diagnostic: 0.008830200629336569,
+    correlation: -0.22203500769356185,
+    t1_diagnostic: 0.008830200629364175,
 };
 
 /// The correction (T) for [`FROZEN_H2O_ROTATED`].
-pub(super) const FROZEN_H2O_ROTATED_TRIPLES: f64 = -0.0038612718078953005;
+pub(super) const FROZEN_H2O_ROTATED_TRIPLES: f64 = -0.003861271807897778;
 
 /// OH (²Π) in cc-pVDZ, UHF, canonical core.
 pub(super) const FROZEN_OH_CANONICAL: CcsdReference = CcsdReference {
@@ -192,10 +201,13 @@ pub(super) const FROZEN_OH_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732502,
-    correlation: -0.16368968759107136,
-    t1_diagnostic: 0.005752706965381474,
+    hartree_fock: -75.39384686732505,
+    correlation: -0.1636896875910714,
+    t1_diagnostic: 0.005752706965380664,
 };
+
+/// The correction (T) for [`FROZEN_OH_CANONICAL`].
+pub(super) const FROZEN_OH_CANONICAL_TRIPLES: f64 = -0.0017298016609743918;
 
 /// OH (²Π) in cc-pVDZ, UHF, rotated core.
 pub(super) const FROZEN_OH_ROTATED: CcsdReference = CcsdReference {
@@ -204,10 +216,13 @@ pub(super) const FROZEN_OH_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39384686732502,
-    correlation: -0.16369089620219984,
-    t1_diagnostic: 0.005753500063862759,
+    hartree_fock: -75.39384686732505,
+    correlation: -0.1636908962022,
+    t1_diagnostic: 0.00575350006386185,
 };
+
+/// The correction (T) for [`FROZEN_OH_ROTATED`].
+pub(super) const FROZEN_OH_ROTATED_TRIPLES: f64 = -0.0017297927045136071;
 
 /// OH (²Π) in cc-pVDZ, ROHF, canonical core.
 pub(super) const FROZEN_ROHF_OH_CANONICAL: CcsdReference = CcsdReference {
@@ -217,8 +232,8 @@ pub(super) const FROZEN_ROHF_OH_CANONICAL: CcsdReference = CcsdReference {
     ],
     multiplicity: 2,
     hartree_fock: -75.39001127551897,
-    correlation: -0.1674644153107522,
-    t1_diagnostic: 0.005008791685810054,
+    correlation: -0.16746441531075068,
+    t1_diagnostic: 0.00500879168229541,
 };
 
 /// OH (²Π) in cc-pVDZ, ROHF, rotated core.
@@ -229,8 +244,8 @@ pub(super) const FROZEN_ROHF_OH_ROTATED: CcsdReference = CcsdReference {
     ],
     multiplicity: 2,
     hartree_fock: -75.39001127551897,
-    correlation: -0.16747232838466997,
-    t1_diagnostic: 0.005008744908445167,
+    correlation: -0.1674723283846674,
+    t1_diagnostic: 0.0050087449049287846,
 };
 
 /// Triplet CH2 in cc-pVDZ, ROHF, canonical core.
@@ -241,9 +256,9 @@ pub(super) const FROZEN_ROHF_CH2_CANONICAL: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746239,
-    correlation: -0.11806822606425119,
-    t1_diagnostic: 0.008661327438223709,
+    hartree_fock: -38.92157405746238,
+    correlation: -0.11806822606424905,
+    t1_diagnostic: 0.00866132743794066,
 };
 
 /// Triplet CH2 in cc-pVDZ, ROHF, rotated core.
@@ -254,9 +269,9 @@ pub(super) const FROZEN_ROHF_CH2_ROTATED: CcsdReference = CcsdReference {
         ("H", [0.0, -1.8693, 0.8154]),
     ],
     multiplicity: 3,
-    hartree_fock: -38.92157405746239,
-    correlation: -0.11809446421760156,
-    t1_diagnostic: 0.008667895342856561,
+    hartree_fock: -38.92157405746238,
+    correlation: -0.11809446421759953,
+    t1_diagnostic: 0.008667895342574136,
 };
 
 /// Water in cc-pVDZ, RHF, fitted integrals.
@@ -267,13 +282,13 @@ pub(super) const H2O_FITTED: CcsdReference = CcsdReference {
         ("H", [-1.638036840407, 1.136548822547, 0.0]),
     ],
     multiplicity: 1,
-    hartree_fock: -75.98976274456612,
-    correlation: -0.22394086783827621,
-    t1_diagnostic: 0.007857872578596185,
+    hartree_fock: -75.98976274456626,
+    correlation: -0.2239408678382781,
+    t1_diagnostic: 0.007857872578562592,
 };
 
 /// The correction (T) for [`H2O_FITTED`].
-pub(super) const H2O_FITTED_TRIPLES: f64 = -0.00388642672731617;
+pub(super) const H2O_FITTED_TRIPLES: f64 = -0.0038864267273139453;
 
 /// OH (²Π) in cc-pVDZ, UHF, fitted integrals.
 pub(super) const OH_FITTED: CcsdReference = CcsdReference {
@@ -282,10 +297,13 @@ pub(super) const OH_FITTED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.39382310406704,
-    correlation: -0.16555527334293152,
-    t1_diagnostic: 0.005068839786511168,
+    hartree_fock: -75.3938231040671,
+    correlation: -0.16555527334294828,
+    t1_diagnostic: 0.00506883978140353,
 };
+
+/// The correction (T) for [`OH_FITTED`].
+pub(super) const OH_FITTED_TRIPLES: f64 = -0.0017514687000070943;
 
 /// OH (²Π) in cc-pVDZ, ROHF, fitted integrals.
 pub(super) const ROHF_OH_FITTED: CcsdReference = CcsdReference {
@@ -294,7 +312,7 @@ pub(super) const ROHF_OH_FITTED: CcsdReference = CcsdReference {
         ("H", [0.0, 0.0, 1.8324]),
     ],
     multiplicity: 2,
-    hartree_fock: -75.3899881057526,
-    correlation: -0.169359803949341,
-    t1_diagnostic: 0.00440383384214126,
+    hartree_fock: -75.38998810575261,
+    correlation: -0.16935980394934202,
+    t1_diagnostic: 0.00440383384214002,
 };

@@ -130,6 +130,11 @@ pub struct CcsdTResult {
 }
 
 impl CcsdTResult {
+    fn new(ccsd: CcsdResult, triples_energy: f64) -> Self {
+        debug!("CCSD(T): triples correction {triples_energy:.10} Eₕ");
+        Self { ccsd, triples_energy }
+    }
+
     /// Returns the CCSD(T) correlation energy in Eₕ, to be added to the Hartree–Fock energy.
     pub fn correlation_energy(&self) -> f64 {
         self.ccsd.correlation_energy + self.triples_energy
@@ -360,10 +365,8 @@ pub fn rhf_ccsd_t<'a>(
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     let solution = solve(&equations, settings)?;
     let ccsd = solution.result(&equations);
-    let triples = equations.into_triples(solution.amplitudes)?;
-    let triples_energy = triples.energy()?;
-    debug!("CCSD(T): triples correction {triples_energy:.10} Eₕ");
-    Ok(CcsdTResult { ccsd, triples_energy })
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy()?;
+    Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.
@@ -407,10 +410,57 @@ pub fn uhf_ccsd<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
+    let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
+    Ok(solve(&equations, settings)?.result(&equations))
+}
+
+/// Returns the CCSD(T) correlation energy of the unrestricted Hartree–Fock solution `reference`.
+///
+/// This is CCSD with a correction for the excitations of three electrons. The arguments, the
+/// iterations, the symmetry blocks and the orbitals of definite angular momentum are those of
+/// [`uhf_ccsd`], the correction is that of [`rhf_ccsd_t`]. For a closed shell the energy is the
+/// same as there.
+///
+/// The correction takes several times as long as for a closed shell of the same size.
+///
+/// # Memory
+///
+/// The integrals over four empty orbitals and the DIIS history are freed after the iterations. The
+/// correction then needs up to `7 n_occ n_empty³` numbers for `n_occ` occupied orbitals of each
+/// spin while it is prepared, `3 n_occ n_empty³` afterwards, and `3 n_empty³` for each part of the
+/// sum. All are divided by about the number of irreps.
+///
+/// # Errors
+///
+/// The same as for [`rhf_ccsd`].
+///
+/// # Panics
+///
+/// The same as for [`uhf_ccsd`].
+pub fn uhf_ccsd_t<'a>(
+    reference: &UhfResult,
+    core: &FrozenCore,
+    eri: impl Into<BlockSource<'a>>,
+    settings: &CcsdSettings,
+    budget: &MemoryBudget,
+) -> Result<CcsdTResult, CcsdError> {
+    let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
+    let solution = solve(&equations, settings)?;
+    let ccsd = solution.result(&equations);
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy()?;
+    Ok(CcsdTResult::new(ccsd, triples_energy))
+}
+
+/// Returns the equations for the orbitals of `reference` without `core`.
+fn unrestricted_equations<'a>(
+    reference: &UhfResult,
+    core: &FrozenCore,
+    eri: BlockSource<'_>,
+    budget: &'a MemoryBudget,
+) -> Result<CcsdEquations<'a>, CcsdError> {
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
-    let equations = CcsdEquations::unrestricted(&alpha, &beta, eri.into(), budget)?;
-    Ok(solve(&equations, settings)?.result(&equations))
+    Ok(CcsdEquations::unrestricted(&alpha, &beta, eri, budget)?)
 }
 
 /// Returns the CCSD correlation energy of the restricted open-shell Hartree–Fock solution

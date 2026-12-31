@@ -13,7 +13,7 @@ Geometries in bohr, spherical functions:
 - `FROZEN_..._CANONICAL`, `FROZEN_..._ROTATED`: with the 1s orbital of O or C frozen in the two ways of `mp2.py`.
 - `..._FITTED`: with integrals fitted in def2-universal-JKFIT for Hartree–Fock and CCSD.
 
-For RHF there is also the correction (T), as a constant with `_TRIPLES` at the end of its name.
+For RHF and UHF there is also the correction (T), as a constant with `_TRIPLES` at the end of its name.
 
 All electrons are correlated unless a core is frozen. Each system is printed with its Hartree–Fock energy, its
 correlation energy and the T₁ diagnostic. For N correlated electrons that is
@@ -38,7 +38,7 @@ from ao_basis import FIXTURE as CC_PVDZ
 from ao_basis import read_basis
 from mp2 import closed_without_core, core_orbitals, with_fitted_integrals, without_core
 from pyscf import cc, fci, gto, scf
-from pyscf.cc import ccsd
+from pyscf.cc import ccsd, uccsd
 from pyscf.scf import hf
 from rhf import CC_PVDZ_HCNO, CO, H2, H2O, N2, STO_3G, Atoms
 from uhf import CH2, O2, OH, build_molecule, converge, print_atoms
@@ -86,8 +86,8 @@ def solve_ccsd(name: str, solver: ccsd.CCSDBase) -> float:
 
 
 def print_triples(name: str, solver: ccsd.CCSDBase) -> None:
-    """Prints the correction (T) of the converged `solver` for a closed shell."""
-    assert isinstance(solver, ccsd.CCSD), f"{name} is not a closed shell"
+    """Prints the correction (T) of the converged `solver`, whose orbitals must be those of RHF or UHF."""
+    assert isinstance(solver, (ccsd.CCSD, uccsd.UCCSD)), f"{name} has no correction (T)"
     print()
     print(f"/// The correction (T) for [`{name}`].")
     print(f"pub(super) const {name}_TRIPLES: f64 = {float(solver.ccsd_t())!r};")
@@ -135,7 +135,7 @@ def print_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, exact: b
     restricted_open = isinstance(mf, scf.rohf.ROHF)
     diagnostic = restricted_open_t1_diagnostic(*spin_blocks(solver)) if restricted_open else t1_diagnostic(solver)
     print_reference(name, description, mf.mol, atoms, hartree_fock, correlation, diagnostic)
-    if isinstance(solver, ccsd.CCSD) and not exact:
+    if not restricted_open and not exact:
         print_triples(name, solver)
 
 
@@ -163,7 +163,7 @@ def print_frozen_system(name: str, description: str, mf: hf.SCF, atoms: Atoms, n
         text = f"{description}, {way} core."
         frozen_name = f"FROZEN_{name}_{way.upper()}"
         print_reference(frozen_name, text, mol, atoms, hartree_fock, correlation, diagnostic)
-        if mol.spin == 0:
+        if not restricted_open:
             print_triples(frozen_name, solver)
 
 

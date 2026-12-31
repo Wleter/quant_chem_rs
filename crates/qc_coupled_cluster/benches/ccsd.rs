@@ -5,8 +5,8 @@
 //! and for open shells with 2 (H–H₂) and 8 irreps (O₂) exact ones. For linear molecules `axial`
 //! are integrals over functions with a definite angular momentum about the axis. `ccsd_pi_state`
 //! compares both kinds of orbitals for O₂⁺, which has one unpaired π electron. `ccsd_t` has the
-//! correction (T) for closed shells, as the difference between calculations with and without it
-//! that stop after one iteration.
+//! correction (T) for closed shells and for O₂, the names with `uhf` with separate orbitals of both
+//! spins, as the difference between calculations with and without it that stop after one iteration.
 //!
 //! `setup` is everything before the first iteration, mostly the transformation of the integrals.
 //! `5_iterations` is a calculation with five iterations, including the setup.
@@ -35,6 +35,7 @@ use qc_coupled_cluster::{
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,
+    uhf_ccsd_t,
 };
 use qc_hartree_fock::{
     RohfSettings,
@@ -359,6 +360,7 @@ fn bench_triples(c: &mut Criterion) {
     let he_h2 = [("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])];
     let he2 = [("He", [0.0, 0.0, 2.8]), ("He", [0.0, 0.0, -2.8])];
     let n2 = [("N", [0.0, 0.0, 1.037]), ("N", [0.0, 0.0, -1.037])];
+    let o2 = [("O", [0.0, 0.0, 1.14]), ("O", [0.0, 0.0, -1.14])];
     for (name, atoms, basis_set, has_symmetry) in [
         ("1_water", water(0.0).as_slice(), CC_PVDZ, false),
         ("2_waters", &two_waters, CC_PVDZ, false),
@@ -369,8 +371,11 @@ fn bench_triples(c: &mut Criterion) {
         ("n2/one_block", &n2, CC_PVDZ_HCNO, false),
         ("n2/axial", &n2, CC_PVDZ_HCNO, true),
         ("n2_aug/axial", &n2, AUG_CC_PVTZ_N, true),
+        ("o2/one_block", &o2, CC_PVDZ_HCNO, false),
+        ("o2/axial", &o2, CC_PVDZ_HCNO, true),
     ] {
-        let molecule = molecule(atoms, 0, 1);
+        let is_closed = !name.starts_with("o2");
+        let molecule = molecule(atoms, 0, if is_closed { 1 } else { 3 });
         let basis = ao_basis(&molecule, basis_set, ShellKind::Spherical);
         let symmetry = if has_symmetry {
             Symmetry::detect(&molecule, &basis)
@@ -381,12 +386,21 @@ fn bench_triples(c: &mut Criterion) {
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         // Over real functions if the molecule is not linear.
         let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap());
-        let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
-        group.bench_function(format!("{name}/without"), |b| {
-            b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+        if is_closed {
+            let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
+            group.bench_function(format!("{name}/without"), |b| {
+                b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+            group.bench_function(format!("{name}/with"), |b| {
+                b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            });
+        }
+        let reference = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
+        group.bench_function(format!("{name}/uhf_without"), |b| {
+            b.iter(|| uhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
         });
-        group.bench_function(format!("{name}/with"), |b| {
-            b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+        group.bench_function(format!("{name}/uhf_with"), |b| {
+            b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
         });
     }
     group.finish();

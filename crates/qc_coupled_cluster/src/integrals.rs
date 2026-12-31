@@ -23,6 +23,7 @@ use qc_utils::memory::{
 
 use crate::block_ladder::conjugate_pair_vectors;
 use crate::ladder::OpenShellLadder;
+use crate::open_shell_triples::OpenShellTriplesSource;
 use crate::spin_tensor::{
     Space,
     Spin,
@@ -126,6 +127,19 @@ impl Integrals {
             vvov_by_last,
             vvvv,
         })
+    }
+
+    /// Returns the integrals for the excitations of three electrons, together with the amplitudes
+    /// `singles` and `doubles`. All others are freed.
+    pub(crate) fn into_triples_source(self, singles: SpinTensor, doubles: SpinTensor) -> OpenShellTriplesSource {
+        let Self { ooov, oovv, vvov, .. } = self;
+        OpenShellTriplesSource {
+            singles,
+            doubles,
+            ooov,
+            oovv,
+            vvov,
+        }
     }
 
     /// Returns `⟨ef‖mb⟩` for sums over `e` alone.

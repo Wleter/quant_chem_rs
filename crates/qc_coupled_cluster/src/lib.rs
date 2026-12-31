@@ -3,7 +3,8 @@
 //!
 //! - [`rhf_ccsd`] computes the correlation energy for a restricted Hartree–Fock solution.
 //! - [`rhf_ccsd_t`] also computes the correction (T) for the excitations of three electrons.
-//! - [`uhf_ccsd`] computes it for an unrestricted one.
+//! - [`uhf_ccsd`] computes the correlation energy for an unrestricted one, [`uhf_ccsd_t`] also the
+//!   correction (T).
 //! - [`rohf_ccsd`] computes it for a restricted open-shell one, with independent amplitudes of both
 //!   spins.
 //! - [`rohf_rccsd`] does the same with amplitudes restricted to keep the total spin as far as
@@ -38,6 +39,7 @@ mod closed_shell;
 mod equations;
 mod integrals;
 mod ladder;
+mod open_shell_triples;
 mod restricted_open_shell;
 mod spatial_blocks;
 mod spin_tensor;
@@ -54,4 +56,5 @@ pub use ccsd::{
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,
+    uhf_ccsd_t,
 };

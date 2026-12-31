@@ -701,7 +701,7 @@ fn add_exchanged(layout: &TripleLayout, order: [usize; 3], w: &mut [f64]) {
 }
 
 /// Returns `Σ_n w_n v_n / (difference − energies_n)`.
-fn sum_of_quotients(w: &[f64], v: &[f64], difference: f64, energies: &[f64]) -> f64 {
+pub(crate) fn sum_of_quotients(w: &[f64], v: &[f64], difference: f64, energies: &[f64]) -> f64 {
     // Separate sums allow vector instructions.
     const LANES: usize = 8;
     let mut sums = [0.0; LANES];
@@ -720,7 +720,7 @@ fn sum_of_quotients(w: &[f64], v: &[f64], difference: f64, energies: &[f64]) -> 
 
 /// Orbitals of one irrep as an index of a [`BlockTensor`], with their positions in a copy.
 #[derive(Clone, Copy, Debug)]
-struct Index {
+pub(crate) struct Index {
     irrep: Irrep,
     /// The number of orbitals of the same irrep before the first one.
     start: usize,
@@ -731,7 +731,7 @@ struct Index {
 
 impl Index {
     /// Returns the index for a single orbital, given by its irrep and its number within it.
-    fn one((irrep, start): (Irrep, usize)) -> Self {
+    pub(crate) fn one((irrep, start): (Irrep, usize)) -> Self {
         Self {
             irrep,
             start,
@@ -741,7 +741,7 @@ impl Index {
     }
 
     /// Returns the index for all `dim` orbitals of an irrep.
-    fn all(irrep: Irrep, dim: usize, stride: usize) -> Self {
+    pub(crate) fn all(irrep: Irrep, dim: usize, stride: usize) -> Self {
         Self {
             irrep,
             start: 0,
@@ -749,17 +749,26 @@ impl Index {
             stride,
         }
     }
+
+    /// Returns the index for the complex conjugates of the same orbitals.
+    pub(crate) fn conjugate(self) -> Self {
+        Self {
+            irrep: self.irrep.inverse(),
+            ..self
+        }
+    }
 }
 
 /// Adds `factor` times the elements of `source` for the given `indices`, one for each of its own,
 /// to `target`.
 ///
-/// Elements are matched by the irreps of the functions, so an index can be over orbitals in the
-/// source and over their conjugates here. This is right because the set of the source has both.
-fn add_elements(target: &mut [f64], factor: f64, source: &BlockTensor, indices: &[Index]) {
+/// Elements are matched by the irreps of the functions. So an index can be over orbitals in the
+/// source and over their conjugates in the target only if the set of the source has both, with the
+/// same coefficients.
+pub(crate) fn add_elements(target: &mut [f64], factor: f64, source: &BlockTensor, indices: &[Index]) {
     let irreps = indices.iter().zip(source.spaces()).map(|(index, space)| {
         let number = space.blocks().iter().position(|&(irrep, _)| irrep == index.irrep);
-        number.expect("the source has the conjugates of all orbitals")
+        number.expect("the source has orbitals of all irreps")
     });
     let source = source.sub_block(&Vec::from_iter(irreps));
     let start: usize = indices

@@ -20,6 +20,7 @@ use qc_coupled_cluster::{
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,
+    uhf_ccsd_t,
 };
 use qc_hartree_fock::{
     RohfSettings,
@@ -80,6 +81,7 @@ mod restricted_reference_values;
 
 use reference_values::{
     CH2_CC_PVDZ,
+    CH2_CC_PVDZ_TRIPLES,
     CO_CC_PVDZ,
     CO_CC_PVDZ_TRIPLES,
     FROZEN_H2O_CANONICAL,
@@ -87,7 +89,9 @@ use reference_values::{
     FROZEN_H2O_ROTATED,
     FROZEN_H2O_ROTATED_TRIPLES,
     FROZEN_OH_CANONICAL,
+    FROZEN_OH_CANONICAL_TRIPLES,
     FROZEN_OH_ROTATED,
+    FROZEN_OH_ROTATED_TRIPLES,
     FROZEN_ROHF_CH2_CANONICAL,
     FROZEN_ROHF_CH2_ROTATED,
     FROZEN_ROHF_OH_CANONICAL,
@@ -102,8 +106,11 @@ use reference_values::{
     N2_CC_PVDZ,
     N2_CC_PVDZ_TRIPLES,
     O2_CC_PVDZ,
+    O2_CC_PVDZ_TRIPLES,
     OH_CC_PVDZ,
+    OH_CC_PVDZ_TRIPLES,
     OH_FITTED,
+    OH_FITTED_TRIPLES,
     ROHF_CH2_CC_PVDZ,
     ROHF_O2_CC_PVDZ,
     ROHF_OH_CC_PVDZ,
@@ -1151,22 +1158,153 @@ fn test_triples_without_electrons_or_empty_orbitals() {
     assert_eq!(triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none()), 0.0);
 }
 
-#[test]
-fn test_triples_fit_in_the_memory_of_ccsd() {
-    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
-    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
-    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-    let core = FrozenCore::none();
-    // The smallest limit for CCSD, to 1 %.
-    let fits = |limit| rhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+/// The smallest memory limit in bytes for which `fits` returns `true`, to 1 %.
+fn smallest_limit(fits: impl Fn(usize) -> bool) -> usize {
     let (mut too_small, mut enough) = (0, 100_000_000);
     assert!(fits(enough));
     while enough - too_small > enough / 100 {
         let limit = (too_small + enough) / 2;
         if fits(limit) { enough = limit } else { too_small = limit }
     }
-    let budget = MemoryBudget::new(enough);
+    enough
+}
+
+#[test]
+fn test_triples_fit_in_the_memory_of_ccsd() {
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    let core = FrozenCore::none();
+    let fits = |limit| rhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+    let budget = MemoryBudget::new(smallest_limit(fits));
     let result = rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
     assert_approx_eq!(abs => result.triples_energy, H2O_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
+    assert_eq!(budget.used(), 0);
+}
+
+/// The correction (T) from the unrestricted solution of `system`, both tightly converged, with the
+/// integrals `eri` of `jk`. Also checks that the solution of the CCSD equations is that of
+/// `uhf_ccsd`.
+fn unrestricted_triples<J: JkBuilder>(
+    system: &ScfSystem<'_>,
+    jk: &mut J,
+    eri: impl for<'a> Fn(&'a J) -> BlockSource<'a>,
+    core: &FrozenCore,
+) -> f64 {
+    let budget = MemoryBudget::unlimited();
+    let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let result = uhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+    assert_eq!(result.ccsd, uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap());
+    result.triples_energy
+}
+
+#[test]
+fn test_unrestricted_triples_vs_pyscf() {
+    for (name, reference, expected) in [
+        ("OH", &OH_CC_PVDZ, OH_CC_PVDZ_TRIPLES),
+        ("CH2", &CH2_CC_PVDZ, CH2_CC_PVDZ_TRIPLES),
+    ] {
+        let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+        let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+        let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
+        assert_approx_eq!(abs => computed, expected, PYSCF_TOLERANCE, "{name}");
+    }
+}
+
+#[test]
+fn test_unrestricted_triples_with_frozen_core_vs_pyscf() {
+    let (molecule, basis) = FROZEN_OH_CANONICAL.system(CC_PVDZ);
+    let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+    for (separation, expected) in [
+        (CoreSeparation::Canonical, FROZEN_OH_CANONICAL_TRIPLES),
+        (CoreSeparation::Rotated, FROZEN_OH_ROTATED_TRIPLES),
+    ] {
+        let core = FrozenCore::new(&system, &CoreSelection::Standard, separation, &MemoryBudget::unlimited()).unwrap();
+        let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &core);
+        assert_approx_eq!(abs => computed, expected, PYSCF_TOLERANCE, "{separation:?}");
+    }
+}
+
+#[test]
+fn test_unrestricted_triples_with_fitted_integrals_vs_pyscf() {
+    let (molecule, basis) = OH_FITTED.system(CC_PVDZ);
+    let (system, _) = setup(&molecule, &basis, &Symmetry::None);
+    let auxiliary = ao_basis(&molecule, DEF2_UNIVERSAL_JKFIT, ShellKind::Spherical);
+    let factors = EriFactors::density_fitting(&basis, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+    let mut jk = FactorizedJk::new(factors);
+    let computed = unrestricted_triples(&system, &mut jk, |jk| jk.factors().into(), &FrozenCore::none());
+    assert_approx_eq!(abs => computed, OH_FITTED_TRIPLES, PYSCF_TOLERANCE);
+}
+
+#[test]
+fn test_unrestricted_triples_in_symmetry_blocks_vs_pyscf() {
+    let budget = MemoryBudget::unlimited();
+    // The last one is a closed shell, whose correction is that of the restricted solution.
+    for (name, reference, expected) in [
+        ("OH", &OH_CC_PVDZ, OH_CC_PVDZ_TRIPLES),
+        ("CH2", &CH2_CC_PVDZ, CH2_CC_PVDZ_TRIPLES),
+        ("O2", &O2_CC_PVDZ, O2_CC_PVDZ_TRIPLES),
+        ("N2", &N2_CC_PVDZ, N2_CC_PVDZ_TRIPLES),
+    ] {
+        let (molecule, basis) = reference.system(CC_PVDZ_HCNO);
+        let symmetry = if name == "OH" {
+            plane_of_pi_orbital()
+        } else {
+            Symmetry::detect(&molecule, &basis)
+        };
+        let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+        let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+        // Those over functions with a definite angular momentum are real for planar symmetry.
+        for (form, eri) in [
+            ("real", EriBlocks::compute(&adapted, 0.0, &budget).unwrap()),
+            ("axial", EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()),
+        ] {
+            let mut jk = BlockJk::new(eri);
+            let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
+            assert_approx_eq!(abs => computed, expected, PYSCF_TOLERANCE, "{name}, {form}");
+        }
+    }
+}
+
+#[test]
+fn test_unrestricted_triples_of_a_distant_molecule() {
+    // Two electrons far away have no correction of their own.
+    let hydrogen = [("H", [100.0, 0.0, 0.0]), ("H", [100.0, 0.0, 1.4])];
+    let atoms = [CH2_CC_PVDZ.atoms, &hydrogen].concat();
+    let (molecule, basis) = system(&atoms, 3, CC_PVDZ_HCNO);
+    let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+    let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
+    assert_approx_eq!(abs => computed, CH2_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
+}
+
+#[test]
+fn test_unrestricted_triples_of_few_electrons_vanish() {
+    let one = [("H", [0.0; 3])];
+    let two = [("H", [0.0; 3]), ("H", [0.0, 0.0, 1.4])];
+    for (atoms, multiplicity) in [(one.as_slice(), 2), (&two, 1), (&two, 3)] {
+        let (molecule, basis) = system(atoms, multiplicity, CC_PVDZ);
+        let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+        let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
+        assert_eq!(computed, 0.0, "{} atoms, multiplicity {multiplicity}", atoms.len());
+    }
+    // Three electrons in two functions leave a single empty orbital.
+    let shell = |z| Shell::new([0.0, 0.0, z], 0, ShellKind::Spherical, vec![0.8], vec![1.0]).unwrap();
+    let basis = AoBasis::new(vec![shell(0.0), shell(5.0)]);
+    let molecule = molecule(&[("He", [0.0; 3]), ("H", [0.0, 0.0, 5.0])], 0, 2);
+    let (system, mut jk) = setup(&molecule, &basis, &Symmetry::None);
+    let computed = unrestricted_triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
+    assert_eq!(computed, 0.0);
+}
+
+#[test]
+fn test_unrestricted_triples_fit_in_the_memory_of_ccsd() {
+    let (hydroxyl, basis) = OH_CC_PVDZ.system(CC_PVDZ_HCNO);
+    let (system, mut jk) = setup(&hydroxyl, &basis, &Symmetry::None);
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let core = FrozenCore::none();
+    let fits = |limit| uhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+    let budget = MemoryBudget::new(smallest_limit(fits));
+    let result = uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
+    assert_approx_eq!(abs => result.triples_energy, OH_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 }

@@ -238,6 +238,16 @@ impl SpinTensor {
         self.blocks[block].tensor.labelled_mut(&labels)
     }
 
+    /// Returns the stored elements for indices with the given `spins`, the factor 1 or −1 with
+    /// which they have to be multiplied, and which of the indices each index of the stored tensor
+    /// is. `None` if the elements are zero because of the spins.
+    pub(crate) fn stored(&self, spins: &[Spin]) -> Option<(f64, &BlockTensor, Vec<usize>)> {
+        let names: Vec<char> = ('a'..).take(spins.len()).collect();
+        let (sign, view) = self.find(&names, spins)?;
+        let order = view.labels.iter().filter_map(|&label| position(&names, label));
+        Some((sign, &self.blocks[view.block].tensor, order.collect()))
+    }
+
     /// Returns the elements to which `view` refers.
     fn labelled(&self, view: &BlockView) -> LabelledBlocks<'_> {
         self.blocks[view.block].tensor.labelled(&String::from_iter(&view.labels))

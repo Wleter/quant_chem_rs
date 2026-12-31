@@ -17,6 +17,7 @@ use crate::ccsd::{
     Equations,
 };
 use crate::integrals::Integrals;
+use crate::open_shell_triples::OpenShellTriples;
 use crate::spatial_blocks::OrbitalSpaces;
 use crate::spin_tensor::{
     Space,
@@ -202,6 +203,26 @@ impl<'a> CcsdEquations<'a> {
             spaces,
             budget,
         })
+    }
+
+    /// Returns the sum for the excitations of three electrons, for `amplitudes` that solve the
+    /// equations.
+    ///
+    /// All integrals and amplitudes that it doesn't need are freed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the Fock matrix has elements between occupied and empty orbitals, whose terms are
+    /// not part of the sum.
+    pub(crate) fn into_triples(self, amplitudes: Amplitudes<'a>) -> Result<OpenShellTriples<'a>, MemoryError> {
+        assert_eq!(
+            self.coupling.dot(&self.coupling),
+            0.0,
+            "occupied and empty orbitals are coupled"
+        );
+        let Amplitudes { singles, doubles, .. } = amplitudes;
+        let source = self.integrals.into_triples_source(singles, doubles);
+        OpenShellTriples::new(source, self.orbitals.each_ref(), self.budget)
     }
 
     /// Returns the orbitals of spin up and of spin down, in the order in which the tensors have
