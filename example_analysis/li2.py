@@ -95,9 +95,10 @@ plt.show()
 # (counterpoise correction). The dotted lines are the depths of the wells from experiment, for the singlet Le Roy et al.,
 # <https://doi.org/10.1063/1.3264688>, and for the triplet Dattani and Le Roy, <https://arxiv.org/abs/1101.1361>.
 #
-# The triplet has no well without correlation, and MP2 gives only a small part of it. The singlet starts from
-# restricted Hartree-Fock, so none of its curves goes to zero at large `R`: MP2 fails completely, CCSD ends above
-# and CCSD(T) below the two atoms. Near the minimum this matters much less.
+# The triplet starts from restricted open-shell Hartree-Fock. It has no well without correlation, and MP2 gives only
+# a small part of it. The singlet starts from unrestricted Hartree-Fock, so that all its curves go to zero, the energy
+# of two atoms, at large `R`. Beyond about 4.75 bohr this solution is a mixture of singlet and triplet. CCSD(T)
+# corrects that almost completely, while MP2 doesn't and has a well that is much too shallow.
 
 # %%
 EXPERIMENTAL_DEPTHS = {"singlet": 8516.7, "triplet": 333.8}
@@ -128,7 +129,7 @@ def read_methods(name: str) -> tuple[np.ndarray, dict[str, np.ndarray]]:
 
 fig, axes = plt.subplots(1, 2, figsize=(9.6, 4))
 for ax, state, term, scan, limits in (
-    (axes[0], "singlet", "X $^1\\Sigma_g^+$", "li2_scan", (-10000, 16500)),
+    (axes[0], "singlet", "X $^1\\Sigma_g^+$", "li2_scan_uhf", (-9500, 5500)),
     (axes[1], "triplet", "a $^3\\Sigma_u^+$", "li2_triplet_scan", (-420, 600)),
 ):
     distance, methods = read_methods(scan)

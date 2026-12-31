@@ -1,7 +1,9 @@
-// Potential energy curve of Li2 (X 1Σg+), MP2 in aug-cc-pCVTZ with the counterpoise correction.
+// Potential energy curve of Li2 (X 1Σg+), CCSD(T) in aug-cc-pCVTZ with the counterpoise correction.
 //
-// Restricted Hartree–Fock keeps both 2s electrons in one orbital, so all methods that start from it fail for separate
-// atoms: use the curve around the minimum.
+// Unrestricted Hartree–Fock puts one 2s electron on each atom at large R, so the curve goes to two separate Li atoms.
+// Methods that start from restricted Hartree–Fock, with both electrons in one orbital, don't go to them. The price is a
+// mixture of singlet and triplet, from about 4.75 bohr on, which makes MP2 worse near the minimum.
+// The output also has the Hartree–Fock energy and the part of the correction (T), which gives the CCSD energy.
 //
 // All electrons are correlated, for which the basis set has tight functions. With frozen 1s orbitals only two electrons
 // would be left, and the correction (T) would be zero.
@@ -41,10 +43,11 @@
   // Faster than the exact integrals, and accurate enough for the wells.
   integrals: { storage: "cholesky", cholesky_threshold: 1e-6 },
 
-  // For the closed shell of the molecule this is restricted Hartree–Fock; the atoms have open shells.
-  method: "rohf",
+  method: "uhf",
   scf: {
+    // The iterations keep both spins equal. Following the instability of that solution separates them.
+    stability: "follow",
     convergence: { commutator: [1e-8, "Hartree"] },
   },
-  correlation: { method: "mp2" },
+  correlation: { method: "ccsd(t)" },
 }
