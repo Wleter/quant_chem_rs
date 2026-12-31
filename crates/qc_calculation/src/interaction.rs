@@ -466,7 +466,9 @@ mod tests {
         H_H2_ROHF_CCSD,
         H_H2_UHF_CCSD,
         HE_H2_CCSD,
+        HE_H2_CCSD_T,
         HE2_CCSD,
+        HE2_CCSD_T,
         HE2_MP2,
         LI2_SINGLET,
         LI2_TRIPLET_MP2,
@@ -574,6 +576,13 @@ mod tests {
         compare("He2, MP2", &he2(ATOMS, &format!("{MP2}, {TIGHT}")), &HE2_MP2);
         compare("He2, CCSD", &he2(ATOMS, &format!("{CCSD}, {TIGHT}")), &HE2_CCSD);
         compare("He–H2, CCSD", &he_h2, &HE_H2_CCSD);
+        let with_triples = |text: String| text.replace("'ccsd'", "'ccsd(t)'");
+        compare(
+            "He2, CCSD(T)",
+            &with_triples(he2(ATOMS, &format!("{CCSD}, {TIGHT}"))),
+            &HE2_CCSD_T,
+        );
+        compare("He–H2, CCSD(T)", &with_triples(he_h2), &HE_H2_CCSD_T);
     }
 
     #[test]
@@ -621,8 +630,12 @@ mod tests {
 
     #[test]
     fn test_no_interaction_far_apart() {
-        let text = he2(ATOMS, &format!("{CCSD}, {TIGHT}")).replace("5.6", "200");
-        assert_approx_eq!(abs => interaction_energy(&run(&text)).total, 0.0, 1e-10);
+        for method in ["'ccsd'", "'ccsd(t)'"] {
+            let text = he2(ATOMS, &format!("{CCSD}, {TIGHT}"))
+                .replace("5.6", "200")
+                .replace("'ccsd'", method);
+            assert_approx_eq!(abs => interaction_energy(&run(&text)).total, 0.0, 1e-10, "{method}");
+        }
     }
 
     #[test]

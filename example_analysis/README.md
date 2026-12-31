@@ -9,6 +9,7 @@ Potential energy scans to run and plot. The inputs are in `example_inputs/`, the
 | `he2_interaction.json5` | Interaction energy of He2 at 5.6 bohr, CCSD/aug-cc-pVTZ | none |
 | `he2_interaction_avqz.json5` | The same in aug-cc-pVQZ, for the extrapolation to the basis-set limit | none |
 | `he2_scan_avtz.json5`, `he2_scan_avqz.json5` | Interaction energy of He2, 22 distances, CCSD in aug-cc-pVTZ and aug-cc-pVQZ, for the extrapolation to the basis-set limit | `he2.py` |
+| `he2_scan_avtz_ccsd_t.json5`, `he2_scan_avqz_ccsd_t.json5` | The same with CCSD(T) | `he2.py` |
 | `li2_scan.json5` | Li2 curve, 31 distances, RHF/cc-pVTZ | `li2.py` |
 | `li2_scan_uhf.json5` | The same curve with UHF, which dissociates correctly | `li2.py` |
 | `li2_triplet_scan.json5` | Lowest triplet state of Li2, the same distances, ROHF/cc-pVTZ | `li2.py` |
@@ -51,6 +52,13 @@ target/release/qc_cli run example_inputs/he2_scan_avqz.json5 -o example_analysis
 target/release/qc_cli collect example_analysis/outputs/he2_scan_avqz
 target/release/qc_cli extrapolate example_analysis/outputs/he2_scan_avtz example_analysis/outputs/he2_scan_avqz \
     --cardinal-numbers 3 4 -o example_analysis/outputs/he2_scan_limit
+
+target/release/qc_cli run example_inputs/he2_scan_avtz_ccsd_t.json5 -o example_analysis/outputs/he2_scan_avtz_ccsd_t
+target/release/qc_cli collect example_analysis/outputs/he2_scan_avtz_ccsd_t
+target/release/qc_cli run example_inputs/he2_scan_avqz_ccsd_t.json5 -o example_analysis/outputs/he2_scan_avqz_ccsd_t
+target/release/qc_cli collect example_analysis/outputs/he2_scan_avqz_ccsd_t
+target/release/qc_cli extrapolate example_analysis/outputs/he2_scan_avtz_ccsd_t \
+    example_analysis/outputs/he2_scan_avqz_ccsd_t --cardinal-numbers 3 4 -o example_analysis/outputs/he2_scan_limit_ccsd_t
 
 target/release/qc_cli run example_inputs/li2_scan.json5 -o example_analysis/outputs/li2_scan
 target/release/qc_cli collect example_analysis/outputs/li2_scan
@@ -105,7 +113,8 @@ directories of two scans, and then writes the same tables as `collect`.
 
 ## 3. Plot
 
-`he_h2.py` and `h_h2.py` compare Hartree–Fock, MP2 and CCSD, so they need all three scans.
+`he_h2.py` and `h_h2.py` compare Hartree–Fock, MP2 and CCSD, so they need all three scans. `he2.py` compares CCSD and
+CCSD(T), and needs both basis sets and the limit of each.
 
 ```sh
 uv run --group analysis example_analysis/li2.py

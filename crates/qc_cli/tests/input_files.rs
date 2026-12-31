@@ -262,6 +262,11 @@ fn test_he2_extrapolated_vs_pyscf() {
 }
 
 #[test]
+fn test_he2_ccsd_t_vs_pyscf() {
+    compare_scan_with_pyscf("he2_ccsd_t", DipoleSign::Definite);
+}
+
+#[test]
 fn test_rbhe_cation_vs_pyscf() {
     compare_scan_with_pyscf("rbhe_cation", DipoleSign::Definite);
 }

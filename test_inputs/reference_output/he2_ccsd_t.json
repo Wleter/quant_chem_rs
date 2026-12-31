@@ -1,0 +1,35 @@
+{
+  "generated_by": "reference_scripts/test_inputs.py (PySCF 2.15.1)",
+  "points": [
+    {
+      "variables": {
+        "R": 5.6
+      },
+      "energy": -5.801226839594398,
+      "dipole": [
+        2.8673251918346022e-15,
+        -9.288494448336641e-16,
+        7.993605777301127e-15
+      ],
+      "correlation_energy": -0.07888762290492045,
+      "interaction_energy": -2.628931411924329e-05,
+      "interaction_correlation_energy": -5.532733967222869e-05,
+      "t1_diagnostic": 0.001727483830984734
+    },
+    {
+      "variables": {
+        "R": 8.0
+      },
+      "energy": -5.801203449947127,
+      "dipole": [
+        -4.997152931369281e-17,
+        1.1798908208686288e-16,
+        -1.1546319456101628e-14
+      ],
+      "correlation_energy": -0.07883634815476113,
+      "interaction_energy": -6.015279898852199e-06,
+      "interaction_correlation_energy": -6.090215677323485e-06,
+      "t1_diagnostic": 0.0017014790593367919
+    }
+  ]
+}

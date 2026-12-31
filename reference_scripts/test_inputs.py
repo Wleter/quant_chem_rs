@@ -11,6 +11,7 @@ independently of the input files, in bohr:
   while PySCF's ordinary iterations always close the lowest one, which isn't the closed one of He + He+;
 - He2 with the counterpoise-corrected MP2 interaction energy at several distances `R`, in the limit of a complete
   basis set, from aug-cc-pVTZ and aug-cc-pVQZ;
+- He2 with the counterpoise-corrected CCSD(T) interaction energy at the same distances, in aug-cc-pVTZ;
 - RbHe+ in def2-QZVPPD at several distances `R`, with RHF and an effective core potential for Rb;
 - He and H2 (`r` = 1.4) with RHF, also with fitted integrals (AutoAux), with MP2, with the counterpoise-corrected
   MP2 interaction energy (`interaction.py`) and with CCSD, and H and H2
@@ -36,6 +37,7 @@ import pyscf
 from ccsd import restricted_open_t1_diagnostic, solve_ccsd, spin_blocks, t1_diagnostic
 from interaction import Part, build, energies
 from pyscf import cc, df, mp, scf
+from pyscf.cc import ccsd
 from pyscf.mp.romp2 import ROMP2
 from rccsd import solve as solve_projected
 from rhf import Atoms
@@ -191,6 +193,27 @@ def he2_extrapolated_points() -> list[Point]:
     return points
 
 
+def he2_ccsd_t_points() -> list[Point]:
+    """Returns the points of `test_inputs/he2_ccsd_t.json5`."""
+    points = []
+    for r in HE2_DISTANCES:
+        atoms = diatomic("He", r)
+        mf = solve(atoms, AUG_CC_PVTZ_H_HE)
+        solver = cc.CCSD(mf)
+        assert isinstance(solver, ccsd.CCSD)
+        name = f"He2 at R = {r}"
+        entry = correlated_point({"R": r}, mf, solve_ccsd(name, solver) + float(solver.ccsd_t()))
+        parts = [Part([0, 1]), Part([0]), Part([1])]
+        molecules = [build(atoms, AUG_CC_PVTZ_H_HE, part) for part in parts]
+        whole, *fragments = [energies(name, mol, "rhf", "ccsd(t)") for mol in molecules]
+        correlation = whole[1] - sum(energy for _, energy in fragments)
+        entry["interaction_energy"] = whole[0] - sum(energy for energy, _ in fragments) + correlation
+        entry["interaction_correlation_energy"] = correlation
+        entry["t1_diagnostic"] = t1_diagnostic(solver)
+        points.append(entry)
+    return points
+
+
 def rbhe_cation_points() -> list[Point]:
     """Returns the points of `test_inputs/rbhe_cation.json5`."""
     points = []
@@ -321,6 +344,7 @@ def main() -> None:
         "he2_cation_uhf": he2_cation_points,
         "he2_cation_rohf": he2_cation_rohf_points,
         "he2_extrapolated": he2_extrapolated_points,
+        "he2_ccsd_t": he2_ccsd_t_points,
         "rbhe_cation": rbhe_cation_points,
         "he_h2": he_h2_points,
         "he_h2_density_fitting": he_h2_fitted_points,

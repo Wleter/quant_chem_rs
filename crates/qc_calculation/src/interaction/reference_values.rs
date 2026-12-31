@@ -19,11 +19,25 @@ pub(super) const HE2_CCSD: InteractionReference = InteractionReference {
     fragments: [-2.887608239703599, -2.887608239703611],
 };
 
+/// He2 at R = 5.6 bohr in cc-pVDZ, RHF and CCSD(T).
+pub(super) const HE2_CCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 2.6498374804617697e-05,
+    correlation: -4.482751635573323e-06,
+    fragments: [-2.8876082397036167, -2.8876082397035887],
+};
+
 /// T-shaped He-H2 at r = 1.4 and R = 6 bohr in cc-pVDZ, RHF and CCSD.
 pub(super) const HE_H2_CCSD: InteractionReference = InteractionReference {
     hartree_fock: 7.235415896200692e-05,
     correlation: -1.5301971084541455e-05,
     fragments: [-2.88763793172763, -1.1634002921432356],
+};
+
+/// T-shaped He-H2 at r = 1.4 and R = 6 bohr in cc-pVDZ, RHF and CCSD(T).
+pub(super) const HE_H2_CCSD_T: InteractionReference = InteractionReference {
+    hartree_fock: 7.235415896333919e-05,
+    correlation: -1.588842412277025e-05,
+    fragments: [-2.88763793172763, -1.1634002921432351],
 };
 
 /// Linear H-H2 at 4 and 5.4 bohr in cc-pVDZ, UHF and CCSD.

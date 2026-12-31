@@ -1007,6 +1007,70 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_ccsd_t_vs_pyscf() {
+        // PySCF values as in `qc_coupled_cluster/tests/energies/reference_values.rs`.
+        let water = |entries: &str| input(H2O, "cc-pvdz_h_o", &ccsd(entries));
+        let auxiliary = "auxiliary_basis: { file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json' }";
+        let fitted = format!("integrals: {{ storage: 'density_fitting', {auxiliary} }}, {}", ccsd(""));
+        for (name, input, correlation, triples, n_frozen) in [
+            ("H2O", water(""), -0.223910012387, -0.003885575803, 0),
+            (
+                "H2O, standard core",
+                water("frozen_core: 'standard'"),
+                -0.222029807767,
+                -0.003861235994,
+                1,
+            ),
+            (
+                "H2O, rotated",
+                water("frozen_core: { O: 1 }, core_separation: 'rotated'"),
+                -0.222035007694,
+                -0.003861271808,
+                1,
+            ),
+            (
+                "H2O, fitted",
+                input(H2O, "cc-pvdz_h_o", &fitted),
+                -0.223940867838,
+                -0.003886426727,
+                0,
+            ),
+            // Orbitals with a definite angular momentum.
+            (
+                "N2",
+                input(N2, "cc-pvdz_h_c_n_o", &ccsd("")),
+                -0.313040805327,
+                -0.011930551966,
+                0,
+            ),
+        ] {
+            let without = run(&input).energy.unwrap();
+            let output = run(&input.replace("'ccsd'", "'ccsd(t)'"));
+            assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            let summary = output.correlation.unwrap();
+            let computed = summary.triples.unwrap();
+            assert_approx_eq!(abs => computed, triples, 1e-9, "{name}, (T)");
+            assert_eq!(summary.n_frozen_orbitals, n_frozen, "{name}");
+            let energy = output.energy.unwrap();
+            assert_approx_eq!(abs => energy.correlation.unwrap(), correlation + triples, 1e-9, "{name}");
+            assert_eq!(
+                energy.total,
+                energy.hartree_fock.unwrap() + energy.correlation.unwrap(),
+                "{name}"
+            );
+            // The energy of CCSD is that of the method without the correction.
+            assert_approx_eq!(abs => energy.correlation.unwrap() - computed, without.correlation.unwrap(), 1e-14, "{name}");
+
+            let json = serde_json::to_value(&summary).unwrap();
+            assert_eq!(json["method"], "ccsd(t)", "{name}");
+            let mut entries: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
+            entries.sort_unstable();
+            let expected = ["method", "n_frozen_orbitals", "n_iterations", "t1_diagnostic", "triples"];
+            assert_eq!(entries, expected, "{name}");
+        }
+    }
+
+    #[test]
     fn test_ccsd_settings() {
         let water = |entries: &str| {
             run(&input(

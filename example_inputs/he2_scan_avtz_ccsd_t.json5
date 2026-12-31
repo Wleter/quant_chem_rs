@@ -1,0 +1,39 @@
+// Potential energy curve of two helium atoms, CCSD(T) in aug-cc-pVTZ with the counterpoise correction.
+//
+// The scan of `he2_scan_avqz_ccsd_t.json5` in another basis set of the same family. Together they give the curve in the
+// limit of a complete basis set.
+//
+// How to run it and plot the curve: example_analysis/README.md.
+{
+  $schema: "../example_analysis/outputs/schemas/input.schema.json",
+
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["He", "He"],
+    grid: {
+      type: "sum",
+      components: [
+        // Dense around the minimum near 5.7 bohr, sparse further out.
+        { type: "linear", name: "R", start: 4.5, end: 7.5, n: 13, unit: "bohr" },
+        { type: "linear", name: "R", start: 8, end: 12, n: 9, unit: "bohr" },
+      ],
+    },
+  },
+
+  // Each atom is computed with the basis functions of both.
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 1 },
+      { atoms: [2], charge: 0, multiplicity: 1 },
+    ],
+  },
+
+  // From the Basis Set Exchange; the path is relative to this file.
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rhf",
+  scf: { convergence: { commutator: [1e-9, "Hartree"] } },
+  correlation: { method: "ccsd(t)" },
+}

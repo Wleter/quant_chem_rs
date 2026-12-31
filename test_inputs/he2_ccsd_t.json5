@@ -1,0 +1,27 @@
+// CCSD(T) interaction energy of two helium atoms in aug-cc-pVTZ.
+{
+  molecule: { charge: 0, multiplicity: 1 },
+
+  scan: {
+    coordinates: "diatomic",
+    atoms: ["He", "He"],
+    grid: { type: "points", name: "R", values: [5.6, 8], unit: "bohr" },
+  },
+
+  interaction: {
+    fragments: [
+      { atoms: [1], charge: 0, multiplicity: 1 },
+      { atoms: [2], charge: 0, multiplicity: 1 },
+    ],
+  },
+
+  basis: { file: "../basis_files/aug-cc-pvtz_h_he.json" },
+
+  method: "rhf",
+  scf: { convergence: { commutator: [1e-9, "Hartree"] } },
+  correlation: {
+    method: "ccsd(t)",
+    // Tighter than the defaults, to compare with PySCF to 1e-9.
+    convergence: { amplitudes: 1e-9, energy: [1e-11, "Hartree"] },
+  },
+}

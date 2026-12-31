@@ -4,7 +4,7 @@ The energy of the whole molecule minus those of its fragments, each in the basis
 (Boys and Bernardi, <https://doi.org/10.1080/00268977000101561>). Geometries in bohr, spherical functions,
 all electrons correlated:
 
-- He2 at R = 5.6 and He-H2, T-shaped with r = 1.4 and R = 6, in cc-pVDZ: RHF with MP2 and CCSD;
+- He2 at R = 5.6 and He-H2, T-shaped with r = 1.4 and R = 6, in cc-pVDZ: RHF with MP2, CCSD and CCSD(T);
 - H-H2, linear with r = 1.4 and 4 bohr from H to the nearer H, in cc-pVDZ: UHF and ROHF with CCSD;
 - triplet Li2 at R = 7.9 in cc-pVTZ: UHF with MP2;
 - singlet Li2 at R = 5.05 in cc-pVTZ: RHF for the molecule and ROHF for the atoms;
@@ -22,6 +22,7 @@ from ao_basis import read_basis
 from ccsd import solve_ccsd
 from core_potential_integrals import read_core_potentials
 from pyscf import cc, gto, mp, scf
+from pyscf.cc import ccsd
 from pyscf.scf import hf
 from rhf import Atoms
 from uhf import CC_PVTZ_LI, converge
@@ -56,7 +57,9 @@ def build(atoms: Atoms, basis_file: Path, part: Part) -> gto.Mole:
 
 
 def energies(name: str, mol: gto.Mole, method: str, correlation: str | None) -> tuple[float, float]:
-    """Returns the Hartree-Fock energy of `mol` and its correlation energy, 0 without one."""
+    """Returns the Hartree-Fock energy of `mol` and its correlation energy, 0 without one.
+
+    `correlation` is `"mp2"`, `"ccsd"` or, for closed shells, `"ccsd(t)"`."""
     mf: hf.SCF = {"rhf": scf.RHF, "uhf": scf.UHF, "rohf": scf.ROHF}[method](mol)
     hartree_fock = converge(name, mf)
     if correlation is None:
@@ -64,6 +67,10 @@ def energies(name: str, mol: gto.Mole, method: str, correlation: str | None) -> 
     if correlation == "ccsd":
         # A single electron has no correlation, and PySCF can't compute its amplitudes.
         return hartree_fock, 0.0 if mol.nelectron == 1 else solve_ccsd(name, cc.CCSD(mf))
+    if correlation == "ccsd(t)":
+        solver = cc.CCSD(mf)
+        assert isinstance(solver, ccsd.CCSD), f"{name} is not a closed shell"
+        return hartree_fock, solve_ccsd(name, solver) + float(solver.ccsd_t())
     solver = mp.MP2(mf)
     solver.kernel()
     energy = solver.e_corr
@@ -102,13 +109,14 @@ def main() -> None:
     h_he = FIXTURES / "cc-pvdz_h_he.json"
     he2: Atoms = [("He", (0.0, 0.0, 0.0)), ("He", (0.0, 0.0, 5.6))]
     closed = [Part([0, 1]), Part([0]), Part([1])]
-    for correlation in ["mp2", "ccsd"]:
+    for name, correlation in [("MP2", "mp2"), ("CCSD", "ccsd"), ("CCSD_T", "ccsd(t)")]:
         description = f"He2 at R = 5.6 bohr in cc-pVDZ, RHF and {correlation.upper()}."
-        print_system(f"HE2_{correlation.upper()}", description, he2, h_he, closed, "rhf", correlation)
+        print_system(f"HE2_{name}", description, he2, h_he, closed, "rhf", correlation)
     he_h2: Atoms = [("He", (0.0, 0.0, 6.0)), ("H", (-0.7, 0.0, 0.0)), ("H", (0.7, 0.0, 0.0))]
     parts = [Part([0, 1, 2]), Part([0]), Part([1, 2])]
-    description = "T-shaped He-H2 at r = 1.4 and R = 6 bohr in cc-pVDZ, RHF and CCSD."
-    print_system("HE_H2_CCSD", description, he_h2, h_he, parts, "rhf", "ccsd")
+    for name, correlation in [("CCSD", "ccsd"), ("CCSD_T", "ccsd(t)")]:
+        description = f"T-shaped He-H2 at r = 1.4 and R = 6 bohr in cc-pVDZ, RHF and {correlation.upper()}."
+        print_system(f"HE_H2_{name}", description, he_h2, h_he, parts, "rhf", correlation)
     h_h2: Atoms = [("H", (0.0, 0.0, 0.0)), ("H", (0.0, 0.0, 4.0)), ("H", (0.0, 0.0, 5.4))]
     parts = [Part([0, 1, 2], multiplicity=2), Part([0], multiplicity=2), Part([1, 2])]
     for method in ["uhf", "rohf"]:

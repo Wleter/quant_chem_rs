@@ -529,10 +529,10 @@ impl CalculationInput {
     /// the molecule's elements, a symmetry plane the atoms don't lie in, a method that doesn't suit
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
-    /// iterations, a variant of CCSD for a method that has only one, fragments that don't make up
-    /// the molecule, invalid SCF settings or memory size, or, without `memory`, an unknown physical
-    /// memory size. In a scan, what is wrong with a geometry is an error only if no point can be
-    /// computed; otherwise the output of that point says it.
+    /// iterations, a variant of CCSD for a method that has only one, CCSD(T) for an open-shell
+    /// method, fragments that don't make up the molecule, invalid SCF settings or memory size, or,
+    /// without `memory`, an unknown physical memory size. In a scan, what is wrong with a geometry
+    /// is an error only if no point can be computed; otherwise the output of that point says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -971,6 +971,7 @@ pub(crate) mod tests {
         for (entries, path) in [
             ("frozen_core: 'standard'", "correlation"),
             ("method: 'mp3'", "correlation.method"),
+            ("method: 'ccsd_t'", "correlation.method"),
             ("method: 'mp2', scf: {}", "correlation"),
             ("method: 'mp2', frozen_core: 'small'", "correlation.frozen_core"),
             ("method: 'mp2', frozen_core: { Xx: 1 }", "correlation.frozen_core"),
@@ -1092,7 +1093,7 @@ pub(crate) mod tests {
             let name = entry.split(':').next().unwrap();
             assert_eq!(
                 error.to_string(),
-                format!("`correlation`: `{name}` has no effect with `method: \"mp2\"`, only with \"ccsd\"")
+                format!("`correlation`: `{name}` has no effect with `method: \"mp2\"`, only with \"ccsd\" and \"ccsd(t)\"")
             );
             let ccsd = correlated(entry).replace("'mp2'", "'ccsd'");
             assert!(resolve(&ccsd.replace("'rhf'", "'rohf'")).is_ok());
@@ -1107,6 +1108,16 @@ pub(crate) mod tests {
                     "`correlation`: `variant` has no effect with the Hartree–Fock `method` of this input, only with \"rohf\""
                 );
             }
+        }
+
+        let triples = correlated("frozen_core: 'standard'").replace("'mp2'", "'ccsd(t)'");
+        assert!(resolve(&triples).is_ok());
+        for method in ["'uhf'", "'rohf'"] {
+            assert_eq!(
+                resolve(&triples.replace("'rhf'", method)).unwrap_err().to_string(),
+                "`correlation`: `method: \"ccsd(t)\"` is implemented only for the Hartree–Fock `method` \"rhf\"; with \
+                 \"uhf\" and \"rohf\", use \"ccsd\""
+            );
         }
 
         let follow = water_input("scf: { stability: 'follow' }");
@@ -1161,6 +1172,10 @@ pub(crate) mod tests {
             ccsd("diis_history: 8, convergence: { amplitudes: 1e-6 }"),
             ccsd("diis_history: 8, convergence: {}, frozen_core: 'standard'"),
             parse(&water_input("correlation: { method: 'mp2' }")).unwrap(),
+            parse(&water_input(
+                "correlation: { method: 'ccsd(t)', diis_history: 8, convergence: {} }",
+            ))
+            .unwrap(),
             water.clone(),
         ] {
             assert_eq!(default.difference(&other), Some("correlation"));

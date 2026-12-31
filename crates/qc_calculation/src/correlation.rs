@@ -9,7 +9,9 @@ use qc_coupled_cluster::{
     CcsdConvergence,
     CcsdResult,
     CcsdSettings,
+    CcsdTResult,
     rhf_ccsd,
+    rhf_ccsd_t,
     rohf_ccsd,
     rohf_rccsd,
     uhf_ccsd,
@@ -59,10 +61,10 @@ use crate::integrals::ComputedIntegrals;
 ///
 /// ```json5
 /// correlation: {
-///   method: "ccsd",                // or "mp2"
+///   method: "ccsd",                // or "mp2", or "ccsd(t)" for the Hartree–Fock method "rhf"
 ///   frozen_core: "none",           // or "standard", or orbitals per element: { O: 1 }
 ///   core_separation: "canonical",  // or "rotated"
-///   // Only for "ccsd":
+///   // Only for "ccsd" and "ccsd(t)":
 ///   convergence: {
 ///     amplitudes: 1e-7,
 ///     energy: [1e-9, "Hartree"],
@@ -77,7 +79,8 @@ use crate::integrals::ComputedIntegrals;
 /// iterations, while that of the Hartree–Fock energy is proportional to its square. With the
 /// default `scf.convergence.commutator` of 1e-7 Eₕ, the MP2 energies of small molecules (H2O, N2,
 /// O2, Li2, He–H2) are converged to 1e-8 Eₕ, 0.002 cm⁻¹. With the default
-/// `convergence` too, the CCSD energies of He–H2 and H–H2 are converged to 5e-9 Eₕ.
+/// `convergence` too, the CCSD energies of He–H2 and H–H2 are converged to 5e-9 Eₕ. The correction
+/// (T) adds less than 1e-9 Eₕ to the error.
 ///
 /// Correlation energies need basis sets made for them, such as the correlation-consistent ones.
 /// With `integrals`, a Cholesky decomposition with the threshold `1e-6` is accurate enough for weak
@@ -94,12 +97,12 @@ pub struct CorrelationInput {
     /// How the frozen core is separated from the other occupied orbitals.
     #[serde(default)]
     pub core_separation: CoreSeparation,
-    /// Only with `method: "ccsd"`: when the iterations stop.
+    /// Only with `method: "ccsd"` or `"ccsd(t)"`: when the iterations stop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "CcsdConvergenceInput")]
     pub convergence: Option<CcsdConvergenceInput>,
-    /// Only with `method: "ccsd"`: the largest number of iterations whose amplitudes DIIS combines
-    /// to converge faster, by default 8. With 0 or 1 there is no DIIS.
+    /// Only with `method: "ccsd"` or `"ccsd(t)"`: the largest number of iterations whose amplitudes
+    /// DIIS combines to converge faster, by default 8. With 0 or 1 there is no DIIS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "usize")]
     pub diis_history: Option<usize>,
@@ -155,13 +158,20 @@ pub enum CorrelationMethod {
     /// For solutions of `"uhf"`, the amplitudes of both spins are independent. For those of
     /// `"rohf"` there are two variants with slightly different energies, see `variant`.
     Ccsd,
+    /// `"ccsd"` with a correction for the excitations of three electrons, computed once from the
+    /// converged amplitudes (Raghavachari et al., Chem. Phys. Lett. 157, 479 (1989)). Weak
+    /// interactions need it. It is zero for two electrons, and too large for stretched bonds.
+    ///
+    /// Only for the Hartree–Fock method `"rhf"`.
+    #[serde(rename = "ccsd(t)")]
+    CcsdT,
 }
 
 /// Why the `correlation` section of an input is invalid.
 #[derive(Debug, Error)]
 pub enum CorrelationInputError {
     /// An entry is given that the `method` doesn't use.
-    #[error("`{entry}` has no effect with `method: \"mp2\"`, only with \"ccsd\"")]
+    #[error("`{entry}` has no effect with `method: \"mp2\"`, only with \"ccsd\" and \"ccsd(t)\"")]
     UnusedEntry {
         /// The name of the entry.
         entry: &'static str,
@@ -169,6 +179,12 @@ pub enum CorrelationInputError {
     /// A variant of CCSD is given for a Hartree–Fock method that has only one.
     #[error("`variant` has no effect with the Hartree–Fock `method` of this input, only with \"rohf\"")]
     VariantWithoutRohf,
+    /// CCSD(T) is asked for with a Hartree–Fock method for open shells.
+    #[error(
+        "`method: \"ccsd(t)\"` is implemented only for the Hartree–Fock `method` \"rhf\"; with \"uhf\" and \"rohf\", use \
+         \"ccsd\""
+    )]
+    TriplesWithoutRhf,
     /// The unit of `convergence.energy` is not an energy unit. The schema rules this out, values
     /// built in code may not.
     #[error("`convergence.energy`: {0}")]
@@ -222,14 +238,19 @@ pub struct CorrelationSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub singles: Option<f64>,
-    /// Only for CCSD: the T₁ diagnostic, a number without unit that measures how well a single
-    /// determinant describes the molecule. As a rule of thumb, CCSD is less reliable for closed
-    /// shells above 0.02. The definitions for open shells are those of
+    /// Only for CCSD(T): the part of the correction (T) in the correlation energy. Without it, the
+    /// correlation energy is that of CCSD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub triples: Option<f64>,
+    /// Only for CCSD and CCSD(T): the T₁ diagnostic, a number without unit that measures how well a
+    /// single determinant describes the molecule. As a rule of thumb, CCSD is less reliable for
+    /// closed shells above 0.02. The definitions for open shells are those of
     /// [`CcsdResult::t1_diagnostic`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub t1_diagnostic: Option<f64>,
-    /// Only for CCSD: the number of its iterations.
+    /// Only for CCSD and CCSD(T): the number of iterations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "usize")]
     pub n_iterations: Option<usize>,
@@ -272,6 +293,8 @@ enum MethodSettings {
         settings: CcsdSettings,
         /// Present for a solution of restricted open-shell Hartree–Fock.
         variant: Option<CcsdVariant>,
+        /// Whether the correction (T) is added, only for a solution of restricted Hartree–Fock.
+        with_triples: bool,
     },
 }
 
@@ -291,7 +314,8 @@ impl CorrelationInput {
     ///
     /// # Errors
     ///
-    /// Returns a [`CorrelationInputError`] if there is an entry that is not used.
+    /// Returns a [`CorrelationInputError`] if there is an entry that is not used, or if the method
+    /// can't start from `reference`.
     pub(crate) fn fill_defaults(&mut self, reference: &MethodInput) -> Result<(), CorrelationInputError> {
         match self.method {
             CorrelationMethod::Mp2 => {
@@ -304,7 +328,10 @@ impl CorrelationInput {
                     return Err(CorrelationInputError::UnusedEntry { entry });
                 }
             }
-            CorrelationMethod::Ccsd => {
+            CorrelationMethod::CcsdT if !matches!(reference, MethodInput::Rhf { .. }) => {
+                return Err(CorrelationInputError::TriplesWithoutRhf);
+            }
+            CorrelationMethod::Ccsd | CorrelationMethod::CcsdT => {
                 self.convergence.get_or_insert_default();
                 self.diis_history.get_or_insert(8);
                 if matches!(reference, MethodInput::Rohf { .. }) {
@@ -325,7 +352,7 @@ impl CorrelationInput {
     pub(crate) fn to_correlation(&self) -> Result<Correlation, CorrelationInputError> {
         let method = match self.method {
             CorrelationMethod::Mp2 => MethodSettings::Mp2,
-            CorrelationMethod::Ccsd => {
+            CorrelationMethod::Ccsd | CorrelationMethod::CcsdT => {
                 let convergence = self.convergence.as_ref().expect("the defaults are filled in");
                 MethodSettings::Ccsd {
                     settings: CcsdSettings {
@@ -337,6 +364,7 @@ impl CorrelationInput {
                         diis_history: self.diis_history.expect("the defaults are filled in"),
                     },
                     variant: self.variant,
+                    with_triples: self.method == CorrelationMethod::CcsdT,
                 }
             }
         };
@@ -368,6 +396,7 @@ impl Correlation {
     pub(crate) fn description(&self) -> &'static str {
         match self.method {
             MethodSettings::Mp2 => "MP2 correlation energy",
+            MethodSettings::Ccsd { with_triples: true, .. } => "CCSD(T) correlation energy",
             MethodSettings::Ccsd { variant: None, .. } => "CCSD correlation energy",
             MethodSettings::Ccsd {
                 variant: Some(CcsdVariant::RohfUccsd),
@@ -423,12 +452,19 @@ impl Correlation {
                 };
                 Ok((energy.total(), summary))
             }
-            MethodSettings::Ccsd { settings, variant } => {
-                let CcsdResult {
-                    correlation_energy,
-                    t1_diagnostic,
-                    n_iterations,
-                } = match reference {
+            MethodSettings::Ccsd {
+                settings,
+                variant,
+                with_triples,
+            } => {
+                let mut triples = None;
+                let ccsd = match reference {
+                    Reference::Rhf(result) if *with_triples => {
+                        let CcsdTResult { ccsd, triples_energy } =
+                            rhf_ccsd_t(result, core, integrals.source(), settings, budget)?;
+                        triples = Some(triples_energy);
+                        ccsd
+                    }
                     Reference::Rhf(result) => rhf_ccsd(result, core, integrals.source(), settings, budget)?,
                     Reference::Uhf(result) => uhf_ccsd(result, core, integrals.source(), settings, budget)?,
                     Reference::Rohf(result) => {
@@ -439,14 +475,28 @@ impl Correlation {
                         }
                     }
                 };
+                let CcsdResult {
+                    correlation_energy,
+                    t1_diagnostic,
+                    n_iterations,
+                } = ccsd;
                 info!("CCSD converged in {n_iterations} iterations, T₁ diagnostic {t1_diagnostic:.4}");
+                if let Some(triples) = triples {
+                    info!("correlation energy of CCSD {correlation_energy:.10} Eₕ, correction (T) {triples:.10} Eₕ");
+                }
+                let method = if *with_triples {
+                    CorrelationMethod::CcsdT
+                } else {
+                    CorrelationMethod::Ccsd
+                };
                 let summary = CorrelationSummary {
                     variant: *variant,
+                    triples,
                     t1_diagnostic: Some(t1_diagnostic),
                     n_iterations: Some(n_iterations),
-                    ..CorrelationSummary::empty(CorrelationMethod::Ccsd, n_frozen_orbitals)
+                    ..CorrelationSummary::empty(method, n_frozen_orbitals)
                 };
-                Ok((correlation_energy, summary))
+                Ok((correlation_energy + triples.unwrap_or(0.0), summary))
             }
         }
     }
@@ -471,6 +521,7 @@ impl CorrelationSummary {
             same_spin: None,
             opposite_spin: None,
             singles: None,
+            triples: None,
             t1_diagnostic: None,
             n_iterations: None,
         }
@@ -529,6 +580,10 @@ mod tests {
         let entries = json!({ "method": "ccsd", "convergence": { "amplitudes": 1e-6 } });
         assert_eq!(resolve(entries.clone(), &rhf), ccsd);
         assert_eq!(resolve(entries.clone(), &uhf), ccsd);
+        let triples = json!({ "method": "ccsd(t)", "convergence": { "amplitudes": 1e-6 } });
+        ccsd["method"] = json!("ccsd(t)");
+        assert_eq!(resolve(triples, &rhf), ccsd);
+        ccsd["method"] = json!("ccsd");
         ccsd["variant"] = json!("rohf_uccsd");
         assert_eq!(resolve(entries, &rohf), ccsd);
         ccsd["variant"] = json!("rohf_rccsd");
