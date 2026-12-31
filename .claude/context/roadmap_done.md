@@ -321,9 +321,10 @@ Agreed 2026-12-31, decisions D72–D76 in `roadmap_decisions.md`. `E_int = E(all
 3. [x] Complete-basis-set extrapolation: `qc_cli extrapolate`, `qc_calculation::Extrapolation`, D77–D80. (done: 4d6b46f)
 
 Compared with the literature with (T): He2, 5.6 bohr, aug-cc-pV5Z: the part (T) is −1.007 cm⁻¹, literature −1.01 (run again 2026-12-31); curve and limit in M12 above.
-- **Li2** (2026-12-31, aug-cc-pCVTZ, all electrons, counterpoise, example scans `li2*_mp2`, `li2*_ccsd_t`), minimum in bohr / depth in cm⁻¹, HF, MP2, CCSD, CCSD(T), experiment:
-  X 5.261 / 1413, 5.153 / 6215, 5.073 / 8291, 5.068 / 8390, – / 8516.7 (<https://doi.org/10.1063/1.3264688>); a none, 9.94 / 50, 7.961 / 314.9, 7.933 / 323.7, 7.880 / 333.8 (<https://arxiv.org/abs/1101.1361>; both experiments from search results, papers not read).
-  aug-cc-pCVQZ lowers CCSD(T) at 7.5 bohr by 10 (X) and 8 (a) cm⁻¹. From RHF, X at 20 bohr is off by +545 (CCSD) and −402 (CCSD(T)).
+- **Li2** (2026-12-31, aug-cc-pCVTZ, all electrons, counterpoise, example scans `li2_scan_uhf_*` (UHF, following instabilities), `li2_triplet_scan_*` (ROHF)), minimum in bohr / depth in cm⁻¹, HF, MP2, CCSD, CCSD(T), experiment:
+  X 5.533 / 1646, 4.839 / 5568, 5.068 / 8283, 5.068 / 8389.1, – / 8516.7 (<https://doi.org/10.1063/1.3264688>); a none, 9.94 / 50, 7.961 / 314.9, 7.933 / 323.7, 7.880 / 333.8 (<https://arxiv.org/abs/1101.1361>; both experiments from search results, papers not read).
+  aug-cc-pCVQZ lowers CCSD(T) at 7.5 bohr by 10 (X) and 8 (a) cm⁻¹. X from RHF: 5.261 / 1413, 5.153 / 6215, 5.073 / 8291, 5.068 / 8389.5, but at 20 bohr +545 (CCSD) and −402 (CCSD(T)) instead of −5.6; with 1s frozen −4.8 (CCSD exact for the pair). So the scans use UHF (author, 2027-01-01):
+  breaks the spin symmetry from 4.75 bohr, no kink in C∞v; CCSD(T) within 3 cm⁻¹ of that from RHF up to 7.5 bohr, MP2 much worse at the minimum. Below 5.5 bohr a warning about a Π instability, not followed.
   Pitfall: with Cholesky the molecule has the symmetry of its atoms (D75), so a fixed `occupation` names `σ`, not `σg` and `σu`.
 
 ### M16 Open-shell CCSD(T) (F17) — agreed 2026-12-31, D85–D89
