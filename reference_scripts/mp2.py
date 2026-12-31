@@ -122,23 +122,30 @@ def core_orbitals(mol: gto.Mole, n_frozen: dict[str, int]) -> np.ndarray:
 
 
 def correlation_parts(mol: gto.Mole, spins: list[SpinOrbitals]) -> tuple[float, float]:
-    """Returns the same-spin and opposite-spin MP2 energies of the orbitals of spin up and spin down."""
+    """Returns the same-spin and opposite-spin MP2 energies of the orbitals of spin up and spin down, which may be
+    complex."""
 
     def amplitudes(first: SpinOrbitals, second: SpinOrbitals) -> tuple[np.ndarray, np.ndarray]:
-        """Returns `(ia|jb)` and `(ia|jb) / D`."""
+        """Returns `(ia|jb)`, with the conjugates of `i` and `j`, and `(ia|jb) / D`."""
         coefficients = (first.occupied, first.empty, second.occupied, second.empty)
-        integrals = ao2mo.kernel(mol, coefficients, compact=False)
-        assert isinstance(integrals, np.ndarray)
-        integrals = integrals.reshape([c.shape[1] for c in coefficients])
+        if any(np.iscomplexobj(c) for c in coefficients):
+            i, a, j, b = coefficients
+            integrals = np.einsum(
+                "pqrs,pi,qa,rj,sb->iajb", mol.intor("int2e"), i.conj(), a, j.conj(), b, optimize=True
+            )
+        else:
+            integrals = ao2mo.kernel(mol, coefficients, compact=False)
+            assert isinstance(integrals, np.ndarray)
+            integrals = integrals.reshape([c.shape[1] for c in coefficients])
         pairs = [np.subtract.outer(s.occupied_energies, s.empty_energies) for s in (first, second)]
         return integrals, integrals / np.add.outer(*pairs)
 
     same_spin = 0.0
     for spin in spins:
         integrals, scaled = amplitudes(spin, spin)
-        same_spin += 0.5 * float(np.sum(scaled * (integrals - integrals.transpose(0, 3, 2, 1))))
+        same_spin += 0.5 * float(np.sum(scaled.conj() * (integrals - integrals.transpose(0, 3, 2, 1))).real)
     integrals, scaled = amplitudes(*spins)
-    return same_spin, float(np.sum(scaled * integrals))
+    return same_spin, float(np.sum(scaled.conj() * integrals).real)
 
 
 def print_frozen_system(
@@ -204,11 +211,11 @@ def without_core(overlaps: np.ndarray, c: np.ndarray, e: np.ndarray) -> tuple[li
     rotated out.
     """
     n, n_core = overlaps.shape
-    order = np.argsort(-np.sum(overlaps**2, axis=1))
+    order = np.argsort(-np.sum(np.abs(overlaps) ** 2, axis=1))
     kept = np.sort(order[n_core:])
     # The left singular vectors beyond the number of core orbitals are orthogonal to the core.
     rest = np.linalg.svd(overlaps)[0][:, n_core:]
-    energies, vectors = np.linalg.eigh(rest.T @ np.diag(e[:n]) @ rest)
+    energies, vectors = np.linalg.eigh(rest.conj().T @ np.diag(e[:n]) @ rest)
     return (
         sorted(order[:n_core].tolist()),
         SpinOrbitals(c[:, kept], e[kept], c[:, n:], e[n:]),
@@ -220,14 +227,14 @@ def singles(focks: list[np.ndarray], spins: list[SpinOrbitals]) -> float:
     """Returns the energy of the single excitations, with the Fock matrices over the basis functions."""
     energy = 0.0
     for fock, spin in zip(focks, spins, strict=True):
-        coupling = spin.occupied.T @ fock @ spin.empty
-        energy += float(np.sum(coupling**2 / np.subtract.outer(spin.occupied_energies, spin.empty_energies)))
+        coupling = spin.occupied.conj().T @ fock @ spin.empty
+        energy += float(np.sum(np.abs(coupling) ** 2 / np.subtract.outer(spin.occupied_energies, spin.empty_energies)))
     return energy
 
 
 def diagonalizing(fock: np.ndarray, orbitals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Returns the combinations of `orbitals` that diagonalise `fock`, and its diagonal elements."""
-    energies, vectors = np.linalg.eigh(orbitals.T @ fock @ orbitals)
+    energies, vectors = np.linalg.eigh(orbitals.conj().T @ fock @ orbitals)
     return orbitals @ vectors, energies
 
 
@@ -255,7 +262,7 @@ def closed_without_core(mf: scf.rohf.ROHF, n_frozen: dict[str, int]) -> dict[str
     c, energies = np.asarray(mf.mo_coeff), np.asarray(mf.mo_energy)
     n = mf.mol.nelec[1]
     assert np.all(np.asarray(mf.mo_occ)[:n] == 2), "the closed orbitals must come first"
-    overlaps = c[:, :n].T @ scf.hf.get_ovlp(mf.mol) @ core_orbitals(mf.mol, n_frozen)
+    overlaps = c[:, :n].conj().T @ scf.hf.get_ovlp(mf.mol) @ core_orbitals(mf.mol, n_frozen)
     indices, whole, rotated = without_core(overlaps, c, energies)
     frozen = c[:, :n] @ np.linalg.svd(overlaps)[0][:, : overlaps.shape[1]]
     return {"canonical": (c[:, indices], whole.occupied), "rotated": (frozen, rotated.occupied)}

@@ -348,6 +348,7 @@ mod tests {
     use super::*;
     use crate::{
         BlockHalfTransformed,
+        OrbitalForm,
         OrbitalSet,
     };
 
@@ -434,6 +435,7 @@ mod tests {
         let sets = orbitals(basis.n_functions(), H2O_DIMS).map(|coefficients| OrbitalSet {
             energies: vec![0.0; coefficients.ncols()],
             irreps: vec![Irrep::IDENTITY; coefficients.ncols()],
+            form: OrbitalForm::Real,
             coefficients,
         });
         let [p, q, r, s] = sets.each_ref();

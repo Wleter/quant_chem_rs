@@ -71,7 +71,9 @@ pub enum Mp2Error {
 /// The orbitals of `core` are left out of the sums over occupied orbitals, [`FrozenCore::none`]
 /// correlates all electrons. `eri` must have the integrals over the basis functions of `reference`,
 /// normally those of its Hartree–Fock calculation. If they are in symmetry blocks, it has to be the
-/// same symmetry as that of `reference`.
+/// same symmetry as that of `reference`. Orbitals of [definite angular
+/// momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals) need blocks over functions
+/// that have one too, such as those of `EriBlocks::compute_axial`.
 ///
 /// # Accuracy
 ///
@@ -104,8 +106,9 @@ pub enum Mp2Error {
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if the
-/// orbitals don't have the symmetry of the blocks of `eri`.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, if the
+/// orbitals don't have the symmetry of the blocks of `eri`, or if they have a definite angular
+/// momentum and `eri` is over real functions.
 ///
 /// # Examples
 ///
@@ -225,8 +228,9 @@ pub fn rhf_mp2<'a>(
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if the
-/// orbitals don't have the symmetry of the blocks of `eri`.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, if the
+/// orbitals don't have the symmetry of the blocks of `eri`, or if they have a definite angular
+/// momentum and `eri` is over real functions.
 pub fn uhf_mp2<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
@@ -281,8 +285,9 @@ pub fn uhf_mp2<'a>(
 ///
 /// # Panics
 ///
-/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if the
-/// orbitals don't have the symmetry of the blocks of `eri`.
+/// Panics if `core`, `eri` and `reference` have different numbers of basis functions, if the
+/// orbitals don't have the symmetry of the blocks of `eri`, or if they have a definite angular
+/// momentum and `eri` is over real functions.
 pub fn rohf_mp2<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -361,15 +366,17 @@ fn sum_over_parts<const N: usize>(
         let indices: Vec<usize> = (start..n.min(start + len)).collect();
         Cow::Owned(second.occupied.select(&indices))
     };
+    // The integrals (īa|j̄b), where a bar marks the complex conjugate, see `energy_of_pairs`.
+    let [i, b] = [&first.occupied, &second.empty].map(conjugated);
+    let (i, a, b): (&OrbitalSet, _, &OrbitalSet) = (&i, &first.empty, &b);
     let len = match eri {
         BlockSource::Blocks(eri) => {
             let available = budget.limit().saturating_sub(budget.used()) / size_of::<f64>();
             let fits = |len: &usize| {
                 (0..n).step_by(*len).all(|start| {
                     let occupied = part(start, *len);
-                    let [i, a, j, b] = [&first.occupied, &first.empty, &occupied, &second.empty]
-                        .map(|set| IndexSpace::from_irreps(&set.irreps));
-                    let half = BlockHalfTransformed::size(eri, [&occupied, &second.empty]);
+                    let half = BlockHalfTransformed::size(eri, [&occupied, b]);
+                    let [i, a, j, b] = [i, a, &occupied, b].map(|set| IndexSpace::from_irreps(&set.irreps));
                     half + BlockTensor::size(&[i, a], &[j.inverse(), b.inverse()]) <= available
                 })
             };
@@ -382,13 +389,23 @@ fn sum_over_parts<const N: usize>(
     let mut sums = [0.0; N];
     for start in (0..n).step_by(len) {
         let occupied = part(start, len);
-        let sets = [&first.occupied, &first.empty, &occupied, &second.empty];
+        let sets = [i, a, &occupied, b];
         let integrals = eri.transform(sets, budget)?;
         for (sum, &spins) in sums.iter_mut().zip(&spins) {
             *sum += energy_of_pairs(&integrals, sets, spins);
         }
     }
     Ok(sums)
+}
+
+/// Returns the complex conjugates of `orbitals`, which are the same set if it is self-conjugate.
+fn conjugated(orbitals: &OrbitalSet) -> Cow<'_, OrbitalSet> {
+    if orbitals.is_self_conjugate() {
+        // Not a copy, see `sum_over_parts`.
+        Cow::Borrowed(orbitals)
+    } else {
+        Cow::Owned(orbitals.conjugated())
+    }
 }
 
 /// The electrons whose pairs contribute to an energy.
@@ -398,23 +415,28 @@ enum Spins {
     Opposite,
 }
 
-/// Returns `½ Σ_ijab (ia|jb) [(ia|jb) − (ib|ja)] / D` for equal spins and `Σ_ijab (ia|jb)² / D` for
-/// opposite ones, given the integrals over the `sets` of orbitals `i`, `a`, `j`, `b`.
+/// Returns `½ Σ_ijab (īa|j̄b) [(īa|j̄b) − (īb|j̄a)] / D` for equal spins and `Σ_ijab (īa|j̄b)² / D`
+/// for opposite ones. A bar marks the complex conjugate, and real orbitals are their own
+/// conjugates. For orbitals with an angular momentum about the axis these are the formulas for
+/// complex orbitals, whose integrals are real numbers.
 ///
-/// `integrals` has the elements `(ia|j̄b̄)`, where a bar marks the complex conjugate. Real orbitals
-/// are their own conjugates. The conjugate of an orbital with the angular momentum `m` about the
-/// axis is the one with `−m` at the same position in its irrep, and has the same energy. As the
-/// sums run over both, `(ia|j̄b̄)` can take the place of `(ia|jb)`, and `(ib̄|j̄a)` that of `(ib|ja)`.
+/// `integrals` are those over the `sets` `ī`, `a`, `j`, `b̄`, as [`BlockSource::transform`] gives
+/// them: the columns are the pairs of the conjugates of the third and the fourth set. For equal
+/// spins `a` and `b` are the same orbitals, so `(īb|j̄a)` is an element of the same tensor.
 fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins) -> f64 {
     // The orbital energies of each irrep.
     let energies = sets.map(OrbitalSet::energies_by_irrep);
-    let conjugates = conjugate_irreps(integrals.spaces().nth(1).expect("the integrals have four indices"));
+    let space = |index| integrals.spaces().nth(index).expect("the integrals have four indices");
+    // For equal spins, the position of each irrep of a among those of b, and the other way round.
+    let positions = (spins == Spins::Equal).then(|| [positions(space(1), space(3)), positions(space(3), space(1))]);
     let mut sum = 0.0;
     for direct in integrals.sub_blocks() {
         let irreps = <[usize; 4]>::try_from(direct.irreps.as_slice()).expect("the integrals have four indices");
         let [i, a, j, b] = irreps;
-        // (ib̄|j̄a), with a and b in each other's place.
-        let exchange = (spins == Spins::Equal).then(|| integrals.sub_block(&[i, conjugates[b], j, conjugates[a]]));
+        // (īb|j̄a), with a and b in each other's place.
+        let exchange = positions
+            .as_ref()
+            .map(|[of_a, of_b]| integrals.sub_block(&[i, of_b[b], j, of_a[a]]));
         let [energies_i, energies_a, energies_j, energies_b] = [0, 1, 2, 3].map(|x| energies[x][irreps[x]]);
         for (b, energy_b) in energies_b.iter().enumerate() {
             for (j, energy_j) in energies_j.iter().enumerate() {
@@ -438,13 +460,12 @@ fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins
     }
 }
 
-/// Returns the position of the inverse of each irrep of `space`, which must have both.
-fn conjugate_irreps(space: &IndexSpace) -> Vec<usize> {
-    let blocks = space.blocks();
-    let position = |irrep: Irrep| blocks.iter().position(|&(other, _)| other == irrep);
+/// Returns the position of each irrep of `space` in `other`, which must have the same orbitals.
+fn positions(space: &IndexSpace, other: &IndexSpace) -> Vec<usize> {
+    let position = |irrep: Irrep| other.blocks().iter().position(|&(candidate, _)| candidate == irrep);
+    let blocks = space.blocks().iter();
     blocks
-        .iter()
-        .map(|(irrep, _)| position(irrep.inverse()).expect("the set has the conjugate of each orbital"))
+        .map(|&(irrep, _)| position(irrep).expect("electrons of equal spins have the same orbitals"))
         .collect()
 }
 

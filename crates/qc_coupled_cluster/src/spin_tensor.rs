@@ -765,6 +765,8 @@ fn position(labels: &[char], label: char) -> Option<usize> {
 pub(crate) mod tests {
     use std::sync::LazyLock;
 
+    use qc_orbital_integrals::OrbitalForm;
+
     use qc_matrix::Matrix;
     use qc_symmetry::{
         Irrep,
@@ -1029,6 +1031,7 @@ pub(crate) mod tests {
             coefficients: Matrix::zeros(1, energies.len()),
             energies: energies.to_vec(),
             irreps: vec![Irrep::IDENTITY; energies.len()],
+            form: OrbitalForm::Real,
         };
         let orbitals = [
             CorrelatedOrbitals {

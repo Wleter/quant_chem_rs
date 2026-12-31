@@ -333,7 +333,10 @@ impl DiisVector for RestrictedOpenAmplitudes<'_> {
 #[cfg(test)]
 pub(super) mod tests {
     use qc_matrix::Matrix;
-    use qc_orbital_integrals::OrbitalSet;
+    use qc_orbital_integrals::{
+        OrbitalForm,
+        OrbitalSet,
+    };
     use qc_symmetry::SymmetryLabel;
 
     use super::*;
@@ -357,6 +360,7 @@ pub(super) mod tests {
                 coefficients: Matrix::zeros(1, irreps.len()),
                 energies: vec![0.0; irreps.len()],
                 irreps,
+                form: OrbitalForm::Real,
             }
         };
         let alpha = CorrelatedOrbitals {

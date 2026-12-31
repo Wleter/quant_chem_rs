@@ -444,6 +444,7 @@ pub(crate) mod tests {
     };
     use qc_orbital_integrals::{
         EriSource,
+        OrbitalForm,
         OrbitalSet,
     };
     use qc_shell::{
@@ -492,6 +493,7 @@ pub(crate) mod tests {
             coefficients,
             energies,
             irreps,
+            form: OrbitalForm::Real,
         }
     }
 
@@ -889,6 +891,7 @@ pub(crate) mod tests {
             coefficients: matrix(coefficients),
             energies: (0..irreps.len()).map(|p| seed + 0.37 * p as f64).collect(),
             irreps: irreps.to_vec(),
+            form: OrbitalForm::Real,
         };
         (set, [matrix(real_parts), matrix(imaginary_parts)])
     }

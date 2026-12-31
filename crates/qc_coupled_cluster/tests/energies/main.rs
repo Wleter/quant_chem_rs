@@ -1029,3 +1029,20 @@ fn test_memory_budget() {
     assert!(first_enough[0] < first_enough[1], "{first_enough:?} kB");
     assert!(is_enough.is_sorted(), "more memory must not fail");
 }
+
+#[test]
+#[should_panic(expected = "not implemented for orbitals of definite angular momentum")]
+fn test_orbitals_with_angular_momentum_panic() {
+    let hydroxyl = molecule(&[("O", [0.0; 3]), ("H", [0.0, 0.0, 1.8324])], 0, 2);
+    let basis = ao_basis(&hydroxyl, STO_3G, ShellKind::Spherical);
+    let Symmetry::Linear(linear) = Symmetry::detect(&hydroxyl, &basis) else {
+        panic!("OH is linear");
+    };
+    let symmetry = Symmetry::Linear(linear.with_axial_orbitals());
+    let system = ScfSystem::new(&hydroxyl, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
+    let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
+    let budget = MemoryBudget::unlimited();
+    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    let _ = uhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &budget);
+}

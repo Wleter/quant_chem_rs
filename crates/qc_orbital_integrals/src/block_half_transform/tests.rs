@@ -445,7 +445,7 @@ impl AxialOrbitals {
     /// Returns the orbitals that take the place of `real`, whose pairs `c` and `s` have the same
     /// signs.
     fn new(real: &OrbitalSet) -> Self {
-        let set = real.over_axial_functions();
+        let set = real.with_equal_pairs();
         let of_irrep = |irrep: Irrep| -> Vec<usize> { (0..real.len()).filter(|&i| real.irreps[i] == irrep).collect() };
         let space = IndexSpace::from_irreps(&set.irreps);
         let parts = space.blocks().iter().flat_map(|&(irrep, _)| {
@@ -646,7 +646,7 @@ fn with_axial_vectors(test: impl FnOnce(&EriFactorBlocks<'_>, &OrbitalSet)) {
     let empty = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
     let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap();
-    test(&factors, &empty.over_axial_functions());
+    test(&factors, &empty.with_equal_pairs());
 }
 
 #[test]
@@ -735,7 +735,7 @@ fn test_memory_of_axial_integrals() {
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
     let empty = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
-    let empty = empty.over_axial_functions();
+    let empty = empty.with_equal_pairs();
     let position = |m| empty.irreps.iter().position(|&irrep| irrep == Irrep::axial(m, None)).unwrap();
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);

@@ -69,6 +69,7 @@ use crate::integrals::Integrals;
 use crate::{
     CorrelationInput,
     CorrelationInputError,
+    CorrelationMethod,
     IntegralsInput,
     IntegralsInputError,
     ResolvedScan,
@@ -352,9 +353,9 @@ pub enum CalculationInputError {
     /// The stability is to be analysed for orbitals with a definite angular momentum.
     #[error("`scf`: `stability` can only be \"none\" with `symmetry: \"angular_momentum\"`")]
     StabilityWithAngularMomentum,
-    /// A correlation energy is asked for with orbitals of definite angular momentum.
-    #[error("`correlation`: not available with `symmetry: \"angular_momentum\"` yet")]
-    CorrelationWithAngularMomentum,
+    /// Coupled cluster is asked for with orbitals of definite angular momentum.
+    #[error("`correlation`: `method: \"ccsd\"` is not available with `symmetry: \"angular_momentum\"` yet, only \"mp2\"")]
+    CcsdWithAngularMomentum,
     /// The `correlation` section is invalid.
     #[error("`correlation`: {0}")]
     Correlation(#[from] CorrelationInputError),
@@ -592,8 +593,9 @@ impl ResolvedInput {
             if stability != StabilityInput::None {
                 return Err(CalculationInputError::StabilityWithAngularMomentum);
             }
-            if input.correlation.is_some() {
-                return Err(CalculationInputError::CorrelationWithAngularMomentum);
+            let is_ccsd = |correlation: &CorrelationInput| correlation.method == CorrelationMethod::Ccsd;
+            if input.correlation.as_ref().is_some_and(is_ccsd) {
+                return Err(CalculationInputError::CcsdWithAngularMomentum);
             }
         }
         let correlation = match &input.correlation {
@@ -1069,11 +1071,11 @@ pub(crate) mod tests {
             matches!(error, CalculationInputError::StabilityWithAngularMomentum),
             "{error:?}"
         );
-        let error = resolve(&water_input(&format!("{angular_momentum}, correlation: {{ method: 'mp2' }}"))).unwrap_err();
-        assert!(
-            matches!(error, CalculationInputError::CorrelationWithAngularMomentum),
-            "{error:?}"
-        );
+        let error = resolve(&water_input(&format!(
+            "{angular_momentum}, correlation: {{ method: 'ccsd' }}"
+        )))
+        .unwrap_err();
+        assert!(matches!(error, CalculationInputError::CcsdWithAngularMomentum), "{error:?}");
         for method in ["'uhf'", "'rohf'"] {
             assert!(resolve(&follow.replace("'rhf'", method)).is_ok());
         }

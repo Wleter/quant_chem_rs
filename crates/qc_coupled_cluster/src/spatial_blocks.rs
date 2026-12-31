@@ -586,7 +586,10 @@ pub(crate) mod tests {
         EriBlocks,
         EriTensor,
     };
-    use qc_orbital_integrals::CorrelatedOrbitals;
+    use qc_orbital_integrals::{
+        CorrelatedOrbitals,
+        OrbitalForm,
+    };
     use qc_shell::{
         AoBasis,
         Shell,
@@ -659,6 +662,7 @@ pub(crate) mod tests {
                         coefficients: adapted.transform() * &combinations,
                         energies: (0..irreps.len()).map(|p| seed + 0.37 * p as f64).collect(),
                         irreps: irreps.iter().map(|&(irrep, _)| irrep).collect(),
+                        form: OrbitalForm::Real,
                     };
                     set.sorted_by_irrep()
                 };
@@ -750,6 +754,7 @@ pub(crate) mod tests {
                         coefficients: adapted.transform() * &combinations,
                         energies,
                         irreps,
+                        form: OrbitalForm::Real,
                     }
                 };
                 let orbitals = CorrelatedOrbitals {
@@ -772,6 +777,7 @@ pub(crate) mod tests {
             coefficients: Matrix::from_column_major(occupied.coefficients.nrows(), occupied.len() + empty.len(), columns),
             energies: [occupied.energies.as_slice(), &empty.energies].concat(),
             irreps: [occupied.irreps.as_slice(), &empty.irreps].concat(),
+            form: occupied.form,
         }
     }
 
@@ -899,6 +905,7 @@ pub(crate) mod tests {
             coefficients: Matrix::zeros(1, n),
             energies: vec![0.0; n],
             irreps: vec![Irrep::IDENTITY; n],
+            form: OrbitalForm::Real,
         };
         let spaces = OrbitalSpaces::new(&set(2), &set(3), &budget);
         let amplitudes = spaces.tensor("i*|a").unwrap();
@@ -916,6 +923,7 @@ pub(crate) mod tests {
             coefficients: Matrix::zeros(1, 2),
             energies: vec![0.0; 2],
             irreps: vec![Irrep::IDENTITY; 2],
+            form: OrbitalForm::Real,
         };
         let spaces = OrbitalSpaces::new(&set, &set, &budget);
         let mut target = spaces.tensor("a*|c").unwrap();

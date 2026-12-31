@@ -52,14 +52,16 @@ impl<'a> BlockSource<'a> {
         }
     }
 
-    /// Returns the [real orbitals](OrbitalSet#real-orbitals) `orbitals` in the form that
+    /// Returns the `orbitals` of a Hartree–Fock solution in the form that
     /// [`transform`](Self::transform) needs:
     ///
     /// - For [`Blocks`](Self::Blocks) and [`FactorBlocks`](Self::FactorBlocks) over real functions,
     ///   the same orbitals with the irreps of real functions, sorted by them.
     /// - For both over functions with a definite angular momentum, orbitals that have one too,
     ///   sorted by irrep. Those with `m` and `−m` take the place of the two orbitals of a `Λ > 0`
-    ///   pair (see [`OrbitalSet`](OrbitalSet#orbitals-in-tensors)).
+    ///   pair (see [`OrbitalSet`](OrbitalSet#orbitals-in-tensors)). Only this kind of integrals
+    ///   takes orbitals of the form [`OrbitalForm::Axial`](crate::OrbitalForm::Axial), which may
+    ///   differ between `m` and `−m`.
     /// - For [`Plain`](Self::Plain), the same orbitals in the same order, all with
     ///   [`Irrep::IDENTITY`].
     ///
@@ -68,18 +70,23 @@ impl<'a> BlockSource<'a> {
     ///
     /// # Panics
     ///
-    /// Panics for functions with a definite angular momentum if only one of the orbitals of a pair
-    /// is in the set, or if their energies differ, so that the orbitals don't have the axial
-    /// symmetry.
+    /// Panics for functions with a definite angular momentum if only one of the real orbitals of a
+    /// pair is in the set, or if their energies differ, so that the orbitals don't have the axial
+    /// symmetry. Panics for [`OrbitalForm::Axial`](crate::OrbitalForm::Axial) and integrals over
+    /// real functions.
     #[must_use]
     pub fn arranged(self, orbitals: &OrbitalSet) -> OrbitalSet {
         match self {
-            Self::Plain(_) => OrbitalSet {
-                irreps: vec![Irrep::IDENTITY; orbitals.len()],
-                ..orbitals.clone()
-            },
+            Self::Plain(_) => {
+                orbitals.assert_real();
+                OrbitalSet {
+                    irreps: vec![Irrep::IDENTITY; orbitals.len()],
+                    ..orbitals.clone()
+                }
+            }
             _ if self.has_real_functions() => orbitals.over_real_functions(),
-            _ => orbitals.over_axial_functions(),
+            Self::Blocks(eri) => orbitals.over_axial_functions(eri.adapted_basis()),
+            Self::FactorBlocks(factors) => orbitals.over_axial_functions(factors.adapted_basis()),
         }
     }
 

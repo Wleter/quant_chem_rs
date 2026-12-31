@@ -33,6 +33,7 @@ pub use frozen_core::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
+    OrbitalForm,
     OrbitalSet,
     RestrictedOpenOrbitals,
 };

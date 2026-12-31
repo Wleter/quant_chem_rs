@@ -24,7 +24,12 @@ use qc_scf::{
     Orbitals,
     ScfSystem,
 };
-use qc_symmetry::Irrep;
+use qc_symmetry::{
+    Component,
+    Irrep,
+    SymmetryAdaptedBasis,
+    SymmetryLabel,
+};
 use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
 use serde::{
@@ -264,6 +269,13 @@ impl FrozenCore {
 /// molecule the two orbitals of a `Λ > 0` pair have the irreps with `m = Λ` and `m = −Λ`. All
 /// labels have different irreps then, which those of [real functions](Irrep#real-functions) have not.
 ///
+/// # Orbitals of definite angular momentum
+///
+/// A solution in a linear symmetry
+/// [`with_axial_orbitals`](qc_symmetry::LinearSymmetry::with_axial_orbitals) has complex orbitals,
+/// with different radial parts for `m` and `−m` if they are not equally occupied. They have the
+/// same irreps as above, and the form [`OrbitalForm::Axial`].
+///
 /// # Orbitals in tensors
 ///
 /// [`BlockSource::arranged`](crate::BlockSource::arranged) gives the orbitals over which integrals
@@ -271,7 +283,8 @@ impl FrozenCore {
 /// are real, the orbitals are the same real ones. If the functions have a definite angular momentum
 /// `m` about the axis, the orbitals have it too, and go as `exp(imφ)` with the azimuth `φ`. An
 /// orbital `ψ` with `m ≠ 0` is then given by the coefficients of the real function `√2 Re ψ`, which
-/// goes as `cos(mφ)`. So an orbital and its complex conjugate have the same coefficients.
+/// goes as `cos(mφ)`. So an orbital and its complex conjugate have the same coefficients. The form
+/// is [`OrbitalForm::Real`] for all orbitals in tensors.
 #[derive(Clone, Debug)]
 pub struct OrbitalSet {
     /// The coefficients of the orbitals in the basis functions, one column each. For complex
@@ -281,15 +294,44 @@ pub struct OrbitalSet {
     pub energies: Vec<f64>,
     /// The irreps of the orbitals.
     pub irreps: Vec<Irrep>,
+    /// What the coefficients stand for.
+    pub form: OrbitalForm,
+}
+
+/// What the coefficients of an [`OrbitalSet`] stand for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrbitalForm {
+    /// Real functions: the orbitals themselves, or those that stand for complex [orbitals in
+    /// tensors](OrbitalSet#orbitals-in-tensors).
+    Real,
+    /// Complex orbitals with a definite angular momentum `m` about the axis of a linear molecule,
+    /// as Hartree–Fock gives them. The coefficients of an orbital with `m > 0` in the complex
+    /// functions are stored in the place of the functions that go as `cos(mφ)`, and for `−m` in the
+    /// place of those that go as `sin(mφ)`. Matrices of one-electron operators are stored likewise
+    /// in such a solution, so they can be transformed with these coefficients as with those of real
+    /// orbitals.
+    ///
+    /// [`BlockSource::arranged`](crate::BlockSource::arranged) makes orbitals in tensors of them.
+    Axial,
 }
 
 impl OrbitalSet {
     /// Returns the orbitals with the given `indices`, in this order.
     fn of(orbitals: &Orbitals, indices: &[usize]) -> Self {
+        let is_axial = |label: &OrbitalLabel| match label.symmetry {
+            SymmetryLabel::Linear(label) => matches!(label.component, Some(Component::Plus | Component::Minus)),
+            _ => false,
+        };
         Self {
             coefficients: orbitals.coefficients_of(indices),
             energies: indices.iter().map(|&i| orbitals.energies()[i]).collect(),
             irreps: indices.iter().map(|&i| orbitals.labels()[i].symmetry.axial_irrep()).collect(),
+            // Decided by all orbitals, so that sets of the same solution have the same form.
+            form: if orbitals.labels().iter().any(is_axial) {
+                OrbitalForm::Axial
+            } else {
+                OrbitalForm::Real
+            },
         }
     }
 
@@ -316,9 +358,77 @@ impl OrbitalSet {
 
     /// Returns these [real orbitals](Self#real-orbitals) with the irreps of real functions, sorted
     /// by them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the orbitals are complex.
     pub(crate) fn over_real_functions(&self) -> Self {
+        self.assert_real();
         let irreps = self.irreps.iter().map(|irrep| irrep.real_irrep()).collect();
         Self { irreps, ..self.clone() }.sorted_by_irrep()
+    }
+
+    /// Panics if the orbitals are complex, because integrals over real functions don't give theirs.
+    pub(crate) fn assert_real(&self) {
+        assert_eq!(
+            self.form,
+            OrbitalForm::Real,
+            "orbitals of definite angular momentum need integrals over functions that have one too"
+        );
+    }
+
+    /// Returns the [orbitals in tensors](Self#orbitals-in-tensors) over functions with a definite
+    /// angular momentum that these orbitals of a solution give, sorted by irrep. `adapted` are the
+    /// functions of the integrals.
+    ///
+    /// # Panics
+    ///
+    /// Panics for real orbitals if those of a pair are not both in the set or have different
+    /// energies.
+    pub(crate) fn over_axial_functions(&self, adapted: &SymmetryAdaptedBasis<'_>) -> Self {
+        match self.form {
+            OrbitalForm::Real => self.with_equal_pairs(),
+            OrbitalForm::Axial => self.over_cosines(adapted),
+        }
+    }
+
+    /// Returns these [orbitals of definite angular momentum](OrbitalForm::Axial), sorted by irrep,
+    /// with the coefficients of those with `m < 0` moved to the functions that go as `cos(mφ)`.
+    fn over_cosines(&self, adapted: &SymmetryAdaptedBasis<'_>) -> Self {
+        // For each adapted function the one that differs only in the sign of m.
+        let blocks: BTreeMap<Irrep, usize> = adapted
+            .blocks()
+            .iter()
+            .map(|block| (block.label().axial_irrep(), block.functions().start))
+            .collect();
+        let partners: Vec<usize> = adapted
+            .blocks()
+            .iter()
+            .flat_map(|block| {
+                let start = blocks[&block.label().axial_irrep().inverse()];
+                start..start + block.functions().len()
+            })
+            .collect();
+        let combinations = adapted.inverse_transform() * &self.coefficients;
+        // The whole column is moved, so that elements of another irrep are still found later.
+        let moved = Matrix::from_fn(combinations.nrows(), self.len(), |i, p| combinations[(partners[i], p)]);
+        let moved = adapted.transform() * &moved;
+        let coefficients = Matrix::from_fn(moved.nrows(), self.len(), |mu, p| {
+            // Of an irrep and its inverse, the first one has the positive angular momentum.
+            let is_negative = self.irreps[p] > self.irreps[p].inverse();
+            if is_negative {
+                moved[(mu, p)]
+            } else {
+                self.coefficients[(mu, p)]
+            }
+        });
+        let orbitals = Self {
+            coefficients,
+            energies: self.energies.clone(),
+            irreps: self.irreps.clone(),
+            form: OrbitalForm::Real,
+        };
+        orbitals.sorted_by_irrep()
     }
 
     /// Returns the orbitals with a definite angular momentum that take the place of these
@@ -330,7 +440,7 @@ impl OrbitalSet {
     /// # Panics
     ///
     /// Panics if the orbitals of a pair are not both in the set or have different energies.
-    pub(crate) fn over_axial_functions(&self) -> Self {
+    pub(crate) fn with_equal_pairs(&self) -> Self {
         let by_irrep = self.by_irrep();
         let mut indices = Vec::with_capacity(self.len());
         let mut irreps = Vec::with_capacity(self.len());
@@ -408,6 +518,7 @@ impl OrbitalSet {
             coefficients: self.coefficients_of(indices),
             energies: indices.iter().map(|&i| self.energies[i]).collect(),
             irreps: indices.iter().map(|&i| self.irreps[i]).collect(),
+            form: self.form,
         }
     }
 
@@ -417,14 +528,16 @@ impl OrbitalSet {
         Matrix::from_fn(coefficients.nrows(), indices.len(), |mu, i| coefficients[(mu, indices[i])])
     }
 
-    /// Returns these orbitals, followed by those of `other`.
+    /// Returns these orbitals, followed by those of `other`, which must have the same form.
     fn followed_by(&self, other: &Self) -> Self {
+        debug_assert_eq!(self.form, other.form, "orbitals of the same solution");
         let (left, right) = (&self.coefficients, &other.coefficients);
         let columns = [left.as_slice(), right.as_slice()].concat();
         Self {
             coefficients: Matrix::from_column_major(left.nrows(), left.ncols() + right.ncols(), columns),
             energies: [self.energies.as_slice(), &other.energies].concat(),
             irreps: [self.irreps.as_slice(), &other.irreps].concat(),
+            form: self.form,
         }
     }
 
@@ -462,6 +575,7 @@ impl OrbitalSet {
             coefficients: Matrix::from_column_major(n_functions, columns.len(), columns.concat()),
             energies: combinations.iter().map(|&(energy, ..)| energy).collect(),
             irreps: combinations.iter().map(|&(_, irrep, _)| irrep).collect(),
+            form: self.form,
         })
     }
 

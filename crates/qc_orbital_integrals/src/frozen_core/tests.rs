@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 
 use qc_basis::BasisSet;
-use qc_basis::test_utils::molecule;
+use qc_basis::test_utils::{
+    ao_basis,
+    molecule,
+};
 use qc_hartree_fock::{
     RohfSettings,
     rohf,
@@ -11,7 +14,10 @@ use qc_jk::InCoreJk;
 use qc_molecule::Molecule;
 use qc_operator::CorePotentials;
 use qc_scf::Convergence;
-use qc_shell::AoBasis;
+use qc_shell::{
+    AoBasis,
+    ShellKind,
+};
 use qc_symmetry::{
     Parity,
     Symmetry,
@@ -572,6 +578,7 @@ fn test_sorted_by_irrep() {
         coefficients: Matrix::from_fn(2, 5, |mu, i| (10 * mu + i) as f64),
         energies: vec![-5.0, -4.0, -3.0, -2.0, -1.0],
         irreps: vec![odd, even, odd, even, even],
+        form: OrbitalForm::Real,
     };
     let sorted = set.sorted_by_irrep();
     assert_eq!(sorted.irreps, [even, even, even, odd, odd]);
@@ -589,6 +596,7 @@ fn linear_orbitals() -> OrbitalSet {
         irreps: labels
             .map(|label| label.parse::<SymmetryLabel>().unwrap().axial_irrep())
             .to_vec(),
+        form: OrbitalForm::Real,
     }
 }
 
@@ -604,8 +612,8 @@ fn test_over_real_functions() {
 }
 
 #[test]
-fn test_over_axial_functions() {
-    let set = linear_orbitals().over_axial_functions();
+fn test_with_equal_pairs() {
+    let set = linear_orbitals().with_equal_pairs();
     let expected = [
         (0, Parity::Gerade),
         (1, Parity::Ungerade),
@@ -627,9 +635,45 @@ fn test_over_axial_functions() {
 }
 
 #[test]
+fn test_solution_with_angular_momentum() {
+    // The orbitals of ±m of a Hamiltonian with axial symmetry are those of the real pairs.
+    let n2 = [("N", [0.4, -0.7, 0.2]), ("N", [1.1, 0.7, 1.6])];
+    for (name, atoms, kind) in [("CO", CO, ShellKind::Spherical), ("tilted N2", n2, ShellKind::Cartesian)] {
+        let molecule = molecule(&atoms, 0, 1);
+        let basis = ao_basis(&molecule, CC_PVDZ_HCNO, kind);
+        let Symmetry::Linear(linear) = Symmetry::detect(&molecule, &basis) else {
+            panic!("{name} is linear");
+        };
+        let potentials = CorePotentials::default();
+        let [real, axial] = [linear.clone(), linear.with_axial_orbitals()].map(|linear| {
+            let symmetry = Symmetry::Linear(linear);
+            let system = ScfSystem::new(&molecule, &basis, &potentials, &symmetry, 1e-8).unwrap();
+            let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
+            let set = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
+            let arranged = set.over_axial_functions(&SymmetryAdaptedBasis::new(&symmetry, &basis));
+            (set, arranged)
+        });
+        assert_eq!((real.0.form, axial.0.form), (OrbitalForm::Real, OrbitalForm::Axial));
+        let (real, axial) = (real.1, axial.1);
+        assert_eq!((real.form, axial.form), (OrbitalForm::Real, OrbitalForm::Real));
+        assert_eq!(axial.irreps, real.irreps, "{name}");
+        assert_approx_eq!(abs iter => &axial.energies, &real.energies, 1e-10, "{name}");
+        for p in 0..real.len() {
+            let column =
+                |set: &OrbitalSet| -> Vec<f64> { (0..basis.n_functions()).map(|mu| set.coefficients[(mu, p)]).collect() };
+            let (real, axial) = (column(&real), column(&axial));
+            // Eigenvectors have arbitrary signs.
+            let sign = real.iter().zip(&axial).map(|(x, y)| x * y).sum::<f64>().signum();
+            let axial: Vec<f64> = axial.iter().map(|x| sign * x).collect();
+            assert_approx_eq!(abs iter => &axial, &real, 1e-9, "{name}, orbital {p}");
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "pairs of equal energies")]
 fn test_half_a_pair_panics() {
-    linear_orbitals().select(&[0, 1, 2, 3]).over_axial_functions();
+    linear_orbitals().select(&[0, 1, 2, 3]).with_equal_pairs();
 }
 
 #[test]
@@ -637,5 +681,5 @@ fn test_half_a_pair_panics() {
 fn test_pair_with_different_energies_panics() {
     let mut set = linear_orbitals();
     set.energies[1] += 1e-4;
-    set.over_axial_functions();
+    set.with_equal_pairs();
 }

@@ -1235,6 +1235,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_mp2_with_angular_momentum_vs_pyscf() {
+        // OH with an unpaired electron in π+ and 1s of O frozen, as `OH` in
+        // `qc_mp2/tests/axial_orbitals/reference_values.rs`.
+        let extra = |core: &str| format!("symmetry: 'angular_momentum', {}", mp2(core));
+        for (name, input, hartree_fock, pairs, singles, n_frozen) in [
+            (
+                "UHF",
+                uhf_input(OH, 2, &extra("")),
+                -75.3916309804866,
+                [-0.03768635217601216, -0.11545978194029774],
+                None,
+                0,
+            ),
+            (
+                "ROHF, frozen core",
+                rohf_input(OH, 2, &extra("frozen_core: 'standard', core_separation: 'rotated'")),
+                -75.38950004287591,
+                [-0.0371458792475405, -0.11468234059065126],
+                Some(-0.001221522079176383),
+                1,
+            ),
+        ] {
+            compare_mp2(name, &input, hartree_fock, pairs, singles, n_frozen);
+        }
+    }
+
+    #[test]
     fn test_uhf_orbitals_and_occupation() {
         let output = run(&uhf_input(O2, 3, ""));
         let orbitals = output.orbitals.unwrap();

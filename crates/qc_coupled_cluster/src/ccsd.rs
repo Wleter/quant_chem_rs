@@ -24,6 +24,7 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     FrozenCore,
     FrozenCoreError,
+    OrbitalForm,
     OrbitalSet,
     RestrictedOpenOrbitals,
 };
@@ -220,7 +221,8 @@ pub enum CcsdError {
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
 ///
 /// # Examples
 ///
@@ -293,6 +295,7 @@ pub fn rhf_ccsd<'a>(
     budget: &MemoryBudget,
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
+    assert_real([&orbitals]);
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
@@ -326,7 +329,8 @@ pub fn rhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
 pub fn uhf_ccsd<'a>(
     reference: &UhfResult,
     core: &FrozenCore,
@@ -336,6 +340,7 @@ pub fn uhf_ccsd<'a>(
 ) -> Result<CcsdResult, CcsdError> {
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
+    assert_real([&alpha, &beta]);
     let equations = CcsdEquations::unrestricted(&alpha, &beta, eri.into(), budget)?;
     Ok(solve(&equations, settings)?.result(&equations))
 }
@@ -362,7 +367,8 @@ pub fn uhf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
 pub fn rohf_ccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -373,6 +379,7 @@ pub fn rohf_ccsd<'a>(
     let eri = eri.into();
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
+    assert_real([&alpha, &beta]);
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
     let solution = solve(&equations, settings)?;
     let overlap = eri.basis().matrix(&overlap());
@@ -425,7 +432,8 @@ pub fn rohf_ccsd<'a>(
 /// # Panics
 ///
 /// Panics if `core`, `eri` and `reference` have different numbers of basis functions, or if `eri`
-/// is in symmetry blocks and the orbitals don't have its symmetry.
+/// is in symmetry blocks and the orbitals don't have its symmetry. Panics for orbitals of [definite
+/// angular momentum](qc_symmetry::LinearSymmetry::with_axial_orbitals), which are not implemented.
 pub fn rohf_rccsd<'a>(
     reference: &RohfReference<'_>,
     core: &FrozenCore,
@@ -435,12 +443,23 @@ pub fn rohf_rccsd<'a>(
 ) -> Result<CcsdResult, CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
+    assert_real([&alpha, &beta]);
     let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri.into(), budget)?;
     let solution = solve(&equations, settings)?;
     Ok(CcsdResult {
         t1_diagnostic: equations.t1_diagnostic(&solution.amplitudes)?,
         ..solution.result(&equations)
     })
+}
+
+/// Panics if the orbitals of a solution have a definite angular momentum about the axis.
+fn assert_real<const N: usize>(orbitals: [&CorrelatedOrbitals; N]) {
+    assert!(
+        orbitals
+            .iter()
+            .all(|set| set.empty.form == OrbitalForm::Real && set.occupied.form == OrbitalForm::Real),
+        "coupled cluster is not implemented for orbitals of definite angular momentum"
+    );
 }
 
 /// Returns the T₁ diagnostic for restricted open-shell orbitals, see [`CcsdResult::t1_diagnostic`].

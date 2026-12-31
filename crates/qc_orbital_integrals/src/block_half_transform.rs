@@ -95,6 +95,7 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 /// use qc_matrix::Matrix;
 /// use qc_orbital_integrals::{
 ///     BlockHalfTransformed,
+///     OrbitalForm,
 ///     OrbitalSet,
 /// };
 /// use qc_shell::{
@@ -122,6 +123,7 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 ///     coefficients: Matrix::identity(3),
 ///     energies: vec![-0.5, -0.4, -0.3],
 ///     irreps: vec![even, even, odd],
+///     form: OrbitalForm::Real,
 /// };
 ///
 /// let half = BlockHalfTransformed::new(&eri, [&orbitals, &orbitals], &budget)?;
