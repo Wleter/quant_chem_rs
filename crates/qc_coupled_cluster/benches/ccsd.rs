@@ -126,7 +126,9 @@ fn bench_water(c: &mut Criterion) {
         let restricted_open = restricted_open.with_fock_matrices(&system, &mut jk);
         let factors = EriFactors::cholesky(&basis, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
         let without = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
-        let one_block = EriFactorBlocks::cholesky(&without, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget).unwrap();
+        let one_block =
+            EriFactorBlocks::cholesky(&without, EriFactors::DEFAULT_CHOLESKY_THRESHOLD, &budget, &Threads::serial())
+                .unwrap();
         for (part, max_iterations) in PARTS {
             let settings = settings(max_iterations);
             group.bench_function(BenchmarkId::new(format!("rhf/{part}"), n_molecules), |b| {
@@ -238,10 +240,10 @@ fn bench_symmetry(c: &mut Criterion) {
             }
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
+            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget, &Threads::serial()).unwrap());
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
             let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
-            let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap();
             for (part, max_iterations) in PARTS {
                 let settings = settings(max_iterations);
                 group.bench_function(format!("{name}/{part}/{form}"), |b| {
@@ -252,8 +254,8 @@ fn bench_symmetry(c: &mut Criterion) {
                 });
             }
             if matches!(symmetry, Symmetry::Linear(_)) {
-                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
-                let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
+                let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap();
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
                     group.bench_function(format!("{name}/{part}/axial"), |b| {
@@ -283,7 +285,7 @@ fn bench_symmetry(c: &mut Criterion) {
         for (form, symmetry) in [("one_block", Symmetry::None), ("blocks", Symmetry::detect(&molecule, &basis))] {
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget).unwrap());
+            let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget, &Threads::serial()).unwrap());
             let solution = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
             let reference = solution.with_fock_matrices(&system, &mut jk);
             for (part, max_iterations) in PARTS {
@@ -296,7 +298,7 @@ fn bench_symmetry(c: &mut Criterion) {
                 });
             }
             if matches!(symmetry, Symmetry::Linear(_)) {
-                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+                let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
                     group.bench_function(format!("{name}/{part}/axial"), |b| {
@@ -334,7 +336,7 @@ fn bench_pi_state(c: &mut Criterion) {
     ] {
         let system = ScfSystem::new(&cation, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap());
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap());
         if symmetry.has_axial_orbitals() {
             jk = jk.for_axial_densities();
         }
@@ -404,7 +406,7 @@ fn bench_triples(c: &mut Criterion) {
         let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         // Over real functions if the molecule is not linear.
-        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap());
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap());
         if is_closed {
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
             group.bench_function(format!("{name}/without"), |b| {

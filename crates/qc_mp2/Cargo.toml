@@ -19,6 +19,7 @@ qc_integral.workspace = true
 qc_jk.workspace = true
 qc_molecule.workspace = true
 qc_operator.workspace = true
+qc_parallel.workspace = true
 qc_scf.workspace = true
 qc_shell.workspace = true
 

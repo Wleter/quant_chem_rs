@@ -98,6 +98,7 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 ///     OrbitalForm,
 ///     OrbitalSet,
 /// };
+/// use qc_parallel::Threads;
 /// use qc_shell::{
 ///     AoBasis,
 ///     Shell,
@@ -117,7 +118,7 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
 /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
 /// let budget = MemoryBudget::unlimited();
-/// let eri = EriBlocks::compute(&adapted, 0.0, &budget)?;
+/// let eri = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial())?;
 /// let [even, odd] = ["a′", "a″"].map(|label| label.parse::<SymmetryLabel>().unwrap().irrep());
 /// let orbitals = OrbitalSet {
 ///     coefficients: Matrix::identity(3),

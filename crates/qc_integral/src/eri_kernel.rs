@@ -23,6 +23,7 @@
 //! [`PrimitiveBatches`]: crate::primitive_batches::PrimitiveBatches
 
 use std::f64::consts::PI;
+use std::sync::Arc;
 
 use crate::boys::BoysTable;
 use crate::hermite::{
@@ -40,7 +41,9 @@ use crate::shell_pair::{
 };
 
 /// Evaluates shell quartets, keeping its tables and scratch buffers between calls.
-#[derive(Debug)]
+///
+/// Each thread needs its own, and a clone takes less time than a new one.
+#[derive(Clone, Debug)]
 pub(crate) struct EriKernel {
     integrals: QuartetIntegrals,
     /// Number of Hermite indices of the pair with the largest angular momentum.
@@ -73,7 +76,7 @@ impl EriKernel {
             .collect();
         Self {
             integrals: QuartetIntegrals {
-                boys_table: BoysTable::new(2 * max_pair_l),
+                boys_table: Arc::new(BoysTable::new(2 * max_pair_l)),
                 boys: Vec::new(),
                 coulomb: CompactHermiteCoulomb::new(2 * max_pair_l, MAX_BATCH_WIDTH),
             },
@@ -192,9 +195,10 @@ impl EriKernel {
 }
 
 /// Evaluates the Hermite Coulomb integrals of primitive quartets, keeping tables and buffers.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct QuartetIntegrals {
-    boys_table: BoysTable,
+    /// Shared by clones, since it is large and only read.
+    boys_table: Arc<BoysTable>,
     /// `F_0(T), F_1(T), …`, the lanes of one order next to each other.
     boys: Vec<f64>,
     coulomb: CompactHermiteCoulomb,

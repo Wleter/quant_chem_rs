@@ -23,6 +23,7 @@ criterion.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
 qc_jk.workspace = true
 qc_operator.workspace = true
+qc_parallel.workspace = true
 serde_json.workspace = true
 
 [[bench]]

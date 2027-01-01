@@ -27,6 +27,11 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::ops::Range;
+use std::ptr;
+use std::sync::atomic::{
+    AtomicU64,
+    Ordering,
+};
 use std::sync::{
     Arc,
     Mutex,
@@ -239,6 +244,70 @@ impl Threads {
     }
 }
 
+/// Numbers that several threads add to at the same time, each to elements of its own.
+///
+/// This is for results whose elements are scattered over a slice, so that it can't be cut into a
+/// part for each item of the work. Otherwise `chunks_mut` is simpler, and if the items contribute
+/// to the same elements, [`Threads::sum_parts`] is needed.
+///
+/// # Examples
+///
+/// ```
+/// use std::num::NonZeroUsize;
+///
+/// use qc_parallel::{
+///     SharedSums,
+///     Threads,
+/// };
+///
+/// // Each item has the elements with the same remainder.
+/// let threads = Threads::new(NonZeroUsize::new(3).unwrap())?;
+/// let mut values = [1.0; 6];
+/// let sums = SharedSums::new(&mut values);
+/// threads.map(0..3, |remainder| {
+///     for index in (remainder..6).step_by(3) {
+///         sums.add(index, remainder as f64);
+///     }
+/// });
+/// assert_eq!(values, [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+/// # Ok::<(), qc_parallel::ThreadsError>(())
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct SharedSums<'a> {
+    /// The bits of the numbers.
+    values: &'a [AtomicU64],
+}
+
+impl<'a> SharedSums<'a> {
+    /// Returns `values` in a form that threads can share.
+    pub fn new(values: &'a mut [f64]) -> Self {
+        const {
+            assert!(size_of::<AtomicU64>() == size_of::<f64>() && align_of::<AtomicU64>() == align_of::<f64>());
+        }
+        // SAFETY: an `AtomicU64` has the size and, as asserted, the alignment of an `f64`, and all
+        // bits are valid for both. The slice is borrowed mutably for `'a`, so until then all access
+        // is through the atomic numbers.
+        let values = unsafe { &*(ptr::from_mut(values) as *const [AtomicU64]) };
+        Self { values }
+    }
+
+    /// Adds `value` to the element with the given `index`.
+    ///
+    /// Two threads must not add to the same element at the same time. If they do, one of the values
+    /// can be lost, but there is no undefined behaviour. The addition is as fast as one without
+    /// other threads, because it is not a single atomic operation.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no such element.
+    #[inline]
+    pub fn add(&self, index: usize, value: f64) {
+        let element = &self.values[index];
+        let sum = f64::from_bits(element.load(Ordering::Relaxed)) + value;
+        element.store(sum.to_bits(), Ordering::Relaxed);
+    }
+}
+
 /// Divides the items with the given `costs` into at most `n_parts` consecutive ranges of about
 /// equal cost.
 ///
@@ -285,10 +354,7 @@ mod tests {
         catch_unwind,
     };
     use std::sync::Barrier;
-    use std::sync::atomic::{
-        AtomicUsize,
-        Ordering,
-    };
+    use std::sync::atomic::AtomicUsize;
     use std::thread;
     use std::time::Duration;
 
@@ -427,6 +493,25 @@ mod tests {
         let mut added = Vec::new();
         threads(2).sum_parts(0..2, || 7, compute, |part| added.push(*part));
         assert_eq!(added, [0, 1]);
+    }
+
+    #[test]
+    fn test_shared_sums() {
+        // Every item adds twice to each of its elements, which lie between those of the others.
+        let mut values: Vec<f64> = (0..1000).map(f64::from).collect();
+        let sums = SharedSums::new(&mut values);
+        threads(4).map(0..10, |item| {
+            for index in (item..1000).step_by(10).chain((item..1000).step_by(10)) {
+                sums.add(index, 0.5 * index as f64);
+            }
+        });
+        assert!(values.into_iter().eq((0..1000).map(|index| f64::from(2 * index))));
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn test_shared_sums_out_of_range_panics() {
+        SharedSums::new(&mut [0.0; 3]).add(3, 1.0);
     }
 
     #[test]

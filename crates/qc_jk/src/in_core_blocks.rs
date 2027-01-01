@@ -81,6 +81,7 @@ use crate::{
 ///     JkRequest,
 /// };
 /// use qc_matrix::Matrix;
+/// use qc_parallel::Threads;
 /// use qc_shell::{
 ///     AoBasis,
 ///     Shell,
@@ -98,7 +99,12 @@ use crate::{
 /// let basis = AoBasis::new(vec![p]);
 /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
 /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
-/// let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited())?;
+/// let eri = EriBlocks::compute(
+///     &adapted,
+///     0.0,
+///     &MemoryBudget::unlimited(),
+///     &Threads::serial(),
+/// )?;
 ///
 /// // Two electrons in z repel each other, and exchange cancels the half of it between equal spins.
 /// let density = Matrix::from_fn(3, 3, |i, j| if (i, j) == (2, 2) { 2.0 } else { 0.0 });
@@ -659,7 +665,7 @@ pub(crate) mod tests {
     /// angular momentum.
     fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut BlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let mut builder = BlockJk::new(eri);
         check(&mut builder);
         check(&mut in_small_parts(builder, 3));
@@ -669,7 +675,7 @@ pub(crate) mod tests {
     /// it [`in_small_parts`].
     fn with_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut BlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let mut builder = BlockJk::new(eri);
         check(&mut builder);
         check(&mut in_small_parts(builder, 3));
@@ -869,7 +875,7 @@ pub(crate) mod tests {
             let molecule = molecule(atoms, 0, 1);
             let basis = ao_basis(&molecule, basis_set, kind);
             let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-            let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
             let irreps = eri.irreps().to_vec();
             let mut builder = BlockJk::new(eri).for_axial_densities();
             check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-13);
@@ -884,7 +890,9 @@ pub(crate) mod tests {
             let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
             let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
             let run = |n_threads| {
-                let builder = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap());
+                let builder = BlockJk::new(
+                    EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap(),
+                );
                 let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
                 let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
                 let mut builder = in_small_parts(builder, n_threads);
@@ -903,7 +911,7 @@ pub(crate) mod tests {
         let molecule = molecule(&O2, 0, 1);
         let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let _ = BlockJk::new(eri).for_axial_densities();
     }
 
@@ -912,7 +920,7 @@ pub(crate) mod tests {
     fn test_axial_densities_need_a_linear_molecule() {
         let basis = four_s();
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let _ = BlockJk::new(eri).for_axial_densities();
     }
 

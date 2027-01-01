@@ -129,11 +129,11 @@ fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: 
     let budget = MemoryBudget::unlimited();
     let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
     if symmetry.has_axial_orbitals() {
         jk = jk.for_axial_densities();
     }
-    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &budget).unwrap();
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &budget, &Threads::serial()).unwrap();
 
     let settings = UhfSettings {
         occupation: occupation.clone(),
@@ -262,8 +262,9 @@ fn test_integrals_over_real_functions_panic() {
     let symmetry = axial(&molecule, &basis);
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+    let mut jk =
+        BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap()).for_axial_densities();
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let eri = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+    let eri = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
     let _ = uhf_ccsd(&reference, &FrozenCore::none(), &eri, &TIGHT, &budget, &Threads::serial());
 }

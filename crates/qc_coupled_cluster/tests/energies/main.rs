@@ -458,7 +458,7 @@ fn in_blocks(
     let budget = MemoryBudget::unlimited();
     let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-    let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget).unwrap());
+    let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
     assert_eq!(jk.eri().irreps().len(), n_irreps);
     let cores = [
         (CoreSelection::None, CoreSeparation::Canonical),
@@ -557,7 +557,7 @@ fn test_orbitals_with_angular_momentum() {
         let symmetry = Symmetry::detect(&molecule, &basis);
         let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
         assert!(!axial.eri().has_real_functions(), "{name}");
         // From the same orbitals, so that only the integrals differ.
         let solution = rhf(&system, &mut axial, &ScfSettings::new(TIGHT_SCF)).unwrap();
@@ -567,7 +567,7 @@ fn test_orbitals_with_angular_momentum() {
         let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
         let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap();
         let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
-        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
         assert!(!factors.has_real_functions(), "{name}");
         for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
             for selection in [CoreSelection::None, CoreSelection::Standard] {
@@ -607,14 +607,14 @@ fn test_open_shell_orbitals_with_angular_momentum() {
     let budget = MemoryBudget::unlimited();
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+    let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
     let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
     let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
     let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
     // The energies with fitted integrals don't depend on the symmetry either.
-    let real = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-    let real_factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
-    let axial_factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+    let real = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
+    let real_factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
+    let axial_factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
     let cores = [
         (CoreSelection::None, CoreSeparation::Canonical),
         (CoreSelection::Standard, CoreSeparation::Canonical),
@@ -815,7 +815,7 @@ fn test_fitted_vectors_in_blocks() {
     let budget = MemoryBudget::unlimited();
     let fitted = |method, molecule: &Molecule, basis: &AoBasis, auxiliary: &AoBasis, symmetry: &Symmetry| {
         let [adapted, auxiliary] = [basis, auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
-        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
         with_vectors_in_blocks(method, molecule, factors)
     };
     let (water, basis) = H2O_FITTED.system(CC_PVDZ);
@@ -886,7 +886,7 @@ fn test_cholesky_vectors_in_blocks_converge_to_exact_integrals() {
                 // N2 those over functions with a definite angular momentum are slightly larger.
                 let kinds = [EriFactorBlocks::cholesky, EriFactorBlocks::cholesky_axial];
                 for (compute, factor) in kinds.into_iter().zip([1.0, 2.0]) {
-                    let factors = compute(&adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+                    let factors = compute(&adapted, threshold, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
                     let real = factors.has_real_functions();
                     let (_, ccsd) = with_vectors_in_blocks(method, &molecule, factors);
                     let case = format!("{method:?}, {threshold:e}, {symmetry:?}, real functions: {real}");
@@ -1201,8 +1201,14 @@ fn test_triples_in_symmetry_blocks_vs_pyscf() {
         // Those over functions with a definite angular momentum are real for a molecule that is not
         // linear.
         for (form, eri) in [
-            ("real", EriBlocks::compute(&adapted, 0.0, &budget).unwrap()),
-            ("axial", EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()),
+            (
+                "real",
+                EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap(),
+            ),
+            (
+                "axial",
+                EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap(),
+            ),
         ] {
             let mut jk = BlockJk::new(eri);
             let computed = triples(&system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
@@ -1418,8 +1424,14 @@ fn check_open_shell_triples_in_blocks(method: Method, open_shells: [(&CcsdRefere
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         // Those over functions with a definite angular momentum are real for planar symmetry.
         for (form, eri) in [
-            ("real", EriBlocks::compute(&adapted, 0.0, &budget).unwrap()),
-            ("axial", EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()),
+            (
+                "real",
+                EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap(),
+            ),
+            (
+                "axial",
+                EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap(),
+            ),
         ] {
             let mut jk = BlockJk::new(eri);
             let computed = open_shell_triples(method, &system, &mut jk, |jk| jk.eri().into(), &FrozenCore::none());
@@ -1473,7 +1485,8 @@ fn test_triples_of_restricted_amplitudes_with_vectors_in_blocks() {
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
     let threshold = 1e-8;
-    let mut jk = FactorizedBlockJk::new(EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap());
+    let mut jk =
+        FactorizedBlockJk::new(EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap());
     let method = Method::RohfRestricted;
     let computed = open_shell_triples(method, &system, &mut jk, |jk| jk.factors().into(), &FrozenCore::none());
     assert_approx_eq!(abs => computed, RCCSD_CH2_TRIPLES, threshold);

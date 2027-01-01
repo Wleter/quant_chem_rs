@@ -42,6 +42,7 @@ use qc_mp2::{
 };
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::FrozenCore;
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -98,7 +99,7 @@ fn bench_mp2(c: &mut Criterion) {
             b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), &factors, &budget).unwrap())
         });
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
-        let one_block = EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap();
+        let one_block = EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         group.bench_function(BenchmarkId::new("rhf_cholesky_one_block", n_molecules), |b| {
             b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), &one_block, &budget).unwrap())
         });
@@ -141,20 +142,20 @@ fn bench_symmetry(c: &mut Criterion) {
             b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
         });
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget).unwrap();
+        let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         group.bench_function(format!("{name}/vectors/blocks"), |b| {
             b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
         });
-        let blocks = EriBlocks::compute(&adapted, 1e-12, &budget).unwrap();
+        let blocks = EriBlocks::compute(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
         group.bench_function(format!("{name}/exact/blocks"), |b| {
             b.iter(|| rhf_mp2(black_box(&reference), &core, &blocks, &budget).unwrap())
         });
         if let Symmetry::Linear(linear) = &symmetry {
-            let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+            let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
             group.bench_function(format!("{name}/exact/axial"), |b| {
                 b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
             });
-            let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap();
             group.bench_function(format!("{name}/vectors/axial"), |b| {
                 b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
             });
@@ -162,7 +163,7 @@ fn bench_symmetry(c: &mut Criterion) {
             let symmetry = Symmetry::Linear(linear.clone().with_axial_orbitals());
             let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let eri = EriBlocks::compute_axial(&adapted, 1e-12, &budget).unwrap();
+            let eri = EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
             let mut jk = BlockJk::new(eri).for_axial_densities();
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
             group.bench_function(format!("{name}/exact/axial_orbitals"), |b| {

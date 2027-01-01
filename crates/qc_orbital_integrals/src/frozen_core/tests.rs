@@ -21,6 +21,7 @@ use qc_operator::{
     OperatorMatrix,
     overlap,
 };
+use qc_parallel::Threads;
 use qc_scf::Convergence;
 use qc_shell::{
     AoBasis,
@@ -719,8 +720,8 @@ fn test_operator_elements() {
     let operator = scaled * bra.transpose();
 
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let eri = EriBlocks::compute_axial(&adapted, 1e-3, &budget).unwrap();
-    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-1, &budget).unwrap();
+    let eri = EriBlocks::compute_axial(&adapted, 1e-3, &budget, &Threads::serial()).unwrap();
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-1, &budget, &Threads::serial()).unwrap();
     for eri in [BlockSource::from(&eri), BlockSource::from(&factors)] {
         let arranged = eri.arranged(&set);
         assert!(!arranged.is_self_conjugate());

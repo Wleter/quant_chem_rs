@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 use qc_utils::memory::{
     MemoryBudget,
@@ -109,16 +110,16 @@ impl<'a> EriTensor<'a> {
         let n_functions = basis.n_functions();
         let (mut values, reservation) =
             budget.filled_vec(triangle_len(triangle_len(n_functions)), 0.0, "electron-repulsion tensor")?;
-        let mut pairs = ScreenedPairs::new(basis, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
-        let functions: Vec<_> = pairs.pairs().iter().map(|pair| pair.functions().clone()).collect();
-        pairs.for_each_quartet(
-            screening_threshold,
-            |_| true,
-            |[bra, ket], block| {
-                let functions = [bra, ket].map(|pair| functions[pair].clone());
+        let screened = ScreenedPairs::new(basis, PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
+        let pairs = screened.pairs();
+        let [mut kernel] = screened.kernels(&Threads::serial()).try_into().expect("there is one thread");
+        for quartet in (0..pairs.len()).flat_map(|first| (0..=first).map(move |second| [first, second])) {
+            if !screened.is_negligible(quartet, screening_threshold) {
+                let ([bra, ket], block) = screened.integrals(&mut kernel, quartet);
+                let functions = [bra, ket].map(|pair| pairs[pair].functions().clone());
                 store_block(&mut values, block, functions, bra == ket);
-            },
-        );
+            }
+        }
         Ok(Self {
             basis,
             values,

@@ -3,6 +3,7 @@
 use qc_integral::EriBlocks;
 use qc_jk::BlockJk;
 use qc_operator::CorePotentials;
+use qc_parallel::Threads;
 use qc_symmetry::SymmetryAdaptedBasis;
 use qc_utils::memory::MemoryBudget;
 
@@ -72,7 +73,7 @@ fn with_axial_system<T>(
     let symmetry = Symmetry::Linear(linear.with_axial_orbitals());
     let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, basis);
-    let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+    let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     test(&system, &mut BlockJk::new(eri).for_axial_densities())
 }
 

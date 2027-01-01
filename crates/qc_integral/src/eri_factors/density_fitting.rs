@@ -4,6 +4,10 @@ use qc_matrix::{
     EigenError,
     Matrix,
 };
+use qc_parallel::{
+    SharedSums,
+    Threads,
+};
 use qc_shell::{
     AoBasis,
     function_offsets,
@@ -66,8 +70,10 @@ pub(super) fn fit(
     budget: &MemoryBudget,
 ) -> Result<(Vec<f64>, MemoryReservation), DensityFittingError> {
     const THRESHOLD: f64 = EriTensor::DEFAULT_SCREENING_THRESHOLD;
-    let mut integrals = AuxiliaryIntegrals::new(basis, auxiliary);
-    let transformation = inverse_square_root(&integrals.metric())?;
+    let integrals = AuxiliaryIntegrals::new(basis, auxiliary);
+    let threads = Threads::serial();
+    let [mut kernel] = integrals.kernels(&threads).try_into().expect("there is one thread");
+    let transformation = inverse_square_root(&integrals.metric(&threads))?;
 
     let n_rows = triangle_len(basis.n_functions());
     let n_vectors = transformation.ncols();
@@ -84,7 +90,7 @@ pub(super) fn fit(
         let mut block = Matrix::zeros(rows.len(), auxiliary.n_functions());
         for pair in pairs.iter().filter(|pair| pair.bound() * largest >= THRESHOLD) {
             let [a, b] = pair.functions();
-            integrals.for_each(pair.shell_pair(), |position, q, value| {
+            integrals.for_each(&mut kernel, pair.shell_pair(), |position, q, value| {
                 let (i, j) = (a.start + position / b.len(), b.start + position % b.len());
                 if i >= j {
                     block[(symmetric_index(i, j) - rows.start, q)] = value;
@@ -105,6 +111,7 @@ pub(super) fn fit(
 /// four-centre integrals of the [`EriKernel`].
 #[derive(Debug)]
 pub(crate) struct AuxiliaryIntegrals {
+    /// Only cloned, see [`kernels`](Self::kernels).
     kernel: EriKernel,
     /// The groups of auxiliary functions, each with the index of its first function.
     groups: Vec<(usize, ShellPair)>,
@@ -134,21 +141,26 @@ impl AuxiliaryIntegrals {
         }
     }
 
+    /// Returns a kernel for [`for_each`](Self::for_each) for each of the `threads`.
+    pub(crate) fn kernels(&self, threads: &Threads) -> Vec<EriKernel> {
+        vec![self.kernel.clone(); threads.n_threads()]
+    }
+
     /// Calls `store(position, q, value)` for the integral of every product in `pair`, at `position`
-    /// in it, with every auxiliary function `q`.
-    pub(crate) fn for_each(&mut self, pair: &ShellPair, mut store: impl FnMut(usize, usize, f64)) {
+    /// in it, with every auxiliary function `q`, computed by one of the [`kernels`](Self::kernels).
+    pub(crate) fn for_each(&self, kernel: &mut EriKernel, pair: &ShellPair, mut store: impl FnMut(usize, usize, f64)) {
         let n_products = pair.n_functions();
         for (start, group) in &self.groups {
             let n_group = group.n_functions();
             if quartet_cost(group, pair) < quartet_cost(pair, group) {
-                let block = self.kernel.compute(group, pair);
+                let block = kernel.compute(group, pair);
                 for (q, row) in block.chunks_exact(n_products).enumerate() {
                     for (position, &value) in row.iter().enumerate() {
                         store(position, start + q, value);
                     }
                 }
             } else {
-                let block = self.kernel.compute(pair, group);
+                let block = kernel.compute(pair, group);
                 for (position, row) in block.chunks_exact(n_group).enumerate() {
                     for (q, &value) in row.iter().enumerate() {
                         store(position, start + q, value);
@@ -159,19 +171,27 @@ impl AuxiliaryIntegrals {
     }
 
     /// Returns the matrix `(P|Q)`.
-    pub(crate) fn metric(&mut self) -> Matrix {
-        let mut metric = Matrix::zeros(self.n_functions, self.n_functions);
-        for (i, (p_start, p)) in self.groups.iter().enumerate() {
+    pub(crate) fn metric(&self, threads: &Threads) -> Matrix {
+        let n = self.n_functions;
+        let mut metric = Matrix::zeros(n, n);
+        let sums = SharedSums::new(metric.as_mut_slice());
+        // The last groups have the most others before them, so they come first.
+        threads.map_with(&mut self.kernels(threads), (0..self.groups.len()).rev(), |kernel, i| {
+            let (p_start, p) = &self.groups[i];
             for (q_start, q) in &self.groups[..=i] {
-                let block = self.kernel.compute(p, q);
+                let block = kernel.compute(p, q);
                 for (row, values) in block.chunks_exact(q.n_functions()).enumerate() {
                     for (column, &value) in values.iter().enumerate() {
-                        metric[(p_start + row, q_start + column)] = value;
-                        metric[(q_start + column, p_start + row)] = value;
+                        let (row, column) = (p_start + row, q_start + column);
+                        sums.add(row + column * n, value);
+                        // The block of a group with itself has both orders.
+                        if p_start != q_start {
+                            sums.add(column + row * n, value);
+                        }
                     }
                 }
             }
-        }
+        });
         metric
     }
 }
@@ -272,13 +292,14 @@ mod tests {
         let scale = one.coefficients()[0].recip();
         let auxiliary = mixed_shells([0.3, -0.2, 0.4]);
         let basis = diatomic(2.5);
-        let mut integrals = AuxiliaryIntegrals::new(&basis, &AoBasis::new(auxiliary.clone()));
+        let integrals = AuxiliaryIntegrals::new(&basis, &AoBasis::new(auxiliary.clone()));
+        let mut kernel = integrals.kernel.clone();
 
         let shells = basis.shells();
         for [a, b] in [[0, 0], [3, 2], [5, 4], [9, 1], [11, 5]] {
             let pair = ShellPair::new(&ShellGroup::new(&shells[a]), &ShellGroup::new(&shells[b]));
             let mut computed = Matrix::zeros(pair.n_functions(), integrals.n_functions);
-            integrals.for_each(&pair, |position, q, value| computed[(position, q)] = value);
+            integrals.for_each(&mut kernel, &pair, |position, q, value| computed[(position, q)] = value);
             let mut start = 0;
             for (index, q) in auxiliary.iter().enumerate() {
                 let expected = electron_repulsion_quartet([&shells[a], &shells[b], q, &one]);
@@ -290,7 +311,7 @@ mod tests {
             }
         }
 
-        let metric = integrals.metric();
+        let metric = integrals.metric(&Threads::serial());
         let functions = AoBasis::new(auxiliary.clone());
         for (i, p) in auxiliary.iter().enumerate() {
             for (j, q) in auxiliary.iter().enumerate() {

@@ -328,6 +328,7 @@ mod tests {
         molecule,
     };
     use qc_integral::EriBlocks;
+    use qc_parallel::Threads;
     use qc_shell::{
         AoBasis,
         Shell,
@@ -441,7 +442,7 @@ mod tests {
         let [p, q, r, s] = sets.each_ref();
         let budget = MemoryBudget::unlimited();
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
-        let eri = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+        let eri = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         let half = BlockHalfTransformed::new(&eri, [r, s], &budget).unwrap();
         let integrals = half.transform([p, q], &budget).unwrap();
         assert_approx_eq!(abs iter => integrals.as_slice(), H2O_INTEGRALS, PYSCF_TOLERANCE);

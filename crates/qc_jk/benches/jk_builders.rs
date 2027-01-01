@@ -136,7 +136,7 @@ fn bench_jk_builders(c: &mut Criterion) {
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-    let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+    let blocks = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
     // Random orbitals, a fifth of those with each label. They are the same for both components of
     // a degenerate pair, so that the density has the full symmetry of a linear molecule.
     let n = basis.n_functions();
@@ -156,14 +156,16 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
     let symmetric = density(&|_| 1.0);
 
     let without = SymmetryAdaptedBasis::new(&Symmetry::None, basis);
-    let one_block = EriBlocks::compute(&without, 0.0, &budget).unwrap();
-    let one_block_again = EriBlocks::compute(&without, 0.0, &budget).unwrap();
+    let one_block = EriBlocks::compute(&without, 0.0, &budget, &Threads::serial()).unwrap();
+    let one_block_again = EriBlocks::compute(&without, 0.0, &budget, &Threads::serial()).unwrap();
     let threads = Threads::new(NonZeroUsize::new(6).unwrap()).unwrap();
     let tensor = EriTensor::compute(basis, 0.0, &budget).unwrap();
     let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
     let factors = EriFactors::cholesky(basis, threshold, &budget).unwrap();
     println!("{name}: {n} functions, {} vectors", factors.n_vectors());
-    let factor_blocks = |adapted| FactorizedBlockJk::new(EriFactorBlocks::cholesky(adapted, threshold, &budget).unwrap());
+    let factor_blocks = |adapted| {
+        FactorizedBlockJk::new(EriFactorBlocks::cholesky(adapted, threshold, &budget, &Threads::serial()).unwrap())
+    };
     let mut builders: Vec<(&str, Box<dyn JkBuilder + '_>)> = vec![
         ("plain", Box::new(InCoreJk::new(tensor))),
         ("one_block", Box::new(BlockJk::new(one_block))),
@@ -183,9 +185,9 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
         builders.push(("vectors/blocks", Box::new(factor_blocks(&adapted))));
     }
     if matches!(symmetry, Symmetry::Linear(_)) {
-        let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         builders.push(("axial", Box::new(BlockJk::new(axial))));
-        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         builders.push(("vectors/axial", Box::new(FactorizedBlockJk::new(factors))));
     }
     let mut group = c.benchmark_group(format!("symmetry_jk/{name}"));
@@ -204,10 +206,10 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
             let irrep = label.axial_irrep();
             if irrep > irrep.inverse() { 2.0 } else { 1.0 }
         });
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         let mut builder = BlockJk::new(eri).for_axial_densities();
         bench("axial_different_m", &mut builder, &different);
-        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap();
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         let mut builder = FactorizedBlockJk::new(factors).for_axial_densities();
         bench("vectors/axial_different_m", &mut builder, &different);
     }

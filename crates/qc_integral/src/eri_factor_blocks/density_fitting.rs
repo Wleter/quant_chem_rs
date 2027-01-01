@@ -5,6 +5,10 @@ use qc_matrix::{
     EigenError,
     Matrix,
 };
+use qc_parallel::{
+    SharedSums,
+    Threads,
+};
 use qc_symmetry::{
     Irrep,
     SymmetryAdaptedBasis,
@@ -22,9 +26,11 @@ use crate::eri_factors::density_fitting::{
     PURPOSE,
     inverse_square_root,
 };
+use crate::eri_kernel::EriKernel;
 use crate::symmetry_pairs::{
     FunctionKind,
     FunctionPairs,
+    PairSet,
     adapted_groups,
     functions_by_irrep,
 };
@@ -51,9 +57,10 @@ pub(super) fn fit(
     shell_pairs: &ShellPairs,
     auxiliary: &SymmetryAdaptedBasis<'_>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<Vec<Vectors>, DensityFittingError> {
-    let mut integrals = AuxiliaryIntegrals::from_groups(adapted.basis(), &adapted_groups(auxiliary));
-    let blocks = auxiliary_blocks(kind, auxiliary, &pairs.products, &integrals.metric())?;
+    let integrals = AuxiliaryIntegrals::from_groups(adapted.basis(), &adapted_groups(auxiliary));
+    let blocks = auxiliary_blocks(kind, auxiliary, &pairs.products, &integrals.metric(threads), threads)?;
     let mut vectors = Vec::with_capacity(blocks.len());
     for (&n_pairs, block) in pairs.n_pairs.iter().zip(&blocks) {
         let len = n_pairs.saturating_mul(block.transformation.ncols());
@@ -64,20 +71,34 @@ pub(super) fn fit(
     let shell_pairs = screened.pairs();
     let largest = shell_pairs.iter().map(|pair| pair.bound()).fold(0.0, f64::max);
     let n_auxiliary = auxiliary.basis().n_functions();
-    // The integrals of one shell pair, a row for each product of its functions.
-    let mut products = Vec::new();
-    // The row of each pair of adapted functions in the batch.
-    let mut rows: Vec<Vec<usize>> = pairs.n_pairs.iter().map(|&n| vec![0; n]).collect();
+    // An item of the work is a batch of sets. No two sets have the same pairs of functions.
+    let mut batches = Vec::new();
     let mut remaining = sets.as_slice();
     while !remaining.is_empty() {
+        let mut n_rows = 0;
+        let is_full = |set: &PairSet| {
+            n_rows += set.targets.iter().map(Vec::len).sum::<usize>();
+            n_rows >= BATCH_ROWS
+        };
+        let n_sets = remaining.iter().position(is_full).map_or(remaining.len(), |last| last + 1);
+        let (batch, rest) = remaining.split_at(n_sets);
+        batches.push(batch);
+        remaining = rest;
+    }
+    let sums: Vec<SharedSums<'_>> = vectors.iter_mut().map(|(values, _)| SharedSums::new(values)).collect();
+    let mut scratch: Vec<Scratch> = integrals
+        .kernels(threads)
+        .into_iter()
+        .map(|kernel| Scratch {
+            kernel,
+            products: Vec::new(),
+            rows: pairs.n_pairs.iter().map(|&n| vec![0; n]).collect(),
+        })
+        .collect();
+    threads.map_with(&mut scratch, batches, |Scratch { kernel, products, rows }, batch| {
         let mut targets: Vec<Vec<usize>> = vec![Vec::new(); blocks.len()];
-        let mut n_sets = 0;
-        for set in remaining {
-            if targets.iter().map(Vec::len).sum::<usize>() >= BATCH_ROWS {
-                break;
-            }
+        for set in batch {
             targets.iter_mut().zip(&set.targets).for_each(|(all, new)| all.extend(new));
-            n_sets += 1;
         }
         for (rows, targets) in rows.iter_mut().zip(&targets) {
             targets.iter().enumerate().for_each(|(row, &pq)| rows[pq] = row);
@@ -89,15 +110,13 @@ pub(super) fn fit(
             .zip(&targets)
             .map(|(block, targets)| Matrix::zeros(block.transformation.nrows(), targets.len()))
             .collect();
-        let (batch, rest) = remaining.split_at(n_sets);
-        remaining = rest;
         for &(index, count) in batch.iter().flat_map(|set| &set.representatives) {
             let pair = &shell_pairs[index];
             if pair.bound() * largest < EriTensor::DEFAULT_SCREENING_THRESHOLD {
                 continue;
             }
             products.resize(pair.n_functions() * n_auxiliary, 0.0);
-            integrals.for_each(pair.shell_pair(), |position, q, value| {
+            integrals.for_each(kernel, pair.shell_pair(), |position, q, value| {
                 products[position * n_auxiliary + q] = value;
             });
             for (product, block) in blocks.iter().enumerate() {
@@ -118,13 +137,26 @@ pub(super) fn fit(
                 continue;
             }
             let new = transposed[product].transpose() * &block.transformation;
-            let vectors = vectors[product].0.chunks_exact_mut(pairs.n_pairs[product]);
-            for (vector, column) in vectors.zip(new.as_slice().chunks_exact(targets.len())) {
-                targets.iter().zip(column).for_each(|(&pq, &value)| vector[pq] = value);
+            for (p, column) in new.as_slice().chunks_exact(targets.len()).enumerate() {
+                let start = p * pairs.n_pairs[product];
+                targets
+                    .iter()
+                    .zip(column)
+                    .for_each(|(&pq, &value)| sums[product].add(start + pq, value));
             }
         }
-    }
+    });
     Ok(vectors)
+}
+
+/// What a thread needs for the integrals of a batch.
+#[derive(Debug)]
+struct Scratch {
+    kernel: EriKernel,
+    /// The integrals of one shell pair, a row for each product of its functions.
+    products: Vec<f64>,
+    /// The row of each pair of adapted functions in the batch.
+    rows: Vec<Vec<usize>>,
 }
 
 /// The auxiliary functions of one irrep.
@@ -146,6 +178,7 @@ fn auxiliary_blocks(
     auxiliary: &SymmetryAdaptedBasis<'_>,
     irreps: &[Irrep],
     metric: &Matrix,
+    threads: &Threads,
 ) -> Result<Vec<AuxiliaryBlock>, EigenError> {
     let (members, positions) = functions_by_irrep(auxiliary, kind);
     let block = |&irrep: &Irrep| {
@@ -171,5 +204,5 @@ fn auxiliary_blocks(
             transformation: inverse_square_root(&adapted_metric)?,
         })
     };
-    irreps.iter().map(block).collect()
+    threads.map(irreps, block).into_iter().collect()
 }

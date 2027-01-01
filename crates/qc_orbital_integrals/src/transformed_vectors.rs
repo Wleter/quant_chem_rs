@@ -64,6 +64,7 @@ use crate::transform::{
 ///     OrbitalSet,
 ///     TransformedVectors,
 /// };
+/// use qc_parallel::Threads;
 /// use qc_shell::{
 ///     AoBasis,
 ///     Shell,
@@ -83,7 +84,7 @@ use crate::transform::{
 /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
 /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
 /// let budget = MemoryBudget::unlimited();
-/// let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget)?;
+/// let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget, &Threads::serial())?;
 /// let [even, odd] = ["a′", "a″"].map(|label| label.parse::<SymmetryLabel>().unwrap().irrep());
 /// let orbitals = OrbitalSet {
 ///     coefficients: Matrix::identity(3),
@@ -97,7 +98,7 @@ use crate::transform::{
 /// // (pq|rs) with even products of p and q: xx, yx, xy, yy and zz.
 /// let (irrep, matrix) = integrals.matrices().next().unwrap();
 /// assert_eq!((irrep, matrix.nrows(), matrix.ncols()), (even, 5, 5));
-/// let exact = EriBlocks::compute(&adapted, 0.0, &budget)?.get(0, 0, 2, 2);
+/// let exact = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial())?.get(0, 0, 2, 2);
 /// assert!((matrix[(0, 4)] - exact).abs() < 1e-11);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```

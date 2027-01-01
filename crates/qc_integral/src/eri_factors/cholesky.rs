@@ -5,6 +5,7 @@ use qc_matrix::{
     Matrix,
     MatrixRef,
 };
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 use qc_utils::memory::{
     MemoryBudget,
@@ -12,6 +13,7 @@ use qc_utils::memory::{
     MemoryReservation,
 };
 
+use crate::eri_kernel::EriKernel;
 use crate::eri_tensor::{
     symmetric_index,
     triangle_len,
@@ -52,11 +54,20 @@ pub(super) fn decompose(
     budget: &MemoryBudget,
 ) -> Result<(Vec<f64>, MemoryReservation), MemoryError> {
     let n_rows = triangle_len(basis.n_functions());
-    let mut pairs = ScreenedPairs::new(basis, SCREENING_FACTOR * threshold);
+    let pairs = ScreenedPairs::new(basis, SCREENING_FACTOR * threshold);
     let elements: Vec<Vec<PairElement>> = pairs.pairs().iter().map(pair_elements).collect();
-    let mut diagonal = diagonal(&mut pairs, &elements, n_rows);
+    // The shell pair of each row.
+    let mut row_pairs = vec![0; n_rows];
+    for (pair, elements) in elements.iter().enumerate() {
+        elements.iter().for_each(|e| row_pairs[e.row] = pair);
+    }
+    let threads = Threads::serial();
+    let [mut kernel] = pairs.kernels(&threads).try_into().expect("there is one thread");
+    let mut diagonal = diagonal(&pairs, &mut kernel, &elements, n_rows);
 
-    let (mut vectors, mut reservation) = budget.filled_vec(0, 0.0, PURPOSE)?;
+    let mut vectors = budget.filled_vec(0, 0.0, PURPOSE)?;
+    // An integral is at most the square root of the product of the diagonal elements.
+    let negligible_product = (SCREENING_FACTOR * threshold).powi(2);
     loop {
         // The largest diagonal element of each shell pair.
         let largest: Vec<f64> = elements
@@ -65,33 +76,25 @@ pub(super) fn decompose(
             .collect();
         let overall = largest.iter().copied().fold(0.0, f64::max);
         if overall < threshold {
-            return Ok((vectors, reservation));
+            return Ok(vectors);
         }
         let smallest_pivot = threshold.max(SPAN * overall);
 
         let candidates = candidates(&elements, &largest, &diagonal, smallest_pivot);
         let columns: Vec<usize> = candidates.iter().flat_map(|c| c.elements.iter().map(|e| e.row)).collect();
-        let negligible = |x: usize, y: usize| (largest[x] * largest[y]).sqrt() < SCREENING_FACTOR * threshold;
-        let mut residual = integral_columns(&mut pairs, &elements, &candidates, n_rows, negligible);
-        subtract_vectors(&mut residual, &vectors, &columns);
-        // A neglected integral is one whose residual is taken as zero, whatever the vectors so far
-        // give for it.
-        let mut column = 0;
-        for candidate in &candidates {
-            for (pair, elements) in elements.iter().enumerate() {
-                if negligible(pair, candidate.pair) {
-                    for c in column..column + candidate.elements.len() {
-                        elements.iter().for_each(|e| residual[(e.row, c)] = 0.0);
-                    }
-                }
-            }
-            column += candidate.elements.len();
-        }
-
-        let new = factorise(residual, &columns, &mut diagonal, smallest_pivot);
-        let start = vectors.len();
-        budget.grow_vec(&mut vectors, &mut reservation, new.len(), 0.0, PURPOSE)?;
-        vectors[start..].copy_from_slice(&new);
+        let negligible = |x: usize, y: usize| largest[x] * largest[y] < negligible_product;
+        let integrals = integral_columns(&pairs, &mut kernel, &elements, &candidates, n_rows, negligible);
+        let column_pairs: Vec<usize> = candidates.iter().flat_map(|c| vec![c.pair; c.elements.len()]).collect();
+        append_vectors(
+            &integrals,
+            &columns,
+            |row, column| negligible(row_pairs[row], column_pairs[column]),
+            &mut diagonal,
+            smallest_pivot,
+            &mut vectors,
+            budget,
+            &threads,
+        )?;
     }
 }
 
@@ -119,11 +122,11 @@ fn pair_elements(pair: &ScreenedPair) -> Vec<PairElement> {
 }
 
 /// Returns the integrals `(ij|ij)`.
-fn diagonal(pairs: &mut ScreenedPairs, elements: &[Vec<PairElement>], n_rows: usize) -> Vec<f64> {
+fn diagonal(pairs: &ScreenedPairs, kernel: &mut EriKernel, elements: &[Vec<PairElement>], n_rows: usize) -> Vec<f64> {
     let mut diagonal = vec![0.0; n_rows];
     for (pair, elements) in elements.iter().enumerate() {
         let n = pairs.pairs()[pair].n_functions();
-        let block = pairs.integrals(pair, pair);
+        let (_, block) = pairs.integrals(kernel, [pair, pair]);
         for element in elements {
             diagonal[element.row] = block[element.position * (n + 1)];
         }
@@ -164,7 +167,8 @@ fn candidates(elements: &[Vec<PairElement>], largest: &[f64], diagonal: &[f64], 
 /// Returns the integrals of all function pairs (rows) with those of `candidates` (columns), with
 /// zeros for the shell pairs that are `negligible` together.
 fn integral_columns(
-    pairs: &mut ScreenedPairs,
+    pairs: &ScreenedPairs,
+    kernel: &mut EriKernel,
     elements: &[Vec<PairElement>],
     candidates: &[Candidate],
     n_rows: usize,
@@ -177,14 +181,9 @@ fn integral_columns(
             if negligible(pair, candidate.pair) {
                 continue;
             }
-            let exchanged = pairs.is_exchange_cheaper(pair, candidate.pair);
-            let (bra, ket) = if exchanged {
-                (candidate.pair, pair)
-            } else {
-                (pair, candidate.pair)
-            };
+            let ([bra, ket], block) = pairs.integrals(kernel, [pair, candidate.pair]);
+            let exchanged = bra != pair;
             let n_ket = pairs.pairs()[ket].n_functions();
-            let block = pairs.integrals(bra, ket);
             for (column, c) in candidate.elements.iter().enumerate() {
                 for r in rows {
                     let (row, col) = if exchanged { (c, r) } else { (r, c) };
@@ -197,46 +196,132 @@ fn integral_columns(
     columns
 }
 
-/// Subtracts `Σ_P L_ij,P L_kl,P` with the `vectors` `L_P` from `residual`, whose columns belong to
-/// the function pairs `kl` with the rows `columns`.
-pub(crate) fn subtract_vectors(residual: &mut Matrix, vectors: &[f64], columns: &[usize]) {
-    let n_rows = residual.nrows();
-    let vectors = MatrixRef::from_column_major_slice(vectors, n_rows, vectors.len() / n_rows);
-    let at_columns = Matrix::from_fn(vectors.ncols(), columns.len(), |p, c| vectors[(columns[c], p)]);
-    residual.add_product(-1.0, vectors, at_columns.as_ref());
-}
-
-/// Decomposes the `residual` columns, which belong to the rows `columns`, as long as there is a
-/// pivot of at least `smallest_pivot` among them. Returns the new vectors one after another and
-/// subtracts their squares from `diagonal`.
-pub(crate) fn factorise(mut residual: Matrix, columns: &[usize], diagonal: &mut [f64], smallest_pivot: f64) -> Vec<f64> {
-    let n_rows = residual.nrows();
-    let mut open: Vec<usize> = (0..columns.len()).collect();
-    let mut vectors = Vec::new();
-    while let Some(index) = (0..open.len())
-        .max_by(|&x, &y| diagonal[columns[open[x]]].total_cmp(&diagonal[columns[open[y]]]))
-        .filter(|&index| diagonal[columns[open[index]]] >= smallest_pivot)
-    {
-        let pivot = open.swap_remove(index);
-        let scale = 1.0 / diagonal[columns[pivot]].sqrt();
-        let start = vectors.len();
-        vectors.extend(residual.as_slice()[pivot * n_rows..][..n_rows].iter().map(|x| scale * x));
-        let vector = &vectors[start..];
-
-        for (d, x) in diagonal.iter_mut().zip(vector) {
-            *d -= x * x;
-        }
-        // Exactly zero without rounding errors; this way it is never a pivot again.
-        diagonal[columns[pivot]] = 0.0;
-        for &column in &open {
-            let factor = vector[columns[column]];
-            let target = &mut residual.as_mut_slice()[column * n_rows..][..n_rows];
-            for (t, x) in target.iter_mut().zip(vector) {
-                *t -= factor * x;
-            }
+/// Appends the vectors of the pivots among some `columns` of the integrals to `vectors`, and
+/// subtracts their squares from the `diagonal` of the residual.
+///
+/// `integrals` has a column for each of the function pairs with the rows `columns`. Subtracting
+/// `Σ_P L_ij,P L_kl,P` with the `vectors` so far gives their residual, which is taken as zero for
+/// each row `ij` and column `c` with `is_neglected(ij, c)`. The pivots are the columns with the
+/// largest diagonal element left, as long as there is one of at least `smallest_pivot`.
+///
+/// The pivots only depend on the rows `columns` of the residual, so they are found first. The new
+/// vectors then follow for some rows at a time, which the `threads` share.
+#[expect(clippy::too_many_arguments, reason = "the state of the decomposition and its settings")]
+pub(crate) fn append_vectors(
+    integrals: &Matrix,
+    columns: &[usize],
+    is_neglected: impl Fn(usize, usize) -> bool + Sync,
+    diagonal: &mut [f64],
+    smallest_pivot: f64,
+    (vectors, reservation): &mut (Vec<f64>, MemoryReservation),
+    budget: &MemoryBudget,
+    threads: &Threads,
+) -> Result<(), MemoryError> {
+    let n_rows = integrals.nrows();
+    let n_columns = columns.len();
+    let n_old = vectors.len() / n_rows;
+    let old = MatrixRef::from_column_major_slice(vectors, n_rows, n_old);
+    let old_at_columns = Matrix::from_fn(n_columns, n_old, |c, p| old[(columns[c], p)]);
+    let mut square = Matrix::from_fn(n_columns, n_columns, |r, c| integrals[(columns[r], c)]);
+    square.add_product(-1.0, old_at_columns.as_ref(), old_at_columns.transpose());
+    for (r, c) in (0..n_columns).flat_map(|c| (0..n_columns).map(move |r| (r, c))) {
+        if is_neglected(columns[r], c) {
+            square[(r, c)] = 0.0;
         }
     }
-    vectors
+    let steps = factorise(square, columns.iter().map(|&row| diagonal[row]).collect(), smallest_pivot);
+    let n_new = steps.len();
+
+    let start = vectors.len();
+    budget.grow_vec(vectors, reservation, n_rows * n_new, 0.0, PURPOSE)?;
+    let (old, new) = vectors.split_at_mut(start);
+    let old = MatrixRef::from_column_major_slice(old, n_rows, n_old);
+    let old_at_pivots = Matrix::from_fn(n_new, n_old, |k, p| old_at_columns[(steps[k].column, p)]);
+    // The new vectors in each range of rows.
+    let mut parts: Vec<Vec<&mut [f64]>> = Vec::new();
+    parts.resize_with(n_rows.div_ceil(ROWS_PER_PART), || Vec::with_capacity(n_new));
+    for vector in new.chunks_exact_mut(n_rows) {
+        let pieces = vector.chunks_mut(ROWS_PER_PART);
+        parts.iter_mut().zip(pieces).for_each(|(part, piece)| part.push(piece));
+    }
+    let parts = parts.into_iter().zip(diagonal.chunks_mut(ROWS_PER_PART));
+    threads.map(parts.enumerate(), |(index, (mut vectors, diagonal))| {
+        let first_row = index * ROWS_PER_PART;
+        let rows = first_row..first_row + diagonal.len();
+        let mut residual = Matrix::from_fn(rows.len(), n_new, |r, k| integrals[(first_row + r, steps[k].column)]);
+        let old = old.transpose().columns(rows.clone()).transpose();
+        residual.add_product(-1.0, old, old_at_pivots.transpose());
+        for (k, step) in steps.iter().enumerate() {
+            let (earlier, later) = vectors.split_at_mut(k);
+            let vector = &mut *later[0];
+            vector.copy_from_slice(&residual.as_slice()[k * rows.len()..][..rows.len()]);
+            for (x, row) in vector.iter_mut().zip(rows.clone()) {
+                if is_neglected(row, step.column) {
+                    *x = 0.0;
+                }
+            }
+            for (earlier, factor) in earlier.iter().zip(&step.earlier_vectors) {
+                vector.iter_mut().zip(&**earlier).for_each(|(x, y)| *x -= factor * y);
+            }
+            for (x, d) in vector.iter_mut().zip(&mut *diagonal) {
+                *x *= step.scale;
+                *d -= *x * *x;
+            }
+        }
+    });
+    // Exactly zero without rounding errors; this way they are never pivots again.
+    steps.iter().for_each(|step| diagonal[columns[step.column]] = 0.0);
+    Ok(())
+}
+
+/// Number of rows of the vectors that are computed together.
+///
+/// For each range of rows the matrix product copies its other factor, which takes the longer
+/// compared with the product itself the fewer rows there are. With more rows, the vectors of a
+/// batch don't fit in the cache of a processor core.
+const ROWS_PER_PART: usize = 512;
+
+/// One step of the decomposition of some columns, which gives the vector
+/// `L_k = scale · (R_k − Σ_j earlier_vectors[j] · L_j)` from the residual `R_k` of one of them,
+/// with the sum over the vectors `L_j` of the earlier steps.
+#[derive(Debug)]
+struct Step {
+    /// The index of the pivot among the columns.
+    column: usize,
+    earlier_vectors: Vec<f64>,
+    scale: f64,
+}
+
+/// Decomposes the `residual` between some function pairs, as long as there is a pivot of at least
+/// `smallest_pivot`.
+///
+/// The pivots are chosen by `diagonal`, the residuals of the pairs with themselves. These are
+/// followed separately, because all pairs need them at every step.
+fn factorise(mut residual: Matrix, mut diagonal: Vec<f64>, smallest_pivot: f64) -> Vec<Step> {
+    let n = diagonal.len();
+    let mut open: Vec<usize> = (0..n).collect();
+    let mut vectors: Vec<Vec<f64>> = Vec::new();
+    let mut steps = Vec::new();
+    while let Some(index) = (0..open.len())
+        .max_by(|&x, &y| diagonal[open[x]].total_cmp(&diagonal[open[y]]))
+        .filter(|&index| diagonal[open[index]] >= smallest_pivot)
+    {
+        let pivot = open.swap_remove(index);
+        let scale = 1.0 / diagonal[pivot].sqrt();
+        let vector: Vec<f64> = residual.as_slice()[pivot * n..][..n].iter().map(|x| scale * x).collect();
+        for &column in &open {
+            diagonal[column] -= vector[column] * vector[column];
+            let target = &mut residual.as_mut_slice()[column * n..][..n];
+            target.iter_mut().zip(&vector).for_each(|(t, x)| *t -= vector[column] * x);
+        }
+        steps.push(Step {
+            column: pivot,
+            earlier_vectors: vectors.iter().map(|vector| vector[pivot]).collect(),
+            scale,
+        });
+        vectors.push(vector);
+    }
+    steps
 }
 
 #[cfg(test)]

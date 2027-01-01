@@ -26,6 +26,7 @@ use qc_integral::{
     EriFactors,
     EriTensor,
 };
+use qc_parallel::Threads;
 use qc_shell::ShellKind;
 use qc_symmetry::{
     Symmetry,
@@ -80,7 +81,7 @@ fn bench_eri_blocks(c: &mut Criterion) {
             let threshold = EriTensor::DEFAULT_SCREENING_THRESHOLD;
             group.bench_function(kind, |bencher| {
                 bencher.iter(|| {
-                    EriBlocks::compute(black_box(&adapted), threshold, &budget)
+                    EriBlocks::compute(black_box(&adapted), threshold, &budget, &Threads::serial())
                         .unwrap()
                         .as_slice()
                         .len()
@@ -91,11 +92,11 @@ fn bench_eri_blocks(c: &mut Criterion) {
         if matches!(symmetry, Symmetry::Linear(_)) {
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
             let threshold = EriTensor::DEFAULT_SCREENING_THRESHOLD;
-            let axial = || EriBlocks::compute_axial(black_box(&adapted), threshold, &budget).unwrap();
+            let axial = || EriBlocks::compute_axial(black_box(&adapted), threshold, &budget, &Threads::serial()).unwrap();
             let megabytes = |eri: EriBlocks<'_>| size_of_val(eri.as_slice()) as f64 / 1e6;
             println!(
                 "{name} blocks: {:.3} MB, axial: {:.3} MB",
-                megabytes(EriBlocks::compute(&adapted, threshold, &budget).unwrap()),
+                megabytes(EriBlocks::compute(&adapted, threshold, &budget, &Threads::serial()).unwrap()),
                 megabytes(axial())
             );
             group.bench_function("axial", |bencher| bencher.iter(|| axial().as_slice().len()));
@@ -143,15 +144,21 @@ fn bench_eri_factor_blocks(c: &mut Criterion) {
                 continue;
             }
             let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
-            let cholesky = || EriFactorBlocks::cholesky(black_box(&adapted), THRESHOLD, &budget).unwrap();
-            let fitting = || EriFactorBlocks::density_fitting(black_box(&adapted), &auxiliary, &budget).unwrap();
+            let cholesky =
+                || EriFactorBlocks::cholesky(black_box(&adapted), THRESHOLD, &budget, &Threads::serial()).unwrap();
+            let fitting =
+                || EriFactorBlocks::density_fitting(black_box(&adapted), &auxiliary, &budget, &Threads::serial()).unwrap();
             print(name, &format!("cholesky/{kind}"), cholesky().n_vectors());
             print(name, &format!("fitting/{kind}"), fitting().n_vectors());
             group.bench_function(format!("cholesky/{kind}"), |bencher| bencher.iter(cholesky));
             group.bench_function(format!("fitting/{kind}"), |bencher| bencher.iter(fitting));
             if matches!(symmetry, Symmetry::Linear(_)) {
-                let cholesky = || EriFactorBlocks::cholesky_axial(black_box(&adapted), THRESHOLD, &budget).unwrap();
-                let fitting = || EriFactorBlocks::density_fitting_axial(black_box(&adapted), &auxiliary, &budget).unwrap();
+                let cholesky =
+                    || EriFactorBlocks::cholesky_axial(black_box(&adapted), THRESHOLD, &budget, &Threads::serial()).unwrap();
+                let fitting = || {
+                    EriFactorBlocks::density_fitting_axial(black_box(&adapted), &auxiliary, &budget, &Threads::serial())
+                        .unwrap()
+                };
                 print(name, "cholesky/axial", cholesky().n_vectors());
                 print(name, "fitting/axial", fitting().n_vectors());
                 group.bench_function("cholesky/axial", |bencher| bencher.iter(cholesky));

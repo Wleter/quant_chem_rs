@@ -16,6 +16,7 @@ use qc_integral::{
 };
 use qc_jk::InCoreJk;
 use qc_operator::CorePotentials;
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     Orbitals,
@@ -69,8 +70,8 @@ fn with_integrals<T>(basis: &AoBasis, symmetry: &Symmetry, test: impl FnOnce(&In
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
     test(&Integrals {
         tensor: &EriTensor::compute(basis, 0.0, &budget).unwrap(),
-        blocks: &EriBlocks::compute(&adapted, 0.0, &budget).unwrap(),
-        factors: &EriFactorBlocks::cholesky(&adapted, 1e-14, &budget).unwrap(),
+        blocks: &EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap(),
+        factors: &EriFactorBlocks::cholesky(&adapted, 1e-14, &budget, &Threads::serial()).unwrap(),
     })
 }
 
@@ -370,7 +371,7 @@ fn test_irrep_without_vectors() {
         let budget = MemoryBudget::unlimited();
         let adapted = integrals.blocks.adapted_basis();
         let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), &auxiliary);
-        let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, &budget).unwrap();
+        let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
         assert_eq!(factors.blocks().nth(1).unwrap().vectors.ncols(), 0);
         let [ov, vv] = [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(&factors, pair, &budget).unwrap());
         for (sets, from_both) in [
@@ -588,9 +589,9 @@ fn test_axial_orbitals_vs_real_ones() {
         let budget = MemoryBudget::unlimited();
         let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         assert!(!eri.has_real_functions());
-        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget).unwrap();
+        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget, &Threads::serial()).unwrap();
         let integrals = AxialIntegrals {
             tensor: &tensor,
             blocks: &eri,
@@ -645,7 +646,7 @@ fn with_axial_vectors(test: impl FnOnce(&EriFactorBlocks<'_>, &OrbitalSet)) {
     let orbitals = Orbitals::of(&system, &system.sap_hamiltonian()).unwrap();
     let empty = CorrelatedOrbitals::new(&orbitals, &[], &FrozenCore::none()).unwrap().empty;
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap();
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     test(&factors, &empty.with_equal_pairs());
 }
 
@@ -739,7 +740,7 @@ fn test_memory_of_axial_integrals() {
     let position = |m| empty.irreps.iter().position(|&irrep| irrep == Irrep::axial(m, None)).unwrap();
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+    let eri = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
     let n_pairs = |m| {
         let mut triangles = eri
             .triangles()
@@ -768,7 +769,7 @@ fn test_irreps_of_other_functions_panic() {
     // Real orbitals with integrals over functions with a definite angular momentum.
     with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, _]| {
         let budget = MemoryBudget::unlimited();
-        let eri = EriBlocks::compute_axial(integrals.blocks.adapted_basis(), 0.0, &budget).unwrap();
+        let eri = EriBlocks::compute_axial(integrals.blocks.adapted_basis(), 0.0, &budget, &Threads::serial()).unwrap();
         BlockHalfTransformed::new(&eri, [&o, &o], &budget).unwrap();
     });
 }

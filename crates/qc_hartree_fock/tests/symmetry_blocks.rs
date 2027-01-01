@@ -29,6 +29,7 @@ use qc_jk::{
     JkBuilder,
 };
 use qc_operator::CorePotentials;
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -85,11 +86,11 @@ fn check(method: Method, atoms: &[(&str, [f64; 3])], multiplicity: u32) {
     let (expected_energy, expected) = solve(method, &system, &mut InCoreJk::new(tensor));
 
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-    let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+    let blocks = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
+    let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
     // Vectors whose errors are below the tolerances.
-    let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget).unwrap();
-    let axial_factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-12, &budget).unwrap();
+    let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
+    let axial_factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
     let builders: [&mut dyn JkBuilder; 4] = [
         &mut BlockJk::new(blocks),
         &mut BlockJk::new(axial),

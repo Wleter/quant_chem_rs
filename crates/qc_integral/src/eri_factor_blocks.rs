@@ -1,6 +1,7 @@
 //! Electron-repulsion integrals over symmetry-adapted functions as products of vectors, in blocks.
 
 use qc_matrix::MatrixRef;
+use qc_parallel::Threads;
 use qc_symmetry::{
     Irrep,
     SymmetryAdaptedBasis,
@@ -123,6 +124,8 @@ impl<'a> EriFactorBlocks<'a> {
     /// symmetry of the adapted functions exactly. They differ from those computed without symmetry
     /// or with another one by up to about `threshold`, and so do energies.
     ///
+    /// The `threads` share the work. The vectors are the same for any number of them.
+    ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the vectors don't fit in `budget` or can't be allocated. Their
@@ -139,6 +142,7 @@ impl<'a> EriFactorBlocks<'a> {
     ///     EriBlocks,
     ///     EriFactorBlocks,
     /// };
+    /// use qc_parallel::Threads;
     /// use qc_shell::{
     ///     AoBasis,
     ///     Shell,
@@ -157,7 +161,7 @@ impl<'a> EriFactorBlocks<'a> {
     /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
     /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
     /// let budget = MemoryBudget::unlimited();
-    /// let factors = EriFactorBlocks::cholesky(&adapted, 1e-10, &budget)?;
+    /// let factors = EriFactorBlocks::cholesky(&adapted, 1e-10, &budget, &Threads::serial())?;
     ///
     /// // Three pairs a′a′ and one a″a″ are even, two pairs a″a′ are odd.
     /// let blocks: Vec<_> = factors.blocks().collect();
@@ -165,7 +169,7 @@ impl<'a> EriFactorBlocks<'a> {
     /// // The first even pair is that of the first even function with itself.
     /// let vectors = blocks[0].vectors;
     /// let integral: f64 = (0..vectors.ncols()).map(|p| vectors[(0, p)].powi(2)).sum();
-    /// let exact = EriBlocks::compute(&adapted, 0.0, &budget)?.get(0, 0, 0, 0);
+    /// let exact = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial())?.get(0, 0, 0, 0);
     /// assert!((integral - exact).abs() < 1e-10);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -173,8 +177,9 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
-        Self::cholesky_over(FunctionKind::Real, adapted, threshold, budget)
+        Self::cholesky_over(FunctionKind::Real, adapted, threshold, budget, threads)
     }
 
     /// Computes the vectors by a Cholesky decomposition as [`cholesky`](Self::cholesky), but over
@@ -198,6 +203,7 @@ impl<'a> EriFactorBlocks<'a> {
     /// ```
     /// use qc_basis::test_utils::molecule;
     /// use qc_integral::EriFactorBlocks;
+    /// use qc_parallel::Threads;
     /// use qc_shell::{
     ///     AoBasis,
     ///     Shell,
@@ -214,7 +220,7 @@ impl<'a> EriFactorBlocks<'a> {
     /// let basis = AoBasis::new(vec![p]);
     /// let symmetry = Symmetry::detect(&molecule(&[("He", [0.0; 3])], 0, 1), &basis);
     /// let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    /// let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-10, &MemoryBudget::unlimited())?;
+    /// let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-10, &MemoryBudget::unlimited(), &Threads::serial())?;
     ///
     /// // The products with M = 0 are χ₀χ₀ and χ₋₁χ₁, that with M = 1 is χ₁χ₀, and that with M = 2
     /// // is χ₁χ₁.
@@ -226,8 +232,9 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
-        Self::cholesky_over(FunctionKind::Axial, adapted, threshold, budget)
+        Self::cholesky_over(FunctionKind::Axial, adapted, threshold, budget, threads)
     }
 
     fn cholesky_over(
@@ -235,14 +242,15 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         assert!(
             threshold.is_finite() && threshold > 0.0,
             "the Cholesky threshold must be finite and positive, got {threshold}"
         );
         let pairs = FunctionPairs::new(adapted, kind);
-        let mut shell_pairs = ShellPairs::new(adapted, &pairs, SCREENING_FACTOR * threshold);
-        let vectors = cholesky::decompose(&pairs, &mut shell_pairs, threshold, budget)?;
+        let shell_pairs = ShellPairs::new(adapted, &pairs, SCREENING_FACTOR * threshold, threads);
+        let vectors = cholesky::decompose(&pairs, &shell_pairs, threshold, budget, threads)?;
         Ok(Self { adapted, pairs, vectors })
     }
 
@@ -255,6 +263,9 @@ impl<'a> EriFactorBlocks<'a> {
     /// of `p` and `q`, and there is one vector for each of these functions. Combinations of
     /// auxiliary functions that nearly vanish are left out, as are functions with an irrep that no
     /// product has.
+    ///
+    /// The `threads` share the work, except for the diagonalisation of `(P|Q)` for each irrep. The
+    /// vectors are the same for any number of them.
     ///
     /// # Errors
     ///
@@ -275,6 +286,7 @@ impl<'a> EriFactorBlocks<'a> {
     ///     EriBlocks,
     ///     EriFactorBlocks,
     /// };
+    /// use qc_parallel::Threads;
     /// use qc_shell::{
     ///     AoBasis,
     ///     Shell,
@@ -294,13 +306,13 @@ impl<'a> EriFactorBlocks<'a> {
     /// let symmetry = Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]));
     /// let [basis, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
     /// let budget = MemoryBudget::unlimited();
-    /// let factors = EriFactorBlocks::density_fitting(&basis, &auxiliary, &budget)?;
+    /// let factors = EriFactorBlocks::density_fitting(&basis, &auxiliary, &budget, &Threads::serial())?;
     /// assert_eq!(factors.n_vectors(), 4);
     ///
     /// // The odd functions are the last ones, and s p_z is the first odd pair.
     /// let odd = factors.blocks().nth(1).unwrap().vectors;
     /// assert_eq!(odd.ncols(), 1);
-    /// let exact = EriBlocks::compute(&basis, 0.0, &budget)?.get(3, 0, 3, 0);
+    /// let exact = EriBlocks::compute(&basis, 0.0, &budget, &Threads::serial())?.get(3, 0, 3, 0);
     /// assert!((odd[(0, 0)].powi(2) - exact).abs() < 1e-12);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
@@ -308,8 +320,9 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         auxiliary: &SymmetryAdaptedBasis<'_>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, DensityFittingError> {
-        Self::density_fitting_over(FunctionKind::Real, adapted, auxiliary, budget)
+        Self::density_fitting_over(FunctionKind::Real, adapted, auxiliary, budget, threads)
     }
 
     /// Computes the vectors by density fitting as [`density_fitting`](Self::density_fitting), but
@@ -337,8 +350,9 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         auxiliary: &SymmetryAdaptedBasis<'_>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, DensityFittingError> {
-        Self::density_fitting_over(FunctionKind::Axial, adapted, auxiliary, budget)
+        Self::density_fitting_over(FunctionKind::Axial, adapted, auxiliary, budget, threads)
     }
 
     fn density_fitting_over(
@@ -346,6 +360,7 @@ impl<'a> EriFactorBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         auxiliary: &SymmetryAdaptedBasis<'_>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, DensityFittingError> {
         assert_eq!(
             adapted.symmetry(),
@@ -354,8 +369,8 @@ impl<'a> EriFactorBlocks<'a> {
         );
         let primitive_threshold = PRIMITIVE_THRESHOLD_FACTOR * EriTensor::DEFAULT_SCREENING_THRESHOLD;
         let pairs = FunctionPairs::new(adapted, kind);
-        let shell_pairs = ShellPairs::new(adapted, &pairs, primitive_threshold);
-        let vectors = density_fitting::fit(kind, adapted, &pairs, &shell_pairs, auxiliary, budget)?;
+        let shell_pairs = ShellPairs::new(adapted, &pairs, primitive_threshold, threads);
+        let vectors = density_fitting::fit(kind, adapted, &pairs, &shell_pairs, auxiliary, budget, threads)?;
         Ok(Self { adapted, pairs, vectors })
     }
 
@@ -423,10 +438,9 @@ struct ShellPairs {
 
 impl ShellPairs {
     /// Prepares the pairs without negligible primitives, see [`ScreenedPairs::from_groups`].
-    fn new(adapted: &SymmetryAdaptedBasis<'_>, pairs: &FunctionPairs, primitive_threshold: f64) -> Self {
-        let screened = ScreenedPairs::from_groups(&adapted_groups(adapted), primitive_threshold);
-        let shell_pairs = screened.pairs().iter();
-        let maps: Vec<PairMap> = shell_pairs.map(|pair| PairMap::new(pair, adapted, pairs)).collect();
+    fn new(adapted: &SymmetryAdaptedBasis<'_>, pairs: &FunctionPairs, primitive_threshold: f64, threads: &Threads) -> Self {
+        let screened = ScreenedPairs::from_groups(&adapted_groups(adapted), primitive_threshold, threads);
+        let maps = threads.map(screened.pairs(), |pair| PairMap::new(pair, adapted, pairs));
         let sets = PairSet::split(screened.pairs(), &maps, adapted, pairs);
         Self { screened, maps, sets }
     }
@@ -434,6 +448,8 @@ impl ShellPairs {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_basis::BasisSet;
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
@@ -487,7 +503,7 @@ mod tests {
     }
 
     fn cholesky<'a>(adapted: &'a SymmetryAdaptedBasis<'a>, threshold: f64) -> EriFactorBlocks<'a> {
-        EriFactorBlocks::cholesky(adapted, threshold, &MemoryBudget::unlimited()).unwrap()
+        EriFactorBlocks::cholesky(adapted, threshold, &MemoryBudget::unlimited(), &Threads::serial()).unwrap()
     }
 
     fn integrals(vectors: MatrixRef<'_>) -> Matrix {
@@ -513,13 +529,13 @@ mod tests {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let budget = MemoryBudget::unlimited();
         let exact = match kind {
-            FunctionKind::Real => EriBlocks::compute(&adapted, 0.0, &budget),
-            FunctionKind::Axial => EriBlocks::compute_axial(&adapted, 0.0, &budget),
+            FunctionKind::Real => EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()),
+            FunctionKind::Axial => EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()),
         };
         let exact = exact.unwrap();
         let mut n_vectors = Vec::new();
         for &threshold in thresholds {
-            let factors = EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget, &Threads::serial()).unwrap();
             assert_eq!(factors.has_real_functions(), exact.has_real_functions());
             assert_eq!(factors.irreps(), exact.irreps());
             assert_eq!(factors.irreps().len(), n_irreps, "{name}");
@@ -601,6 +617,45 @@ mod tests {
     }
 
     #[test]
+    fn test_cholesky_of_many_pairs() {
+        // 561 pairs, whose vectors are computed in two parts.
+        let basis = ao_basis(&molecule(&HNO_TILTED, 0, 1), CC_PVDZ_HCNO, ShellKind::Spherical);
+        check_cholesky("one irrep", &basis, &Symmetry::None, [1, 1], &[1e-3, 1e-6, 1e-9]);
+    }
+
+    #[test]
+    fn test_same_for_any_number_of_threads() {
+        let budget = MemoryBudget::unlimited();
+        for (atoms, has_symmetry) in [(&CO2[..], true), (&HNO_TILTED, true), (&HNO_TILTED, false)] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+            let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
+            let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
+            let symmetry = if has_symmetry {
+                Symmetry::detect(&molecule, &basis)
+            } else {
+                Symmetry::None
+            };
+            let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
+            for kind in KINDS {
+                let [one, four] = [1, 4].map(|n| {
+                    let threads = Threads::new(NonZeroUsize::new(n).unwrap()).unwrap();
+                    let fitted = EriFactorBlocks::density_fitting_over(kind, &adapted, &auxiliary, &budget, &threads);
+                    let cholesky = EriFactorBlocks::cholesky_over(kind, &adapted, 1e-6, &budget, &threads);
+                    [cholesky.unwrap(), fitted.unwrap()]
+                });
+                for (one, four) in one.iter().zip(&four) {
+                    let mut blocks = one.blocks().zip(four.blocks());
+                    assert!(
+                        blocks.all(|(x, y)| x.as_slice() == y.as_slice()),
+                        "{atoms:?}, {has_symmetry}, {kind:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn test_symmetry_hardly_changes_the_number_of_cholesky_vectors() {
         for atoms in [&N2[..], &CO_TILTED, &H2O] {
             let basis = ao_basis(&molecule(atoms, 0, 1), CC_PVDZ_HCNO, ShellKind::Spherical);
@@ -609,7 +664,8 @@ mod tests {
                 let budget = MemoryBudget::unlimited();
                 let plain = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
                 for kind in KINDS {
-                    let factors = EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget).unwrap();
+                    let factors =
+                        EriFactorBlocks::cholesky_over(kind, &adapted, threshold, &budget, &Threads::serial()).unwrap();
                     let n_vectors = factors.n_vectors();
                     assert!(
                         20 * n_vectors.abs_diff(plain.n_vectors()) <= plain.n_vectors(),
@@ -662,7 +718,8 @@ mod tests {
         let [adapted, auxiliary] = [basis, auxiliary].map(|basis| SymmetryAdaptedBasis::new(symmetry, basis));
         for (kind, n_irreps) in KINDS.into_iter().zip(n_irreps) {
             let name = format!("{name}, {kind:?}");
-            let factors = EriFactorBlocks::density_fitting_over(kind, &adapted, &auxiliary, &budget).unwrap();
+            let factors =
+                EriFactorBlocks::density_fitting_over(kind, &adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
             assert_eq!(factors.irreps().len(), n_irreps, "{name}");
             assert_eq!(factors.n_vectors(), plain.n_vectors(), "{name}");
 
@@ -722,7 +779,8 @@ mod tests {
         let auxiliary = AoBasis::new(vec![s(1.6), shell([0.0; 3], 1, &[1.0], &[1.0])]);
         let symmetry = Symmetry::Planar(qc_symmetry::PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]));
         let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
-        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited()).unwrap();
+        let factors =
+            EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         assert_eq!((factors.blocks().count(), factors.n_vectors()), (1, 3));
         // (00|00) = 2 √(α/π), exact because the auxiliary s function is the product.
         let expected = 2.0 * (0.8 / std::f64::consts::PI).sqrt();
@@ -741,9 +799,9 @@ mod tests {
         for is_fitted in [false, true] {
             let compute = |budget: &MemoryBudget| {
                 if is_fitted {
-                    EriFactorBlocks::density_fitting(&adapted, &auxiliary, budget)
+                    EriFactorBlocks::density_fitting(&adapted, &auxiliary, budget, &Threads::serial())
                 } else {
-                    Ok(EriFactorBlocks::cholesky(&adapted, 1e-6, budget)?)
+                    Ok(EriFactorBlocks::cholesky(&adapted, 1e-6, budget, &Threads::serial())?)
                 }
             };
             let budget = MemoryBudget::unlimited();
@@ -778,7 +836,7 @@ mod tests {
         let factors = cholesky(&empty, 1e-6);
         assert_eq!((factors.blocks().count(), factors.n_vectors()), (0, 0));
         for (basis, auxiliary, n_blocks) in [(&empty, &some, 0), (&some, &empty, 1)] {
-            let factors = EriFactorBlocks::density_fitting(basis, auxiliary, &budget).unwrap();
+            let factors = EriFactorBlocks::density_fitting(basis, auxiliary, &budget, &Threads::serial()).unwrap();
             assert_eq!((factors.blocks().count(), factors.n_vectors()), (n_blocks, 0));
         }
     }
@@ -792,7 +850,7 @@ mod tests {
             let plane = qc_symmetry::PlanarSymmetry::new([0.0; 3], normal);
             SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis)
         });
-        let _ = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited());
+        let _ = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &MemoryBudget::unlimited(), &Threads::serial());
     }
 
     #[test]

@@ -25,6 +25,7 @@ use qc_jk::{
 };
 use qc_molecule::Molecule;
 use qc_operator::CorePotentials;
+use qc_parallel::Threads;
 use qc_properties::dipole_moment;
 use qc_scf::{
     Convergence,
@@ -117,14 +118,16 @@ fn with_system<T>(
     let budget = MemoryBudget::unlimited();
     match integrals {
         Integrals::Exact => {
-            let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap());
+            let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
             if symmetry.has_axial_orbitals() {
                 jk = jk.for_axial_densities();
             }
             test(&system, &mut jk)
         }
         Integrals::Cholesky(threshold) => {
-            let mut jk = FactorizedBlockJk::new(EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget).unwrap());
+            let mut jk = FactorizedBlockJk::new(
+                EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap(),
+            );
             if symmetry.has_axial_orbitals() {
                 jk = jk.for_axial_densities();
             }
@@ -342,6 +345,6 @@ fn test_wrong_form_panics() {
     let symmetry = axial(&molecule, &basis);
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+    let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     let _ = uhf(&system, &mut BlockJk::new(eri), &UhfSettings::new(CONVERGENCE));
 }

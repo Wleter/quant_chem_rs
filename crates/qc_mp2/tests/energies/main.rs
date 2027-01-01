@@ -50,6 +50,7 @@ use qc_orbital_integrals::{
     FrozenCore,
     FrozenCoreError,
 };
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -390,7 +391,7 @@ fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
     let plane = Symmetry::Planar(PlanarSymmetry::new([0.0; 3], [1.0, 0.0, 0.0]));
     let system = ScfSystem::new(&hydroxyl, &basis, &CorePotentials::default(), &plane, 1e-8).unwrap();
     let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&plane, basis));
-    let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+    let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
     let mut jk = FactorizedBlockJk::new(factors);
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
     assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
@@ -479,7 +480,7 @@ fn test_blocks_vs_plain_integrals() {
         let (system, mut plain) = setup(&molecule, &basis, &symmetry);
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         let budget = MemoryBudget::unlimited();
-        let mut blocks = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget).unwrap());
+        let mut blocks = BlockJk::new(EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap());
         assert_eq!(blocks.eri().irreps().len(), n_irreps, "{name}");
 
         // The energies with fitted integrals don't depend on the symmetry either.
@@ -490,7 +491,7 @@ fn test_blocks_vs_plain_integrals() {
             .unwrap();
         let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap();
         let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
-        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+        let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
 
         // From the same orbitals, so that only the integrals differ.
         let unrestricted = uhf(&system, &mut blocks, &UhfSettings::new(TIGHT)).unwrap();
@@ -558,14 +559,14 @@ fn test_orbitals_with_angular_momentum_vs_plain_integrals() {
         let (system, mut plain) = setup(&molecule, &basis, &symmetry);
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         let unlimited = MemoryBudget::unlimited();
-        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited).unwrap());
+        let mut axial = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited, &Threads::serial()).unwrap());
         assert!(!axial.eri().has_real_functions(), "{name}");
         // The energies with fitted integrals don't depend on the symmetry either.
         let auxiliary = BasisSet::from_bse_json(CC_PVDZ_HCNO).unwrap().autoaux();
         let auxiliary = auxiliary.ao_basis(&molecule).unwrap();
         let plain_factors = EriFactors::density_fitting(&basis, &auxiliary, &unlimited).unwrap();
         let auxiliary = SymmetryAdaptedBasis::new(&symmetry, &auxiliary);
-        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &unlimited).unwrap();
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &unlimited, &Threads::serial()).unwrap();
         assert!(!factors.has_real_functions(), "{name}");
 
         // From the same orbitals, so that only the integrals differ.
@@ -630,7 +631,7 @@ fn test_vectors_in_blocks_vs_exact_integrals() {
             for (threshold, (compute, factor)) in
                 thresholds.flat_map(|threshold| kinds.clone().map(move |kind| (threshold, kind)))
             {
-                let mut jk = FactorizedBlockJk::new(compute(&adapted, threshold, &budget).unwrap());
+                let mut jk = FactorizedBlockJk::new(compute(&adapted, threshold, &budget, &Threads::serial()).unwrap());
                 let correlation = if molecule.multiplicity() == 1 {
                     let solution = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
                     rhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
@@ -660,14 +661,14 @@ fn test_blocks_in_parts() {
     let symmetry = Symmetry::detect(&water, &basis);
     let system = ScfSystem::new(&water, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+    let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     let mut jk = BlockJk::new(eri);
     let restricted = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
     let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
     let none = FrozenCore::none();
 
     // Vectors need the integrals and the transformed vectors of one irrep, or of some vectors.
-    let factors = EriFactorBlocks::cholesky(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap();
+    let factors = EriFactorBlocks::cholesky(&adapted, 1e-8, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     let solve = |bytes: usize| {
         let budget = MemoryBudget::new(bytes);
         let energy = rhf_mp2(&restricted, &none, &factors, &budget);

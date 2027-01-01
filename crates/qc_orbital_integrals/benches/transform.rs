@@ -31,6 +31,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
     transform,
 };
+use qc_parallel::Threads;
 use qc_scf::{
     Orbitals,
     ScfSystem,
@@ -154,9 +155,9 @@ fn bench_blocks(c: &mut Criterion) {
             }
             let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
             let eri = if kind == "axial" {
-                EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()
+                EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap()
             } else {
-                EriBlocks::compute(&adapted, 0.0, &budget).unwrap()
+                EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap()
             };
             let [occupied, empty, all] = sets.map(|set| BlockSource::from(&eri).arranged(&set));
             for (integrals, bra, ket) in [

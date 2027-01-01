@@ -472,6 +472,7 @@ mod tests {
         molecule,
     };
     use qc_integral::EriBlocks;
+    use qc_parallel::Threads;
     use qc_shell::ShellKind;
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
@@ -488,7 +489,7 @@ mod tests {
         let molecule = molecule(&N2, 0, 1);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         check(&AxialFunctions::new(&adapted, eri.irreps()));
     }
 

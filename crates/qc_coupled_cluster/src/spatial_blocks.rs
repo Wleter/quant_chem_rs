@@ -608,6 +608,7 @@ pub(crate) mod tests {
         CorrelatedOrbitals,
         OrbitalForm,
     };
+    use qc_parallel::Threads;
     use qc_shell::{
         AoBasis,
         Shell,
@@ -661,9 +662,9 @@ pub(crate) mod tests {
             let basis = AoBasis::new(shells.collect());
             let symmetry = Symmetry::detect(&molecule, &basis);
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+            let blocks = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
             let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
-            let factors = EriFactorBlocks::cholesky(&adapted, 1e-14, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky(&adapted, 1e-14, &budget, &Threads::serial()).unwrap();
             for counts in all_counts {
                 assert_eq!(blocks.irreps().len(), counts.len(), "{name}");
                 let orbitals = |select: fn(&(usize, usize)) -> usize, seed: f64| {
@@ -736,9 +737,9 @@ pub(crate) mod tests {
             let basis = AoBasis::new(shells.collect());
             let symmetry = Symmetry::detect(&molecule, &basis);
             let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-            let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+            let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
             assert!(!axial.has_real_functions(), "{name}");
-            let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget).unwrap();
+            let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-14, &budget, &Threads::serial()).unwrap();
             let tensor = EriTensor::compute(&basis, 0.0, &budget).unwrap();
             // The irreps of m ≥ 0 with the first functions of the blocks for cos(mφ) and sin(mφ).
             let mut functions: BTreeMap<Irrep, (usize, Vec<(Irrep, usize)>)> = BTreeMap::new();

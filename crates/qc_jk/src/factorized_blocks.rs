@@ -102,6 +102,7 @@ const BATCH_ELEMENTS: usize = 80 << 10;
 ///     JkRequest,
 /// };
 /// use qc_matrix::Matrix;
+/// use qc_parallel::Threads;
 /// use qc_shell::{
 ///     AoBasis,
 ///     Shell,
@@ -119,7 +120,12 @@ const BATCH_ELEMENTS: usize = 80 << 10;
 /// let basis = AoBasis::new(vec![p]);
 /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
 /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
-/// let factors = EriFactorBlocks::cholesky(&adapted, 1e-12, &MemoryBudget::unlimited())?;
+/// let factors = EriFactorBlocks::cholesky(
+///     &adapted,
+///     1e-12,
+///     &MemoryBudget::unlimited(),
+///     &Threads::serial(),
+/// )?;
 ///
 /// // Two electrons in z repel each other, and exchange cancels the half of it between equal spins.
 /// let density = Matrix::from_fn(3, 3, |i, j| if (i, j) == (2, 2) { 2.0 } else { 0.0 });
@@ -679,7 +685,8 @@ mod tests {
     /// As [`with_builder`], for vectors over functions with a definite angular momentum.
     fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut FactorizedBlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        let factors =
+            EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let mut builder = FactorizedBlockJk::new(factors);
         check(&mut builder);
         check(&mut in_small_parts(builder, 3));
@@ -689,7 +696,7 @@ mod tests {
     /// integrals nearly to rounding errors, and again with it [`in_small_parts`].
     fn with_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut FactorizedBlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let mut builder = FactorizedBlockJk::new(factors);
         check(&mut builder);
         check(&mut in_small_parts(builder, 3));
@@ -843,7 +850,7 @@ mod tests {
             let mut plain = FactorizedJk::new(EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap());
             for symmetry in [Symmetry::detect(&water, &basis), Symmetry::None] {
                 let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
-                let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap();
+                let factors = EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
                 let name = format!("{kind:?}, {symmetry:?}");
                 let densities = all_densities(&factors);
                 check(&name, &mut FactorizedBlockJk::new(factors), &mut plain, &densities);
@@ -857,8 +864,9 @@ mod tests {
         let mut plain = FactorizedJk::new(EriFactors::density_fitting(&basis, &auxiliary, &budget).unwrap());
         let symmetry = Symmetry::detect(&oxygen, &basis);
         let [adapted, auxiliary] = [&basis, &auxiliary].map(|basis| SymmetryAdaptedBasis::new(&symmetry, basis));
-        let densities = all_densities(&EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget).unwrap());
-        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget).unwrap();
+        let densities =
+            all_densities(&EriFactorBlocks::density_fitting(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap());
+        let factors = EriFactorBlocks::density_fitting_axial(&adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
         assert!(!factors.has_real_functions());
         check("O2, axial", &mut FactorizedBlockJk::new(factors), &mut plain, &densities);
     }
@@ -873,7 +881,8 @@ mod tests {
             let molecule = molecule(atoms, 0, 1);
             let basis = ao_basis(&molecule, basis_set, kind);
             let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-            let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+            let factors =
+                EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
             let irreps = factors.irreps().to_vec();
             let mut builder = FactorizedBlockJk::new(factors).for_axial_densities();
             check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-12);
@@ -889,7 +898,7 @@ mod tests {
             let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
             let run = |n_threads| {
                 let builder = FactorizedBlockJk::new(
-                    EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap(),
+                    EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited(), &Threads::serial()).unwrap(),
                 );
                 let densities = densities(builder.factors().adapted_basis(), builder.factors().irreps());
                 let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
@@ -909,7 +918,7 @@ mod tests {
         let molecule = molecule(&O2, 0, 1);
         let basis = ao_basis(&molecule, STO_3G, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
-        let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
+        let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
         let _ = FactorizedBlockJk::new(factors).for_axial_densities();
     }
 

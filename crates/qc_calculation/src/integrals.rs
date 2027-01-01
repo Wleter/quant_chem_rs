@@ -314,7 +314,7 @@ impl Integrals<AoBasis> {
         let mut warning = None;
         let (integrals, summary) = match self {
             &Self::Exact { schwarz_threshold } => {
-                let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?;
+                let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget, threads)?;
                 let summary = exact(eri.as_slice());
                 let mut jk = BlockJk::new(eri).with_threads(threads);
                 if has_axial_orbitals {
@@ -323,13 +323,13 @@ impl Integrals<AoBasis> {
                 (ComputedIntegrals::Exact(Box::new(jk)), summary)
             }
             &Self::Cholesky { threshold } => {
-                let factors = EriFactorBlocks::cholesky_axial(adapted, threshold, budget)?;
+                let factors = EriFactorBlocks::cholesky_axial(adapted, threshold, budget, threads)?;
                 factorized(IntegralStorage::Cholesky, factors, None)
             }
             Self::DensityFitting { auxiliary } => {
                 let n_auxiliary = auxiliary.n_functions();
                 let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), auxiliary);
-                let factors = EriFactorBlocks::density_fitting_axial(adapted, &auxiliary, budget)?;
+                let factors = EriFactorBlocks::density_fitting_axial(adapted, &auxiliary, budget, threads)?;
                 // Those with the irrep of no product of two functions are left out too, which
                 // changes nothing. Vectors stand for their irrep and its inverse.
                 let has_products = |block: &&Block| {

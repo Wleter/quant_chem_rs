@@ -1,5 +1,9 @@
 //! The electron-repulsion integrals over symmetry-adapted functions, in blocks.
 
+use qc_parallel::{
+    SharedSums,
+    Threads,
+};
 use qc_shell::function_offsets;
 use qc_symmetry::{
     Irrep,
@@ -23,6 +27,7 @@ use crate::symmetry_pairs::{
     PairBlock,
     PairImages,
     PairMap,
+    PairSet,
     adapted_groups,
 };
 
@@ -120,6 +125,8 @@ impl<'a> EriBlocks<'a> {
     /// of the quartets. The other symmetry operations map every shell onto itself, so they save
     /// none.
     ///
+    /// The `threads` share the shell quartets. The result is the same for any number of them.
+    ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the elements don't fit in `budget` or can't be allocated.
@@ -135,6 +142,7 @@ impl<'a> EriBlocks<'a> {
     ///     EriBlocks,
     ///     EriTensor,
     /// };
+    /// use qc_parallel::Threads;
     /// use qc_shell::{
     ///     AoBasis,
     ///     Shell,
@@ -153,7 +161,7 @@ impl<'a> EriBlocks<'a> {
     /// let plane = PlanarSymmetry::new([0.0; 3], [0.0, 0.0, 1.0]);
     /// let adapted = SymmetryAdaptedBasis::new(&Symmetry::Planar(plane), &basis);
     /// let budget = MemoryBudget::unlimited();
-    /// let eri = EriBlocks::compute(&adapted, 0.0, &budget)?;
+    /// let eri = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial())?;
     ///
     /// // Three pairs a′a′ and one a″a″ are even, two pairs are odd: 4 · 5 / 2 + 2 · 3 / 2 elements.
     /// assert_eq!(eri.as_slice().len(), 13);
@@ -166,15 +174,16 @@ impl<'a> EriBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         screening_threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
-        Self::compute_over(FunctionKind::Real, adapted, screening_threshold, budget)
+        Self::compute_over(FunctionKind::Real, adapted, screening_threshold, budget, threads)
     }
 
     /// Computes the integrals over [functions with a definite angular
     /// momentum](#functions-with-a-definite-angular-momentum) about the axis of a linear molecule.
     ///
-    /// Without a linear symmetry, the result is that of [`compute`](Self::compute). The threshold
-    /// and the memory are also as described there.
+    /// Without a linear symmetry, the result is that of [`compute`](Self::compute). The threshold,
+    /// the memory and the threads are also as described there.
     ///
     /// # Method
     ///
@@ -196,6 +205,7 @@ impl<'a> EriBlocks<'a> {
     /// ```
     /// use qc_basis::test_utils::molecule;
     /// use qc_integral::EriBlocks;
+    /// use qc_parallel::Threads;
     /// use qc_shell::{
     ///     AoBasis,
     ///     Shell,
@@ -214,8 +224,8 @@ impl<'a> EriBlocks<'a> {
     /// let symmetry = Symmetry::detect(&molecule(&[("He", [0.0; 3])], 0, 1), &basis);
     /// let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
     /// let budget = MemoryBudget::unlimited();
-    /// let real = EriBlocks::compute(&adapted, 0.0, &budget)?;
-    /// let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget)?;
+    /// let real = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial())?;
+    /// let axial = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial())?;
     ///
     /// // χ₁ χ₋₁ = (x² + y²)/2
     /// let expected = (real.get(1, 1, 1, 1) + real.get(1, 1, 2, 2)) / 2.0;
@@ -228,8 +238,9 @@ impl<'a> EriBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         screening_threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
-        Self::compute_over(FunctionKind::Axial, adapted, screening_threshold, budget)
+        Self::compute_over(FunctionKind::Axial, adapted, screening_threshold, budget, threads)
     }
 
     fn compute_over(
@@ -237,6 +248,7 @@ impl<'a> EriBlocks<'a> {
         adapted: &'a SymmetryAdaptedBasis<'a>,
         screening_threshold: f64,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         assert!(
             screening_threshold.is_finite() && screening_threshold >= 0.0,
@@ -247,22 +259,29 @@ impl<'a> EriBlocks<'a> {
         let len = pairs.n_pairs.iter().map(|&n| triangle_len(n)).sum();
         let (mut values, reservation) = budget.filled_vec(len, 0.0, "electron-repulsion tensor")?;
 
-        let mut screened =
-            ScreenedPairs::from_groups(&adapted_groups(adapted), PRIMITIVE_THRESHOLD_FACTOR * screening_threshold);
-        let maps: Vec<PairMap> = screened
-            .pairs()
-            .iter()
-            .map(|pair| PairMap::new(pair, adapted, &pairs))
-            .collect();
+        let primitive_threshold = PRIMITIVE_THRESHOLD_FACTOR * screening_threshold;
+        let screened = ScreenedPairs::from_groups(&adapted_groups(adapted), primitive_threshold, threads);
+        let maps = threads.map(screened.pairs(), |pair| PairMap::new(pair, adapted, &pairs));
         let images = PairImages::new(screened.pairs(), adapted);
-        screened.for_each_quartet(
-            screening_threshold,
-            |quartet| images.quartet_count(quartet) > 0,
-            |[bra, ket], block| {
-                let count = images.quartet_count([bra, ket]) as f64;
-                add_block(&mut values, &starts, block, [&maps[bra], &maps[ket]], bra == ket, count);
-            },
-        );
+        let sets = PairSet::split(screened.pairs(), &maps, adapted, &pairs);
+        // The pairs of functions of a set are in no other one, so the integrals between two sets
+        // are elements that no other two sets contribute to. An item of the work is a set with
+        // itself and all earlier ones. The last items take the longest, so they come first.
+        let sums = SharedSums::new(&mut values);
+        threads.map_with(&mut screened.kernels(threads), (0..sets.len()).rev(), |kernel, index| {
+            let (set, earlier) = sets[..=index].split_last().expect("the set itself is one of them");
+            let mut add = |quartet| {
+                let count = images.quartet_count(quartet);
+                if count > 0 && !screened.is_negligible(quartet, screening_threshold) {
+                    let ([bra, ket], block) = screened.integrals(kernel, quartet);
+                    add_block(sums, &starts, block, [&maps[bra], &maps[ket]], bra == ket, count as f64);
+                }
+            };
+            for (n, &first) in set.members.iter().enumerate() {
+                let others = earlier.iter().flat_map(|other| &other.members);
+                others.chain(&set.members[..=n]).for_each(|&second| add([first, second]));
+            }
+        });
         Ok(Self {
             adapted,
             pairs,
@@ -359,9 +378,8 @@ pub struct EriTriangle<'a> {
 /// `block` has a row for each product of functions of the first pair and a column for each one of
 /// the second. It also stands for the integrals with the two pairs exchanged, unless they are the
 /// `same_pair`: then these are in the block, and each element is only counted in its own order.
-fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&PairMap; 2], same_pair: bool, count: f64) {
+fn add_block(sums: SharedSums<'_>, starts: &[usize], block: &[f64], [bra, ket]: [&PairMap; 2], same_pair: bool, count: f64) {
     for ((bra_entries, ket_entries), &start) in bra.entries.iter().zip(&ket.entries).zip(starts) {
-        let values = &mut values[start..];
         for bra_entry in bra_entries {
             let row = &block[bra_entry.source * ket.n_functions..][..ket.n_functions];
             let bra_factor = count * bra_entry.factor;
@@ -370,10 +388,11 @@ fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&
                 let (pq, rs) = (bra_entry.target, ket_entry.target);
                 if same_pair {
                     if pq >= rs {
-                        values[symmetric_index(pq, rs)] += value;
+                        sums.add(start + symmetric_index(pq, rs), value);
                     }
                 } else {
-                    values[symmetric_index(pq, rs)] += if pq == rs { 2.0 * value } else { value };
+                    let value = if pq == rs { 2.0 * value } else { value };
+                    sums.add(start + symmetric_index(pq, rs), value);
                 }
             }
         }
@@ -382,6 +401,8 @@ fn add_block(values: &mut [f64], starts: &[usize], block: &[f64], [bra, ket]: [&
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         STO_3G,
@@ -537,12 +558,12 @@ pub(crate) mod tests {
         let budget = MemoryBudget::unlimited();
         let reference = transformed(&EriTensor::compute(basis, 0.0, &budget).unwrap(), adapted.transform());
 
-        let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+        let blocks = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         assert_eq!(blocks.irreps().len(), n_irreps[0]);
         assert!(blocks.has_real_functions());
         check_elements(name, &blocks, &irreps(&adapted, FunctionKind::Real), &reference);
 
-        let blocks = EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap();
+        let blocks = EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         assert_eq!(blocks.irreps().len(), n_irreps[1]);
         assert_eq!(blocks.has_real_functions(), !matches!(symmetry, Symmetry::Linear(_)));
         let [re, im] = axial_integrals(&reference, &axial_transform(&adapted));
@@ -598,7 +619,7 @@ pub(crate) mod tests {
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
         let budget = MemoryBudget::unlimited();
         for threshold in [0.0, EriTensor::DEFAULT_SCREENING_THRESHOLD] {
-            let blocks = EriBlocks::compute(&adapted, threshold, &budget).unwrap();
+            let blocks = EriBlocks::compute(&adapted, threshold, &budget, &Threads::serial()).unwrap();
             let tensor = EriTensor::compute(&basis, threshold, &budget).unwrap();
             assert_eq!(blocks.as_slice().len(), tensor.as_slice().len());
             assert_approx_eq!(abs iter => blocks.as_slice(), tensor.as_slice(), 1e-15);
@@ -612,7 +633,8 @@ pub(crate) mod tests {
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
         for kind in KINDS {
-            let blocks = EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let blocks =
+                EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
             let conjugates = conjugates(&adapted, kind);
             let mut functions: Vec<(Irrep, usize)> = irreps(&adapted, kind).into_iter().zip(0..).collect();
             functions.sort();
@@ -666,7 +688,8 @@ pub(crate) mod tests {
         ] {
             let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
             let conjugates = conjugates(&adapted, kind);
-            let blocks = EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+            let blocks =
+                EriBlocks::compute_over(kind, &adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
             let irreps = blocks.irreps();
             assert!(irreps.is_sorted_by_key(|(irrep, _)| *irrep));
             let mut stored = blocks.as_slice().iter();
@@ -703,8 +726,9 @@ pub(crate) mod tests {
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
         for kind in KINDS {
-            let compute =
-                |threshold| EriBlocks::compute_over(kind, &adapted, threshold, &MemoryBudget::unlimited()).unwrap();
+            let compute = |threshold| {
+                EriBlocks::compute_over(kind, &adapted, threshold, &MemoryBudget::unlimited(), &Threads::serial()).unwrap()
+            };
             let full = compute(0.0);
             for threshold in [1e-12, 1e-6, 1e-3] {
                 let screened = compute(threshold);
@@ -719,6 +743,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn test_same_for_any_number_of_threads() {
+        // With an inversion centre, several quartets contribute to the same element.
+        for atoms in [&CO2[..], &HNO_TILTED] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            for kind in KINDS {
+                let [one, four] = [1, 4].map(|n| {
+                    let threads = Threads::new(NonZeroUsize::new(n).unwrap()).unwrap();
+                    EriBlocks::compute_over(kind, &adapted, 1e-12, &MemoryBudget::unlimited(), &threads).unwrap()
+                });
+                assert!(one.as_slice() == four.as_slice(), "{atoms:?}, {kind:?}");
+            }
+        }
+    }
+
+    #[test]
     fn test_memory_is_reserved_and_released() {
         // H2O STO-3G has 6 even functions and 1 odd one: 22 even and 6 odd pairs.
         let molecule = molecule(&H2O, 0, 1);
@@ -726,12 +767,12 @@ pub(crate) mod tests {
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
         let bytes = (22 * 23 / 2 + 6 * 7 / 2) * size_of::<f64>();
         let budget = MemoryBudget::new(bytes);
-        let blocks = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
+        let blocks = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
         assert!(std::ptr::eq(blocks.adapted_basis(), &adapted));
         assert_eq!(budget.used(), bytes);
         drop(blocks);
         assert_eq!(budget.used(), 0);
-        let error = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::new(bytes - 1)).unwrap_err();
+        let error = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::new(bytes - 1), &Threads::serial()).unwrap_err();
         assert!(matches!(error, MemoryError::ExceedsBudget { .. }), "{error:?}");
     }
 }

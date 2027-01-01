@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use qc_parallel::Threads;
 use qc_shell::{
     AoBasis,
     function_offsets,
@@ -47,17 +48,18 @@ impl ScreenedPair {
 }
 
 /// Every pair of shell groups of a basis, in the order of the pair index `a(a + 1)/2 + b`, and
-/// the kernel for the integrals between them.
+/// a kernel for the integrals between them.
 #[derive(Debug)]
 pub(crate) struct ScreenedPairs {
+    /// Only cloned, see [`kernels`](Self::kernels).
     kernel: EriKernel,
     pairs: Vec<ScreenedPair>,
 }
 
 impl ScreenedPairs {
-    /// Prepares the pairs of `basis`, see [`from_groups`](Self::from_groups).
+    /// Prepares the pairs of `basis` on the calling thread, see [`from_groups`](Self::from_groups).
     pub(crate) fn new(basis: &AoBasis, primitive_threshold: f64) -> Self {
-        Self::from_groups(&ShellGroup::split(basis.shells()), primitive_threshold)
+        Self::from_groups(&ShellGroup::split(basis.shells()), primitive_threshold, &Threads::serial())
     }
 
     /// Prepares the pairs of `groups`, whose functions are numbered one group after the other.
@@ -66,24 +68,28 @@ impl ScreenedPairs {
     /// Schwarz bounds staying below `primitive_threshold`. An integral between two pairs with the
     /// bounds `Q` and `Q'` changes by less than `primitive_threshold · (Q + Q')`, up to a
     /// negligible second-order term. A threshold of 0 keeps all primitives.
-    pub(crate) fn from_groups(groups: &[ShellGroup], primitive_threshold: f64) -> Self {
+    pub(crate) fn from_groups(groups: &[ShellGroup], primitive_threshold: f64, threads: &Threads) -> Self {
         let offsets = function_offsets(groups.iter().map(ShellGroup::n_functions));
         let functions = |g: usize| offsets[g]..offsets[g] + groups[g].n_functions();
 
         let max_l = groups.iter().map(ShellGroup::l).max().unwrap_or(0);
-        let mut kernel = EriKernel::new(2 * max_l);
-        let pairs = (0..groups.len())
-            .flat_map(|a| (0..=a).map(move |b| [a, b]))
-            .map(|[a, b]| {
-                let pair = ShellPair::new(&groups[a], &groups[b]);
-                ScreenedPair {
-                    bound: schwarz_bound(&mut kernel, &pair),
-                    pair: drop_negligible_primitives(&mut kernel, pair, primitive_threshold),
-                    functions: [functions(a), functions(b)],
-                }
-            })
-            .collect();
+        let kernel = EriKernel::new(2 * max_l);
+        let indices: Vec<[usize; 2]> = (0..groups.len()).flat_map(|a| (0..=a).map(move |b| [a, b])).collect();
+        let mut kernels = vec![kernel.clone(); threads.n_threads()];
+        let pairs = threads.map_with(&mut kernels, indices, |kernel, [a, b]| {
+            let pair = ShellPair::new(&groups[a], &groups[b]);
+            ScreenedPair {
+                bound: schwarz_bound(kernel, &pair),
+                pair: drop_negligible_primitives(kernel, pair, primitive_threshold),
+                functions: [functions(a), functions(b)],
+            }
+        });
         Self { kernel, pairs }
+    }
+
+    /// Returns a kernel for [`integrals`](Self::integrals) for each of the `threads`.
+    pub(crate) fn kernels(&self, threads: &Threads) -> Vec<EriKernel> {
+        vec![self.kernel.clone(); threads.n_threads()]
     }
 
     /// Returns the pairs.
@@ -91,48 +97,24 @@ impl ScreenedPairs {
         &self.pairs
     }
 
-    /// Computes the integrals between all pairs of pairs that are `selected` and whose product of
-    /// Schwarz bounds is not below `threshold`.
+    /// Returns whether the product of the Schwarz bounds of two pairs is below `threshold`.
+    pub(crate) fn is_negligible(&self, [first, second]: [usize; 2], threshold: f64) -> bool {
+        self.pairs[first].bound * self.pairs[second].bound < threshold
+    }
+
+    /// Returns the integrals `(ab|cd)` between two pairs, computed by one of the
+    /// [`kernels`](Self::kernels), and the indices of the bra `ab` and of the ket `cd`.
     ///
-    /// `store` is called once for each unordered pair of them, with the indices of the bra and of
-    /// the ket, in the order that is cheaper to compute, and the [`integrals`](Self::integrals).
-    /// `selected` gets the two indices in any order.
-    pub(crate) fn for_each_quartet(
-        &mut self,
-        threshold: f64,
-        selected: impl Fn([usize; 2]) -> bool,
-        mut store: impl FnMut([usize; 2], &[f64]),
-    ) {
-        for first in 0..self.pairs.len() {
-            for second in 0..=first {
-                if self.pairs[first].bound * self.pairs[second].bound < threshold || !selected([first, second]) {
-                    continue;
-                }
-                let (bra, ket) = if self.is_exchange_cheaper(first, second) {
-                    (second, first)
-                } else {
-                    (first, second)
-                };
-                store([bra, ket], self.integrals(bra, ket));
-            }
-        }
-    }
-
-    /// Returns whether [`integrals`](Self::integrals) is cheaper for `(second, first)` than for
-    /// `(first, second)`.
-    pub(crate) fn is_exchange_cheaper(&self, first: usize, second: usize) -> bool {
-        let [x, y] = [first, second].map(|index| &self.pairs[index].pair);
-        quartet_cost(y, x) < quartet_cost(x, y)
-    }
-
-    /// Returns the integrals `(ab|cd)` between the pairs with the indices `bra` and `ket`,
+    /// The bra is the one of the two pairs for which this takes less time. The integrals are
     /// row-major with a row for each function pair of `ab` and a column for each one of `cd`.
     /// Within a pair, the functions of the second group run fastest.
-    ///
-    /// The values don't depend on which pair is the bra, but the time does, see
-    /// [`is_exchange_cheaper`](Self::is_exchange_cheaper).
-    pub(crate) fn integrals(&mut self, bra: usize, ket: usize) -> &[f64] {
-        self.kernel.compute(&self.pairs[bra].pair, &self.pairs[ket].pair)
+    pub(crate) fn integrals<'k>(&self, kernel: &'k mut EriKernel, [first, second]: [usize; 2]) -> ([usize; 2], &'k [f64]) {
+        let [x, y] = [first, second].map(|index| &self.pairs[index].pair);
+        if quartet_cost(y, x) < quartet_cost(x, y) {
+            ([second, first], kernel.compute(y, x))
+        } else {
+            ([first, second], kernel.compute(x, y))
+        }
     }
 }
 

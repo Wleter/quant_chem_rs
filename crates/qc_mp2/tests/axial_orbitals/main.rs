@@ -38,6 +38,7 @@ use qc_orbital_integrals::{
     CoreSeparation,
     FrozenCore,
 };
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     Occupation,
@@ -156,10 +157,10 @@ fn solve_both(
     let system = ScfSystem::new(molecule, basis, &CorePotentials::default(), symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
     let unlimited = [MemoryBudget::unlimited()];
-    let eri = EriBlocks::compute_axial(&adapted, 0.0, &unlimited[0]).unwrap();
-    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &unlimited[0]).unwrap();
-    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited[0]).unwrap());
-    let vectors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &unlimited[0]).unwrap();
+    let eri = EriBlocks::compute_axial(&adapted, 0.0, &unlimited[0], &Threads::serial()).unwrap();
+    let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &unlimited[0], &Threads::serial()).unwrap();
+    let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &unlimited[0], &Threads::serial()).unwrap());
+    let vectors = EriFactorBlocks::cholesky_axial(&adapted, 1e-11, &unlimited[0], &Threads::serial()).unwrap();
     let mut factorized_jk = FactorizedBlockJk::new(vectors);
     if symmetry.has_axial_orbitals() {
         jk = jk.for_axial_densities();
@@ -250,7 +251,8 @@ fn with_hydroxyl(test: impl FnOnce(&Molecule, &AoBasis, &ScfSystem<'_>, &mut dyn
     let symmetry = axial(&molecule, &basis);
     let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
     let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-    let [eri, own] = [(); 2].map(|()| EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap());
+    let [eri, own] =
+        [(); 2].map(|()| EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited(), &Threads::serial()).unwrap());
     test(&molecule, &basis, &system, &mut BlockJk::new(own).for_axial_densities(), &eri);
 }
 
@@ -287,7 +289,7 @@ fn test_integrals_over_real_functions_panic() {
     with_hydroxyl(|_, _, system, jk, eri| {
         let budget = MemoryBudget::unlimited();
         let solution = uhf(system, jk, &UhfSettings::new(TIGHT)).unwrap();
-        let eri = EriBlocks::compute(eri.adapted_basis(), 0.0, &budget).unwrap();
+        let eri = EriBlocks::compute(eri.adapted_basis(), 0.0, &budget, &Threads::serial()).unwrap();
         let _ = uhf_mp2(&solution, &FrozenCore::none(), &eri, &budget);
     });
 }

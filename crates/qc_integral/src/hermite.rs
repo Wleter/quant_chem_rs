@@ -243,7 +243,7 @@ fn level_start(order: usize) -> usize {
 ///
 /// It computes the same numbers as [`HermiteCoulomb`], but stores only the index triples needed and
 /// evaluates `W` independent sets of integrals ("lanes") at once, which vectorises.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct CompactHermiteCoulomb {
     /// `t + 1` for each index triple.
     t_plus_one: Vec<f64>,

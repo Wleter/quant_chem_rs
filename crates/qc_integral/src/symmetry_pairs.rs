@@ -514,6 +514,7 @@ fn image_range(images: &[usize], functions: &Range<usize>) -> Option<Range<usize
 #[cfg(test)]
 mod tests {
     use qc_basis::test_utils::molecule;
+    use qc_parallel::Threads;
     use qc_shell::AoBasis;
     use qc_symmetry::Symmetry;
 
@@ -528,7 +529,7 @@ mod tests {
     /// Returns the counts of all unordered pairs of pairs, with the indices of the pairs.
     fn quartet_counts(basis: &AoBasis, symmetry: &Symmetry) -> Vec<([usize; 2], u8)> {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let screened = ScreenedPairs::from_groups(&adapted_groups(&adapted), 0.0);
+        let screened = ScreenedPairs::from_groups(&adapted_groups(&adapted), 0.0, &Threads::serial());
         let images = PairImages::new(screened.pairs(), &adapted);
         let quartets = (0..screened.pairs().len()).flat_map(|x| (0..=x).map(move |y| [x, y]));
         quartets

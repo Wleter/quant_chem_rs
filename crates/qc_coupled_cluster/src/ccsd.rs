@@ -954,7 +954,8 @@ mod tests {
         let symmetry = axial(&helium, &basis);
         let system = ScfSystem::new(&helium, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap())
+            .for_axial_densities();
         let settings = ScfSettings::new(Convergence {
             energy: 1e-11,
             commutator: 1e-10,
@@ -1004,7 +1005,8 @@ mod tests {
         let symmetry = axial(&molecule, &basis);
         let system = ScfSystem::new(&molecule, &basis, &CorePotentials::default(), &symmetry, 1e-8).unwrap();
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
-        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
+        let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget, &Threads::serial()).unwrap())
+            .for_axial_densities();
         let settings = RohfSettings::new(Convergence {
             energy: 1e-11,
             commutator: 1e-10,
