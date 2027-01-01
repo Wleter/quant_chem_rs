@@ -1,11 +1,11 @@
-<!-- synced: b75496b -->
+<!-- synced: 23e16ef -->
 # qc_tensor
 
 Dense tensors for correlated methods (D14) and their contractions. Entry points: `Tensor4`, an owned buffer with four dimensions and its memory reservation;
 `add_contraction` and `add_permuted` on the views `Labelled`, `LabelledMut`, which name indices by letters (any rank, also of a `Matrix`).
 With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contraction`, `add_block_permuted`, `sub_blocks` / `sub_block` / `for_each_sub_block_mut` (elements with one irrep per index, as slice, dimensions and strides), `spaces`, `try_clone` with a budget. Used by `qc_orbital_integrals`, `qc_mp2` and all CCSD codes.
 
-**Depends on (internal):** `qc_matrix`, `qc_symmetry` (`Irrep` only), `qc_utils` (`memory`) · **Used by:** `qc_integral` (`IndexSpace`), `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
+**Depends on (internal):** `qc_matrix`, `qc_parallel`, `qc_symmetry` (`Irrep` only), `qc_utils` (`memory`) · **Used by:** `qc_integral` (`IndexSpace`), `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`
 
 ## Modules
 
@@ -18,6 +18,7 @@ With symmetry blocks (M14): `BlockTensor` over `IndexSpace`s, `add_block_contrac
 
 ## Conventions and invariants
 
+- Threads (M9.4): an argument of `add_block_contraction` (products of all irreps in one `qc_matrix::add_products`) and `add_block_permuted` (each sub-block divided by its last index, `add_strided_with`, same bits). Sub-blocks are not shared among threads, so many small ones stay serial. Dense tensors are serial, as references.
 - First index fastest, so the buffer is a column-major matrix `(pq) × (rs)` for `qc_matrix` views.
 - Every label is in exactly two of the three tensors: no traces, no index shared by all three.
 - For a large tensor put the summed indices first (`"efab"`, not `"abef"`): reading it row by row makes the product 1.8 times slower.

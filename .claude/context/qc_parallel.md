@@ -1,10 +1,10 @@
-<!-- synced: f72fb6e -->
+<!-- synced: 23e16ef -->
 # qc_parallel
 
 Threads that share the work of a calculation (D15, M9). The only crate that uses `rayon`, which no public item names.
 Entry point: `Threads`.
 
-**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_iteration`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_matrix`, `qc_tensor`, `qc_iteration`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 

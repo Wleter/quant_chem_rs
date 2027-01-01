@@ -1,4 +1,4 @@
-<!-- synced: 011fdb0 -->
+<!-- synced: 23e16ef -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -186,7 +186,20 @@ Threads (M9.1, 2027-01-01, i7-9750H, 6 cores, idle; best of 2; the rest of CCSD 
 | UHF, 2 H2O without one H | 0.39 | 0.34 | 0.10 | 0.11 |
 | RCCSD, the same | 0.45 | 0.43 | 0.17 | 0.18 |
 
-Whole program, s: 7.92 → 7.74 / 5.68 / 5.83, 3.04 → 2.85 / 2.59 / 2.56, 2.59 → 2.39 / 2.19 / 2.28. One H2O (median of 40): 44.8 ms before, 42.6 / 44.0 / 46.6 ms.
+Iterations (M9.4, 2027-01-01, same computer, load 3–7, best of 2; cc-pVDZ, o2 = 2 H2O without one H), ms per iteration, f72fb6e → 1 / 2 / 6 / 12 threads. Setup is serial and unchanged:
+
+| | before | 1 | 2 | 6 | 12 |
+|---|---|---|---|---|---|
+| RHF, 3 H2O | 273 | 261 | 176 | 125 | 128 |
+| UHF, o2 | 93 | 90 | 62 | 52 | 58 |
+| ROHF-UCCSD, o2 | 95 | 90 | 61 | 52 | 57 |
+| RCCSD, o2 | 83 | 84 | 62 | 58 | 67 |
+| RHF, N2 aug-cc-pVTZ, `m` | 10.2 | 9.8 | 9.8 | 10.6 | 10.7 |
+| RHF, 1 H2O | 1.3 | 1.2 | 1.3 | 1.5 | 1.6 |
+
+Energies equal to the last bit to f72fb6e and between 1 and 6 threads. Smallest parts 2¹⁷–2¹⁹ multiplications and 2¹³–2¹⁵ copied elements: o2 58 → 52 ms from the largest to the chosen 2¹⁸ / 2¹³, 3 H2O the same.
+
+M9.1, whole program, s: 7.92 → 7.74 / 5.68 / 5.83, 3.04 → 2.85 / 2.59 / 2.56, 2.59 → 2.39 / 2.19 / 2.28. One H2O (median of 40): 44.8 ms before, 42.6 / 44.0 / 46.6 ms.
 
 M16.2, (T) of the three methods, ms, 1 thread, 2026-12-31, load 5–7, best in 1.5 s, one iteration with − without (T):
 

@@ -117,7 +117,7 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 3 of 7 done |
+| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 4 of 7 done |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
@@ -181,7 +181,8 @@ Increments:
 2. [x] J/K, and DIIS of the SCF (done: 26cf0cd). One build of J/K is 3.3–3.5 times faster with 6 threads (exact, 4–6 H2O), all of Hartree–Fock except the integrals 1.9–2.4 times; from vectors on one thread 5–13 % faster through smaller batches. DIIS was not timed alone; its matrices are small, so little is expected.
 3. [x] Integrals, Cholesky and density fitting (done: f72fb6e). With 6 threads 3.3 times faster than before (6 H2O, exact and Cholesky), 2.0 (fitting, limited by the eigensolver for `(P|Q)`); on one thread as fast, Cholesky of 6 H2O 20 % faster.
    Left serial: one-electron integrals (45 ms of 6 H2O, against 731 ms of the others with 6 threads), the eigensolver, the plain `EriTensor` and `EriFactors`.
-4. [ ] Products and reordering in `qc_matrix`, `qc_tensor`, ladder.
+4. [x] Products and reordering in `qc_matrix`, `qc_tensor`, ladder (done: 23e16ef). One iteration of CCSD with 6 threads 2.1 times faster (RHF, 3 H2O), 1.7 (UHF, ROHF-UCCSD, o2), 1.5 (RCCSD, o2); on one thread as fast. N2 in blocks by `m` and one H2O gain nothing
+   (small blocks; up to 0.3 ms per iteration slower). Left serial: many small sub-blocks, `add_elements` of RCCSD, zeroing of buffers, norms and division by energies; the transformation (5).
 5. [ ] Transformation and MP2.
 6. [ ] `level` with `"auto"`, control per stage. Until then a scan with several processes needs `--threads`, or each takes all threads.
 7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.

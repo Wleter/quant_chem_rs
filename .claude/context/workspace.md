@@ -1,4 +1,4 @@
-<!-- synced: f72fb6e -->
+<!-- synced: 23e16ef -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -178,7 +178,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
 - Parallelism (D15, 2026-12-27; 2027-01-01): input section `parallel` with `threads` (default: all that the computer can run at once; `--threads` of `qc_cli run` replaces it). Agreed but not built: `level` (scan points, tasks within a point,
   inside matrix operations; default `"auto"`, levels combinable by splitting the threads) and control of threads and nodes for each stage. Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
-  So far the integrals, J/K, DIIS and (T) use threads. Several nodes: agreed, way open (MPI or something without bindings, to be tried). GPU open.
+  So far the integrals, J/K, DIIS, CCSD iterations and (T) use threads. Several nodes: agreed, way open (MPI or something without bindings, to be tried). GPU open.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
 See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each convention means.
