@@ -1,10 +1,10 @@
-<!-- synced: 978c4e5 -->
+<!-- synced: f72fb6e -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`, each made of `OrbitalSet`s (coefficients, energies, irreps; `energies_by_irrep` for sorted ones).
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_parallel`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 

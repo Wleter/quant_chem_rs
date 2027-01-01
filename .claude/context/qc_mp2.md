@@ -1,10 +1,10 @@
-<!-- synced: 5b29eb9 -->
+<!-- synced: f72fb6e -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
 (same-spin, opposite-spin and singles parts; singles only for ROHF).
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
+**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_parallel`, `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
 `qc_molecule`, `qc_operator`, `qc_shell`, `criterion`) · **Used by:** `qc_calculation`
 
 ## Modules

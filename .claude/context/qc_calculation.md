@@ -1,4 +1,4 @@
-<!-- synced: 26cf0cd -->
+<!-- synced: f72fb6e -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -70,7 +70,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
 - Physical memory ignores cgroup limits (todo).
-- `Integrals::compute` gives the threads to the J/K builder, which passes them on to the SCF.
+- `Integrals::compute` uses the threads for the integrals and gives them to the J/K builder, which passes them on to the SCF.
 - `parallel.threads` is filled in with `available_parallelism` (hardware threads, respects affinity and cgroup quotas; author 2027-01-01) and not compared by `difference`. A recorded input run on another computer keeps the number, as with `memory`.
 
 - `auxiliary_basis` flattens `BasisInput`, so it has the entries of `basis`. Thresholds are `Option` and only that of the chosen storage is filled in, so inputs and
