@@ -1,4 +1,4 @@
-<!-- synced: 125f794 -->
+<!-- synced: 26cf0cd -->
 # qc_matrix
 
 Dense real (`f64`) matrices for the workspace, hiding the linear-algebra backend (roadmap D26).
@@ -12,7 +12,7 @@ every numerical crate and `qc_calculation`
 
 - `matrix` — owned `Matrix` (constructors, indexing, views, `columns`, `submatrix_mut`,
   `elementwise_dot`, `add_scaled`, `max_abs`, which returns NaN if any element is NaN).
-- `view` — `MatrixRef` (strided, read-only), `MatrixMut` (column-major, possibly a block);
+- `view` — `MatrixRef` (strided, read-only; `columns(range)` for a part of the vectors), `MatrixMut` (column-major, possibly a block);
   crate-private conversions to faer views.
 - `ops` — `add_product`, `add_gram` of `Matrix` and `MatrixMut` (`± aᵀa`, lower triangle computed, then mirrored; both in place), `MatrixMut::copy_from_product` (overwrites, for reused buffers); `Mul` for every pair of `Matrix`/`&Matrix`/`MatrixRef` (private `Operand` trait and a
   macro), `Add`/`Sub` for `Matrix ± Matrix`/`&Matrix`.

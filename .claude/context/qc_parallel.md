@@ -1,14 +1,14 @@
-<!-- synced: 011fdb0 -->
+<!-- synced: 26cf0cd -->
 # qc_parallel
 
 Threads that share the work of a calculation (D15, M9). The only crate that uses `rayon`, which no public item names.
 Entry point: `Threads`.
 
-**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_iteration`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_iteration`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 
-- `lib` — `Threads` (`serial`, `new(n)`, `n_threads`, `map`, `map_with` with one state per thread), `ThreadsError`.
+- `lib` — `Threads` (`serial`, `new(n)`, `n_threads`, `map`, `map_with` with one state per thread, `sum_parts` for sums of large results, which are added in order as soon as possible and their memory reused), `ThreadsError`, `divide` (consecutive ranges of about equal cost).
 
 ## Conventions and invariants
 
@@ -21,4 +21,5 @@ Entry point: `Threads`.
 
 ## Verification
 
+- `sum_parts`: order of the additions, reuse of cleared parts. `divide`: no items, costs of zero, one large item, shares of a triangle.
 - Order, every thread at work at once (barrier), mutable parts, limit by states, panics passed on with their message, nested use of the same threads.

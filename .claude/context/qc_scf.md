@@ -1,4 +1,4 @@
-<!-- synced: aab9079 -->
+<!-- synced: 26cf0cd -->
 # qc_scf
 
 The self-consistent-field procedure, independent of the Hamiltonian (R5, option A): what a molecule
@@ -6,7 +6,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 `qc_hartree_fock`, DIIS in `qc_iteration`. Entry points: `ScfSystem`, `Orthogonalization`,
 `Orbitals`, `Density`, `ScfSettings`, `Guess`, `Convergence`, `Acceleration`, `iterate`, `ScfMethod`.
 
-**Depends on (internal):** `qc_basis` (parses the SAP data), `qc_iteration`, `qc_operator`, `qc_matrix`,
+**Depends on (internal):** `qc_basis` (parses the SAP data), `qc_iteration`, `qc_operator`, `qc_matrix`, `qc_parallel`,
 `qc_molecule`, `qc_shell`, `qc_symmetry`, `qc_utils` (`input`) (dev: `qc_basis` with `test-utils`) ·
 **Used by:** `qc_hartree_fock`, `qc_properties`, `qc_orbital_integrals`, `qc_calculation`
 
@@ -16,6 +16,7 @@ in a basis gives, orbitals and densities, guesses and settings. Hartree–Fock l
 - `system` — `ScfSystem` (`commutator` keeps only elements within symmetry blocks, see qc_hartree_fock.md, Cholesky): S, h = T + V, `X`, nuclear repulsion, electron counts, the borrowed `AoBasis`; method-independent.
 - `density` — `Density` (D8); a closed shell stores one matrix. Equality compares both spins, not the storage.
 - `iterate` — the loop of all SCF methods over the trait `ScfMethod` (one or two sets of orbitals), `ScfSolution`, `ScfError`.
+  `ScfMethod::threads` (default serial) are used by DIIS (M9.2).
   `FilledOrbitals { full, half }`: `half` holds one electron of two (open shell of ROHF), empty for RHF and UHF.
 - `orbitals` — `Orbitals`: diagonalisation per block, merged in ascending energy, labels such as `1σg`.
 - `convergence` — `Convergence` (no `Default`, author's choice), `ScfIteration`, the record of one iteration.

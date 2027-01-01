@@ -1,4 +1,4 @@
-<!-- synced: 011fdb0 -->
+<!-- synced: 26cf0cd -->
 # qc_iteration
 
 Iterative numerical methods, independent of what is iterated (R5; name chosen
@@ -10,7 +10,7 @@ Entry points: `Diis`, `lowest_eigenpairs`.
 ## Modules
 
 - `diis` — `Diis::new(history)`, `extrapolate(iterate, error) -> iterate`, for any `DiisVector`: `Matrix`, and the CCSD amplitudes, whose copies come from
-  the memory budget (fallible `try_clone`) and whose stored blocks have weights in scalar products. `with_threads` (M9.1; CCSD uses it, the SCF not yet).
+  the memory budget (fallible `try_clone`) and whose stored blocks have weights in scalar products. `with_threads` (M9.1; used by CCSD and the SCF).
 
 - `davidson` — `lowest_eigenpairs(diagonal, apply, &DavidsonSettings)`: block Davidson with Olsen's correction; `apply` multiplies
   several columns at once (one J/K call).
