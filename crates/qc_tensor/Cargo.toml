@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 qc_matrix.workspace = true
+qc_parallel.workspace = true
 qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }
 

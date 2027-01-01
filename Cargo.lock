@@ -1537,6 +1537,7 @@ name = "qc_matrix"
 version = "0.1.0"
 dependencies = [
  "faer",
+ "qc_parallel",
  "qc_utils",
  "thiserror 2.0.21",
 ]
@@ -1708,6 +1709,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "qc_matrix",
+ "qc_parallel",
  "qc_symmetry",
  "qc_utils",
 ]

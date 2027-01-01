@@ -19,6 +19,7 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     OrbitalSet,
 };
+use qc_parallel::Threads;
 use qc_tensor::{
     BlockTensor,
     add_block_permuted,
@@ -133,16 +134,22 @@ impl<'a> ClosedShellEquations<'a> {
         orbitals: &CorrelatedOrbitals,
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
         // The equations need the conjugate of each orbital. Orbitals of equal energy in an irrep
         // can be chosen differently for m and −m, so this doesn't follow from the closed shell
         // alone.
         let [occupied, empty] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set).with_equal_pairs());
-        let spaces = OrbitalSpaces::new(&occupied, &empty, budget);
+        let spaces = OrbitalSpaces::new(&occupied, &empty, budget, threads);
         let integrals = BlockIntegrals::new(eri, &occupied, &empty, &spaces)?;
         let mut ovov_combined = spaces.tensor("kc|ld")?;
         for (factor, source) in [(2.0, &integrals.ovov), (-1.0, &integrals.ovov_exchanged)] {
-            add_block_permuted(ovov_combined.labelled_mut("kcld"), factor, source.labelled("kcld"));
+            add_block_permuted(
+                ovov_combined.labelled_mut("kcld"),
+                factor,
+                source.labelled("kcld"),
+                spaces.threads,
+            );
         }
         Ok(Self {
             integrals,
@@ -205,7 +212,12 @@ impl<'a> Equations for ClosedShellEquations<'a> {
     fn first_order_amplitudes(&self) -> Result<Self::Amplitudes, MemoryError> {
         let spaces = &self.spaces;
         let mut doubles = spaces.tensor("ij|ab")?;
-        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, self.integrals.ovov.labelled("iajb"));
+        add_block_permuted(
+            doubles.labelled_mut("ijab"),
+            1.0,
+            self.integrals.ovov.labelled("iajb"),
+            spaces.threads,
+        );
         Ok(self.divided(spaces.tensor("i|a")?, doubles))
     }
 
@@ -302,11 +314,11 @@ impl<'a> Equations for ClosedShellEquations<'a> {
 
         let mut doubles = spaces.tensor("ij|ab")?;
         // (ia|jb) + τ_ij^cd (ac|bd)
-        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"));
-        vvvv.add_to(&mut doubles, &tau, &spaces.occupied, spaces.budget)?;
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, ovov.labelled("iajb"), spaces.threads);
+        vvvv.add_to(&mut doubles, &tau, &spaces.occupied, spaces.budget, spaces.threads)?;
         // τ_kl^ab B_klij with B_klij = (ki|lj)~ + t_ij^cd (kc|ld)
         let mut b = spaces.tensor("kl|ij")?;
-        add_block_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"));
+        add_block_permuted(b.labelled_mut("klij"), 1.0, oooo.labelled("kilj"), spaces.threads);
         spaces.add((&mut b, "klij"), 1.0, (t1, "ic"), (ovoo, "kclj"))?;
         spaces.add((&mut b, "klij"), 1.0, (t1, "jc"), (ovoo, "lcki"))?;
         spaces.add((&mut b, "klij"), 1.0, (&tau, "ijcd"), (ovov, "kcld"))?;
@@ -316,8 +328,8 @@ impl<'a> Equations for ClosedShellEquations<'a> {
 
         // The other terms are added with both pairs in either order, X_ij^ab + X_ji^ba.
         let half = self.half_of_doubles(t1, &pairs, [x, y, z], [&f_ov, &f_oo, &f_vv])?;
-        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"));
-        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"));
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("iajb"), spaces.threads);
+        add_block_permuted(doubles.labelled_mut("ijab"), 1.0, half.labelled("jbia"), spaces.threads);
         drop(half);
         Ok(self.divided(singles, doubles))
     }
@@ -353,18 +365,18 @@ impl ClosedShellEquations<'_> {
         spaces.add((&mut ooov, "lcki"), 1.0, (ovov, "lckd"), (t1, "id"))?;
         // W_kiac = (ki|ac)~ = (ki|ac) + t_i^d (kd|ac) − t_l^a (ki|lc)~
         let mut vvoo_changed = x;
-        add_block_permuted(vvoo_changed.labelled_mut("acki"), 1.0, vvoo.labelled("acki"));
+        add_block_permuted(vvoo_changed.labelled_mut("acki"), 1.0, vvoo.labelled("acki"), spaces.threads);
         spaces.add((&mut vvoo_changed, "acki"), -1.0, (t1, "la"), (&ooov, "lcki"))?;
         let mut w = spaces.tensor("ia|kc")?;
-        add_block_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"));
+        add_block_permuted(w.labelled_mut("iakc"), 1.0, vvoo_changed.labelled("acki"), spaces.threads);
         drop(vvoo_changed);
         // D_aikc = 2 (ai|kc)~ − (ki|ac)~ + ½ u_il^ad (2 (ld|kc) − (lc|kd))
         // with (ai|kc)~ = (ai|kc) + Y_iakc − t_l^a (li|kc)~
         let mut d = spaces.tensor("ia|kc")?;
-        add_block_permuted(d.labelled_mut("iakc"), 2.0, ovov.labelled("iakc"));
-        add_block_permuted(d.labelled_mut("iakc"), 2.0, y.labelled("iakc"));
+        add_block_permuted(d.labelled_mut("iakc"), 2.0, ovov.labelled("iakc"), spaces.threads);
+        add_block_permuted(d.labelled_mut("iakc"), 2.0, y.labelled("iakc"), spaces.threads);
         spaces.add((&mut d, "iakc"), -2.0, (t1, "la"), (&ooov, "kcli"))?;
-        add_block_permuted(d.labelled_mut("iakc"), -1.0, w.labelled("iakc"));
+        add_block_permuted(d.labelled_mut("iakc"), -1.0, w.labelled("iakc"), spaces.threads);
         spaces.add((&mut d, "iakc"), 0.5, (u, "iald"), (&self.ovov_combined, "ldkc"))?;
         drop(ooov);
 
@@ -378,13 +390,13 @@ impl ClosedShellEquations<'_> {
         let mut c = spaces.tensor("ia|jb")?;
         spaces.add((&mut c, "iajb"), 1.0, (&w, "iakc"), (exchanged, "kcjb"))?;
         drop(w);
-        add_block_permuted(half.labelled_mut("iajb"), -0.5, c.labelled("iajb"));
-        add_block_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"));
+        add_block_permuted(half.labelled_mut("iajb"), -0.5, c.labelled("iajb"), spaces.threads);
+        add_block_permuted(half.labelled_mut("iajb"), -1.0, c.labelled("jaib"), spaces.threads);
         drop(c);
 
         // −t_k^a Z_kbij with Z_kbij = (ki|jb) + t_i^c (kc|jb) + t_j^d (ki|bd) + τ_ij^cd (kc|bd),
         // whose last part is already in z.
-        add_block_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"));
+        add_block_permuted(z.labelled_mut("ijkb"), 1.0, ovoo.labelled("jbki"), spaces.threads);
         spaces.add((&mut z, "ijkb"), 1.0, (t1, "ic"), (ovov, "kcjb"))?;
         spaces.add((&mut z, "ijkb"), 1.0, (t1, "jd"), (vvoo, "bdki"))?;
         spaces.add((&mut half, "iajb"), -1.0, (t1, "ka"), (&z, "ijkb"))?;
@@ -415,12 +427,17 @@ impl PairAmplitudes {
     /// Returns the matrices of `doubles`, the `t_ij^ab` in the order `ij|ab`.
     fn new(spaces: &OrbitalSpaces<'_>, doubles: &BlockTensor) -> Result<Self, MemoryError> {
         let mut direct = spaces.tensor("ia|jb")?;
-        add_block_permuted(direct.labelled_mut("iajb"), 1.0, doubles.labelled("ijab"));
+        add_block_permuted(direct.labelled_mut("iajb"), 1.0, doubles.labelled("ijab"), spaces.threads);
         let mut exchanged = spaces.tensor("ia|jb")?;
-        add_block_permuted(exchanged.labelled_mut("iajb"), 1.0, doubles.labelled("ijba"));
+        add_block_permuted(exchanged.labelled_mut("iajb"), 1.0, doubles.labelled("ijba"), spaces.threads);
         let mut combined = spaces.tensor("ia|jb")?;
-        add_block_permuted(combined.labelled_mut("iajb"), 2.0, direct.labelled("iajb"));
-        add_block_permuted(combined.labelled_mut("iajb"), -1.0, exchanged.labelled("iajb"));
+        add_block_permuted(combined.labelled_mut("iajb"), 2.0, direct.labelled("iajb"), spaces.threads);
+        add_block_permuted(
+            combined.labelled_mut("iajb"),
+            -1.0,
+            exchanged.labelled("iajb"),
+            spaces.threads,
+        );
         Ok(Self {
             direct,
             exchanged,
@@ -500,11 +517,12 @@ mod tests {
     fn test_equations_vs_spin_orbitals() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         for n_occupied in [1, 2, 3] {
             let orbitals = orbitals(n_occupied, 0.2);
-            let equations = ClosedShellEquations::new(&orbitals, (&eri).into(), &budget).unwrap();
-            let reference = CcsdEquations::unrestricted(&orbitals, &orbitals, (&eri).into(), &budget).unwrap();
+            let equations = ClosedShellEquations::new(&orbitals, (&eri).into(), &budget, &threads).unwrap();
+            let reference = CcsdEquations::unrestricted(&orbitals, &orbitals, (&eri).into(), &budget, &threads).unwrap();
             assert_eq!(equations.n_electrons(), reference.n_electrons());
 
             let first = equations.first_order_amplitudes().unwrap();
@@ -537,11 +555,12 @@ mod tests {
     #[test]
     fn test_axial_orbitals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_linear_molecule(|name, sources, orbitals| {
             // The amplitudes over other orbitals are different, but not these numbers. Every term
             // of the equations enters them, because the orbitals are irregular.
             let [axial, expected, factors] = sources.map(|eri| {
-                let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
+                let equations = ClosedShellEquations::new(orbitals, eri, &budget, &threads).unwrap();
                 let mut amplitudes = equations.first_order_amplitudes().unwrap();
                 let mut numbers = Vec::new();
                 for _ in 0..4 {
@@ -563,8 +582,9 @@ mod tests {
     #[test]
     fn test_blocks_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, sources, orbitals| {
-            let equations = sources.map(|eri| ClosedShellEquations::new(orbitals, eri, &budget).unwrap());
+            let equations = sources.map(|eri| ClosedShellEquations::new(orbitals, eri, &budget, &threads).unwrap());
             for is_first_order in [true, false] {
                 let [blocks, expected, factors] = equations.each_ref().map(|equations| {
                     let amplitudes = if is_first_order {

@@ -41,6 +41,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
     TransformedVectors,
 };
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -68,8 +69,8 @@ use crate::triples::TriplesSource;
 /// What the memory of the tensors is used for, in errors.
 pub(crate) const PURPOSE: &str = "coupled-cluster tensors";
 
-/// The occupied and the empty orbitals as spaces of tensor indices, and the memory for tensors over
-/// them.
+/// The occupied and the empty orbitals as spaces of tensor indices, and the memory and the threads
+/// for tensors over them.
 #[derive(Debug)]
 pub(crate) struct OrbitalSpaces<'a> {
     pub(crate) occupied: IndexSpace,
@@ -77,10 +78,11 @@ pub(crate) struct OrbitalSpaces<'a> {
     /// Whether the sets have the conjugates of all their orbitals, with the same coefficients.
     pub(crate) self_conjugate: bool,
     pub(crate) budget: &'a MemoryBudget,
+    pub(crate) threads: &'a Threads,
 }
 
 impl<'a> OrbitalSpaces<'a> {
-    pub(crate) fn new(occupied: &OrbitalSet, empty: &OrbitalSet, budget: &'a MemoryBudget) -> Self {
+    pub(crate) fn new(occupied: &OrbitalSet, empty: &OrbitalSet, budget: &'a MemoryBudget, threads: &'a Threads) -> Self {
         let self_conjugate = occupied.is_self_conjugate() && empty.is_self_conjugate();
         let [occupied, empty] = [occupied, empty].map(|set| IndexSpace::from_irreps(&set.irreps));
         Self {
@@ -88,6 +90,7 @@ impl<'a> OrbitalSpaces<'a> {
             empty,
             self_conjugate,
             budget,
+            threads,
         }
     }
 
@@ -156,6 +159,7 @@ impl<'a> OrbitalSpaces<'a> {
             a.labelled(&without_stars(a_labels)).conjugated_if(a_conjugated),
             b.labelled(&without_stars(b_labels)).conjugated_if(b_conjugated),
             self.budget,
+            self.threads,
         )
     }
 
@@ -177,6 +181,7 @@ impl<'a> OrbitalSpaces<'a> {
             target.labelled_mut(&without_stars(labels)),
             factor,
             source.conjugated_if(conjugated && !self.self_conjugate),
+            self.threads,
         );
     }
 }
@@ -890,10 +895,11 @@ pub(crate) mod tests {
     #[test]
     fn test_integrals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, sources, CorrelatedOrbitals { occupied, empty }| {
             let [blocks, expected, factors] = sources.map(|eri| {
                 let [o, v] = [occupied, empty].map(|set| eri.arranged(set));
-                let spaces = OrbitalSpaces::new(&o, &v, &budget);
+                let spaces = OrbitalSpaces::new(&o, &v, &budget, &threads);
                 let integrals = BlockIntegrals::new(eri, &o, &v, &spaces).unwrap();
                 [
                     (&integrals.ovoo, "kcij"),
@@ -920,13 +926,14 @@ pub(crate) mod tests {
     #[should_panic(expected = "the product is not one of complex orbitals")]
     fn test_product_that_needs_equal_radial_parts_panics() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let set = |n: usize| OrbitalSet {
             coefficients: Matrix::zeros(1, n),
             energies: vec![0.0; n],
             irreps: vec![Irrep::IDENTITY; n],
             form: OrbitalForm::Real,
         };
-        let spaces = OrbitalSpaces::new(&set(2), &set(3), &budget);
+        let spaces = OrbitalSpaces::new(&set(2), &set(3), &budget, &threads);
         let amplitudes = spaces.tensor("i*|a").unwrap();
         let integrals = spaces.tensor("b*dk*|c").unwrap();
         let mut target = spaces.tensor("i*a|j*b").unwrap();
@@ -938,13 +945,14 @@ pub(crate) mod tests {
     #[should_panic(expected = "the trace is not one of complex orbitals")]
     fn test_trace_over_two_conjugates_panics() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let set = OrbitalSet {
             coefficients: Matrix::zeros(1, 2),
             energies: vec![0.0; 2],
             irreps: vec![Irrep::IDENTITY; 2],
             form: OrbitalForm::Real,
         };
-        let spaces = OrbitalSpaces::new(&set, &set, &budget);
+        let spaces = OrbitalSpaces::new(&set, &set, &budget, &threads);
         let mut target = spaces.tensor("a*|c").unwrap();
         let source = spaces.tensor("a*c|k*i").unwrap();
         add_trace((&mut target, "a*c"), 1.0, (&source, "a*ck*k*"));
@@ -953,9 +961,10 @@ pub(crate) mod tests {
     #[test]
     fn test_divide_by_energies() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, [eri, ..], CorrelatedOrbitals { occupied, empty }| {
             let (occupied, empty) = (eri.arranged(occupied), eri.arranged(empty));
-            let spaces = OrbitalSpaces::new(&occupied, &empty, &budget);
+            let spaces = OrbitalSpaces::new(&occupied, &empty, &budget, &threads);
             // In the order of the irreps, as the indices are counted.
             let (o, v) = (&occupied.energies, &empty.energies);
             let largest = o[0] + o[0] - v[0] - v[1];

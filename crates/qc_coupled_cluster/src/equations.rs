@@ -6,6 +6,7 @@ use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
 };
+use qc_parallel::Threads;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -37,6 +38,8 @@ pub(crate) struct Amplitudes<'a> {
     pub(crate) doubles: SpinTensor,
     /// The budget from which copies are reserved.
     pub(crate) budget: &'a MemoryBudget,
+    /// The threads that compute products of the amplitudes.
+    pub(crate) threads: &'a Threads,
 }
 
 impl CcsdAmplitudes for Amplitudes<'_> {
@@ -68,7 +71,7 @@ impl<'a> Amplitudes<'a> {
         empty: &SpinTensor,
         spaces: &SpinSpaces,
     ) -> Result<Self, MemoryError> {
-        let sum = |labels| SpinSum::new(labels, spaces, self.budget);
+        let sum = |labels| SpinSum::new(labels, spaces, self.budget, self.threads);
         let mut half = sum("ie")?;
         half.add_product("", 1.0, (occupied, "im"), (&self.singles, "me"))?;
         let mut singles = sum("ia")?;
@@ -76,7 +79,7 @@ impl<'a> Amplitudes<'a> {
 
         // One index after the other. Between the first and the last step the elements are not
         // antisymmetric, so those for all spins are needed.
-        let partly = || SpinSum::in_order("ijab", "ij|ab", spaces, self.budget);
+        let partly = || SpinSum::in_order("ijab", "ij|ab", spaces, self.budget, self.threads);
         let mut first = partly()?;
         first.add_product("", 1.0, (occupied, "im"), (&self.doubles, "mjab"))?;
         let mut second = partly()?;
@@ -91,6 +94,7 @@ impl<'a> Amplitudes<'a> {
             singles: singles.finish(),
             doubles: doubles.finish(),
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -136,6 +140,7 @@ impl DiisVector for Amplitudes<'_> {
             singles: copy(&self.singles)?,
             doubles: copy(&self.doubles)?,
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -166,6 +171,7 @@ pub(crate) struct CcsdEquations<'a> {
     orbitals: [CorrelatedOrbitals; 2],
     spaces: SpinSpaces,
     budget: &'a MemoryBudget,
+    threads: &'a Threads,
 }
 
 impl<'a> CcsdEquations<'a> {
@@ -176,8 +182,9 @@ impl<'a> CcsdEquations<'a> {
         beta: &CorrelatedOrbitals,
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
-        Self::new([alpha, beta], eri, budget)
+        Self::new([alpha, beta], eri, budget, threads)
     }
 
     /// Returns the equations for the given orbitals of spin up and spin down, with the Fock
@@ -189,8 +196,9 @@ impl<'a> CcsdEquations<'a> {
         focks: [&Matrix; 2],
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
-        let mut equations = Self::new([alpha, beta], eri, budget)?;
+        let mut equations = Self::new([alpha, beta], eri, budget, threads)?;
         equations.coupling = equations.fock_elements("ia", focks, eri)?;
         Ok(equations)
     }
@@ -206,8 +214,13 @@ impl<'a> CcsdEquations<'a> {
         SpinTensor::of_operator(labels, focks, [self.orbitals(); 2], eri, self.budget)
     }
 
-    fn new(orbitals: [&CorrelatedOrbitals; 2], eri: BlockSource<'_>, budget: &'a MemoryBudget) -> Result<Self, MemoryError> {
-        Self::from_arranged(arranged(orbitals, eri), eri, budget)
+    fn new(
+        orbitals: [&CorrelatedOrbitals; 2],
+        eri: BlockSource<'_>,
+        budget: &'a MemoryBudget,
+        threads: &'a Threads,
+    ) -> Result<Self, MemoryError> {
+        Self::from_arranged(arranged(orbitals, eri), eri, budget, threads)
     }
 
     /// Returns the equations for orbitals of spin up and spin down that are already
@@ -218,14 +231,16 @@ impl<'a> CcsdEquations<'a> {
         orbitals: [CorrelatedOrbitals; 2],
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
         let spaces = SpinSpaces::new(orbitals.each_ref());
         Ok(Self {
-            integrals: Integrals::new(eri, orbitals.each_ref(), &spaces, budget)?,
+            integrals: Integrals::new(eri, orbitals.each_ref(), &spaces, budget, threads)?,
             coupling: SpinTensor::zeros("ia", &spaces, budget)?,
             orbitals,
             spaces,
             budget,
+            threads,
         })
     }
 
@@ -290,6 +305,7 @@ impl<'a> CcsdEquations<'a> {
             singles: singles.finish(),
             doubles: doubles.finish(),
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -380,7 +396,7 @@ impl<'a> CcsdEquations<'a> {
         w_oooo.add_product("", 0.5, (&tau, "ijef"), (oovv, "mnef"))?;
         doubles.add_product("", 0.5, (&tau, "mnab"), (&w_oooo.finish(), "mnij"))?;
         // ½ τ_ij^ef ⟨ab‖ef⟩
-        vvvv.add_to(&mut doubles, &tau, self.budget)?;
+        vvvv.add_to(&mut doubles, &tau, self.budget, self.threads)?;
         // P(ij) P(ab) t_im^ae W_mbej
         let w = self.ring_intermediate(t1, &t2_pairs, x)?;
         let mut rings = self.sum_in_order("ijab", "ia|jb")?;
@@ -400,6 +416,7 @@ impl<'a> CcsdEquations<'a> {
             singles: singles.finish(),
             doubles: doubles.finish(),
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -466,12 +483,12 @@ impl<'a> CcsdEquations<'a> {
     }
 
     fn sum(&self, labels: &str) -> Result<SpinSum<'a>, MemoryError> {
-        SpinSum::new(labels, &self.spaces, self.budget)
+        SpinSum::new(labels, &self.spaces, self.budget, self.threads)
     }
 
     /// Returns an empty sum stored in the order `stored`, see [`SpinSum::in_order`].
     fn sum_in_order(&self, labels: &str, stored: &str) -> Result<SpinSum<'a>, MemoryError> {
-        SpinSum::in_order(labels, stored, &self.spaces, self.budget)
+        SpinSum::in_order(labels, stored, &self.spaces, self.budget, self.threads)
     }
 }
 
@@ -767,6 +784,7 @@ pub(crate) mod tests {
             singles: irregular("ia", &spaces, 0.9),
             doubles: irregular("ijab", &spaces, 1.8),
             budget: equations.budget,
+            threads: equations.threads,
         };
         let n_occupied = equations.orbitals().map(|orbitals| orbitals.occupied.len());
         let n_empty = equations.orbitals().map(|orbitals| orbitals.empty.len());
@@ -886,10 +904,11 @@ pub(crate) mod tests {
     fn test_open_shell_vs_plain_sums() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let (alpha, beta) = (orbitals(3, 0.2), orbitals(2, 1.5));
         check_equations(
-            CcsdEquations::unrestricted(&alpha, &beta, (&eri).into(), &budget).unwrap(),
+            CcsdEquations::unrestricted(&alpha, &beta, (&eri).into(), &budget, &threads).unwrap(),
             &complex_integrals(&eri, [&alpha, &beta].map(real_orbitals)),
             1e-13,
             "no symmetry",
@@ -948,8 +967,9 @@ pub(crate) mod tests {
         focks: [&Matrix; 2],
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> CcsdEquations<'a> {
-        let mut equations = CcsdEquations::from_arranged(orbitals, eri, budget).unwrap();
+        let mut equations = CcsdEquations::from_arranged(orbitals, eri, budget, threads).unwrap();
         equations.coupling = equations.fock_elements("ia", focks, eri).unwrap();
         equations
     }
@@ -957,6 +977,7 @@ pub(crate) mod tests {
     #[test]
     fn test_different_orbitals_of_opposite_angular_momentum_vs_plain_sums() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let mut n_cases = 0;
         for_each_linear_molecule(|name, [axial, plain, factors], orbitals| {
             let BlockSource::Plain(EriSource::Exact(eri)) = plain else {
@@ -1006,7 +1027,7 @@ pub(crate) mod tests {
                     occupied: arranged[spin].occupied.clone(),
                     empty: arranged[spin].empty.clone(),
                 });
-                let equations = CcsdEquations::from_arranged(arranged, eri, &budget).unwrap();
+                let equations = CcsdEquations::from_arranged(arranged, eri, &budget, &threads).unwrap();
                 check_equations(equations, &integrals, tolerance, &format!("{name}, {form}"));
             }
         });
@@ -1016,6 +1037,7 @@ pub(crate) mod tests {
     #[test]
     fn test_blocks_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, sources, orbitals| {
             // Other orbitals for spin down, with other numbers in each irrep.
             let (o, v) = (&orbitals.occupied, &orbitals.empty);
@@ -1036,8 +1058,8 @@ pub(crate) mod tests {
             // Any totally symmetric matrices.
             let basis = sources[1].basis();
             let focks = [basis.matrix(&kinetic()), basis.matrix(&overlap())];
-            let equations =
-                sources.map(|eri| CcsdEquations::with_coupling(&alpha, &beta, focks.each_ref(), eri, &budget).unwrap());
+            let equations = sources
+                .map(|eri| CcsdEquations::with_coupling(&alpha, &beta, focks.each_ref(), eri, &budget, &threads).unwrap());
             compare_updates(name, &equations, true);
         });
     }
@@ -1045,6 +1067,7 @@ pub(crate) mod tests {
     #[test]
     fn test_axial_orbitals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_linear_molecule(|name, sources, CorrelatedOrbitals { occupied, empty }| {
             // Both orbitals of a pair have the same energy, and no others have it.
             let mut energies = empty.energies.clone();
@@ -1066,8 +1089,8 @@ pub(crate) mod tests {
             beta.occupied.energies.iter_mut().for_each(|energy| *energy -= 10.0);
             let basis = sources[1].basis();
             let focks = [basis.matrix(&kinetic()), basis.matrix(&overlap())];
-            let equations =
-                sources.map(|eri| CcsdEquations::with_coupling(&alpha, &beta, focks.each_ref(), eri, &budget).unwrap());
+            let equations = sources
+                .map(|eri| CcsdEquations::with_coupling(&alpha, &beta, focks.each_ref(), eri, &budget, &threads).unwrap());
             // The complex orbitals are not those of the single block.
             compare_updates(name, &equations, false);
         });
@@ -1144,11 +1167,13 @@ pub(crate) mod tests {
     fn test_coupling_from_fock_matrices() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let (alpha, beta) = (orbitals(3, 0.2), orbitals(2, 1.5));
         let focks = [0.7, 2.2].map(|seed| Matrix::from_fn(5, 5, |i, j| (seed + (i * j) as f64 + (i + j) as f64).cos()));
         let [f_alpha, f_beta] = &focks;
-        let equations = CcsdEquations::with_coupling(&alpha, &beta, [f_alpha, f_beta], (&eri).into(), &budget).unwrap();
+        let equations =
+            CcsdEquations::with_coupling(&alpha, &beta, [f_alpha, f_beta], (&eri).into(), &budget, &threads).unwrap();
         for (spin, orbitals, fock) in [(Spin::Alpha, &alpha, f_alpha), (Spin::Beta, &beta, f_beta)] {
             let (occupied, empty) = (&orbitals.occupied.coefficients, &orbitals.empty.coefficients);
             for i in 0..occupied.ncols() {
@@ -1170,10 +1195,12 @@ pub(crate) mod tests {
     fn test_norm_counts_each_amplitude_once() {
         let spaces = without_symmetry([2, 1], [2, 1]);
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let mut ones = Amplitudes {
-            singles: SpinSum::new("ia", &spaces, &budget).unwrap().finish(),
-            doubles: SpinSum::new("ijab", &spaces, &budget).unwrap().finish(),
+            singles: SpinSum::new("ia", &spaces, &budget, &threads).unwrap().finish(),
+            doubles: SpinSum::new("ijab", &spaces, &budget, &threads).unwrap().finish(),
             budget: &budget,
+            threads: &threads,
         };
         // 4 + 1 single and 1 + 4 double excitations.
         for block in &mut ones.singles.blocks {

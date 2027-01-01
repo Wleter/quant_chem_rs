@@ -960,11 +960,12 @@ mod tests {
     #[test]
     fn test_energy_vs_spin_orbitals() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let basis = basis();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         for n_occupied in [2, 3, 4] {
             let orbitals = orbitals(n_occupied, 0.2);
-            let spaces = OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, &budget);
+            let spaces = OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, &budget, &threads);
             let expected = plain_energy(&source((&eri).into(), &orbitals, &spaces), &orbitals, &spaces);
             // One empty orbital can't take three electrons.
             assert_eq!(expected.abs() > 1e-3, n_occupied < 4, "{n_occupied}: {expected}");
@@ -980,10 +981,11 @@ mod tests {
     #[test]
     fn test_one_occupied_orbital_gives_zero() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let basis = basis();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let orbitals = orbitals(1, 0.2);
-        let spaces = OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, &budget);
+        let spaces = OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, &budget, &threads);
         let sets = [&orbitals.occupied, &orbitals.empty];
         let mut triples = Triples::new(source((&eri).into(), &orbitals, &spaces), sets, &spaces).unwrap();
         assert!(triples.tasks().is_empty());
@@ -1005,10 +1007,11 @@ mod tests {
     #[test]
     fn test_blocks_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, sources, orbitals| {
             let [blocks, expected, factors] = sources.map(|eri| {
                 let [o, v] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set));
-                let spaces = OrbitalSpaces::new(&o, &v, &budget);
+                let spaces = OrbitalSpaces::new(&o, &v, &budget, &threads);
                 let source = source(eri, orbitals, &spaces);
                 let triples = Triples::new(source, [&o, &v], &spaces).unwrap();
                 triples.energy(&Threads::serial()).unwrap()
@@ -1022,11 +1025,12 @@ mod tests {
     #[test]
     fn test_axial_orbitals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_linear_molecule(|name, sources, orbitals| {
             // The amplitudes over other orbitals are different, but not the energy. Those of the
             // second iteration have singles.
             let [axial, expected, factors] = sources.map(|eri| {
-                let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
+                let equations = ClosedShellEquations::new(orbitals, eri, &budget, &threads).unwrap();
                 let mut amplitudes = equations.first_order_amplitudes().unwrap();
                 for _ in 0..2 {
                     amplitudes = equations.updated(&amplitudes).unwrap();
@@ -1046,9 +1050,10 @@ mod tests {
     #[test]
     fn test_conjugate_orbitals_give_equal_energies() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let mut n_pairs = 0;
         for_each_linear_molecule(|name, [axial, ..], orbitals| {
-            let equations = ClosedShellEquations::new(orbitals, axial, &budget).unwrap();
+            let equations = ClosedShellEquations::new(orbitals, axial, &budget, &threads).unwrap();
             let amplitudes = equations.first_order_amplitudes().unwrap();
             let amplitudes = equations.updated(&amplitudes).unwrap();
             let mut triples = equations.into_triples(amplitudes).unwrap();
@@ -1080,9 +1085,10 @@ mod tests {
         fn assert_sync<T: Sync>(_: &T) {}
 
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, [eri, ..], orbitals| {
             let [o, v] = [&orbitals.occupied, &orbitals.empty].map(|set| eri.arranged(set));
-            let spaces = OrbitalSpaces::new(&o, &v, &budget);
+            let spaces = OrbitalSpaces::new(&o, &v, &budget, &threads);
             let triples = Triples::new(source(eri, orbitals, &spaces), [&o, &v], &spaces).unwrap();
             assert_sync(&triples);
 

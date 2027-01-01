@@ -6,6 +6,7 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     OrbitalSet,
 };
+use qc_parallel::Threads;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
@@ -203,7 +204,7 @@ impl SpinTensor {
             let spin = block.spins[0] as usize;
             let sets = [orbital_set(bra[spin], row), orbital_set(ket[spin], column)];
             let matrix = eri.operator_elements(operators[spin], sets);
-            block.tensor = OrbitalSpaces::new(&bra[spin].occupied, &bra[spin].empty, budget)
+            block.tensor = OrbitalSpaces::new(&bra[spin].occupied, &bra[spin].empty, budget, &Threads::serial())
                 .tensor_from_matrix(&format!("{row_label}|{column_label}"), &matrix)?;
         }
         Ok(elements)
@@ -313,7 +314,7 @@ impl SpinTensor {
     /// columns. `labels` are any names of the indices, with a bar between rows and columns.
     ///
     /// The indices must be stored in their own order, with those of the bra as rows.
-    pub(crate) fn divided(&self, labels: &str, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub(crate) fn divided(&self, labels: &str, budget: &MemoryBudget, threads: &Threads) -> Result<Self, MemoryError> {
         assert!(self.is_reduced, "the tensor is stored in another order");
         let n_rows = labels.find('|').expect("the labels have a bar");
         let names = labels.replace('|', "");
@@ -321,7 +322,7 @@ impl SpinTensor {
             let spaces: Vec<IndexSpace> = block.tensor.spaces().cloned().collect();
             let (rows, columns) = spaces.split_at(n_rows);
             let mut tensor = BlockTensor::zeros(rows, columns, budget, PURPOSE)?;
-            add_block_permuted(tensor.labelled_mut(&names), 1.0, block.tensor.labelled(&names));
+            add_block_permuted(tensor.labelled_mut(&names), 1.0, block.tensor.labelled(&names), threads);
             Ok(SpinBlock {
                 spins: block.spins.clone(),
                 tensor,
@@ -437,6 +438,7 @@ pub(crate) struct SpinSum<'a> {
     labels: Vec<char>,
     tensor: SpinTensor,
     budget: &'a MemoryBudget,
+    threads: &'a Threads,
 }
 
 /// The part of a product that comes from one combination of stored blocks.
@@ -449,15 +451,22 @@ struct BlockProduct {
 }
 
 impl<'a> SpinSum<'a> {
-    /// Returns an empty sum with the indices `labels`, whose memory is reserved from `budget`.
+    /// Returns an empty sum with the indices `labels`, whose memory is reserved from `budget`, and
+    /// whose terms are computed by `threads`.
     ///
     /// The letters say over which orbitals the indices run (see [`Space::of`]) and name them in the
     /// terms that are added.
-    pub(crate) fn new(labels: &str, spaces: &SpinSpaces, budget: &'a MemoryBudget) -> Result<Self, MemoryError> {
+    pub(crate) fn new(
+        labels: &str,
+        spaces: &SpinSpaces,
+        budget: &'a MemoryBudget,
+        threads: &'a Threads,
+    ) -> Result<Self, MemoryError> {
         Ok(Self {
             labels: labels.chars().collect(),
             tensor: SpinTensor::zeros(labels, spaces, budget)?,
             budget,
+            threads,
         })
     }
 
@@ -470,11 +479,13 @@ impl<'a> SpinSum<'a> {
         stored: &str,
         spaces: &SpinSpaces,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
         Ok(Self {
             labels: labels.chars().collect(),
             tensor: SpinTensor::in_order(labels, stored, spaces, budget)?,
             budget,
+            threads,
         })
     }
 
@@ -497,7 +508,7 @@ impl<'a> SpinSum<'a> {
                 if let Some((sign, view)) = source.find(&source_labels, &spins) {
                     let target = self.tensor.block_mut(block, &labels);
                     let source = source.labelled(&view).conjugated_if(conjugated);
-                    add_block_permuted(target, factor * weight * sign, source);
+                    add_block_permuted(target, factor * weight * sign, source, self.threads);
                 }
             }
         }
@@ -637,6 +648,7 @@ impl<'a> SpinSum<'a> {
                     a.labelled(&product.a).conjugated_if(a_conjugated),
                     b.labelled(&product.b).conjugated_if(b_conjugated),
                     self.budget,
+                    self.threads,
                 )?;
             }
         }
@@ -892,7 +904,8 @@ pub(crate) mod tests {
 
     fn irregular_sum(labels: &str, spaces: &SpinSpaces, seed: f64) -> SpinSum<'static> {
         static BUDGET: LazyLock<MemoryBudget> = LazyLock::new(MemoryBudget::unlimited);
-        let mut sum = SpinSum::new(labels, spaces, &BUDGET).unwrap();
+        static SERIAL: LazyLock<Threads> = LazyLock::new(Threads::serial);
+        let mut sum = SpinSum::new(labels, spaces, &BUDGET, &SERIAL).unwrap();
         for (k, block) in sum.tensor.blocks.iter_mut().enumerate() {
             for (position, value) in block.tensor.as_mut_slice().iter_mut().enumerate() {
                 *value = 0.1 * (seed + k as f64 + 1.7 * position as f64).sin();
@@ -973,10 +986,11 @@ pub(crate) mod tests {
         for spaces in all_spaces() {
             // One term without a permutation, one with P(ab) and one with P(ij) P(ab).
             let budget = MemoryBudget::unlimited();
+            let threads = Threads::serial();
             let doubles = irregular("ijab", &spaces, 0.3);
             let singles = irregular("ia", &spaces, 1.1);
             let matrix = irregular("ab", &spaces, 2.9);
-            let mut sum = SpinSum::new("ijab", &spaces, &budget).unwrap();
+            let mut sum = SpinSum::new("ijab", &spaces, &budget, &threads).unwrap();
             sum.add("", 1.5, &doubles, "ijab");
             sum.add_product("ab", 0.7, (&doubles, "ijae"), (&matrix, "be")).unwrap();
             sum.add_product("ijab", -0.4, (&singles, "ia"), (&singles, "jb")).unwrap();
@@ -1011,8 +1025,9 @@ pub(crate) mod tests {
     #[test]
     fn test_storage_order() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let doubles = irregular("ijab", &spaces(), 0.3);
-        let mut pairs = SpinSum::in_order("ijab", "ia|jb", &spaces(), &budget).unwrap();
+        let mut pairs = SpinSum::in_order("ijab", "ia|jb", &spaces(), &budget, &threads).unwrap();
         pairs.add("", 1.0, &doubles, "ijab");
         let pairs = pairs.finish();
         assert_eq!(pairs.blocks.len(), 6);
@@ -1048,8 +1063,9 @@ pub(crate) mod tests {
     fn test_trace_vs_direct_sum() {
         for spaces in all_spaces() {
             let budget = MemoryBudget::unlimited();
+            let threads = Threads::serial();
             for stored in ["mb|ej", "me|jb"] {
-                let mut source = SpinSum::in_order("mbej", stored, &spaces, &budget).unwrap();
+                let mut source = SpinSum::in_order("mbej", stored, &spaces, &budget, &threads).unwrap();
                 source.add("", 1.0, &irregular("mbej", &spaces, 0.7), "mbej");
                 let source = source.finish();
                 let mut trace = irregular_sum("ae", &spaces, 1.4);
@@ -1127,9 +1143,10 @@ pub(crate) mod tests {
     fn test_product_that_mixes_bra_and_ket_panics() {
         // The index a is in the bra of the integrals and in the ket of the sum, i in both bras.
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let integrals = irregular("mbej", &spaces(), 0.3);
         let singles = irregular("ia", &spaces(), 1.1);
-        let mut sum = SpinSum::new("ijab", &spaces(), &budget).unwrap();
+        let mut sum = SpinSum::new("ijab", &spaces(), &budget, &threads).unwrap();
         let _ = sum.add_product("", 1.0, (&integrals, "iaej"), (&singles, "be"));
     }
 
@@ -1137,8 +1154,9 @@ pub(crate) mod tests {
     #[should_panic(expected = "are not pairs of")]
     fn test_permutation_of_unknown_indices_panics() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let doubles = irregular("ijab", &spaces(), 0.3);
-        SpinSum::new("ijab", &spaces(), &budget)
+        SpinSum::new("ijab", &spaces(), &budget, &threads)
             .unwrap()
             .add("mn", 1.0, &doubles, "ijab");
     }

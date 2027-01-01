@@ -1,5 +1,7 @@
 //! Adding a tensor to another one with its indices in a different order.
 
+use qc_parallel::Threads;
+
 use crate::labelled::Axis;
 use crate::{
     Labelled,
@@ -9,6 +11,10 @@ use crate::{
 /// The elements are copied in square tiles of this many rows and columns, so that the cache lines
 /// of both tensors stay in the cache until all their elements are used.
 const TILE: usize = 16;
+
+/// The smallest number of elements that a thread copies at once. They take some 10 µs, about as
+/// long as waking a thread.
+const MIN_PART: usize = 1 << 13;
 
 /// Adds `factor · source` to `target`, matching the indices by their labels.
 ///
@@ -52,6 +58,30 @@ pub fn add_permuted(target: LabelledMut<'_>, factor: f64, source: Labelled<'_>) 
         return;
     }
     add_strided(target.values, factor, source.values, &loops);
+}
+
+/// Does the same as [`add_strided`], with the values of the last loop divided among `threads`.
+///
+/// # Panics
+///
+/// Panics if the elements of `target` for different values of the last loop are not in separate
+/// ranges.
+pub(crate) fn add_strided_with(threads: &Threads, target: &mut [f64], factor: f64, source: &[f64], loops: &[Loop]) {
+    let n_elements: usize = loops.iter().map(|l| l.dim).product();
+    let n_parts = (n_elements / MIN_PART).min(threads.n_threads());
+    let Some((&last, others)) = loops.split_last().filter(|_| n_parts > 1) else {
+        add_strided(target, factor, source, loops);
+        return;
+    };
+    let extent: usize = 1 + others.iter().map(|l| (l.dim - 1) * l.target_stride).sum::<usize>();
+    assert!(extent <= last.target_stride, "the parts of the target overlap: {loops:?}");
+    let step = last.dim.div_ceil(n_parts);
+    let parts = target.chunks_mut(step * last.target_stride).zip((0..last.dim).step_by(step));
+    threads.map(parts, |(target, start)| {
+        let mut loops = loops.to_vec();
+        loops[others.len()].dim = step.min(last.dim - start);
+        add_strided(target, factor, &source[start * last.source_stride..], &loops);
+    });
 }
 
 /// Adds `factor` times elements of `source` to elements of `target`, starting from the first one of
@@ -163,6 +193,8 @@ fn loops(target: &[Axis], source: &[Axis]) -> Vec<Loop> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::num::NonZeroUsize;
+
     use super::*;
 
     /// Returns all orders of the letters of `labels`.
@@ -218,6 +250,42 @@ pub(crate) mod tests {
                 assert!(target == expected, "{labels}, {dims:?}");
             }
         }
+    }
+
+    #[test]
+    fn test_all_orders_with_threads() {
+        // More and fewer values of the last index than threads, and too few elements to divide.
+        for dims in [[30, 3, 41, 7], [5, 6, 7, 8]] {
+            let all: Vec<(char, usize)> = "ijab".chars().zip(dims).collect();
+            let element = |x: &[usize]| (x[0] + 100 * (x[1] + 100 * (x[2] + 100 * x[3]))) as f64;
+            let (source_dims, source) = tensor("ijab", &all, element);
+            let source = Labelled::new(&source, &source_dims, "ijab");
+            for labels in permutations("ijab") {
+                let (dims, expected) = tensor(&labels, &all, |x| 1.0 - 2.0 * element(x));
+                for n_threads in [1, 3, 4] {
+                    let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+                    let mut values = vec![1.0; expected.len()];
+                    let target = LabelledMut::new(&mut values, &dims, &labels);
+                    let loops = loops(&target.axes, &source.axes);
+                    add_strided_with(&threads, target.values, -2.0, source.values, &loops);
+                    assert!(values == expected, "{labels}, {dims:?}, {n_threads} threads");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the parts of the target overlap")]
+    fn test_overlapping_parts_panic() {
+        let run = |dim, target_stride, source_stride| Loop {
+            dim,
+            target_stride,
+            source_stride,
+        };
+        let threads = Threads::new(NonZeroUsize::new(2).unwrap()).unwrap();
+        let source = vec![1.0; 200 * 200];
+        let loops = [run(200, 1, 1), run(200, 100, 200)];
+        add_strided_with(&threads, &mut vec![0.0; 200 * 200], 1.0, &source, &loops);
     }
 
     #[test]

@@ -35,6 +35,7 @@ use qc_orbital_integrals::{
     BlockSource,
     CorrelatedOrbitals,
 };
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::BlockTensor;
 use qc_utils::memory::{
@@ -121,11 +122,12 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         focks: [&Matrix; 2],
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
         // Sorting by irrep keeps the order of the closed, open and empty orbitals within an irrep.
         let mut orbitals = arranged([alpha, beta], eri);
         share_open_orbitals(&mut orbitals);
-        Self::from_arranged(orbitals, focks, eri, budget)
+        Self::from_arranged(orbitals, focks, eri, budget, threads)
     }
 
     /// Does the same as [`new`](Self::new) for orbitals of spin up and spin down that are already
@@ -137,9 +139,10 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         focks: [&Matrix; 2],
         eri: BlockSource<'_>,
         budget: &'a MemoryBudget,
+        threads: &'a Threads,
     ) -> Result<Self, MemoryError> {
         let [alpha, beta] = &orbitals;
-        let spaces = OpenShellSpaces::new([alpha, beta], budget);
+        let spaces = OpenShellSpaces::new([alpha, beta], budget, threads);
         let (o, v) = (&alpha.occupied, &beta.empty);
         let fock = |fock: &Matrix| {
             let elements = |labels, sets| spaces.all.tensor_from_matrix(labels, &eri.operator_elements(fock, sets));
@@ -232,7 +235,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             spaces,
         } = self;
         drop((integrals, over_orbitals));
-        let budget = spaces.budget();
+        let (budget, threads) = (spaces.budget(), spaces.all.threads);
         let semicanonical = arranged(semicanonical, eri);
         let (old, new) = (orbitals.each_ref(), semicanonical.each_ref());
         let spaces = SpinSpaces::new(new);
@@ -247,7 +250,7 @@ impl<'a> RestrictedOpenShellEquations<'a> {
             singles: amplitudes.singles,
             doubles: amplitudes.doubles,
             coupling: SpinTensor::of_operator("ia", focks, [new; 2], eri, budget)?,
-            integrals: TriplesIntegrals::new(eri, new, &spaces, budget)?,
+            integrals: TriplesIntegrals::new(eri, new, &spaces, budget, threads)?,
         };
         OpenShellTriples::new(source, new, budget)
     }
@@ -612,7 +615,14 @@ impl<'a> RestrictedOpenShellEquations<'a> {
         let Intermediates { t1, tau, .. } = &quantities;
         // τ_ij^cd (ac|bd)
         let OpenShellSpaces { n_closed, n_open, .. } = &self.spaces;
-        vvvv.add_to_projected(&mut doubles, tau, (&spaces.occupied, n_closed), n_open, spaces.budget)?;
+        vvvv.add_to_projected(
+            &mut doubles,
+            tau,
+            (&spaces.occupied, n_closed),
+            n_open,
+            spaces.budget,
+            spaces.threads,
+        )?;
         for ((doubles, tau), [s, r]) in doubles.iter_mut().zip(tau).zip(SPIN_PAIRS) {
             // τ_kl^ab B_klij with B_klij = (ki|lj)~ + ½ t_ij^cd (kc|ld) for the same spin, which is
             // (ki|lj) + t_i^c (kc|lj) + t_j^c (ki|lc) + ½ τ_ij^cd (kc|ld). For different spins the
@@ -873,10 +883,10 @@ mod tests {
         // The elements of the Fock matrices that `equations` takes to be orbital energies.
         let [f_oo, f_vv] = ["mi", "ae"].map(|labels| equations.fock_elements(labels, focks, eri).unwrap());
         let (t1, t2) = (&amplitudes.singles, &amplitudes.doubles);
-        let mut singles = SpinSum::new("ia", spaces, amplitudes.budget).unwrap();
+        let mut singles = SpinSum::new("ia", spaces, amplitudes.budget, amplitudes.threads).unwrap();
         singles.add_product("", 1.0, (t1, "ie"), (&f_vv, "ae")).unwrap();
         singles.add_product("", -1.0, (t1, "ma"), (&f_oo, "mi")).unwrap();
-        let mut doubles = SpinSum::new("ijab", spaces, amplitudes.budget).unwrap();
+        let mut doubles = SpinSum::new("ijab", spaces, amplitudes.budget, amplitudes.threads).unwrap();
         doubles.add_product("ab", 1.0, (t2, "ijae"), (&f_vv, "be")).unwrap();
         doubles.add_product("ij", -1.0, (t2, "mjab"), (&f_oo, "mi")).unwrap();
         residuals.add_scaled(
@@ -885,6 +895,7 @@ mod tests {
                 singles: singles.finish(),
                 doubles: doubles.finish(),
                 budget: amplitudes.budget,
+                threads: amplitudes.threads,
             },
         );
         residuals
@@ -906,6 +917,7 @@ mod tests {
             singles: [0, 1].map(|s| block(&[Spin::BOTH[s]], &amplitudes.singles, s)),
             doubles: [0, 1, 2].map(|index| block(&SPIN_PAIRS[index], &amplitudes.doubles, index)),
             budget: amplitudes.budget,
+            threads: amplitudes.threads,
         }
     }
 
@@ -913,6 +925,7 @@ mod tests {
     fn test_equations_vs_spin_orbitals() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let fock = |seed: f64| Matrix::from_fn(5, 5, |p, q| (seed + 1.1 * (p + q) as f64 + 0.7 * (p * q) as f64).sin());
         let (fock_alpha, fock_beta) = (fock(0.3), fock(1.9));
@@ -928,8 +941,8 @@ mod tests {
             [0, 1, 0],
         ] {
             let [alpha, beta] = &orbitals(numbers);
-            let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, (&eri).into(), &budget).unwrap();
-            let reference = CcsdEquations::with_coupling(alpha, beta, focks, (&eri).into(), &budget).unwrap();
+            let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, (&eri).into(), &budget, &threads).unwrap();
+            let reference = CcsdEquations::with_coupling(alpha, beta, focks, (&eri).into(), &budget, &threads).unwrap();
             assert_eq!(equations.n_electrons(), 2 * numbers[0] + numbers[1]);
             check_equations(&equations, &reference, focks, (&eri).into(), 1e-12, &format!("{numbers:?}"));
         }
@@ -965,6 +978,7 @@ mod tests {
             singles: irregular("ia", &spaces, 0.7),
             doubles: irregular("ijab", &spaces, 1.2),
             budget: equations.spaces.budget(),
+            threads: equations.spaces.all.threads,
         };
         let amplitudes = with_same_elements(equations, &over_spin_orbitals);
         assert_approx_eq!(
@@ -1020,6 +1034,7 @@ mod tests {
     #[test]
     fn test_blocks_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_symmetry(|name, sources, orbitals| {
             let [alpha, beta] = &restricted_open(orbitals);
             let (o, v) = (&alpha.occupied.irreps, &beta.empty.irreps);
@@ -1040,7 +1055,8 @@ mod tests {
                     order
                 };
                 let (occupied, empty) = (order(o), order(v));
-                let equations = RestrictedOpenShellEquations::new(alpha, beta, focks.each_ref(), eri, &budget).unwrap();
+                let equations =
+                    RestrictedOpenShellEquations::new(alpha, beta, focks.each_ref(), eri, &budget, &threads).unwrap();
                 let spaces = &equations.spaces;
 
                 let singles = [0.7, 1.6].map(|seed: f64| {
@@ -1115,6 +1131,7 @@ mod tests {
     #[test]
     fn test_axial_orbitals_vs_one_block() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_linear_molecule(|name, sources, orbitals| {
             let [alpha, beta] = &restricted_open(orbitals);
             let basis = sources[1].basis();
@@ -1122,7 +1139,8 @@ mod tests {
             // The complex orbitals are not those of the single block, so only numbers that don't
             // depend on their choice are compared.
             let [blocks, expected, vectors] = sources.map(|eri| {
-                let equations = RestrictedOpenShellEquations::new(alpha, beta, focks.each_ref(), eri, &budget).unwrap();
+                let equations =
+                    RestrictedOpenShellEquations::new(alpha, beta, focks.each_ref(), eri, &budget, &threads).unwrap();
                 let mut amplitudes = equations.first_order_amplitudes().unwrap();
                 let mut numbers = Vec::new();
                 for _ in 0..3 {
@@ -1151,6 +1169,7 @@ mod tests {
     #[test]
     fn test_different_orbitals_of_opposite_angular_momentum_vs_spin_orbitals() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let mut n_cases = 0;
         for_each_linear_molecule(|name, [axial, plain, factors], orbitals| {
             // The orbitals from which others are made, with several for each irrep.
@@ -1201,9 +1220,10 @@ mod tests {
                 };
                 for (form, eri, tolerance) in [("exact", axial, 1e-11), ("vectors", factors, 1e-10)] {
                     let focks = focks.each_ref();
-                    let equations = RestrictedOpenShellEquations::from_arranged(orbitals(), focks, eri, &budget).unwrap();
+                    let equations =
+                        RestrictedOpenShellEquations::from_arranged(orbitals(), focks, eri, &budget, &threads).unwrap();
                     assert!(!equations.spaces.all.self_conjugate);
-                    let reference = arranged_equations(orbitals(), focks, eri, &budget);
+                    let reference = arranged_equations(orbitals(), focks, eri, &budget, &threads);
                     check_equations(
                         &equations,
                         &reference,

@@ -80,6 +80,7 @@ pub(super) fn project<'a>(
         singles: [corrected(Spin::Alpha, 1.0)?, corrected(Spin::Beta, -1.0)?],
         doubles: [restricted(ALPHA)?, restricted(OPPOSITE)?, restricted(BETA)?],
         budget: spaces.budget(),
+        threads: spaces.all.threads,
     })
 }
 
@@ -270,6 +271,7 @@ fn position(indices: &[usize], strides: &[usize]) -> usize {
 #[cfg(test)]
 mod tests {
     use qc_iteration::DiisVector;
+    use qc_parallel::Threads;
     use qc_utils::assert_approx_eq;
     use qc_utils::memory::MemoryBudget;
 
@@ -452,14 +454,15 @@ mod tests {
             singles: [ALPHA, 1].map(|s| part(&[Spin::BOTH[s]], &singles[s])),
             doubles: [ALPHA, OPPOSITE, BETA].map(|index| part(&SPIN_PAIRS[index], &doubles[index])),
             budget: spaces.budget(),
+            threads: spaces.all.threads,
         }
     }
 
     #[test]
     fn test_projected_amplitudes_have_no_raised_part() {
-        let budget = MemoryBudget::unlimited();
+        let (budget, threads) = (MemoryBudget::unlimited(), Threads::serial());
         for irreps in CASES {
-            let spaces = spaces(irreps, &budget);
+            let spaces = spaces(irreps, &budget, &threads);
             let (singles, doubles) = irregular(&spaces, 0.7);
             let raised = |t| Excitations::new(irreps, &spaces, &t).largest_raised();
             let count = |kind: usize| irreps.iter().map(|(_, n)| n[kind]).sum::<usize>();
@@ -475,9 +478,9 @@ mod tests {
 
     #[test]
     fn test_projection_is_orthogonal() {
-        let budget = MemoryBudget::unlimited();
+        let (budget, threads) = (MemoryBudget::unlimited(), Threads::serial());
         for irreps in CASES {
-            let spaces = spaces(irreps, &budget);
+            let spaces = spaces(irreps, &budget, &threads);
             let (singles, doubles) = irregular(&spaces, 0.7);
             let projected = project(&spaces, &singles, &doubles).unwrap();
             // t − P t has no part in the space of all P u.

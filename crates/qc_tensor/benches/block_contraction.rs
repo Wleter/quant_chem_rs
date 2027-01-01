@@ -12,6 +12,7 @@ use criterion::{
     criterion_group,
     criterion_main,
 };
+use qc_parallel::Threads;
 use qc_symmetry::{
     Irrep,
     Parity,
@@ -121,14 +122,22 @@ fn bench_block_contraction(c: &mut Criterion) {
                 group.bench_function(format!("{name}/{kind}"), |bencher| {
                     bencher.iter(|| {
                         let (a, b) = (black_box(&a).labelled(&a_labels), black_box(&b).labelled(&b_labels));
-                        add_block_contraction(target.labelled_mut(&target_labels), 0.5, a, b, &budget).unwrap()
+                        add_block_contraction(target.labelled_mut(&target_labels), 0.5, a, b, &budget, &Threads::serial())
+                            .unwrap()
                     })
                 });
             }
             let source = tensor("ij|ab", spaces, &budget);
             let mut target = tensor("ia|jb", spaces, &budget);
             group.bench_function(format!("permutation/{kind}"), |bencher| {
-                bencher.iter(|| add_block_permuted(target.labelled_mut("iajb"), -1.0, black_box(&source).labelled("ijab")))
+                bencher.iter(|| {
+                    add_block_permuted(
+                        target.labelled_mut("iajb"),
+                        -1.0,
+                        black_box(&source).labelled("ijab"),
+                        &Threads::serial(),
+                    )
+                })
             });
         }
         group.finish();

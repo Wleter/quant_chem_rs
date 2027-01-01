@@ -28,14 +28,20 @@ fn product(a: MatrixRef<'_>, b: MatrixRef<'_>) -> Matrix {
         b.ncols()
     );
     let mut result = Matrix::zeros(a.nrows(), b.ncols());
-    multiply_into(result.as_mut(), faer::Accum::Replace, 1.0, a, b);
+    multiply_into(result.as_mut().into_faer(), faer::Accum::Replace, 1.0, a, b);
     result
 }
 
 /// Computes `factor · a · b` by faer's matrix multiplication on one thread, and writes it to
 /// `target` or adds it, as `accum` says. The shapes must match.
-fn multiply_into(target: MatrixMut<'_>, accum: faer::Accum, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
-    faer::linalg::matmul::matmul(target.into_faer(), accum, a.to_faer(), b.to_faer(), factor, faer::Par::Seq);
+pub(crate) fn multiply_into(
+    target: faer::MatMut<'_, f64>,
+    accum: faer::Accum,
+    factor: f64,
+    a: MatrixRef<'_>,
+    b: MatrixRef<'_>,
+) {
+    faer::linalg::matmul::matmul(target, accum, a.to_faer(), b.to_faer(), factor, faer::Par::Seq);
 }
 
 /// An operand of a matrix product: anything that can be viewed as a [`MatrixRef`].
@@ -137,7 +143,7 @@ impl MatrixMut<'_> {
     /// Panics if the inner dimensions differ or the product has another shape than this view.
     pub fn add_product(self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         self.assert_shape_of_product("add", a, b);
-        multiply_into(self, faer::Accum::Add, factor, a, b);
+        multiply_into(self.into_faer(), faer::Accum::Add, factor, a, b);
     }
 
     /// Overwrites the viewed elements with `a · b`, without allocating the product.
@@ -156,10 +162,10 @@ impl MatrixMut<'_> {
     /// Panics if the inner dimensions differ or the product has another shape than this view.
     pub fn copy_from_scaled_product(self, factor: f64, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         self.assert_shape_of_product("copy", a, b);
-        multiply_into(self, faer::Accum::Replace, factor, a, b);
+        multiply_into(self.into_faer(), faer::Accum::Replace, factor, a, b);
     }
 
-    fn assert_shape_of_product(&self, operation: &str, a: MatrixRef<'_>, b: MatrixRef<'_>) {
+    pub(crate) fn assert_shape_of_product(&self, operation: &str, a: MatrixRef<'_>, b: MatrixRef<'_>) {
         assert_eq!(
             (a.nrows(), a.ncols(), b.ncols()),
             (self.nrows(), b.nrows(), self.ncols()),

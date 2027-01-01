@@ -10,12 +10,18 @@ use qc_integral::{
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
+    Product,
+    add_products,
 };
 use qc_orbital_integrals::{
     BlockHalfTransformed,
     BlockSource,
     OrbitalSet,
     TransformedVectors,
+};
+use qc_parallel::{
+    SharedSums,
+    Threads,
 };
 use qc_symmetry::Irrep;
 use qc_tensor::{
@@ -242,6 +248,10 @@ pub(crate) fn matrix_positions(tensor: &BlockTensor, irrep: Irrep) -> (Range<usi
     panic!("the tensor has no rows with the irrep {irrep:?}")
 }
 
+/// The smallest number of elements, rows times pairs, that a thread packs or unpacks at once in
+/// [`BlockPairIntegrals::add_sums`]. They take about as long as waking a thread.
+const MIN_PART: usize = 1 << 13;
+
 /// The combinations `(ac|bd) + (ad|bc)` or `(ac|bd) − (ad|bc)` of integrals over empty orbitals.
 ///
 /// Orbitals with a definite angular momentum need the conjugates of `c` and `d`, `(ac̄|bd̄) ±
@@ -327,14 +337,16 @@ impl BlockPairIntegrals {
     /// `ij`. All tensors have the same indices in the order `ij|ab`, with the conjugates of the
     /// empty orbitals in the columns, so the irreps of `i` and `j` have the same product as those
     /// of `a` and `b`. `columns` is the order of the pairs of empty orbitals.
+    ///
+    /// The pairs are divided among `threads`.
     pub(crate) fn add_sums(
         &self,
         columns: &OrderedPairs,
         rows: impl Fn(Irrep) -> PairSums,
         is_included: impl Fn(Orbital, Orbital) -> bool,
-        targets: &mut [BlockTensor],
-        taus: &[BlockTensor],
+        (targets, taus): (&mut [BlockTensor], &[BlockTensor]),
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(), MemoryError> {
         let sign = self.pairs.exchange.sign();
         for (&(product, n_pairs), &first) in self.pairs.products.iter().zip(&self.starts) {
@@ -351,53 +363,62 @@ impl BlockPairIntegrals {
                 continue;
             }
             let (positions, n_ij) = matrix_positions(&taus[0], product);
+            let n_parts = (n_rows * n_pairs / MIN_PART).clamp(1, threads.n_threads());
+            let n_pairs_of_part = n_pairs.div_ceil(n_parts);
 
             let (mut packed, _packed_reservation) = budget.filled_vec(n_rows * n_pairs, 0.0, SUM_PURPOSE)?;
             for (tau, terms) in taus.iter().zip(&sums.sources).filter(|(_, terms)| !terms.is_empty()) {
                 let tau = &tau.as_slice()[positions.clone()];
-                for (&([cd, dc], _), packed) in pairs.iter().zip(packed.chunks_exact_mut(n_rows)) {
-                    let [direct, exchanged] = [cd, dc].map(|pair| &tau[n_ij * pair..][..n_ij]);
-                    // The pairs cd and dc are one term of the sum, but c = d occurs only once.
-                    let weight = if cd == dc { 0.5 } else { 1.0 };
-                    for &PairTerm { row, ij, factor } in terms {
-                        packed[row] += weight * factor * (direct[ij] + sign * exchanged[ij]);
+                let parts = pairs.chunks(n_pairs_of_part).zip(packed.chunks_mut(n_rows * n_pairs_of_part));
+                threads.map(parts, |(pairs, packed)| {
+                    for (&([cd, dc], _), packed) in pairs.iter().zip(packed.chunks_exact_mut(n_rows)) {
+                        let [direct, exchanged] = [cd, dc].map(|pair| &tau[n_ij * pair..][..n_ij]);
+                        // The pairs cd and dc are one term of the sum, but c = d occurs only once.
+                        let weight = if cd == dc { 0.5 } else { 1.0 };
+                        for &PairTerm { row, ij, factor } in terms {
+                            packed[row] += weight * factor * (direct[ij] + sign * exchanged[ij]);
+                        }
                     }
-                }
+                });
             }
 
             // The included pairs are products with some columns of the integrals.
             let (mut products, _products_reservation) = budget.filled_vec(n_rows * n_pairs, 0.0, SUM_PURPOSE)?;
             let packed = MatrixRef::from_column_major_slice(&packed, n_rows, n_pairs);
             let integrals = &self.values[first..][..n_pairs * n_pairs];
-            let mut start = 0;
-            for run in pairs.chunk_by(|(_, is_included), (_, next)| is_included == next) {
+            let (mut rest, mut start) = (products.as_mut_slice(), 0);
+            let runs = pairs.chunk_by(|(_, is_included), (_, next)| is_included == next);
+            let of_runs = runs.filter_map(|run| {
                 let ab = start..start + run.len();
                 start = ab.end;
-                if !run[0].1 {
-                    continue;
-                }
                 let n_columns = ab.len();
-                let products = &mut products[n_rows * ab.start..n_rows * ab.end];
+                let products = rest
+                    .split_off_mut(..n_rows * n_columns)
+                    .expect("there is a column for each pair");
                 let integrals = &integrals[n_pairs * ab.start..n_pairs * ab.end];
-                MatrixMut::from_column_major_slice(products, n_rows, n_columns).add_product(
-                    1.0,
-                    packed,
-                    MatrixRef::from_column_major_slice(integrals, n_pairs, n_columns),
-                );
-            }
+                run[0].1.then(|| Product {
+                    target: MatrixMut::from_column_major_slice(products, n_rows, n_columns),
+                    a: packed,
+                    b: MatrixRef::from_column_major_slice(integrals, n_pairs, n_columns),
+                })
+            });
+            add_products(1.0, of_runs, threads);
 
             for (target, terms) in targets.iter_mut().zip(&sums.targets).filter(|(_, terms)| !terms.is_empty()) {
-                let target = &mut target.as_mut_slice()[positions.clone()];
-                let products = pairs.iter().zip(products.chunks_exact(n_rows));
-                for (&([ab, ba], _), sums) in products.filter(|((_, is_included), _)| *is_included) {
-                    let orders = [(ab, 1.0), (ba, sign)];
-                    for (column, sign) in orders.into_iter().take(if ab == ba { 1 } else { 2 }) {
-                        let target = &mut target[n_ij * column..][..n_ij];
-                        for &PairTerm { row, ij, factor } in terms {
-                            target[ij] += sign * factor * sums[row];
+                // The columns ab and ba belong to one pair only, so to one thread.
+                let target = SharedSums::new(&mut target.as_mut_slice()[positions.clone()]);
+                let parts = pairs.chunks(n_pairs_of_part).zip(products.chunks(n_rows * n_pairs_of_part));
+                threads.map(parts, |(pairs, products)| {
+                    let products = pairs.iter().zip(products.chunks_exact(n_rows));
+                    for (&([ab, ba], _), sums) in products.filter(|((_, is_included), _)| *is_included) {
+                        let orders = [(ab, 1.0), (ba, sign)];
+                        for (column, sign) in orders.into_iter().take(if ab == ba { 1 } else { 2 }) {
+                            for &PairTerm { row, ij, factor } in terms {
+                                target.add(n_ij * column + ij, sign * factor * sums[row]);
+                            }
                         }
                     }
-                }
+                });
             }
         }
         Ok(())
@@ -483,6 +504,7 @@ impl BlockLadder {
         tau: &BlockTensor,
         occupied: &IndexSpace,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(), MemoryError> {
         let ordered = OrderedPairs::new([occupied, occupied]);
         for integrals in &self.integrals {
@@ -500,7 +522,7 @@ impl BlockLadder {
                 sums
             };
             let (targets, taus) = (std::slice::from_mut(&mut *target), std::slice::from_ref(tau));
-            integrals.add_sums(&self.columns, rows, |_, _| true, targets, taus, budget)?;
+            integrals.add_sums(&self.columns, rows, |_, _| true, (targets, taus), budget, threads)?;
         }
         Ok(())
     }
@@ -535,6 +557,7 @@ impl BlockLadder {
         (occupied, n_closed): (&IndexSpace, &[usize]),
         n_open: &[usize],
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(), MemoryError> {
         const ALPHA: usize = 0;
         const OPPOSITE: usize = 1;
@@ -570,7 +593,7 @@ impl BlockLadder {
             }
             sums
         };
-        symmetric.add_sums(&self.columns, rows, without_open, targets, taus, budget)?;
+        symmetric.add_sums(&self.columns, rows, without_open, (targets, taus), budget, threads)?;
 
         // Amplitudes for the same spin are antisymmetric, so half of them is enough before they
         // are antisymmetrised.
@@ -590,7 +613,7 @@ impl BlockLadder {
             }
             sums
         };
-        antisymmetric.add_sums(&self.columns, rows, without_open, targets, taus, budget)?;
+        antisymmetric.add_sums(&self.columns, rows, without_open, (targets, taus), budget, threads)?;
 
         let opposite_rows = |product| {
             let mut sums = PairSums::new(3);
@@ -600,7 +623,7 @@ impl BlockLadder {
             }
             sums
         };
-        symmetric.add_sums(&self.columns, opposite_rows, has_open, targets, taus, budget)?;
+        symmetric.add_sums(&self.columns, opposite_rows, has_open, (targets, taus), budget, threads)?;
         let rows = |product| {
             let mut sums = opposite_rows(product);
             for (i, j) in stored.pairs(product) {
@@ -611,7 +634,7 @@ impl BlockLadder {
             }
             sums
         };
-        antisymmetric.add_sums(&self.columns, rows, has_open, targets, taus, budget)
+        antisymmetric.add_sums(&self.columns, rows, has_open, (targets, taus), budget, threads)
     }
 }
 
@@ -978,6 +1001,8 @@ pub(crate) fn for_each_factor_pair(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_integral::{
         EriFactors,
         EriTensor,
@@ -1010,13 +1035,23 @@ mod tests {
     /// vanish.
     fn check_arranged(name: &str, eri: BlockSource<'_>, orbitals: &CorrelatedOrbitals, [occupied, empty]: [&OrbitalSet; 2]) {
         let budget = MemoryBudget::unlimited();
-        let spaces = OrbitalSpaces::new(occupied, empty, &budget);
+        let threads = Threads::serial();
+        let spaces = OrbitalSpaces::new(occupied, empty, &budget, &threads);
         let tau = irregular_doubles(&spaces, orbitals);
         // Added to something that is not zero.
         let start = |indices: &[usize]| indices.iter().fold(0.3, |x, &index| (x + index as f64).sin());
         let [mut computed, mut expected] = [(); 2].map(|()| spaces.tensor_from_fn("ij|ab", start));
         let ladder = BlockLadder::new(eri, empty, &budget).unwrap();
-        ladder.add_to(&mut computed, &tau, &spaces.occupied, &budget).unwrap();
+        ladder
+            .add_to(&mut computed, &tau, &spaces.occupied, &budget, &threads)
+            .unwrap();
+        // Divided among threads, if there are enough orbitals.
+        let several = Threads::new(NonZeroUsize::new(3).unwrap()).unwrap();
+        let mut divided = spaces.tensor_from_fn("ij|ab", start);
+        ladder
+            .add_to(&mut divided, &tau, &spaces.occupied, &budget, &several)
+            .unwrap();
+        assert_approx_eq!(abs iter => divided.as_slice(), computed.as_slice(), 1e-12, "{name}, 3 threads");
         let integrals = eri.transform([empty; 4], &budget).unwrap();
         add_block_contraction(
             expected.labelled_mut("ijab"),
@@ -1024,6 +1059,7 @@ mod tests {
             tau.labelled("ijcd"),
             integrals.labelled("acbd"),
             &budget,
+            &threads,
         )
         .unwrap();
         assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-12, "{name}");
@@ -1033,7 +1069,7 @@ mod tests {
     fn test_sum_vs_plain_contraction() {
         let basis = basis();
         let eri = EriTensor::compute(&basis, 0.0, &MemoryBudget::unlimited()).unwrap();
-        for (n_occupied, n_empty) in [(1, 1), (1, 3), (2, 1), (2, 4), (3, 2), (3, 5), (2, 0), (0, 2)] {
+        for (n_occupied, n_empty) in [(1, 1), (1, 3), (2, 1), (2, 4), (3, 2), (3, 5), (2, 0), (0, 2), (10, 30)] {
             let set = |n, seed: f64| {
                 let coefficients = Matrix::from_fn(5, n, |i, p| (seed + 1.3 * i as f64 + 2.9 * p as f64).sin());
                 orbital_set(coefficients, vec![0.0; n])

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+qc_parallel.workspace = true
 faer.workspace = true
 thiserror.workspace = true
 

@@ -2,6 +2,7 @@
 
 use qc_iteration::DiisVector;
 use qc_orbital_integrals::CorrelatedOrbitals;
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -59,9 +60,10 @@ impl<'a> OpenShellSpaces<'a> {
     /// Returns the spaces for the orbitals of spin up and spin down, which are sorted by irrep.
     /// Within an irrep, the occupied orbitals of spin up are first those of spin down, and the
     /// empty ones of spin down end with those of spin up.
-    pub(super) fn new([alpha, beta]: [&CorrelatedOrbitals; 2], budget: &'a MemoryBudget) -> Self {
-        let all = OrbitalSpaces::new(&alpha.occupied, &beta.empty, budget);
-        let of_spins = [alpha, beta].map(|orbitals| OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, budget));
+    pub(super) fn new([alpha, beta]: [&CorrelatedOrbitals; 2], budget: &'a MemoryBudget, threads: &'a Threads) -> Self {
+        let all = OrbitalSpaces::new(&alpha.occupied, &beta.empty, budget, threads);
+        let of_spins =
+            [alpha, beta].map(|orbitals| OrbitalSpaces::new(&orbitals.occupied, &orbitals.empty, budget, threads));
         let dim = |space: &IndexSpace, irrep: Irrep| {
             let block = space.blocks().iter().find(|&&(other, _)| other == irrep);
             block.map_or(0, |&(_, dim)| dim)
@@ -279,6 +281,7 @@ pub(crate) struct RestrictedOpenAmplitudes<'a> {
     pub(super) doubles: [BlockTensor; 3],
     /// The budget from which copies are reserved.
     pub(super) budget: &'a MemoryBudget,
+    pub(super) threads: &'a Threads,
 }
 
 impl<'a> RestrictedOpenAmplitudes<'a> {
@@ -298,6 +301,7 @@ impl<'a> RestrictedOpenAmplitudes<'a> {
             singles: tensor("ia", self.singles.into())?,
             doubles: tensor("ijab", self.doubles.into())?,
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -337,6 +341,7 @@ impl DiisVector for RestrictedOpenAmplitudes<'_> {
             singles: [copy(alpha)?, copy(beta)?],
             doubles: [copy(same_alpha)?, copy(opposite)?, copy(same_beta)?],
             budget: self.budget,
+            threads: self.threads,
         })
     }
 
@@ -370,7 +375,11 @@ pub(super) mod tests {
     pub(in crate::restricted_open_shell) type Irreps = &'static [(&'static str, [usize; 3])];
 
     /// Returns the spaces of orbitals with the given irreps, which must be in ascending order.
-    pub(in crate::restricted_open_shell) fn spaces(irreps: Irreps, budget: &MemoryBudget) -> OpenShellSpaces<'_> {
+    pub(in crate::restricted_open_shell) fn spaces<'a>(
+        irreps: Irreps,
+        budget: &'a MemoryBudget,
+        threads: &'a Threads,
+    ) -> OpenShellSpaces<'a> {
         let set = |kinds: &[usize]| {
             let irreps: Vec<Irrep> = irreps
                 .iter()
@@ -395,7 +404,7 @@ pub(super) mod tests {
             occupied: set(&[0]),
             empty: set(&[1, 2]),
         };
-        OpenShellSpaces::new([&alpha, &beta], budget)
+        OpenShellSpaces::new([&alpha, &beta], budget, threads)
     }
 
     /// Irregular `t_i^a` and `t_ij^ab` over all orbitals of `spaces`, also for the excitations that

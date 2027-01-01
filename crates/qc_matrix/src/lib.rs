@@ -44,6 +44,7 @@ mod eigen;
 mod matrix;
 mod ops;
 mod packed;
+mod products;
 mod view;
 
 pub use eigen::{
@@ -54,6 +55,10 @@ pub use matrix::Matrix;
 pub use packed::{
     interleave_columns,
     unpack_symmetric,
+};
+pub use products::{
+    Product,
+    add_products,
 };
 pub use view::{
     MatrixMut,

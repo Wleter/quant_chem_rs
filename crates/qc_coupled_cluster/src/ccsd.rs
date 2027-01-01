@@ -194,8 +194,9 @@ pub enum CcsdError {
 /// Scuseria, Lee and Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is
 /// logged at debug level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
 ///
-/// Of the iterations, only the DIIS extrapolation is divided among the `threads`. The result is the
-/// same for any number of them.
+/// The contractions of the iterations and the DIIS extrapolation are divided among the `threads`,
+/// the transformation of the integrals is not. The results for different numbers of threads may
+/// differ by rounding errors.
 ///
 /// With integrals in symmetry blocks, no quantity has elements that vanish by symmetry. `n` irreps
 /// with similar numbers of orbitals divide the operations by up to `n²` and the memory by up to
@@ -328,7 +329,7 @@ pub fn rhf_ccsd<'a>(
     threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
-    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
+    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget, threads)?;
     Ok(solve(&equations, settings, threads)?.result(&equations))
 }
 
@@ -344,8 +345,8 @@ pub fn rhf_ccsd<'a>(
 /// perturbation theory with triple excitations and one of fifth order that couples them to the
 /// single ones (Raghavachari, Trucks, Pople and Head-Gordon,
 /// <https://doi.org/10.1016/S0009-2614(89)87395-6>). It takes of the order of `n_occ³ n_empty⁴`
-/// operations, which are divided among the `threads`. For two electrons it is zero. The result is
-/// the same for any number of threads.
+/// operations, which are divided among the `threads`. For two electrons it is zero. For
+/// the same amplitudes it is the same for any number of threads.
 ///
 /// # Accuracy
 ///
@@ -377,7 +378,7 @@ pub fn rhf_ccsd_t<'a>(
     threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
-    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
+    let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
     let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
@@ -426,7 +427,7 @@ pub fn uhf_ccsd<'a>(
     budget: &MemoryBudget,
     threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
-    let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
+    let equations = unrestricted_equations(reference, core, eri.into(), budget, threads)?;
     Ok(solve(&equations, settings, threads)?.result(&equations))
 }
 
@@ -462,7 +463,7 @@ pub fn uhf_ccsd_t<'a>(
     budget: &MemoryBudget,
     threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
-    let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
+    let equations = unrestricted_equations(reference, core, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
     let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
@@ -475,10 +476,11 @@ fn unrestricted_equations<'a>(
     core: &FrozenCore,
     eri: BlockSource<'_>,
     budget: &'a MemoryBudget,
+    threads: &'a Threads,
 ) -> Result<CcsdEquations<'a>, CcsdError> {
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
-    Ok(CcsdEquations::unrestricted(&alpha, &beta, eri, budget)?)
+    Ok(CcsdEquations::unrestricted(&alpha, &beta, eri, budget, threads)?)
 }
 
 /// Returns the CCSD correlation energy of the restricted open-shell Hartree–Fock solution
@@ -565,11 +567,11 @@ fn solve_restricted_open<'a>(
     eri: BlockSource<'_>,
     settings: &CcsdSettings,
     budget: &'a MemoryBudget,
-    threads: &Threads,
+    threads: &'a Threads,
 ) -> Result<(CcsdEquations<'a>, Amplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
-    let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
+    let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let overlap = eri.basis().matrix(&overlap());
     let ccsd = CcsdResult {
@@ -698,11 +700,11 @@ fn solve_spin_restricted<'a>(
     eri: BlockSource<'_>,
     settings: &CcsdSettings,
     budget: &'a MemoryBudget,
-    threads: &Threads,
+    threads: &'a Threads,
 ) -> Result<(RestrictedOpenShellEquations<'a>, RestrictedOpenAmplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
-    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget)?;
+    let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = CcsdResult {
         t1_diagnostic: equations.t1_diagnostic(&solution.amplitudes)?,
@@ -901,6 +903,7 @@ mod tests {
     #[test]
     fn test_first_amplitudes_give_mp2_energy() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let convergence = Convergence {
             energy: 1e-9,
             commutator: 1e-7,
@@ -917,7 +920,7 @@ mod tests {
             let (computed, expected) = if multiplicity == 1 {
                 let reference = rhf(&system, &mut jk, &ScfSettings::new(convergence)).unwrap();
                 let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, &none).unwrap();
-                let equations = ClosedShellEquations::new(&orbitals, jk.eri().into(), &budget).unwrap();
+                let equations = ClosedShellEquations::new(&orbitals, jk.eri().into(), &budget, &threads).unwrap();
                 (
                     first_energy(equations),
                     rhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
@@ -926,7 +929,7 @@ mod tests {
                 let reference = uhf(&system, &mut jk, &UhfSettings::new(convergence)).unwrap();
                 let [alpha, beta] = [&reference.alpha, &reference.beta]
                     .map(|set| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, &none).unwrap());
-                let equations = CcsdEquations::unrestricted(&alpha, &beta, jk.eri().into(), &budget).unwrap();
+                let equations = CcsdEquations::unrestricted(&alpha, &beta, jk.eri().into(), &budget, &threads).unwrap();
                 (
                     first_energy(equations),
                     uhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
@@ -949,6 +952,7 @@ mod tests {
         // Three distant He atoms, not symmetric under inversion. Their empty π orbitals have the
         // same energy and irrep, so any combinations of those of −m are orbitals too.
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let helium = molecule(&[0.0, 100.0, 250.0].map(|z| ("He", [0.0, 0.0, z])), 0, 1);
         let basis = ao_basis(&helium, CC_PVDZ_H_HE, ShellKind::Spherical);
         let symmetry = axial(&helium, &basis);
@@ -970,7 +974,7 @@ mod tests {
         });
         let eri = BlockSource::from(jk.eri());
         let energy = |orbitals: &CorrelatedOrbitals| {
-            let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
+            let equations = ClosedShellEquations::new(orbitals, eri, &budget, &threads).unwrap();
             solve(&equations, &settings, &Threads::serial()).unwrap().energy
         };
         let expected = energy(&orbitals);
@@ -1000,6 +1004,7 @@ mod tests {
         // Triplet NH with orbitals of definite angular momentum, where those of m and −m are the
         // same up to signs.
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let molecule = molecule(&[("N", [0.0; 3]), ("H", [0.0, 0.0, 1.96])], 0, 3);
         let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
         let symmetry = axial(&molecule, &basis);
@@ -1044,7 +1049,7 @@ mod tests {
             assert!(eri.arranged(&alpha.occupied).is_self_conjugate());
             assert_eq!(eri.arranged(&beta.empty).is_self_conjugate(), angle == 0.0);
             let focks = [&reference.fock_alpha, &reference.fock_beta];
-            let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, eri, &budget).unwrap();
+            let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, eri, &budget, &threads).unwrap();
             solve(&equations, &settings, &Threads::serial()).unwrap().energy
         };
         let expected = energy(1.0, 0.0);

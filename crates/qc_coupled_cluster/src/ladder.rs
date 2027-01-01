@@ -10,6 +10,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
     TransformedVectors,
 };
+use qc_parallel::Threads;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
@@ -192,7 +193,13 @@ impl SameSpinIntegrals {
     /// Adds a part of `Σ_{e>f} τ_ij^ef ⟨ab‖ef⟩` to `target`, a block of a [`SpinSum`] with `ij` as
     /// rows and `ab` as columns, from which [`SpinSum::finish`] makes all of it: half of it for the
     /// pairs `i > j`, for `ab` in both orders.
-    fn add_to(&self, target: &mut BlockTensor, tau: &BlockTensor, budget: &MemoryBudget) -> Result<(), MemoryError> {
+    fn add_to(
+        &self,
+        target: &mut BlockTensor,
+        tau: &BlockTensor,
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<(), MemoryError> {
         let occupied = tau.spaces().next().expect("the amplitudes have four indices");
         let ordered = OrderedPairs::new([occupied, occupied]);
         let stored = PairSpace::new(Exchange::Antisymmetric, occupied);
@@ -207,7 +214,7 @@ impl SameSpinIntegrals {
         };
         let (targets, taus) = (std::slice::from_mut(target), std::slice::from_ref(tau));
         self.integrals
-            .add_sums(&self.columns, rows, |_, _| true, targets, taus, budget)
+            .add_sums(&self.columns, rows, |_, _| true, (targets, taus), budget, threads)
     }
 }
 
@@ -316,11 +323,12 @@ impl OpenShellLadder {
         target: &mut SpinSum<'_>,
         tau: &SpinTensor,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(), MemoryError> {
         for (target, tau) in target.blocks_mut().iter_mut().zip(&tau.blocks) {
             assert_eq!(target.spins, tau.spins, "the sum and the amplitudes have different indices");
             if tau.spins[0] == tau.spins[1] {
-                self.same_spin[tau.spins[0] as usize].add_to(&mut target.tensor, &tau.tensor, budget)?;
+                self.same_spin[tau.spins[0] as usize].add_to(&mut target.tensor, &tau.tensor, budget, threads)?;
             } else {
                 // The spins αβ and βα of ef give the same term, which cancels the factor 1/2.
                 add_block_contraction(
@@ -329,6 +337,7 @@ impl OpenShellLadder {
                     tau.tensor.labelled("ijef"),
                     self.opposite_spin.values.labelled("efab"),
                     budget,
+                    threads,
                 )?;
             }
         }
@@ -369,6 +378,7 @@ mod tests {
     fn test_open_shell_sum_vs_plain_contraction() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let eri = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         // Numbers of occupied and empty orbitals with spin up and down.
         for (occupied, empty) in [
@@ -389,12 +399,12 @@ mod tests {
             let tau = irregular("ijab", &spaces, 1.8);
             let other_term = irregular("ijab", &spaces, 0.4);
 
-            let mut computed = SpinSum::new("ijab", &spaces, &budget).unwrap();
+            let mut computed = SpinSum::new("ijab", &spaces, &budget, &threads).unwrap();
             computed.add("", 1.0, &other_term, "ijab");
             let ladder = OpenShellLadder::new((&eri).into(), [&alpha.empty, &beta.empty], &budget).unwrap();
-            ladder.add_to(&mut computed, &tau, &budget).unwrap();
+            ladder.add_to(&mut computed, &tau, &budget, &threads).unwrap();
 
-            let mut expected = SpinSum::new("ijab", &spaces, &budget).unwrap();
+            let mut expected = SpinSum::new("ijab", &spaces, &budget, &threads).unwrap();
             expected.add("", 1.0, &other_term, "ijab");
             let integrals = antisymmetrized("efab", (&eri).into(), [alpha, beta], &spaces);
             expected.add_product("", 0.5, (&tau, "ijef"), (&integrals, "efab")).unwrap();

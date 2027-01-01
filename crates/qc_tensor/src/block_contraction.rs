@@ -5,7 +5,10 @@ use std::borrow::Cow;
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
+    Product,
+    add_products,
 };
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_utils::memory::{
     MemoryBudget,
@@ -22,7 +25,7 @@ use crate::labelled::Axis;
 use crate::layout::Layout;
 use crate::permutation::{
     Loop,
-    add_strided,
+    add_strided_with,
 };
 use crate::{
     IndexSpace,
@@ -34,13 +37,14 @@ use crate::{
 /// [`add_permuted`](crate::add_permuted) for tensors with symmetry blocks.
 ///
 /// The two tensors may divide their indices differently into rows and columns, and an index may
-/// have its irreps in different orders in them.
+/// have its irreps in different orders in them. Large blocks are divided among `threads`, which
+/// doesn't change the result.
 ///
 /// # Panics
 ///
 /// Panics if the two tensors don't have the same labels, or if an index has different irreps or
 /// numbers of values in them.
-pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>) {
+pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>, threads: &Threads) {
     assert_eq!(
         target.axes.len(),
         source.axes.len(),
@@ -58,16 +62,17 @@ pub fn add_block_permuted(target: LabelledBlocksMut<'_>, factor: f64, source: La
         let source_space = space(source.layout, &source.axes, axis);
         check_irreps(axis, target_space.has_same_irreps(source_space, source.conjugated));
     }
-    add_reordered(target, factor, source);
+    add_reordered(target, factor, source, threads);
 }
 
 /// Adds `factor · source` to `target`, which has the same indices.
-fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>) {
+fn add_reordered(target: LabelledBlocksMut<'_>, factor: f64, source: LabelledBlocks<'_>, threads: &Threads) {
     // The indices of `target` as positions in `source`.
     let positions: Vec<usize> = target.axes.iter().map(|axis| position(&source.axes, axis)).collect();
     let irreps = irrep_positions(&target, &source, &positions);
     let add = |target_start: usize, source_start: usize, loops: &[Loop]| {
-        add_strided(
+        add_strided_with(
+            threads,
             &mut target.values[target_start..],
             factor,
             &source.values[source_start..],
@@ -150,6 +155,10 @@ fn irrep_positions(
 /// than two of its indices have several irreps. With fewer, the elements can be in the same order
 /// for both divisions, and are then used directly.
 ///
+/// The matrix products of all irreps together are divided among `threads`, and large blocks of the
+/// copies too. The results for different numbers of threads may differ by rounding errors, see
+/// [`add_products`].
+///
 /// # Memory
 ///
 /// The copies are reserved from `budget` until the function returns.
@@ -167,6 +176,7 @@ fn irrep_positions(
 /// # Examples
 ///
 /// ```
+/// use qc_parallel::Threads;
 /// use qc_symmetry::SymmetryLabel;
 /// use qc_tensor::{
 ///     BlockTensor,
@@ -191,6 +201,7 @@ fn irrep_positions(
 ///     a.labelled("ik"),
 ///     a.labelled("kj"),
 ///     &budget,
+///     &Threads::serial(),
 /// )?;
 /// assert_eq!(square.as_slice(), [4.0, 9.0]);
 /// # Ok::<(), qc_utils::memory::MemoryError>(())
@@ -201,6 +212,7 @@ pub fn add_block_contraction(
     a: LabelledBlocks<'_>,
     b: LabelledBlocks<'_>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<(), MemoryError> {
     let pairs = [
         (
@@ -285,33 +297,40 @@ pub fn add_block_contraction(
     });
 
     let operand = |tensor, tensor_use: Use, copy: Option<Layout>, rows: &[Axis], columns: &[Axis]| match copy {
-        Some(layout) => Operand::copied(tensor, layout, [rows, columns].concat(), budget),
+        Some(layout) => Operand::copied(tensor, layout, [rows, columns].concat(), budget, threads),
         None => Ok(Operand::direct(tensor, tensor_use == Use::Conjugated, rows, columns)),
     };
     let left = operand(left, left_use, copied_left, rows, summed)?;
     let right = operand(right, right_use, copied_right, summed, columns)?;
-    let add_products = |values: &mut [f64], layout: &Layout, factor: f64| {
-        for matrix in layout.matrices() {
+    let add_to = |values: &mut [f64], layout: &Layout, factor: f64| {
+        let mut rest = values;
+        let products = layout.matrices().iter().filter_map(|matrix| {
+            // The matrices are stored one after the other.
+            let values = rest
+                .split_off_mut(..matrix.range().len())
+                .expect("the tensor has all matrices");
             let irrep = invert_if(target_use == Use::Conjugated, matrix.irrep);
             // Without values of the summed indices for this irrep there is nothing to add.
-            if let (Some(left), Some(right)) = (left.matrix(irrep), right.matrix(irrep)) {
-                MatrixMut::from_column_major_slice(&mut values[matrix.range()], matrix.n_rows, matrix.n_columns)
-                    .add_product(factor, left, right);
-            }
-        }
+            Some(Product {
+                target: MatrixMut::from_column_major_slice(values, matrix.n_rows, matrix.n_columns),
+                a: left.matrix(irrep)?,
+                b: right.matrix(irrep)?,
+            })
+        });
+        add_products(factor, products, threads);
     };
     if let Some(layout) = copied_target {
         let (mut values, _reservation) = budget.filled_vec(layout.len(), 0.0, COPY)?;
-        add_products(&mut values, &layout, 1.0);
+        add_to(&mut values, &layout, 1.0);
         let source = LabelledBlocks {
             values: &values,
             layout: &layout,
             axes: [rows.as_slice(), columns].concat(),
             conjugated: false,
         };
-        add_reordered(target, factor, source);
+        add_reordered(target, factor, source, threads);
     } else {
-        add_products(target.values, &divided(target.layout, &target.axes, rows, columns), factor);
+        add_to(target.values, &divided(target.layout, &target.axes, rows, columns), factor);
     }
     Ok(())
 }
@@ -517,6 +536,7 @@ impl<'a> Operand<'a> {
         layout: Layout,
         axes: Vec<Axis>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let (mut values, reservation) = budget.filled_vec(layout.len(), 0.0, COPY)?;
         let copy = LabelledBlocksMut {
@@ -524,7 +544,7 @@ impl<'a> Operand<'a> {
             layout: &layout,
             axes,
         };
-        add_reordered(copy, 1.0, tensor);
+        add_reordered(copy, 1.0, tensor, threads);
         Ok(Self {
             values: Values::Copied {
                 values,
@@ -549,6 +569,8 @@ impl<'a> Operand<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use std::collections::BTreeMap;
 
     use qc_symmetry::Parity;
@@ -627,6 +649,30 @@ mod tests {
         (dims, values)
     }
 
+    #[test]
+    fn test_threads() {
+        // One large block, several of them, and some large and some small ones. The elements are
+        // small integers, so the results are the same for any division.
+        for dims in [&[20][..], &[12, 9], &[14, 1, 6, 0]] {
+            let all: Vec<(char, IndexSpace)> = "ijabef".chars().map(|label| (label, space(dims))).collect();
+            let (a, b) = (block_tensor(1, "ijef", 2, &all), block_tensor(2, "eabf", 2, &all));
+            let run = |threads: &Threads| {
+                let mut sum = block_tensor(3, "iajb", 2, &all);
+                let budget = MemoryBudget::unlimited();
+                let (a, b) = (a.labelled("ijef"), b.labelled("eabf"));
+                add_block_contraction(sum.labelled_mut("iajb"), -2.0, a, b, &budget, threads).unwrap();
+                let mut copy = block_tensor(4, "abij", 2, &all);
+                add_block_permuted(copy.labelled_mut("abij"), 3.0, sum.labelled("iajb"), threads);
+                [sum, copy].map(|tensor| tensor.as_slice().to_vec())
+            };
+            let expected = run(&Threads::serial());
+            for n_threads in [2, 3, 7] {
+                let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+                assert!(run(&threads) == expected, "{dims:?}, {n_threads} threads");
+            }
+        }
+    }
+
     /// Compares the contraction with that of the dense tensors for all orders of the indices of all
     /// three tensors, whose first indices, as many as given, are those of the rows.
     fn check_all_orders([target, a, b]: [&str; 3], n_rows: [usize; 3], all: &Spaces) {
@@ -673,6 +719,7 @@ mod tests {
                         a.labelled(a_labels),
                         b.labelled(b_labels),
                         &budget,
+                        &Threads::serial(),
                     )
                     .unwrap();
                     let (_, result) = dense(&mut result, &labels, n_target, all);
@@ -746,6 +793,7 @@ mod tests {
                     a_blocks.labelled(a),
                     b_blocks.labelled(b),
                     &budget,
+                    &Threads::serial(),
                 )
                 .unwrap();
                 assert!(dense(&mut result, target, 2, &all).1 == expected, "{target} = {a} * {b}");
@@ -773,7 +821,12 @@ mod tests {
                     let expected: Vec<f64> = start.iter().zip(added.as_slice()).map(|(x, y)| x - 2.0 * y).collect();
                     for (source_rows, source) in sources.iter().enumerate() {
                         target.as_mut_slice().copy_from_slice(&start);
-                        add_block_permuted(target.labelled_mut(&labels), -2.0, source.labelled("ijab"));
+                        add_block_permuted(
+                            target.labelled_mut(&labels),
+                            -2.0,
+                            source.labelled("ijab"),
+                            &Threads::serial(),
+                        );
                         assert!(
                             target.as_slice() == expected,
                             "{labels}, {n_rows} from {source_rows} row indices"
@@ -798,6 +851,7 @@ mod tests {
             a_tensor.labelled(a.0),
             b_tensor.labelled(b.0),
             budget,
+            &Threads::serial(),
         )?;
         Ok(result)
     }
@@ -854,6 +908,7 @@ mod tests {
                 a.labelled("iaje"),
                 b.labelled("be"),
                 &MemoryBudget::new(0),
+                &Threads::serial(),
             )
             .unwrap();
         }
@@ -882,6 +937,7 @@ mod tests {
                 a.labelled(&a_labels),
                 b.labelled(&b_labels),
                 &budget,
+                &Threads::serial(),
             )
             .unwrap();
             assert_eq!(target.as_slice(), [first, 1.0]);
@@ -899,6 +955,7 @@ mod tests {
             block_tensor(1, "ie", 1, &all).labelled("ie"),
             block_tensor(1, "ej", 1, &other).labelled("ej"),
             &MemoryBudget::unlimited(),
+            &Threads::serial(),
         );
     }
 
@@ -910,6 +967,7 @@ mod tests {
             block_tensor(1, "ij", 1, &first).labelled_mut("ij"),
             1.0,
             block_tensor(1, "ij", 1, &second).labelled("ij"),
+            &Threads::serial(),
         );
     }
 
@@ -1083,6 +1141,7 @@ mod tests {
                         a.labelled(a_labels),
                         b.labelled(b_labels),
                         &MemoryBudget::unlimited(),
+                        &Threads::serial(),
                     )
                     .unwrap();
                     assert!(
@@ -1150,7 +1209,12 @@ mod tests {
                     let added = axial_tensor(1, &labels, n_rows, &spaces);
                     let start = target.as_slice().iter().zip(added.as_slice());
                     let expected: Vec<f64> = start.map(|(x, y)| x - 2.0 * y).collect();
-                    add_block_permuted(target.labelled_mut(&labels), -2.0, source.labelled("ijab"));
+                    add_block_permuted(
+                        target.labelled_mut(&labels),
+                        -2.0,
+                        source.labelled("ijab"),
+                        &Threads::serial(),
+                    );
                     assert!(target.as_slice() == expected, "{labels}, {n_rows}, {way} {target_way}");
                 }
             }
@@ -1288,6 +1352,7 @@ mod tests {
                             a.labelled(a_labels).conjugated_if(*a_conjugated),
                             b.labelled(b_labels).conjugated_if(*b_conjugated),
                             &budget,
+                            &Threads::serial(),
                         )
                         .unwrap();
                         assert!(
@@ -1316,6 +1381,7 @@ mod tests {
                     target.labelled_mut(&labels),
                     -2.0,
                     source.labelled("ijab").conjugated_if(true),
+                    &Threads::serial(),
                 );
                 assert!(target.as_slice() == expected, "{labels}, {n_rows}");
             }
@@ -1343,6 +1409,7 @@ mod tests {
                     a_tensor.labelled(a),
                     b_tensor.labelled(b),
                     &MemoryBudget::new(budget),
+                    &Threads::serial(),
                 );
                 assert_eq!(result.is_ok(), fits, "{target} = {a} * {b}, {way}");
             }
@@ -1361,6 +1428,7 @@ mod tests {
             tensor().labelled("ei"),
             tensor().labelled("ej"),
             &MemoryBudget::unlimited(),
+            &Threads::serial(),
         );
     }
 }

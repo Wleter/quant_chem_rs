@@ -11,6 +11,7 @@ use qc_orbital_integrals::{
     OrbitalSet,
     TransformedVectors,
 };
+use qc_parallel::Threads;
 use qc_tensor::{
     BlockTensor,
     IndexSpace,
@@ -71,6 +72,7 @@ impl Integrals {
         orbitals: [&CorrelatedOrbitals; 2],
         spaces: &SpinSpaces,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         // The largest first, because the transformation needs scratch space beside them.
         let mut classes = IntegralClasses::new(eri, orbitals, budget);
@@ -102,16 +104,16 @@ impl Integrals {
             ("mnef", &mut oovv),
             ("mbej", &mut ovvo_pairs),
         ];
-        add_antisymmetrized(&mut tensors, classes)?;
-        let mut oovv_pairs = SpinSum::in_order("mnef", "me|nf", spaces, budget)?;
+        add_antisymmetrized(&mut tensors, classes, threads)?;
+        let mut oovv_pairs = SpinSum::in_order("mnef", "me|nf", spaces, budget, threads)?;
         oovv_pairs.add("", 1.0, &oovv, "mnef");
         // With a single irrep in each space, the elements have the same order for every division
         // into rows and columns.
         let has_blocks = (spaces.occupied.iter().chain(&spaces.empty)).any(|space| space.blocks().len() > 1);
         let (vvov_by_first, vvov_by_last) = if has_blocks {
-            let mut by_first = SpinSum::in_order("efmb", "e|fmb", spaces, budget)?;
+            let mut by_first = SpinSum::in_order("efmb", "e|fmb", spaces, budget, threads)?;
             by_first.add("", 1.0, &vvov, "efmb");
-            (Some(by_first.finish()), Some(vvov.divided("efm|b", budget)?))
+            (Some(by_first.finish()), Some(vvov.divided("efm|b", budget, threads)?))
         } else {
             (None, None)
         };
@@ -163,11 +165,12 @@ impl TriplesIntegrals {
         orbitals: [&CorrelatedOrbitals; 2],
         spaces: &SpinSpaces,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let zeros = |labels| SpinTensor::zeros(labels, spaces, budget);
         let (mut vvov, mut ooov, mut oovv) = (zeros("efmb")?, zeros("mnie")?, zeros("mnef")?);
         let mut tensors = [("efmb", &mut vvov), ("mnie", &mut ooov), ("mnef", &mut oovv)];
-        add_antisymmetrized(&mut tensors, IntegralClasses::new(eri, orbitals, budget))?;
+        add_antisymmetrized(&mut tensors, IntegralClasses::new(eri, orbitals, budget), threads)?;
         Ok(Self { ooov, oovv, vvov })
     }
 }
@@ -343,7 +346,11 @@ struct Use {
 /// In each term, at least one of the two pairs of orbitals must have an occupied one. Integrals in
 /// chemists' notation that occur several times, in different blocks of spins or as both terms of
 /// the same block, are computed once.
-fn add_antisymmetrized(tensors: &mut [(&str, &mut SpinTensor)], classes: IntegralClasses<'_>) -> Result<(), MemoryError> {
+fn add_antisymmetrized(
+    tensors: &mut [(&str, &mut SpinTensor)],
+    classes: IntegralClasses<'_>,
+    threads: &Threads,
+) -> Result<(), MemoryError> {
     let mut uses: BTreeMap<IntegralClass, Vec<Use>> = BTreeMap::new();
     for (index, (labels, tensor)) in tensors.iter().enumerate() {
         let names: Vec<char> = labels.chars().collect();
@@ -397,7 +404,7 @@ fn add_antisymmetrized(tensors: &mut [(&str, &mut SpinTensor)], classes: Integra
         } in &uses[&class]
         {
             let target = tensors[*tensor].1.block_mut(*block, names);
-            add_block_permuted(target, *sign, integrals.labelled(labels).conjugated_if(*conjugated));
+            add_block_permuted(target, *sign, integrals.labelled(labels).conjugated_if(*conjugated), threads);
         }
     })
 }
@@ -464,13 +471,14 @@ pub(crate) mod tests {
     fn test_integrals_vs_separate_transformations() {
         let basis = basis();
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         let exact = EriTensor::compute(&basis, 0.0, &budget).unwrap();
         let factors = EriFactors::cholesky(&basis, 1e-8, &budget).unwrap();
         for n_occupied in [[3, 2], [2, 3], [1, 0], [5, 2]] {
             let [alpha, beta] = [orbitals(n_occupied[0], 0.2), orbitals(n_occupied[1], 1.5)];
             let spaces = SpinSpaces::new([&alpha, &beta]);
             for eri in [EriSource::from(&exact), EriSource::from(&factors)] {
-                let integrals = Integrals::new(eri.into(), [&alpha, &beta], &spaces, &budget).unwrap();
+                let integrals = Integrals::new(eri.into(), [&alpha, &beta], &spaces, &budget, &threads).unwrap();
                 for (labels, stored, tensor) in [
                     ("mnij", "mn|ij", &integrals.oooo),
                     ("mnie", "mn|ie", &integrals.ooov),
@@ -480,7 +488,7 @@ pub(crate) mod tests {
                     ("efmb", "ef|mb", &integrals.vvov),
                 ] {
                     let reference = antisymmetrized(labels, eri, [&alpha, &beta], &spaces);
-                    let mut expected = SpinSum::in_order(labels, stored, &spaces, &budget).unwrap();
+                    let mut expected = SpinSum::in_order(labels, stored, &spaces, &budget, &threads).unwrap();
                     expected.add("", 1.0, &reference, labels);
                     let expected = expected.finish();
                     // Tensors that store fewer blocks have these in common.

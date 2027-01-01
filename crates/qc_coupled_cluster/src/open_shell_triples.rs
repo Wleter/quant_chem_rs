@@ -1031,6 +1031,7 @@ mod tests {
     #[test]
     fn test_conjugate_orbitals_are_computed_once() {
         let budget = MemoryBudget::unlimited();
+        let threads = Threads::serial();
         for_each_linear_molecule(|name, [axial, ..], alpha| {
             // Spin down without the occupied orbitals that have an angular momentum.
             let set = &alpha.occupied;
@@ -1040,7 +1041,7 @@ mod tests {
                 empty: alpha.empty.clone(),
             };
             assert!(beta.occupied.len() < set.len(), "{name}");
-            let equations = CcsdEquations::unrestricted(alpha, &beta, axial, &budget).unwrap();
+            let equations = CcsdEquations::unrestricted(alpha, &beta, axial, &budget, &threads).unwrap();
             let amplitudes = equations.first_order_amplitudes().unwrap();
             let amplitudes = equations.updated(&amplitudes).unwrap();
             let mut triples = equations.into_triples(amplitudes).unwrap();
