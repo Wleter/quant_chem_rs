@@ -1,5 +1,10 @@
 //! CCSD correlation energies.
 
+use std::time::{
+    Duration,
+    Instant,
+};
+
 use log::debug;
 use qc_hartree_fock::{
     RhfResult,
@@ -128,18 +133,30 @@ pub struct CcsdResult {
 }
 
 /// A solution of the CCSD equations with the correction (T).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct CcsdTResult {
     /// The solution of the CCSD equations. Its correlation energy is without the correction.
     pub ccsd: CcsdResult,
     /// The correction (T) for the excitations of three electrons in Eₕ.
     pub triples_energy: f64,
+    /// The time that the correction took after the iterations, with the preparation of its
+    /// integrals.
+    pub triples_time: Duration,
 }
 
 impl CcsdTResult {
-    fn new(ccsd: CcsdResult, triples_energy: f64) -> Self {
-        debug!("CCSD(T): triples correction {triples_energy:.10} Eₕ");
-        Self { ccsd, triples_energy }
+    /// Returns the result with a correction whose computation began at `start` and has just ended.
+    fn new(ccsd: CcsdResult, triples_energy: f64, start: Instant) -> Self {
+        let triples_time = start.elapsed();
+        debug!(
+            "CCSD(T): triples correction {triples_energy:.10} Eₕ, {:.3} s",
+            triples_time.as_secs_f64()
+        );
+        Self {
+            ccsd,
+            triples_energy,
+            triples_time,
+        }
     }
 
     /// Returns the CCSD(T) correlation energy in Eₕ, to be added to the Hartree–Fock energy.
@@ -383,8 +400,9 @@ pub fn rhf_ccsd_t<'a>(
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
+    let start = Instant::now();
     let triples_energy = equations.into_triples(solution.amplitudes)?.energy(triples_threads)?;
-    Ok(CcsdTResult::new(ccsd, triples_energy))
+    Ok(CcsdTResult::new(ccsd, triples_energy, start))
 }
 
 /// Returns the CCSD correlation energy of the unrestricted Hartree–Fock solution `reference`.
@@ -469,8 +487,9 @@ pub fn uhf_ccsd_t<'a>(
     let equations = unrestricted_equations(reference, core, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
+    let start = Instant::now();
     let triples_energy = equations.into_triples(solution.amplitudes)?.energy(triples_threads)?;
-    Ok(CcsdTResult::new(ccsd, triples_energy))
+    Ok(CcsdTResult::new(ccsd, triples_energy, start))
 }
 
 /// Returns the equations for the orbitals of `reference` without `core`.
@@ -559,8 +578,9 @@ pub fn rohf_ccsd_t<'a>(
     triples_threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let (equations, amplitudes, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget, threads)?;
+    let start = Instant::now();
     let triples_energy = equations.into_triples(amplitudes)?.energy(triples_threads)?;
-    Ok(CcsdTResult::new(ccsd, triples_energy))
+    Ok(CcsdTResult::new(ccsd, triples_energy, start))
 }
 
 /// Returns the equations with independent amplitudes of both spins for the semi-canonical orbitals
@@ -691,10 +711,12 @@ pub fn rohf_rccsd_t<'a>(
 ) -> Result<CcsdTResult, CcsdError> {
     let eri = eri.into();
     let (equations, amplitudes, ccsd) = solve_spin_restricted(reference, core, eri, settings, budget, threads)?;
+    let start = Instant::now();
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let triples = equations.into_triples(amplitudes, [&alpha, &beta], focks, eri)?;
-    Ok(CcsdTResult::new(ccsd, triples.energy(triples_threads)?))
+    let triples_energy = triples.energy(triples_threads)?;
+    Ok(CcsdTResult::new(ccsd, triples_energy, start))
 }
 
 /// Returns the equations with restricted amplitudes for the orbitals of `reference` without `core`,

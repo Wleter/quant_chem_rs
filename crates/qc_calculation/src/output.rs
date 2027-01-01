@@ -421,10 +421,16 @@ pub struct Timings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub stability: Option<f64>,
-    /// The correlation energy, with the transformation of the integrals to orbitals.
+    /// The correlation energy without the correction (T), with the transformation of the integrals
+    /// to orbitals. In an output of CCSD(T) without `triples`, from an older version of the program
+    /// or of a calculation that failed, it includes the correction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]
     pub correlation: Option<f64>,
+    /// The correction (T) of CCSD(T), with the preparation of its integrals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "f64")]
+    pub triples: Option<f64>,
     /// The calculations of the fragments for the interaction energy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "f64")]

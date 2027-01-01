@@ -366,16 +366,21 @@ impl ResolvedInput {
         });
         let mut energy = result.energy;
         if let (Some(correlation), Some(core)) = (self.correlation(), &core) {
-            let (correlation_energy, summary) = timed(correlation.description(), &mut timings.correlation, || {
-                correlation.energy(
-                    &result.reference,
-                    core,
-                    &system,
-                    &mut eri,
-                    self.memory(),
-                    self.stage_threads(),
-                )
-            })?;
+            let (correlation_energy, summary, triples_time) =
+                timed(correlation.description(), &mut timings.correlation, || {
+                    correlation.energy(
+                        &result.reference,
+                        core,
+                        &system,
+                        &mut eri,
+                        self.memory(),
+                        self.stage_threads(),
+                    )
+                })?;
+            if let (Some(whole), Some(triples)) = (&mut timings.correlation, triples_time) {
+                *whole -= triples.as_secs_f64();
+                timings.triples = Some(triples.as_secs_f64());
+            }
             energy = with_correlation(&energy, correlation_energy);
             output.correlation = Some(summary);
         }
@@ -1124,9 +1129,15 @@ pub(crate) mod tests {
                 1,
             ),
         ] {
-            let without = run(&input).energy.unwrap();
+            let without = run(&input);
+            assert_eq!(without.timings.unwrap().triples, None, "{name}");
+            let without = without.energy.unwrap();
             let output = run(&input.replace("'ccsd'", "'ccsd(t)'"));
             assert_eq!(output.status, Status::Converged, "{name}: {:?}", output.error);
+            let timings = output.timings.unwrap();
+            let parts = [timings.electron_repulsion, timings.scf, timings.correlation, timings.triples].map(Option::unwrap);
+            assert!(parts.iter().all(|&time| time > 0.0), "{name}: {timings:?}");
+            assert!(parts.iter().sum::<f64>() <= timings.total, "{name}: {timings:?}");
             let summary = output.correlation.unwrap();
             let computed = summary.triples.unwrap();
             assert_approx_eq!(abs => computed, triples, 1e-9, "{name}, (T)");

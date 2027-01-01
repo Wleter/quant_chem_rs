@@ -149,7 +149,9 @@ fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: 
     let restricted = (molecule.multiplicity() == 1).then(|| rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap());
 
     let cores = cores(&system);
-    let numbers = |CcsdTResult { ccsd, triples_energy }| [ccsd.correlation_energy, ccsd.t1_diagnostic, triples_energy];
+    let numbers = |CcsdTResult {
+                       ccsd, triples_energy, ..
+                   }| [ccsd.correlation_energy, ccsd.t1_diagnostic, triples_energy];
     [BlockSource::from(jk.eri()), BlockSource::from(&factors)].map(|eri| {
         let mut results = vec![
             cores.each_ref().map(|core| {

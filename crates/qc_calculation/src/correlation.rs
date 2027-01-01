@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::time::Duration;
 
 use log::info;
 use qc_coupled_cluster::{
@@ -457,7 +458,8 @@ impl Correlation {
 
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
     /// over the basis functions, within the memory `budget` and with the `threads` of its stages.
-    /// Returns it in Eₕ with its details.
+    /// Returns it in Eₕ with its details, and the time that the correction (T) took, if there is
+    /// one.
     pub(crate) fn energy(
         &self,
         reference: &Reference,
@@ -466,7 +468,7 @@ impl Correlation {
         integrals: &mut ComputedIntegrals<'_>,
         budget: &MemoryBudget,
         threads: &StageThreads,
-    ) -> Result<(f64, CorrelationSummary), Box<dyn Error>> {
+    ) -> Result<(f64, CorrelationSummary, Option<Duration>), Box<dyn Error>> {
         let StageThreads {
             correlation: threads,
             triples: triples_threads,
@@ -490,14 +492,14 @@ impl Correlation {
                     singles: is_restricted_open.then_some(energy.singles),
                     ..CorrelationSummary::empty(CorrelationMethod::Mp2, n_frozen_orbitals)
                 };
-                Ok((energy.total(), summary))
+                Ok((energy.total(), summary, None))
             }
             MethodSettings::Ccsd {
                 settings,
                 variant,
                 with_triples,
             } => {
-                let corrected = |result: CcsdTResult| (result.ccsd, Some(result.triples_energy));
+                let corrected = |result: CcsdTResult| (result.ccsd, Some((result.triples_energy, result.triples_time)));
                 let (ccsd, triples) = match reference {
                     Reference::Rhf(result) => {
                         let eri = integrals.source();
@@ -546,6 +548,7 @@ impl Correlation {
                         }
                     }
                 };
+                let (triples, triples_time) = triples.unzip();
                 let CcsdResult {
                     correlation_energy,
                     t1_diagnostic,
@@ -567,7 +570,7 @@ impl Correlation {
                     n_iterations: Some(n_iterations),
                     ..CorrelationSummary::empty(method, n_frozen_orbitals)
                 };
-                Ok((correlation_energy + triples.unwrap_or(0.0), summary))
+                Ok((correlation_energy + triples.unwrap_or(0.0), summary, triples_time))
             }
         }
     }

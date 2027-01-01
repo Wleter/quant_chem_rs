@@ -1626,7 +1626,8 @@ fn test_same_bits_with_several_threads() {
     let core = FrozenCore::none();
     let budget = MemoryBudget::unlimited();
     let same = |name: &str, run: &dyn Fn(&Threads) -> CcsdTResult| {
-        assert_eq!(run(&several), run(&Threads::serial()), "{name}");
+        let [several, one] = [run(&several), run(&Threads::serial())].map(|result| (result.ccsd, result.triples_energy));
+        assert_eq!(several, one, "{name}");
     };
 
     let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
