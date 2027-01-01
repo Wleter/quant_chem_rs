@@ -1,4 +1,4 @@
-<!-- synced: 444b247 -->
+<!-- synced: 011fdb0 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -6,14 +6,14 @@ data a method needs (`ResolvedInput`), the system summary for `check` and the `s
 run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::run`,
 `CalculationOutput`, `SystemSummary`.
 
-**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_core_potential`, `qc_coupled_cluster`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_mp2`, `qc_operator`, `qc_orbital_integrals`, `qc_properties`, `qc_scf`,
+**Depends on (internal):** `qc_scan`, `qc_basis`, `qc_core_potential`, `qc_coupled_cluster`, `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_jk`, `qc_matrix`, `qc_molecule`, `qc_mp2`, `qc_operator`, `qc_orbital_integrals`, `qc_parallel`, `qc_properties`, `qc_scf`,
 `qc_shell`, `qc_symmetry`, `qc_utils` (`input`, `memory`, `file-hash`); `sysinfo` (feature
 `system` only) (dev: `json5`, `jsonschema`) · **Used by:** `qc_cli`
 
 ## Modules
 
 - `input` — `CalculationInput` and its sections; `resolve(base_dir)` fills hashes, memory and other defaults and builds molecule,
-  basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section.
+  basis, symmetry and method: `ResolvedCalculation::{SinglePoint, Scan}`. `CalculationInputError` names the section. `Resources` (memory budget and threads) is shared by all points of a scan and all fragments.
 - `integrals` — `IntegralsInput` (D29), its defaults and errors, and the choice of the J/K builder: `Integrals<A>` with the auxiliary basis as `BasisSet` (once per
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
   Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. Functions with `m` (`compute_axial`, `cholesky_axial`, `density_fitting_axial`) for Hartree–Fock, MP2 and all CCSD (M15.5–M15.9), always. The plain `EriTensor` and `EriFactors` are not used here.
@@ -70,6 +70,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
 - Physical memory ignores cgroup limits (todo).
+- `parallel.threads` is filled in with `available_parallelism` (hardware threads, respects affinity and cgroup quotas; author 2027-01-01) and not compared by `difference`. A recorded input run on another computer keeps the number, as with `memory`.
 
 - `auxiliary_basis` flattens `BasisInput`, so it has the entries of `basis`. Thresholds are `Option` and only that of the chosen storage is filled in, so inputs and
   outputs recorded before `storage` existed still read as `exact` and compare equal.

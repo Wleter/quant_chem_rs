@@ -1,4 +1,4 @@
-<!-- synced: 444b247 -->
+<!-- synced: 011fdb0 -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -8,7 +8,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 
 ## Modules
 
-- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `extrapolate <smaller> <larger> -c X Y -o OUT [--force] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
+- `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed] [-t N]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `extrapolate <smaller> <larger> -c X Y -o OUT [--force] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
 - `input_file` — `InputFile::read` (format from the extension: `.json5`, `.jsonc`, `.json`, `.toml`), `parse`.
 - `output_file` — `OutputFile::create`/`write`, `write_json`.
 - `scan` — the loop over the points of a scan: claim, check for a result, run or pass on to the runner. Results to be
@@ -37,6 +37,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - An input that can't be read, or has an unknown extension, gives no output file; one that doesn't
   parse does (`input: null`).
 - `run` prints nothing on stdout; `check` prints `{ input, n_points (scans), system }` as JSON there.
+- `--threads` is written into the input before it is resolved, so the output records the number that was used. Several processes on one scan each have that many threads.
 - Scans: exit status 1 if any chosen point with a result is not converged, also if it failed in an earlier run.
   An invalid scan input gives only a message, no directory. Lock files are never removed (a removed one could be locked).
 - Levels: `-q` warnings, default start of each part and result, `-v` SCF iterations and part times.

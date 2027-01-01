@@ -1,4 +1,4 @@
-<!-- synced: 444b247 -->
+<!-- synced: 011fdb0 -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -17,6 +17,7 @@ vertical imports, wrapped comments), same as `coupled_chan_rs`.
 | Crate | Purpose |
 |-------|---------|
 | `qc_utils` | `approx_eq!`, `assert_approx_eq!`; feature `input`: schema-checked deserialisation; feature `memory`: `MemoryBudget` |
+| `qc_parallel` | `Threads`: work divided among threads with results in order; the only crate that uses `rayon` (D15) |
 | `qc_matrix` | Own dense `f64` matrix types, column-major; the only crate that uses faer (D26) |
 | `qc_tensor` | Tensors for correlated methods, dense (`Tensor4`) or without zeros by symmetry (`BlockTensor`), memory from the budget, contractions of labelled tensors as matrix products (D14) |
 | `qc_shell` | Basis functions: `Shell`, `AoBasis`, component order, spherical transformation |
@@ -43,7 +44,7 @@ All under `crates/<name>`, each with a context file `<name>.md` here.
 ## Dependency layers
 
 From the bottom, each crate depends only on earlier ones (exact lists in the crate files):
-1. `qc_utils`, `qc_matrix`
+1. `qc_utils`, `qc_parallel`, `qc_matrix`
 2. `qc_molecule`, `qc_shell`, `qc_iteration`
 3. `qc_symmetry`, then `qc_tensor`, then `qc_integral`, then `qc_core_potential`, then `qc_basis`
 4. `qc_operator`, `qc_jk`, `qc_scan`
@@ -175,9 +176,9 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   singles; D37); all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
-- Parallelism (D15, 2026-12-27, not implemented): the level at which threads work (scan points, tasks within a point, inside matrix operations) is an
-  input entry with the default `"auto"`, levels can be combined by splitting the threads, `rayon` only behind an own type. Never fix one level in a
-  design. Distributed CPU and GPU wanted eventually, open.
+- Parallelism (D15, 2026-12-27; 2027-01-01): input section `parallel` with `threads` (default: all that the computer can run at once; `--threads` of `qc_cli run` replaces it). Agreed but not built: `level` (scan points, tasks within a point,
+  inside matrix operations; default `"auto"`, levels combinable by splitting the threads) and control of threads and nodes for each stage. Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
+  So far only (T) and DIIS of CCSD use threads. Several nodes: agreed, way open (MPI or something without bindings, to be tried). GPU open.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
 See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each convention means.

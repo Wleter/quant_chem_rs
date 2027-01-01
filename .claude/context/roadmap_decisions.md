@@ -125,7 +125,11 @@ Decided (author, 2026-12-27):
 - **Library:** `rayon`, behind a small own type, so that it can be replaced (e.g. by teams that the caller owns and splits, as in `threadteam`, which
   colmat uses, see D26). No public API names `rayon`.
 
-To settle in the design: names of the input entries, the rule of `"auto"`, the default number of threads, and the crate of the own type.
+Decided (author, 2027-01-01), details in M9 of `roadmap.md`:
+- **Input:** `parallel: { threads, level }`, and control of threads and nodes for each stage.
+- **Default:** all available threads (`available_parallelism`), also set by `--threads`. The author saw slowdowns from taking all in another project, but not on clusters.
+- **Same bits** for any number of threads: a goal, not a requirement.
+- **Own type:** `Threads` in `qc_parallel`, passed down as an argument.
 
 Measured 2026-12-27 (i7-9750H, 6 cores / 12 hardware threads, faer 0.24.4, colmat 0.37.1, single runs of a synthetic benchmark outside the workspace), speed-up over serial faer:
 - Ceiling, independent serial tasks (level 1): 3.5–3.75 with 6 threads, 4.0 with 12.

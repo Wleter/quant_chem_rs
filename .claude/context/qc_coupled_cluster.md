@@ -1,17 +1,17 @@
-<!-- synced: 2ee26ac -->
+<!-- synced: 011fdb0 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
 The input section, the output and the D42 defaults are in `qc_calculation::correlation`.
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_matrix`, `qc_operator` (overlap), `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
+**Depends on (internal):** `qc_hartree_fock`, `qc_integral`, `qc_iteration`, `qc_matrix`, `qc_operator` (overlap), `qc_orbital_integrals`, `qc_parallel`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_mp2`, `qc_scf`, `qc_jk`, `qc_basis`, …) · **Used by:** `qc_calculation`
 
 ## Modules
 
 - `spin_tensor` — `SpinSpaces` (the orbitals of both spins), `SpinTensor` (blocks of equal spins, D40, each a `BlockTensor`, bra | ket) and `SpinSum`, which adds terms written as over spin orbitals and does the sums over spin.
 - `integrals` — `⟨pq‖rs⟩` for open shells: the ladder on its own; `IntegralClasses` computes each distinct chemists' class (kinds and spins of both pairs) once: from blocks one half transformation per occupied pair, from vectors in blocks one set of `TransformedVectors` per pair (those for `vv` shared with the ladder), from plain integrals one `HalfTransformed` per spin with the pair (occupied, any).
 - `equations` — energy and amplitude equations of Stanton et al. over spin orbitals, for UHF and ROHF; `f_ia` is zero except for ROHF.
-- `triples` — (T) for a closed shell (M12, D82, D83), one task per `i ≥ j ≥ k`, own block storage beside `BlockTensor`: `Ladder` (`(xa|db)` over `−t_xl^ab`, for both orders of `ab`), `Lines` (`t_yz^cd` over `(yc|zl)`), so both sums are one product added directly to `W`. `energy_of(task, scratch)` only reads `Triples`.
+- `triples` — (T) for a closed shell (M12, D82, D83), one task per `i ≥ j ≥ k`, own block storage beside `BlockTensor`: `Ladder` (`(xa|db)` over `−t_xl^ab`, for both orders of `ab`), `Lines` (`t_yz^cd` over `(yc|zl)`), so both sums are one product added directly to `W`. `energy_of(task, scratch)` only reads `Triples`. `one_per_thread`: scratch for as many threads as the budget allows, so (T) with many threads still fits where it fits with one.
 - `open_shell_triples` — (T) over spin orbitals (M16, D87), one task per `i < j < k`, formulas in the module docs. (spin, irrep) is one label, so ααα, ααβ, αββ, βββ are the same code. `Index`, `add_elements`, `sum_of_quotients` are shared with `triples`.
 - `closed_shell` — the equations over spatial orbitals for RHF (D46), every quantity a `BlockTensor` (M14.6). Without symmetry one block by the same code.
 - `spatial_blocks` — `OrbitalSpaces` (tensors and contractions by letters, a bar divides rows and columns: `"ij|ab"`), `BlockIntegrals` and `divide_by_energies`, for both codes over spatial orbitals. Its tests have
@@ -176,7 +176,17 @@ Follow-up, against 873d52a, ms, builds in turns with a rotating start (the CPU s
 
 `ElementReader` finds the block of each combination of spins once per tensor, and a sub-block once per pair of species, not per orbital. The first product overwrites `U` instead of zeroing it first.
 Limits: products of the shapes in (T) (703–1444 × 38, summed 48) reach 40–46 GF/s, 512³ 47–49, so better matrix code gains at most about 10 %; layouts with `p` or the pairs fastest are equal there.
-Tried without gain: adding three factor pairs of the disconnected part in one loop. Left: fewer operations (none known for separate spins) or threads (D15).
+Tried without gain: adding three factor pairs of the disconnected part in one loop. Left: fewer operations (none known for separate spins).
+
+Threads (M9.1, 2027-01-01, i7-9750H, 6 cores, idle; best of 2; the rest of CCSD is serial except DIIS). (T) alone, s:
+
+| | before | 1 thread | 6 | 12 |
+|---|---|---|---|---|
+| RHF, 3 H2O cc-pVDZ | 3.30 | 3.14 | 1.03 | 1.10 |
+| UHF, 2 H2O without one H | 0.39 | 0.34 | 0.10 | 0.11 |
+| RCCSD, the same | 0.45 | 0.43 | 0.17 | 0.18 |
+
+Whole program, s: 7.92 → 7.74 / 5.68 / 5.83, 3.04 → 2.85 / 2.59 / 2.56, 2.59 → 2.39 / 2.19 / 2.28. One H2O (median of 40): 44.8 ms before, 42.6 / 44.0 / 46.6 ms.
 
 M16.2, (T) of the three methods, ms, 1 thread, 2026-12-31, load 5–7, best in 1.5 s, one iteration with − without (T):
 
