@@ -5,7 +5,13 @@ edition.workspace = true
 
 [dependencies]
 qc_matrix.workspace = true
+qc_parallel.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 qc_utils.workspace = true
+
+[[bench]]
+name = "diis"
+harness = false

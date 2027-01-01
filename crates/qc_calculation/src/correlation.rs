@@ -37,6 +37,7 @@ use qc_orbital_integrals::{
     FrozenCore,
     FrozenCoreError,
 };
+use qc_parallel::Threads;
 use qc_scf::ScfSystem;
 use qc_utils::input::{
     choice_by_type,
@@ -424,7 +425,8 @@ impl Correlation {
     }
 
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
-    /// over the basis functions, within the memory `budget`. Returns it in Eₕ with its details.
+    /// over the basis functions, within the memory `budget` and with the `threads`. Returns it in
+    /// Eₕ with its details.
     pub(crate) fn energy(
         &self,
         reference: &Reference,
@@ -432,6 +434,7 @@ impl Correlation {
         system: &ScfSystem<'_>,
         integrals: &mut ComputedIntegrals<'_>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(f64, CorrelationSummary), Box<dyn Error>> {
         let n_frozen_orbitals = core.n_orbitals();
         let is_restricted_open = matches!(reference, Reference::Rohf(_));
@@ -463,30 +466,34 @@ impl Correlation {
                     Reference::Rhf(result) => {
                         let eri = integrals.source();
                         if *with_triples {
-                            corrected(rhf_ccsd_t(result, core, eri, settings, budget)?)
+                            corrected(rhf_ccsd_t(result, core, eri, settings, budget, threads)?)
                         } else {
-                            (rhf_ccsd(result, core, eri, settings, budget)?, None)
+                            (rhf_ccsd(result, core, eri, settings, budget, threads)?, None)
                         }
                     }
                     Reference::Uhf(result) => {
                         let eri = integrals.source();
                         if *with_triples {
-                            corrected(uhf_ccsd_t(result, core, eri, settings, budget)?)
+                            corrected(uhf_ccsd_t(result, core, eri, settings, budget, threads)?)
                         } else {
-                            (uhf_ccsd(result, core, eri, settings, budget)?, None)
+                            (uhf_ccsd(result, core, eri, settings, budget, threads)?, None)
                         }
                     }
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
                         let eri = integrals.source();
                         match (variant.expect("the defaults are filled in"), with_triples) {
-                            (CcsdVariant::RohfUccsd, false) => (rohf_ccsd(&reference, core, eri, settings, budget)?, None),
-                            (CcsdVariant::RohfUccsd, true) => {
-                                corrected(rohf_ccsd_t(&reference, core, eri, settings, budget)?)
+                            (CcsdVariant::RohfUccsd, false) => {
+                                (rohf_ccsd(&reference, core, eri, settings, budget, threads)?, None)
                             }
-                            (CcsdVariant::RohfRccsd, false) => (rohf_rccsd(&reference, core, eri, settings, budget)?, None),
+                            (CcsdVariant::RohfUccsd, true) => {
+                                corrected(rohf_ccsd_t(&reference, core, eri, settings, budget, threads)?)
+                            }
+                            (CcsdVariant::RohfRccsd, false) => {
+                                (rohf_rccsd(&reference, core, eri, settings, budget, threads)?, None)
+                            }
                             (CcsdVariant::RohfRccsd, true) => {
-                                corrected(rohf_rccsd_t(&reference, core, eri, settings, budget)?)
+                                corrected(rohf_rccsd_t(&reference, core, eri, settings, budget, threads)?)
                             }
                         }
                     }

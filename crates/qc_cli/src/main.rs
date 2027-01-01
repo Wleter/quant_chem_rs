@@ -24,6 +24,7 @@ mod scan_directory;
 mod selection;
 
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::path::{
     Path,
     PathBuf,
@@ -108,6 +109,10 @@ enum Command {
         /// Compute the points of a scan again that failed or did not converge.
         #[arg(long)]
         retry_failed: bool,
+        /// The number of threads, whatever the input file says [default: `parallel.threads` of the
+        /// input, or else all that the computer can run at the same time].
+        #[arg(short, long, value_name = "N")]
+        threads: Option<NonZeroUsize>,
     },
     /// Write the total energies, interaction energies and dipole moments of a scan as tables.
     ///
@@ -206,13 +211,14 @@ fn main() -> ExitCode {
             force,
             points,
             retry_failed,
+            threads,
         } => {
             let options = ScanOptions {
                 points,
                 retry_failed,
                 force,
             };
-            run(&input, output, &options)
+            run(&input, output, threads, &options)
         }
         Command::Collect {
             directory,
@@ -248,17 +254,26 @@ fn main() -> ExitCode {
     })
 }
 
-/// Runs the calculation or the scan of the file `input` and writes its results. The exit code says
-/// whether it converged, at all points of a scan.
+/// Runs the calculation or the scan of the file `input` and writes its results. `threads` replaces
+/// the number in the input. The exit code says whether the calculation converged, at all points of
+/// a scan.
 ///
 /// # Errors
 ///
 /// Returns an error if the input file can't be read, if the output can't be created or written, or
 /// if the input of a scan is invalid. Every other failure is recorded in the output.
-fn run(input: &Path, output: Option<PathBuf>, options: &ScanOptions) -> anyhow::Result<ExitCode> {
+fn run(
+    input: &Path,
+    output: Option<PathBuf>,
+    threads: Option<NonZeroUsize>,
+    options: &ScanOptions,
+) -> anyhow::Result<ExitCode> {
     let run = run_info();
     let input_file = InputFile::read(input)?;
-    let parsed = input_file.parse();
+    let mut parsed = input_file.parse();
+    if let (Ok(calculation), Some(threads)) = (&mut parsed, threads) {
+        calculation.parallel.threads = Some(threads);
+    }
 
     if let Ok(calculation) = &parsed
         && calculation.scan.is_some()

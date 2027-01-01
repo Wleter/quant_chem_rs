@@ -93,6 +93,32 @@ fn test_run_vs_pyscf() {
 }
 
 #[test]
+fn test_threads() {
+    let directory = directory("threads", "cc-pvdz_h_o.json");
+    let input = WATER.replace(
+        "method:",
+        "parallel: { threads: 2 }, correlation: { method: 'ccsd(t)' }, method:",
+    );
+    fs::write(directory.join("water.json5"), input).unwrap();
+    let run = |arguments: &[&str]| {
+        let arguments = [&["run", "water.json5", "--force"], arguments].concat();
+        let process = qc_cli(&directory, &arguments);
+        assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+        let output = read_output(&directory.join("water.out.json"));
+        let n_threads = output.input.unwrap().parallel.threads.unwrap().get();
+        (n_threads, output.energy.unwrap().total)
+    };
+    // The option replaces the number in the input.
+    let (n_threads, energy) = run(&[]);
+    assert_eq!(n_threads, 2);
+    assert_eq!(run(&["--threads", "1"]), (1, energy));
+    assert_eq!(run(&["-t", "5"]), (5, energy));
+
+    let process = qc_cli(&directory, &["run", "water.json5", "--threads", "0"]);
+    assert_eq!(process.status.code(), Some(2), "{}", stderr(&process));
+}
+
+#[test]
 fn test_paths_are_relative_to_input() {
     let directory = directory("relative_paths", "sto-3g_h_o.json");
     fs::write(directory.join("h2.toml"), H2).unwrap();

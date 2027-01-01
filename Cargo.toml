@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/qc_utils",
+    "crates/qc_parallel",
     "crates/qc_matrix",
     "crates/qc_tensor",
     "crates/qc_shell",
@@ -53,9 +54,13 @@ gauss-quad = { version = "0.3.2", default-features = false, features = ["std"] }
 # Only the memory size is needed.
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 
+# Used only inside `qc_parallel`.
+rayon = "1.12"
+
 criterion = "0.8.2"
 
 qc_utils = { path = "crates/qc_utils" }
+qc_parallel = { path = "crates/qc_parallel" }
 qc_matrix = { path = "crates/qc_matrix" }
 qc_tensor = { path = "crates/qc_tensor" }
 qc_shell = { path = "crates/qc_shell" }

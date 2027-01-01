@@ -1395,6 +1395,7 @@ dependencies = [
  "qc_mp2",
  "qc_operator",
  "qc_orbital_integrals",
+ "qc_parallel",
  "qc_properties",
  "qc_scan",
  "qc_scf",
@@ -1458,6 +1459,7 @@ dependencies = [
  "qc_mp2",
  "qc_operator",
  "qc_orbital_integrals",
+ "qc_parallel",
  "qc_scf",
  "qc_shell",
  "qc_symmetry",
@@ -1507,7 +1509,9 @@ dependencies = [
 name = "qc_iteration"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "qc_matrix",
+ "qc_parallel",
  "qc_utils",
  "thiserror 2.0.21",
 ]
@@ -1603,6 +1607,14 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "qc_parallel"
+version = "0.1.0"
+dependencies = [
+ "rayon",
  "thiserror 2.0.21",
 ]
 

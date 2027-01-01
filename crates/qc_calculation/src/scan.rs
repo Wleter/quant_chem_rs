@@ -12,8 +12,8 @@ use qc_scan::{
     Scan,
 };
 use qc_symmetry::input::SymmetryInput;
-use qc_utils::memory::MemoryBudget;
 
+use crate::input::Resources;
 use crate::integrals::Integrals;
 use crate::{
     CalculationInput,
@@ -46,7 +46,7 @@ pub struct ResolvedScan {
     occupation: ScanOccupation,
     basis_set: BasisSet,
     integrals: Integrals<BasisSet>,
-    memory: MemoryBudget,
+    resources: Resources,
 }
 
 impl ResolvedScan {
@@ -59,7 +59,7 @@ impl ResolvedScan {
         occupation: ScanOccupation,
         basis_set: BasisSet,
         integrals: Integrals<BasisSet>,
-        memory: MemoryBudget,
+        resources: Resources,
     ) -> Result<Self, CalculationInputError> {
         let resolved = Self {
             input,
@@ -68,7 +68,7 @@ impl ResolvedScan {
             occupation,
             basis_set,
             integrals,
-            memory,
+            resources,
         };
         // An error at every point, such as an element without basis functions, is in the input
         // rather than in a geometry.
@@ -158,7 +158,7 @@ impl ResolvedScan {
             Path::new(""),
             self.basis_set.clone(),
             &self.integrals,
-            self.memory.clone(),
+            self.resources.clone(),
         )
     }
 

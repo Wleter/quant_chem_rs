@@ -26,6 +26,7 @@ use qc_orbital_integrals::{
     FrozenCoreError,
     RestrictedOpenOrbitals,
 };
+use qc_parallel::Threads;
 use qc_utils::memory::{
     MemoryBudget,
     MemoryError,
@@ -193,6 +194,9 @@ pub enum CcsdError {
 /// Scuseria, Lee and Schaefer, <https://doi.org/10.1016/0009-2614(86)80461-4>). Every iteration is
 /// logged at debug level. An iteration takes of the order of `n_occ² n_empty⁴` operations.
 ///
+/// Of the iterations, only the DIIS extrapolation is divided among the `threads`. The result is the
+/// same for any number of them.
+///
 /// With integrals in symmetry blocks, no quantity has elements that vanish by symmetry. `n` irreps
 /// with similar numbers of orbitals divide the operations by up to `n²` and the memory by up to
 /// `n`. For linear molecules the integrals can be over real functions or over those with a definite
@@ -268,6 +272,7 @@ pub enum CcsdError {
 /// # };
 /// # use qc_operator::CorePotentials;
 /// use qc_orbital_integrals::FrozenCore;
+/// use qc_parallel::Threads;
 /// # use qc_scf::{
 /// #     Convergence,
 /// #     ScfSettings,
@@ -307,7 +312,8 @@ pub enum CcsdError {
 ///     energy: 1e-9,
 ///     max_iterations: 100,
 /// });
-/// let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget)?;
+/// let threads = Threads::serial();
+/// let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget, &threads)?;
 ///
 /// // Szabo and Ostlund, section 4.1, have −0.0206 for the exact correlation energy.
 /// assert!((ccsd.correlation_energy - (-0.0206)).abs() < 1e-4);
@@ -319,10 +325,11 @@ pub fn rhf_ccsd<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
-    Ok(solve(&equations, settings)?.result(&equations))
+    Ok(solve(&equations, settings, threads)?.result(&equations))
 }
 
 /// Returns the CCSD(T) correlation energy of the restricted Hartree–Fock solution `reference`.
@@ -337,7 +344,8 @@ pub fn rhf_ccsd<'a>(
 /// perturbation theory with triple excitations and one of fifth order that couples them to the
 /// single ones (Raghavachari, Trucks, Pople and Head-Gordon,
 /// <https://doi.org/10.1016/S0009-2614(89)87395-6>). It takes of the order of `n_occ³ n_empty⁴`
-/// operations. For two electrons it is zero.
+/// operations, which are divided among the `threads`. For two electrons it is zero. The result is
+/// the same for any number of threads.
 ///
 /// # Accuracy
 ///
@@ -349,9 +357,9 @@ pub fn rhf_ccsd<'a>(
 ///
 /// The integrals over four empty orbitals and the DIIS history are freed after the iterations.
 /// The correction then needs the integrals over three empty orbitals twice for a short time,
-/// `2 n_occ n_empty³` numbers, and a few times `n_empty³` numbers for each part of the sum. Both
-/// are divided by about the number of irreps. This is less than CCSD needs, unless there are many
-/// electrons in a small basis set.
+/// `2 n_occ n_empty³` numbers, and `2 n_empty³` numbers for each thread. Both are divided by about
+/// the number of irreps. Fewer threads work if the budget isn't enough for all. With one thread
+/// this is less than CCSD needs, unless there are many electrons in a small basis set.
 ///
 /// # Errors
 ///
@@ -366,12 +374,13 @@ pub fn rhf_ccsd_t<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget)?;
-    let solution = solve(&equations, settings)?;
+    let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
-    let triples_energy = equations.into_triples(solution.amplitudes)?.energy()?;
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -415,9 +424,10 @@ pub fn uhf_ccsd<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
     let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
-    Ok(solve(&equations, settings)?.result(&equations))
+    Ok(solve(&equations, settings, threads)?.result(&equations))
 }
 
 /// Returns the CCSD(T) correlation energy of the unrestricted Hartree–Fock solution `reference`.
@@ -433,8 +443,9 @@ pub fn uhf_ccsd<'a>(
 ///
 /// The integrals over four empty orbitals and the DIIS history are freed after the iterations. The
 /// correction then needs up to `7 n_occ n_empty³` numbers for `n_occ` occupied orbitals of each
-/// spin while it is prepared, `3 n_occ n_empty³` afterwards, and `3 n_empty³` for each part of the
-/// sum. All are divided by about the number of irreps.
+/// spin while it is prepared, `3 n_occ n_empty³` afterwards, and `1.5 n_empty³` for each thread, of
+/// which fewer work if the budget isn't enough for all. All are divided by about the number of
+/// irreps.
 ///
 /// # Errors
 ///
@@ -449,11 +460,12 @@ pub fn uhf_ccsd_t<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let equations = unrestricted_equations(reference, core, eri.into(), budget)?;
-    let solution = solve(&equations, settings)?;
+    let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
-    let triples_energy = equations.into_triples(solution.amplitudes)?.energy()?;
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -500,8 +512,9 @@ pub fn rohf_ccsd<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
-    let (_, _, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget)?;
+    let (_, _, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget, threads)?;
     Ok(ccsd)
 }
 
@@ -537,9 +550,10 @@ pub fn rohf_ccsd_t<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
-    let (equations, amplitudes, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget)?;
-    let triples_energy = equations.into_triples(amplitudes)?.energy()?;
+    let (equations, amplitudes, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget, threads)?;
+    let triples_energy = equations.into_triples(amplitudes)?.energy(threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -551,11 +565,12 @@ fn solve_restricted_open<'a>(
     eri: BlockSource<'_>,
     settings: &CcsdSettings,
     budget: &'a MemoryBudget,
+    threads: &Threads,
 ) -> Result<(CcsdEquations<'a>, Amplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let equations = CcsdEquations::with_coupling(&alpha, &beta, focks, eri, budget)?;
-    let solution = solve(&equations, settings)?;
+    let solution = solve(&equations, settings, threads)?;
     let overlap = eri.basis().matrix(&overlap());
     let ccsd = CcsdResult {
         t1_diagnostic: restricted_open_t1_diagnostic(&solution.amplitudes.singles, equations.orbitals(), eri, &overlap),
@@ -616,8 +631,9 @@ pub fn rohf_rccsd<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdResult, CcsdError> {
-    let (_, _, ccsd) = solve_spin_restricted(reference, core, eri.into(), settings, budget)?;
+    let (_, _, ccsd) = solve_spin_restricted(reference, core, eri.into(), settings, budget, threads)?;
     Ok(ccsd)
 }
 
@@ -664,13 +680,14 @@ pub fn rohf_rccsd_t<'a>(
     eri: impl Into<BlockSource<'a>>,
     settings: &CcsdSettings,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let eri = eri.into();
-    let (equations, amplitudes, ccsd) = solve_spin_restricted(reference, core, eri, settings, budget)?;
+    let (equations, amplitudes, ccsd) = solve_spin_restricted(reference, core, eri, settings, budget, threads)?;
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let triples = equations.into_triples(amplitudes, [&alpha, &beta], focks, eri)?;
-    Ok(CcsdTResult::new(ccsd, triples.energy()?))
+    Ok(CcsdTResult::new(ccsd, triples.energy(threads)?))
 }
 
 /// Returns the equations with restricted amplitudes for the orbitals of `reference` without `core`,
@@ -681,11 +698,12 @@ fn solve_spin_restricted<'a>(
     eri: BlockSource<'_>,
     settings: &CcsdSettings,
     budget: &'a MemoryBudget,
+    threads: &Threads,
 ) -> Result<(RestrictedOpenShellEquations<'a>, RestrictedOpenAmplitudes<'a>, CcsdResult), CcsdError> {
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let [alpha, beta] = RestrictedOpenOrbitals::new(reference.result, core)?.of_spins();
     let equations = RestrictedOpenShellEquations::new(&alpha, &beta, focks, eri, budget)?;
-    let solution = solve(&equations, settings)?;
+    let solution = solve(&equations, settings, threads)?;
     let ccsd = CcsdResult {
         t1_diagnostic: equations.t1_diagnostic(&solution.amplitudes)?,
         ..solution.result(&equations)
@@ -779,9 +797,13 @@ impl<A: CcsdAmplitudes> Solution<A> {
 }
 
 /// Iterates `equations` from the amplitudes of first-order perturbation theory.
-fn solve<E: Equations>(equations: &E, settings: &CcsdSettings) -> Result<Solution<E::Amplitudes>, CcsdError> {
+fn solve<E: Equations>(
+    equations: &E,
+    settings: &CcsdSettings,
+    threads: &Threads,
+) -> Result<Solution<E::Amplitudes>, CcsdError> {
     let convergence = &settings.convergence;
-    let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history));
+    let mut diis = (settings.diis_history > 1).then(|| Diis::new(settings.diis_history).with_threads(threads));
     let mut amplitudes = equations.first_order_amplitudes()?;
     let mut energy = equations.energy(&amplitudes)?;
     debug!("CCSD: correlation energy {energy:.10} Eₕ of the first-order amplitudes");
@@ -948,7 +970,7 @@ mod tests {
         let eri = BlockSource::from(jk.eri());
         let energy = |orbitals: &CorrelatedOrbitals| {
             let equations = ClosedShellEquations::new(orbitals, eri, &budget).unwrap();
-            solve(&equations, &settings).unwrap().energy
+            solve(&equations, &settings, &Threads::serial()).unwrap().energy
         };
         let expected = energy(&orbitals);
         assert!(expected < -0.09, "{expected}");
@@ -1021,7 +1043,7 @@ mod tests {
             assert_eq!(eri.arranged(&beta.empty).is_self_conjugate(), angle == 0.0);
             let focks = [&reference.fock_alpha, &reference.fock_beta];
             let equations = RestrictedOpenShellEquations::new(alpha, beta, focks, eri, &budget).unwrap();
-            solve(&equations, &settings).unwrap().energy
+            solve(&equations, &settings, &Threads::serial()).unwrap().energy
         };
         let expected = energy(1.0, 0.0);
         assert!(expected < -0.1, "{expected}");

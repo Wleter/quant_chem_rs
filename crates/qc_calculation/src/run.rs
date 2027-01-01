@@ -344,7 +344,7 @@ impl ResolvedInput {
         let mut energy = result.energy;
         if let (Some(correlation), Some(core)) = (self.correlation(), &core) {
             let (correlation_energy, summary) = timed(correlation.description(), &mut timings.correlation, || {
-                correlation.energy(&result.reference, core, &system, &mut eri, self.memory())
+                correlation.energy(&result.reference, core, &system, &mut eri, self.memory(), self.threads())
             })?;
             energy = with_correlation(&energy, correlation_energy);
             output.correlation = Some(summary);

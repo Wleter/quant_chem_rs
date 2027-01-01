@@ -60,6 +60,7 @@ use qc_jk::{
 };
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::FrozenCore;
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -99,6 +100,7 @@ fn settings(max_iterations: usize) -> CcsdSettings {
 
 fn bench_water(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_water");
     group.sample_size(10);
@@ -128,23 +130,25 @@ fn bench_water(c: &mut Criterion) {
         for (part, max_iterations) in PARTS {
             let settings = settings(max_iterations);
             group.bench_function(BenchmarkId::new(format!("rhf/{part}"), n_molecules), |b| {
-                b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
             });
             group.bench_function(BenchmarkId::new(format!("uhf/{part}"), n_molecules), |b| {
-                b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
             });
             group.bench_function(BenchmarkId::new(format!("rohf/{part}"), n_molecules), |b| {
-                b.iter(|| rohf_ccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| rohf_ccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
             });
             group.bench_function(BenchmarkId::new(format!("rohf_rccsd/{part}"), n_molecules), |b| {
-                b.iter(|| rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| {
+                    rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget, &threads).unwrap_err()
+                })
             });
             if max_iterations == 0 {
                 group.bench_function(BenchmarkId::new("rhf_cholesky/setup", n_molecules), |b| {
-                    b.iter(|| rhf_ccsd(black_box(&restricted), &core, &factors, &settings, &budget).unwrap_err())
+                    b.iter(|| rhf_ccsd(black_box(&restricted), &core, &factors, &settings, &budget, &threads).unwrap_err())
                 });
                 group.bench_function(BenchmarkId::new("rhf_cholesky_one_block/setup", n_molecules), |b| {
-                    b.iter(|| rhf_ccsd(black_box(&restricted), &core, &one_block, &settings, &budget).unwrap_err())
+                    b.iter(|| rhf_ccsd(black_box(&restricted), &core, &one_block, &settings, &budget, &threads).unwrap_err())
                 });
             }
         }
@@ -154,6 +158,7 @@ fn bench_water(c: &mut Criterion) {
 
 fn bench_he_h2(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     // 69 functions and 2 occupied orbitals.
     let he_h2 = molecule(
         &[("He", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
@@ -171,10 +176,10 @@ fn bench_he_h2(c: &mut Criterion) {
     for (part, max_iterations) in PARTS {
         let settings = settings(max_iterations);
         group.bench_function(format!("rhf/{part}"), |b| {
-            b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+            b.iter(|| rhf_ccsd(black_box(&restricted), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
         });
         group.bench_function(format!("uhf/{part}"), |b| {
-            b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+            b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
         });
     }
     group.finish();
@@ -182,6 +187,7 @@ fn bench_he_h2(c: &mut Criterion) {
 
 fn bench_h_h2(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     // 69 functions, a closed and an open orbital.
     let h_h2 = molecule(
         &[("H", [3.0, 0.0, 5.0]), ("H", [0.0, 0.0, 0.7]), ("H", [0.0, 0.0, -0.7])],
@@ -199,10 +205,10 @@ fn bench_h_h2(c: &mut Criterion) {
     for (part, max_iterations) in PARTS {
         let settings = settings(max_iterations);
         group.bench_function(format!("rohf/{part}"), |b| {
-            b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+            b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
         });
         group.bench_function(format!("rohf_rccsd/{part}"), |b| {
-            b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+            b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
         });
     }
     group.finish();
@@ -210,6 +216,7 @@ fn bench_h_h2(c: &mut Criterion) {
 
 fn bench_symmetry(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_symmetry");
     group.sample_size(10);
@@ -238,10 +245,10 @@ fn bench_symmetry(c: &mut Criterion) {
             for (part, max_iterations) in PARTS {
                 let settings = settings(max_iterations);
                 group.bench_function(format!("{name}/{part}/{form}"), |b| {
-                    b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
                 });
                 group.bench_function(format!("{name}/{part}/vectors/{form}"), |b| {
-                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget).unwrap_err())
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget, &threads).unwrap_err())
                 });
             }
             if matches!(symmetry, Symmetry::Linear(_)) {
@@ -250,17 +257,19 @@ fn bench_symmetry(c: &mut Criterion) {
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
                     group.bench_function(format!("{name}/{part}/axial"), |b| {
-                        b.iter(|| rhf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                        b.iter(|| rhf_ccsd(black_box(&reference), &core, &axial, &settings, &budget, &threads).unwrap_err())
                     });
                     group.bench_function(format!("{name}/{part}/vectors/axial"), |b| {
-                        b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget).unwrap_err())
+                        b.iter(|| {
+                            rhf_ccsd(black_box(&reference), &core, &factors, &settings, &budget, &threads).unwrap_err()
+                        })
                     });
                 }
             }
             if symmetry == Symmetry::None {
                 let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
                 group.bench_function(format!("{name}/setup/vectors/plain"), |b| {
-                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings(0), &budget).unwrap_err())
+                    b.iter(|| rhf_ccsd(black_box(&reference), &core, &factors, &settings(0), &budget, &threads).unwrap_err())
                 });
             }
         }
@@ -280,10 +289,10 @@ fn bench_symmetry(c: &mut Criterion) {
             for (part, max_iterations) in PARTS {
                 let settings = settings(max_iterations);
                 group.bench_function(format!("{name}/{part}/{form}"), |b| {
-                    b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                    b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
                 });
                 group.bench_function(format!("{name}/{part}/spin_orbitals/{form}"), |b| {
-                    b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap_err())
+                    b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
                 });
             }
             if matches!(symmetry, Symmetry::Linear(_)) {
@@ -291,10 +300,12 @@ fn bench_symmetry(c: &mut Criterion) {
                 for (part, max_iterations) in PARTS {
                     let settings = settings(max_iterations);
                     group.bench_function(format!("{name}/{part}/axial"), |b| {
-                        b.iter(|| rohf_rccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                        b.iter(|| {
+                            rohf_rccsd(black_box(&reference), &core, &axial, &settings, &budget, &threads).unwrap_err()
+                        })
                     });
                     group.bench_function(format!("{name}/{part}/spin_orbitals/axial"), |b| {
-                        b.iter(|| rohf_ccsd(black_box(&reference), &core, &axial, &settings, &budget).unwrap_err())
+                        b.iter(|| rohf_ccsd(black_box(&reference), &core, &axial, &settings, &budget, &threads).unwrap_err())
                     });
                 }
             }
@@ -307,6 +318,7 @@ fn bench_symmetry(c: &mut Criterion) {
 /// and in one with a definite angular momentum about the axis.
 fn bench_pi_state(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_pi_state");
     group.sample_size(10);
@@ -332,10 +344,12 @@ fn bench_pi_state(c: &mut Criterion) {
         for (part, max_iterations) in PARTS {
             let settings = settings(max_iterations);
             group.bench_function(format!("uhf/{part}/{form}"), |b| {
-                b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| uhf_ccsd(black_box(&unrestricted), &core, jk.eri(), &settings, &budget, &threads).unwrap_err())
             });
             group.bench_function(format!("rohf_rccsd/{part}/{form}"), |b| {
-                b.iter(|| rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget).unwrap_err())
+                b.iter(|| {
+                    rohf_rccsd(black_box(&restricted_open), &core, jk.eri(), &settings, &budget, &threads).unwrap_err()
+                })
             });
         }
     }
@@ -344,6 +358,7 @@ fn bench_pi_state(c: &mut Criterion) {
 
 fn bench_triples(c: &mut Criterion) {
     let budget = MemoryBudget::unlimited();
+    let threads = Threads::serial();
     let core = FrozenCore::none();
     let mut group = c.benchmark_group("ccsd_t");
     group.sample_size(10);
@@ -393,33 +408,33 @@ fn bench_triples(c: &mut Criterion) {
         if is_closed {
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
             group.bench_function(format!("{name}/without"), |b| {
-                b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/with"), |b| {
-                b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
         }
         let reference = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
         group.bench_function(format!("{name}/uhf_without"), |b| {
-            b.iter(|| uhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            b.iter(|| uhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
         });
         group.bench_function(format!("{name}/uhf_with"), |b| {
-            b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+            b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
         });
         if !is_closed {
             let result = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
             let reference = result.with_fock_matrices(&system, &mut jk);
             group.bench_function(format!("{name}/rohf_without"), |b| {
-                b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/rohf_with"), |b| {
-                b.iter(|| rohf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rohf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/rccsd_without"), |b| {
-                b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/rccsd_with"), |b| {
-                b.iter(|| rohf_rccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget).unwrap())
+                b.iter(|| rohf_rccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
         }
     }

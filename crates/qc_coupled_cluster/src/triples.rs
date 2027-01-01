@@ -30,11 +30,13 @@
 
 use std::collections::BTreeMap;
 
+use log::info;
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
 };
 use qc_orbital_integrals::OrbitalSet;
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -277,12 +279,13 @@ impl<'a> Triples<'a> {
 
     /// Returns the energy in Eₕ.
     ///
-    /// The energies of the tasks are added in the order of the list, so rounding errors don't
-    /// depend on the order in which they are computed.
-    pub(crate) fn energy(&self) -> Result<f64, MemoryError> {
-        let mut scratch = self.scratch()?;
-        let energies = self.tasks().into_iter().map(|task| self.energy_of(task, &mut scratch));
-        Ok(energies.collect::<Vec<f64>>().iter().sum())
+    /// The tasks are divided among the `threads`. Their energies are added in the order of the
+    /// list, so rounding errors don't depend on the order in which they are computed.
+    pub(crate) fn energy(&self, threads: &Threads) -> Result<f64, MemoryError> {
+        let tasks = self.tasks();
+        let mut scratches = one_per_thread(threads.n_threads().min(tasks.len()), || self.scratch())?;
+        let energies = threads.map_with(&mut scratches, tasks, |scratch, task| self.energy_of(task, scratch));
+        Ok(energies.iter().sum())
     }
 
     /// Returns the tasks, whose sum is that over all `i`, `j` and `k`.
@@ -822,8 +825,31 @@ pub(crate) fn add_sub_block(target: &mut [f64], factor: f64, source: &SubBlock<'
     }
 }
 
+/// Returns `n_threads` values of `make`, memory for threads that compute parts of a sum, or as many
+/// as the memory budget is enough for.
+///
+/// # Errors
+///
+/// Returns the error of `make` if there isn't enough memory for one.
+pub(crate) fn one_per_thread<S>(n_threads: usize, make: impl Fn() -> Result<S, MemoryError>) -> Result<Vec<S>, MemoryError> {
+    let mut values = Vec::with_capacity(n_threads);
+    for n in 0..n_threads {
+        match make() {
+            Ok(value) => values.push(value),
+            Err(error) if n == 0 => return Err(error),
+            Err(error) => {
+                info!("the correction (T) uses {n} of {n_threads} threads: {error}");
+                break;
+            }
+        }
+    }
+    Ok(values)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_integral::EriTensor;
     use qc_orbital_integrals::{
         BlockSource,
@@ -947,7 +973,7 @@ mod tests {
             let triples = Triples::new(source, sets, &spaces).unwrap();
             let case = format!("{n_occupied} occupied");
             let tolerance = 1e-12 * expected.abs().max(1.0);
-            assert_approx_eq!(abs => triples.energy().unwrap(), expected, tolerance, "{case}");
+            assert_approx_eq!(abs => triples.energy(&Threads::serial()).unwrap(), expected, tolerance, "{case}");
         }
     }
 
@@ -985,7 +1011,7 @@ mod tests {
                 let spaces = OrbitalSpaces::new(&o, &v, &budget);
                 let source = source(eri, orbitals, &spaces);
                 let triples = Triples::new(source, [&o, &v], &spaces).unwrap();
-                triples.energy().unwrap()
+                triples.energy(&Threads::serial()).unwrap()
             });
             assert!(expected.abs() > 1e-3, "{name}: {expected}");
             assert_approx_eq!(blocks, expected, 1e-11, "{name}");
@@ -1005,7 +1031,11 @@ mod tests {
                 for _ in 0..2 {
                     amplitudes = equations.updated(&amplitudes).unwrap();
                 }
-                equations.into_triples(amplitudes).unwrap().energy().unwrap()
+                equations
+                    .into_triples(amplitudes)
+                    .unwrap()
+                    .energy(&Threads::serial())
+                    .unwrap()
             });
             assert!(expected.abs() > 1e-3, "{name}: {expected}");
             assert_approx_eq!(axial, expected, 1e-11, "{name}");
@@ -1069,7 +1099,11 @@ mod tests {
             let mut reversed = Vec::from_iter(tasks.iter().rev().map(|&task| triples.energy_of(task, &mut scratch)));
             reversed.reverse();
             assert_eq!(in_order, reversed, "{name}");
-            assert_eq!(triples.energy().unwrap(), in_order.iter().sum::<f64>(), "{name}");
+            drop(scratch);
+            for n_threads in [1, 3] {
+                let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+                assert_eq!(triples.energy(&threads).unwrap(), in_order.iter().sum::<f64>(), "{name}");
+            }
         });
     }
 }

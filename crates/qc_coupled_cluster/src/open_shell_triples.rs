@@ -52,6 +52,7 @@ use qc_orbital_integrals::{
     CorrelatedOrbitals,
     OrbitalSet,
 };
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::BlockTensor;
 use qc_utils::memory::{
@@ -69,6 +70,7 @@ use crate::spin_tensor::{
 use crate::triples::{
     Index,
     add_sub_block,
+    one_per_thread,
     sub_block,
     sum_of_quotients,
 };
@@ -422,12 +424,13 @@ impl<'a> OpenShellTriples<'a> {
 
     /// Returns the energy in Eₕ.
     ///
-    /// The energies of the tasks are added in the order of the list, so rounding errors don't
-    /// depend on the order in which they are computed.
-    pub(crate) fn energy(&self) -> Result<f64, MemoryError> {
-        let mut scratch = self.scratch()?;
-        let energies = self.tasks().into_iter().map(|task| self.energy_of(task, &mut scratch));
-        Ok(energies.collect::<Vec<f64>>().iter().sum())
+    /// The tasks are divided among the `threads`. Their energies are added in the order of the
+    /// list, so rounding errors don't depend on the order in which they are computed.
+    pub(crate) fn energy(&self, threads: &Threads) -> Result<f64, MemoryError> {
+        let tasks = self.tasks();
+        let mut scratches = one_per_thread(threads.n_threads().min(tasks.len()), || self.scratch())?;
+        let energies = threads.map_with(&mut scratches, tasks, |scratch, task| self.energy_of(task, scratch));
+        Ok(energies.iter().sum())
     }
 
     /// Returns the tasks for which there are empty orbitals with the same label, one of each two
@@ -860,6 +863,8 @@ impl<'a> ElementReader<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_matrix::Matrix;
     use qc_orbital_integrals::OrbitalForm;
     use qc_symmetry::Parity;
@@ -1003,7 +1008,7 @@ mod tests {
             let expected = plain_energy(&source(), orbitals);
             assert!(expected.abs() > 1e-3, "{name}: {expected}");
             let triples = OpenShellTriples::new(source(), orbitals, &budget).unwrap();
-            assert_approx_eq!(triples.energy().unwrap(), expected, 1e-12, "{name}");
+            assert_approx_eq!(triples.energy(&Threads::serial()).unwrap(), expected, 1e-12, "{name}");
 
             // As for unrestricted orbitals.
             let uncoupled = || {
@@ -1014,7 +1019,12 @@ mod tests {
             let without = plain_energy(&uncoupled(), orbitals);
             assert!((without - expected).abs() > 1e-5, "{name}: {without}");
             let triples = OpenShellTriples::new(uncoupled(), orbitals, &budget).unwrap();
-            assert_approx_eq!(triples.energy().unwrap(), without, 1e-12, "{name}, no coupling");
+            assert_approx_eq!(
+                triples.energy(&Threads::serial()).unwrap(),
+                without,
+                1e-12,
+                "{name}, no coupling"
+            );
         });
     }
 
@@ -1035,7 +1045,7 @@ mod tests {
             let amplitudes = equations.updated(&amplitudes).unwrap();
             let mut triples = equations.into_triples(amplitudes).unwrap();
             let tasks = triples.tasks();
-            let energy = triples.energy().unwrap();
+            let energy = triples.energy(&Threads::serial()).unwrap();
             assert!(energy.abs() > 1e-6, "{name}: {energy}");
 
             for (position, x) in triples.occupied.iter_mut().enumerate() {
@@ -1044,7 +1054,7 @@ mod tests {
             let all = triples.tasks();
             assert!(tasks.len() < all.len(), "{name}");
             assert_eq!(tasks.iter().map(|task| task.count).sum::<f64>(), all.len() as f64, "{name}");
-            assert_approx_eq!(energy, triples.energy().unwrap(), 1e-12, "{name}");
+            assert_approx_eq!(energy, triples.energy(&Threads::serial()).unwrap(), 1e-12, "{name}");
         });
     }
 
@@ -1064,7 +1074,11 @@ mod tests {
             let mut reversed = Vec::from_iter(tasks.iter().rev().map(|&task| triples.energy_of(task, &mut scratch)));
             reversed.reverse();
             assert_eq!(in_order, reversed, "{name}");
-            assert_eq!(triples.energy().unwrap(), in_order.iter().sum::<f64>(), "{name}");
+            drop(scratch);
+            for n_threads in [1, 3] {
+                let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+                assert_eq!(triples.energy(&threads).unwrap(), in_order.iter().sum::<f64>(), "{name}");
+            }
         });
     }
 }

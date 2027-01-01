@@ -1,5 +1,6 @@
 //! The input file of a calculation and its resolution into the data a method needs.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 use qc_basis::input::{
@@ -25,6 +26,10 @@ use qc_molecule::{
 };
 use qc_operator::CorePotentials;
 use qc_orbital_integrals::FrozenCoreError;
+use qc_parallel::{
+    Threads,
+    ThreadsError,
+};
 use qc_scan::input::{
     ScanInput,
     ScanInputError,
@@ -92,6 +97,7 @@ use crate::{
 ///   basis: { file: "cc-pvdz.json" },
 ///   symmetry: "detect",          // or "angular_momentum", "none", { plane: "xz" }
 ///   memory: [8, "GiB"],          // default: half of the physical memory
+///   parallel: { threads: 8 },    // default: all that the computer has
 ///   integrals: { storage: "exact", schwarz_threshold: 1e-12 },  // see IntegralsInput
 ///   output: {
 ///     system: true, orbitals: true, occupation_per_symmetry: true, dipole: true, charges: true,
@@ -156,6 +162,9 @@ pub struct CalculationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryInput")]
     pub memory: Option<MemoryInput>,
+    /// How the work is divided among the processors.
+    #[serde(default)]
+    pub parallel: ParallelInput,
     /// How the electron-repulsion integrals are held in memory.
     #[serde(default)]
     pub integrals: IntegralsInput,
@@ -223,6 +232,23 @@ pub enum ScanOccupation {
     /// see `symmetry`, and `start: "previous_point"`. The first point has the orbitals of lowest
     /// energy, or those given in `scf.occupation`.
     PreviousPoint,
+}
+
+/// The `parallel` section of an input file: how the work is divided among the processors.
+///
+/// The correction (T) and the extrapolation (DIIS) in the CCSD iterations use several threads,
+/// everything else one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ParallelInput {
+    /// The number of threads. Without it, as many as can run at the same time on the processors
+    /// that the program may use. The results are the same for any number of threads.
+    ///
+    /// Each of several processes that share the points of a scan has this many threads, so together
+    /// they should have no more than the computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "NonZeroUsize")]
+    pub threads: Option<NonZeroUsize>,
 }
 
 /// The `output` section of an input file: the optional parts of a
@@ -431,6 +457,9 @@ pub enum CalculationInputError {
     /// The `memory` entry is invalid.
     #[error("`memory`: {0}")]
     Memory(#[from] MemoryInputError),
+    /// The threads of the `parallel` section can't be started.
+    #[error("`parallel`: {0}")]
+    Threads(#[from] ThreadsError),
     /// No `memory` is given, and the size of the physical memory can't be found out.
     #[error("the size of the physical memory is unknown, so `memory` must be given, e.g. [8, \"GiB\"]")]
     UnknownPhysicalMemory,
@@ -459,6 +488,13 @@ impl ResolvedCalculation {
     }
 }
 
+/// What a calculation may use of the computer. Clones share the same budget and threads.
+#[derive(Clone, Debug)]
+pub(crate) struct Resources {
+    memory: MemoryBudget,
+    threads: Threads,
+}
+
 /// The [`CalculationInput`] of one geometry with every default filled in, and the data built from
 /// it.
 #[derive(Debug)]
@@ -473,7 +509,7 @@ pub struct ResolvedInput {
     correlation: Option<Correlation>,
     /// The parts of the molecule for the interaction energy, empty if the input asks for none.
     fragments: Vec<Fragment>,
-    memory: MemoryBudget,
+    resources: Resources,
     method: Method,
 }
 
@@ -482,10 +518,10 @@ impl CalculationInput {
     /// results, or `None` if they give the same ones.
     ///
     /// Settings that decide only whether and how fast a calculation gets to its result are not
-    /// compared: `memory`, `output`, and in `scf` the guess, the acceleration, the damping, the
-    /// level shift, the number of iterations, and whether the stability is checked (but following
-    /// instabilities changes the result); in `correlation` the DIIS history and the number of
-    /// iterations. Compare resolved inputs, in which the hashes
+    /// compared: `memory`, `parallel`, `output`, and in `scf` the guess, the acceleration, the
+    /// damping, the level shift, the number of iterations, and whether the stability is checked
+    /// (but following instabilities changes the result); in `correlation` the DIIS history and the
+    /// number of iterations. Compare resolved inputs, in which the hashes
     /// stand for the content of the files.
     pub fn difference(&self, other: &Self) -> Option<&'static str> {
         let (is_same_method, is_same_scf) = match (&self.method, &other.method) {
@@ -519,8 +555,10 @@ impl CalculationInput {
     ///
     /// Relative paths are resolved against `base_dir`, normally the directory of the input file.
     /// The SHA-256 of each file is recorded beside its path in the resolved input; a hash that is
-    /// already given must match. Without `memory`, half of the physical memory is used. Nothing is
-    /// computed beyond what the input needs to be checked: no integrals, no symmetry blocks.
+    /// already given must match. Without `memory`, half of the physical memory is used, and without
+    /// `parallel.threads`, all threads that the computer can run at the same time. They are started
+    /// here. Nothing is computed beyond what the input needs to be checked: no integrals, no
+    /// symmetry blocks.
     ///
     /// # Errors
     ///
@@ -530,9 +568,10 @@ impl CalculationInput {
     /// the multiplicity or the stability analysis asked for, a frozen core of elements that the
     /// molecule doesn't have, settings of an iterative correlation method for one without
     /// iterations, a variant of CCSD for a method that has only one, fragments that don't make up
-    /// the molecule, invalid SCF settings or memory size, or, without `memory`, an unknown physical
-    /// memory size. In a scan, what is wrong with a geometry is an error only if no point can be
-    /// computed; otherwise the output of that point says it.
+    /// the molecule, invalid SCF settings or memory size, more threads than the operating system
+    /// allows, or, without `memory`, an unknown physical memory size. In a scan, what is wrong with
+    /// a geometry is an error only if no point can be computed; otherwise the output of that point
+    /// says it.
     pub fn resolve(mut self, base_dir: &Path) -> Result<ResolvedCalculation, CalculationInputError> {
         // Hashes first, so that the files are checked against them when they are read.
         if let (Some(path), None) = (&self.molecule.xyz_file, &self.molecule.xyz_file_sha256) {
@@ -574,12 +613,15 @@ impl CalculationInput {
             Some(memory) => memory,
             None => *self.memory.insert(default_memory()?),
         };
-        let memory = MemoryBudget::new(memory.bytes()?);
+        let resources = Resources {
+            memory: MemoryBudget::new(memory.bytes()?),
+            threads: Threads::new(*self.parallel.threads.get_or_insert_with(default_threads))?,
+        };
 
         Ok(match scan {
-            None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, &integrals, memory)?),
+            None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, &integrals, resources)?),
             Some((scan, start, occupation)) => ResolvedCalculation::Scan(ResolvedScan::new(
-                self, scan, start, occupation, basis_set, integrals, memory,
+                self, scan, start, occupation, basis_set, integrals, resources,
             )?),
         })
     }
@@ -611,6 +653,12 @@ fn default_memory() -> Result<MemoryInput, CalculationInputError> {
     }
 }
 
+/// Returns the number of threads that can run at the same time on the processors that the program
+/// may use, or 1 if it is unknown.
+fn default_threads() -> NonZeroUsize {
+    std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
+}
+
 impl ResolvedInput {
     /// Builds the molecule of `input`, an input without `scan` whose defaults are filled in, its
     /// basis functions and effective core potentials, its symmetry and the settings of the method.
@@ -619,7 +667,7 @@ impl ResolvedInput {
         base_dir: &Path,
         basis_set: BasisSet,
         integrals: &Integrals<BasisSet>,
-        memory: MemoryBudget,
+        resources: Resources,
     ) -> Result<Self, CalculationInputError> {
         let molecule = input
             .molecule
@@ -640,7 +688,7 @@ impl ResolvedInput {
             None => None,
         };
         let mut fragments = match &input.interaction {
-            Some(interaction) => interaction.to_fragments(&input, &molecule, &basis_set, integrals, &memory)?,
+            Some(interaction) => interaction.to_fragments(&input, &molecule, &basis_set, integrals, &resources)?,
             None => Vec::new(),
         };
         let ao_basis = basis_set.ao_basis(&molecule)?;
@@ -679,7 +727,7 @@ impl ResolvedInput {
             integrals,
             correlation,
             fragments,
-            memory,
+            resources,
             method,
         })
     }
@@ -747,7 +795,12 @@ impl ResolvedInput {
 
     /// Returns the memory budget the large arrays of the calculation are reserved from.
     pub fn memory(&self) -> &MemoryBudget {
-        &self.memory
+        &self.resources.memory
+    }
+
+    /// Returns the threads that share the work of the calculation.
+    pub fn threads(&self) -> &Threads {
+        &self.resources.threads
     }
 
     /// Returns the method and its settings.
@@ -844,6 +897,9 @@ pub(crate) mod tests {
         let half = system.total_memory() / 2;
         assert_eq!(input.memory, Some(MemoryInput::from_bytes(half)));
         assert_eq!(resolved.memory().limit() as u64, half);
+        let n_threads = std::thread::available_parallelism().unwrap();
+        assert_eq!(input.parallel.threads, Some(n_threads));
+        assert_eq!(resolved.threads().n_threads(), n_threads.get());
 
         assert_eq!(resolved.molecule().atoms().len(), 3);
         assert_eq!(resolved.ao_basis().n_functions(), 24);
@@ -861,11 +917,12 @@ pub(crate) mod tests {
     #[test]
     fn test_resolved_input_resolves_to_itself() {
         let text = water_input(
-            "symmetry: 'none', memory: [1.5, 'GiB'], scf: { guess: 'core' },
+            "symmetry: 'none', memory: [1.5, 'GiB'], parallel: { threads: 3 }, scf: { guess: 'core' },
              correlation: { method: 'ccsd', frozen_core: { O: 1 }, convergence: { energy: [1e-8, 'eV'] } }",
         );
         let first = resolve(&text).unwrap();
         assert_eq!(first.memory().limit(), 3 << 29);
+        assert_eq!(first.threads().n_threads(), 3);
 
         let value = serde_json::to_value(first.input()).unwrap();
         let second: CalculationInput = deserialize_validated(value).unwrap();
@@ -877,6 +934,7 @@ pub(crate) mod tests {
         assert_eq!(second.symmetry(), &Symmetry::None);
         assert_eq!(second.method(), first.method());
         assert_eq!(second.memory().limit(), first.memory().limit());
+        assert_eq!(second.threads().n_threads(), 3);
     }
 
     #[test]
@@ -1140,7 +1198,7 @@ pub(crate) mod tests {
     fn test_difference() {
         let water = parse(&water_input("")).unwrap();
         for extra in [
-            "memory: [1, 'GiB'], output: { history: true }",
+            "memory: [1, 'GiB'], parallel: { threads: 2 }, output: { history: true }",
             "scf: { guess: 'core', diis_history: 5, damping: { factor: 0.5 }, level_shift: { shift: [0.3, 'Hartree'] },
                 convergence: { max_iterations: 7 } }",
             "scf: { acceleration: 'none' }",

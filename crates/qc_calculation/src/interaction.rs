@@ -11,7 +11,6 @@ use qc_molecule::input::{
     MoleculeInput,
 };
 use qc_symmetry::Symmetry;
-use qc_utils::memory::MemoryBudget;
 use schemars::JsonSchema;
 use serde::{
     Deserialize,
@@ -19,6 +18,7 @@ use serde::{
 };
 use thiserror::Error;
 
+use crate::input::Resources;
 use crate::integrals::Integrals;
 use crate::run::Solution;
 use crate::{
@@ -253,7 +253,7 @@ impl InteractionInput {
         molecule: &Molecule,
         basis_set: &BasisSet,
         integrals: &Integrals<BasisSet>,
-        memory: &MemoryBudget,
+        resources: &Resources,
     ) -> Result<Vec<Fragment>, InteractionInputError> {
         self.check_atoms(molecule)?;
         let sum = self.fragments.iter().map(|fragment| i64::from(fragment.charge)).sum();
@@ -276,7 +276,7 @@ impl InteractionInput {
                 .calculation_input(input, molecule)
                 .ok_or(InteractionInputError::OccupationForm { fragment: number })?;
             // The base directory is only needed for a file with the geometry.
-            let calculation = ResolvedInput::new(input, Path::new(""), basis_set.clone(), integrals, memory.clone())
+            let calculation = ResolvedInput::new(input, Path::new(""), basis_set.clone(), integrals, resources.clone())
                 .map_err(|error| InteractionInputError::Fragment {
                     fragment: number,
                     error: Box::new(error),

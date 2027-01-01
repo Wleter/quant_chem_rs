@@ -11,6 +11,7 @@ qc_iteration.workspace = true
 qc_matrix.workspace = true
 qc_operator.workspace = true
 qc_orbital_integrals.workspace = true
+qc_parallel.workspace = true
 qc_symmetry.workspace = true
 qc_tensor.workspace = true
 qc_utils = { workspace = true, features = ["memory"] }

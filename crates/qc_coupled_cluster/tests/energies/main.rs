@@ -1,6 +1,8 @@
 //! CCSD correlation energies against PySCF, and the relations between them that hold for every
 //! molecule.
 
+use std::num::NonZeroUsize;
+
 use qc_basis::BasisSet;
 use qc_basis::test_utils::{
     CC_PVDZ,
@@ -15,6 +17,7 @@ use qc_coupled_cluster::{
     CcsdError,
     CcsdResult,
     CcsdSettings,
+    CcsdTResult,
     rhf_ccsd,
     rhf_ccsd_t,
     rohf_ccsd,
@@ -54,6 +57,7 @@ use qc_orbital_integrals::{
     FrozenCore,
     FrozenCoreError,
 };
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     ScfSettings,
@@ -204,7 +208,15 @@ fn setup<'a>(molecule: &Molecule, basis: &'a AoBasis, symmetry: &Symmetry) -> (S
 fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-    let ccsd = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    let ccsd = rhf_ccsd(
+        &reference,
+        &FrozenCore::none(),
+        jk.eri(),
+        &TIGHT,
+        &MemoryBudget::unlimited(),
+        &Threads::serial(),
+    )
+    .unwrap();
     (reference.energy, ccsd)
 }
 
@@ -212,7 +224,15 @@ fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64
 fn unrestricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (f64, CcsdResult) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let ccsd = uhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap();
+    let ccsd = uhf_ccsd(
+        &reference,
+        &FrozenCore::none(),
+        jk.eri(),
+        &TIGHT,
+        &MemoryBudget::unlimited(),
+        &Threads::serial(),
+    )
+    .unwrap();
     (reference.energy, ccsd)
 }
 
@@ -246,25 +266,31 @@ fn solve<J: JkBuilder>(
             let reference = rhf(system, jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
             (
                 reference.energy,
-                rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap(),
+                rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap(),
             )
         }
         Method::Uhf => {
             let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
             (
                 reference.energy,
-                uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap(),
+                uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap(),
             )
         }
         Method::Rohf => {
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
             let reference = result.with_fock_matrices(system, jk);
-            (result.energy, rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
+            (
+                result.energy,
+                rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap(),
+            )
         }
         Method::RohfRestricted => {
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
             let reference = result.with_fock_matrices(system, jk);
-            (result.energy, rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap())
+            (
+                result.energy,
+                rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap(),
+            )
         }
     }
 }
@@ -396,24 +422,24 @@ fn solve_in_blocks<J: JkBuilder>(
     match method {
         Method::Rhf => {
             let reference = rhf(system, jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-            let ccsd = |core| rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            let ccsd = |core| rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
             cores.iter().map(|core| (reference.energy, ccsd(core))).collect()
         }
         Method::RohfRestricted => {
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
             let reference = result.with_fock_matrices(system, jk);
-            let ccsd = |core| rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            let ccsd = |core| rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
             cores.iter().map(|core| (result.energy, ccsd(core))).collect()
         }
         Method::Uhf => {
             let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-            let ccsd = |core| uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            let ccsd = |core| uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
             cores.iter().map(|core| (reference.energy, ccsd(core))).collect()
         }
         Method::Rohf => {
             let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
             let reference = result.with_fock_matrices(system, jk);
-            let ccsd = |core| rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
+            let ccsd = |core| rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
             cores.iter().map(|core| (result.energy, ccsd(core))).collect()
         }
     }
@@ -546,7 +572,8 @@ fn test_orbitals_with_angular_momentum() {
         for separation in [CoreSeparation::Canonical, CoreSeparation::Rotated] {
             for selection in [CoreSelection::None, CoreSelection::Standard] {
                 let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
-                let solve = |eri: BlockSource<'_>| rhf_ccsd(&solution, &core, eri, &TIGHT, &budget).unwrap();
+                let solve =
+                    |eri: BlockSource<'_>| rhf_ccsd(&solution, &core, eri, &TIGHT, &budget, &Threads::serial()).unwrap();
                 let case = format!("{name}, {selection:?}, {separation:?}");
                 let [computed, _] = [
                     (axial.eri().into(), (&plain).into(), "exact"),
@@ -610,9 +637,9 @@ fn test_open_shell_orbitals_with_angular_momentum() {
         for (number, core) in cores.iter().enumerate() {
             for (form, axial, real) in forms {
                 let [computed, expected] = [axial, real].map(|eri| match method {
-                    Method::Uhf => uhf_ccsd(&unrestricted, core, eri, &TIGHT, &budget).unwrap(),
-                    Method::Rohf => rohf_ccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
-                    _ => rohf_rccsd(&restricted, core, eri, &TIGHT, &budget).unwrap(),
+                    Method::Uhf => uhf_ccsd(&unrestricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap(),
+                    Method::Rohf => rohf_ccsd(&restricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap(),
+                    _ => rohf_rccsd(&restricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap(),
                 });
                 let case = format!("{method:?}, {form}, core {number}");
                 assert_approx_eq!(abs => computed.correlation_energy, expected.correlation_energy, 1e-11, "{case}");
@@ -719,7 +746,15 @@ fn test_unfitting_core_is_an_error() {
     let all = CoreSelection::PerElement([(oxygen.atoms()[0].element, 5)].into());
     let core = FrozenCore::new(&system, &all, CoreSeparation::Canonical, &MemoryBudget::unlimited()).unwrap();
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let error = uhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::unlimited()).unwrap_err();
+    let error = uhf_ccsd(
+        &reference,
+        &core,
+        jk.eri(),
+        &TIGHT,
+        &MemoryBudget::unlimited(),
+        &Threads::serial(),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             error,
@@ -937,6 +972,7 @@ fn test_extrapolation_needs_fewer_iterations() {
             jk.eri(),
             &settings,
             &MemoryBudget::unlimited(),
+            &Threads::serial(),
         )
         .unwrap();
         // The solution is the same, to the precision of these thresholds.
@@ -961,7 +997,14 @@ fn test_history_is_reserved_from_the_budget() {
             diis_history,
         };
         let budget = MemoryBudget::new(limit);
-        let result = rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget);
+        let result = rhf_ccsd(
+            &reference,
+            &FrozenCore::none(),
+            jk.eri(),
+            &settings,
+            &budget,
+            &Threads::serial(),
+        );
         assert_eq!(budget.used(), 0);
         result
     };
@@ -984,7 +1027,14 @@ fn test_not_converged() {
     let budget = MemoryBudget::unlimited();
     let run = |convergence| {
         let settings = CcsdSettings { convergence, ..TIGHT };
-        rhf_ccsd(&reference, &FrozenCore::none(), jk.eri(), &settings, &budget)
+        rhf_ccsd(
+            &reference,
+            &FrozenCore::none(),
+            jk.eri(),
+            &settings,
+            &budget,
+            &Threads::serial(),
+        )
     };
     let after = |max_iterations| {
         let convergence = CcsdConvergence {
@@ -1043,8 +1093,22 @@ fn test_memory_budget() {
     let run = |limit| {
         let budget = MemoryBudget::new(limit);
         let results = [
-            rhf_ccsd(&restricted, &FrozenCore::none(), jk.eri(), &settings, &budget),
-            uhf_ccsd(&unrestricted, &FrozenCore::none(), jk.eri(), &settings, &budget),
+            rhf_ccsd(
+                &restricted,
+                &FrozenCore::none(),
+                jk.eri(),
+                &settings,
+                &budget,
+                &Threads::serial(),
+            ),
+            uhf_ccsd(
+                &unrestricted,
+                &FrozenCore::none(),
+                jk.eri(),
+                &settings,
+                &budget,
+                &Threads::serial(),
+            ),
         ];
         assert_eq!(budget.used(), 0, "{limit} bytes");
         results.map(|result| match result {
@@ -1072,8 +1136,11 @@ fn triples<J: JkBuilder>(
 ) -> f64 {
     let budget = MemoryBudget::unlimited();
     let reference = rhf(system, jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-    let result = rhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget).unwrap();
-    assert_eq!(result.ccsd, rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget).unwrap());
+    let result = rhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
+    assert_eq!(
+        result.ccsd,
+        rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap()
+    );
     assert_eq!(
         result.correlation_energy(),
         result.ccsd.correlation_energy + result.triples_energy
@@ -1186,15 +1253,27 @@ fn smallest_limit(fits: impl Fn(usize) -> bool) -> usize {
     enough
 }
 
+/// Also with more threads than the memory is enough for.
 #[test]
 fn test_triples_fit_in_the_memory_of_ccsd() {
     let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
     let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
     let core = FrozenCore::none();
-    let fits = |limit| rhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+    let fits = |limit| {
+        rhf_ccsd(
+            &reference,
+            &core,
+            jk.eri(),
+            &TIGHT,
+            &MemoryBudget::new(limit),
+            &Threads::serial(),
+        )
+        .is_ok()
+    };
     let budget = MemoryBudget::new(smallest_limit(fits));
-    let result = rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
+    let many = Threads::new(NonZeroUsize::new(64).unwrap()).unwrap();
+    let result = rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &many).unwrap();
     assert_approx_eq!(abs => result.triples_energy, H2O_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 }
@@ -1213,20 +1292,20 @@ fn open_shell_triples<J: JkBuilder>(
     let (result, ccsd) = if let Method::Uhf = method {
         let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
         (
-            uhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget),
-            uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget),
+            uhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+            uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
         )
     } else {
         let result = rohf(system, jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
         let reference = result.with_fock_matrices(system, jk);
         match method {
             Method::Rohf => (
-                rohf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget),
-                rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget),
+                rohf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+                rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
             ),
             Method::RohfRestricted => (
-                rohf_rccsd_t(&reference, core, eri(jk), &TIGHT, &budget),
-                rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget),
+                rohf_rccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+                rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
             ),
             Method::Rhf | Method::Uhf => panic!("{method:?} is not a method for restricted open shells"),
         }
@@ -1442,19 +1521,71 @@ fn test_open_shell_triples_fit_in_the_memory_of_ccsd() {
     let (system, mut jk) = setup(&hydroxyl, &basis, &Symmetry::None);
     let core = FrozenCore::none();
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
-    let fits = |limit| uhf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+    let fits = |limit| {
+        uhf_ccsd(
+            &reference,
+            &core,
+            jk.eri(),
+            &TIGHT,
+            &MemoryBudget::new(limit),
+            &Threads::serial(),
+        )
+        .is_ok()
+    };
     let budget = MemoryBudget::new(smallest_limit(fits));
-    let result = uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
+    let result = uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial()).unwrap();
     assert_approx_eq!(abs => result.triples_energy, OH_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
     let reference = result.with_fock_matrices(&system, &mut jk);
-    let fits = |limit| rohf_ccsd(&reference, &core, jk.eri(), &TIGHT, &MemoryBudget::new(limit)).is_ok();
+    let fits = |limit| {
+        rohf_ccsd(
+            &reference,
+            &core,
+            jk.eri(),
+            &TIGHT,
+            &MemoryBudget::new(limit),
+            &Threads::serial(),
+        )
+        .is_ok()
+    };
     let budget = MemoryBudget::new(smallest_limit(fits));
-    let result = rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget).unwrap();
+    let result = rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial()).unwrap();
     assert_approx_eq!(abs => result.triples_energy, ROHF_OH_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
+}
+
+#[test]
+fn test_same_bits_with_several_threads() {
+    let several = Threads::new(NonZeroUsize::new(3).unwrap()).unwrap();
+    let core = FrozenCore::none();
+    let budget = MemoryBudget::unlimited();
+    let same = |name: &str, run: &dyn Fn(&Threads) -> CcsdTResult| {
+        assert_eq!(run(&several), run(&Threads::serial()), "{name}");
+    };
+
+    let (water, basis) = H2O_CC_PVDZ.system(CC_PVDZ);
+    let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
+    let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
+    same("RHF", &|threads| {
+        rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+    });
+
+    let (hydroxyl, basis) = OH_CC_PVDZ.system(CC_PVDZ_HCNO);
+    let (system, mut jk) = setup(&hydroxyl, &basis, &Symmetry::None);
+    let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
+    same("UHF", &|threads| {
+        uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+    });
+    let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
+    let reference = result.with_fock_matrices(&system, &mut jk);
+    same("ROHF", &|threads| {
+        rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+    });
+    same("RCCSD", &|threads| {
+        rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+    });
 }
 
 #[test]
@@ -1466,7 +1597,7 @@ fn test_memory_budget_of_triples_from_restricted_amplitudes() {
     let core = FrozenCore::none();
     let run = |limit| {
         let budget = MemoryBudget::new(limit);
-        let result = rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget);
+        let result = rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial());
         assert_eq!(budget.used(), 0, "{limit} bytes");
         result
     };

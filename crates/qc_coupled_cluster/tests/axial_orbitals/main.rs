@@ -37,6 +37,7 @@ use qc_orbital_integrals::{
     CoreSeparation,
     FrozenCore,
 };
+use qc_parallel::Threads;
 use qc_scf::{
     Convergence,
     Occupation,
@@ -153,19 +154,19 @@ fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: 
         let mut results = vec![
             cores
                 .each_ref()
-                .map(|core| numbers(uhf_ccsd_t(&unrestricted, core, eri, &TIGHT, &budget).unwrap())),
+                .map(|core| numbers(uhf_ccsd_t(&unrestricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
             cores
                 .each_ref()
-                .map(|core| numbers(rohf_ccsd_t(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
-            cores
-                .each_ref()
-                .map(|core| numbers(rohf_rccsd_t(&restricted_open, core, eri, &TIGHT, &budget).unwrap())),
+                .map(|core| numbers(rohf_ccsd_t(&restricted_open, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
+            cores.each_ref().map(|core| {
+                numbers(rohf_rccsd_t(&restricted_open, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())
+            }),
         ];
         if let Some(restricted) = &restricted {
             results.push(
                 cores
                     .each_ref()
-                    .map(|core| numbers(rhf_ccsd_t(restricted, core, eri, &TIGHT, &budget).unwrap())),
+                    .map(|core| numbers(rhf_ccsd_t(restricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
             );
         }
         results
@@ -264,5 +265,5 @@ fn test_integrals_over_real_functions_panic() {
     let mut jk = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &budget).unwrap()).for_axial_densities();
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
     let eri = EriBlocks::compute(&adapted, 0.0, &budget).unwrap();
-    let _ = uhf_ccsd(&reference, &FrozenCore::none(), &eri, &TIGHT, &budget);
+    let _ = uhf_ccsd(&reference, &FrozenCore::none(), &eri, &TIGHT, &budget, &Threads::serial());
 }

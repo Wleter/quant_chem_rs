@@ -1,15 +1,22 @@
 //! Extrapolation of an iteration by Pulay's DIIS.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use qc_matrix::{
     EigenError,
     Matrix,
 };
+use qc_parallel::Threads;
 
 /// Eigenvalues of the scaled normal equations below this are treated as zero. The scaled matrix
 /// has a unit diagonal, so its rounding errors are near `1e-16`.
 const DEPENDENCE_THRESHOLD: f64 = 1e-12;
+
+/// The vectors are divided into parts of this many elements. The same part of eight vectors takes
+/// 256 KiB, which fits in the L2 cache of most processors, and its products take longer than waking
+/// a thread.
+const PART: usize = 4096;
 
 /// What [`Diis`] can extrapolate: a vector whose elements are stored in one or several blocks.
 ///
@@ -85,6 +92,7 @@ pub struct Diis<V> {
     history: usize,
     /// The iterations kept, oldest first.
     iterations: VecDeque<Iteration<V>>,
+    threads: Threads,
 }
 
 #[derive(Debug)]
@@ -101,6 +109,16 @@ impl<V: DiisVector> Diis<V> {
         Self {
             history: history.max(1),
             iterations: VecDeque::new(),
+            threads: Threads::serial(),
+        }
+    }
+
+    /// Divides the work of each extrapolation among the `threads`, without which only the calling
+    /// thread works. The results are the same for any number of them.
+    pub fn with_threads(self, threads: &Threads) -> Self {
+        Self {
+            threads: threads.clone(),
+            ..self
         }
     }
 
@@ -128,34 +146,53 @@ impl<V: DiisVector> Diis<V> {
         // With `c_last = 1 − Σ_i c_i` over the earlier iterations, the constraint is gone: the
         // error is `e_last + Σ_i c_i (e_i − e_last)`, and the `c_i` are free.
         let earlier: Vec<&V> = self.iterations.iter().map(|earlier| &earlier.error).collect();
-        let coefficients = least_squares(&earlier, &error)?;
-        for (earlier, coefficient) in self.iterations.iter().zip(&coefficients) {
-            add_scaled(&mut extrapolated, *coefficient, &earlier.iterate);
-        }
-        add_scaled(&mut extrapolated, -coefficients.iter().sum::<f64>(), &iterate);
+        let coefficients = least_squares(&earlier, &error, &self.threads)?;
+        let earlier = self.iterations.iter().map(|earlier| &earlier.iterate);
+        let mut terms: Vec<(f64, &V)> = coefficients.iter().copied().zip(earlier).collect();
+        terms.push((-coefficients.iter().sum::<f64>(), &iterate));
+        add_combination(&mut extrapolated, &terms, &self.threads);
 
         self.iterations.push_back(Iteration { iterate, error });
         Ok(extrapolated)
     }
 }
 
-/// Adds `factor · other` to `vector`.
-fn add_scaled<V: DiisVector>(vector: &mut V, factor: f64, other: &V) {
-    let (blocks, others) = (vector.blocks_mut(), other.blocks());
-    assert_eq!(blocks.len(), others.len(), "iterates of different shapes");
-    for (block, (_, other)) in blocks.into_iter().zip(others) {
-        assert_eq!(block.len(), other.len(), "iterates of different shapes");
-        for (x, y) in block.iter_mut().zip(other) {
-            *x += factor * y;
-        }
+/// Returns the positions of the parts of blocks with these `lengths`: the block and a range in it.
+fn parts(lengths: impl Iterator<Item = usize>) -> Vec<(usize, Range<usize>)> {
+    let of_block = |(block, len): (usize, usize)| {
+        let starts = (0..len).step_by(PART);
+        starts.map(move |start| (block, start..len.min(start + PART)))
+    };
+    lengths.enumerate().flat_map(of_block).collect()
+}
+
+/// Adds `Σ_i c_i x_i` to `vector` for the pairs `(c_i, x_i)` in `terms`.
+fn add_combination<V: DiisVector>(vector: &mut V, terms: &[(f64, &V)], threads: &Threads) {
+    let mut blocks = vector.blocks_mut();
+    let terms: Vec<_> = terms.iter().map(|(factor, other)| (*factor, other.blocks())).collect();
+    for (_, others) in &terms {
+        let lengths = others.iter().map(|(_, other)| other.len());
+        assert!(
+            lengths.eq(blocks.iter().map(|block| block.len())),
+            "iterates of different shapes"
+        );
     }
+    let parts = parts(blocks.iter().map(|block| block.len()));
+    let targets: Vec<&mut [f64]> = blocks.iter_mut().flat_map(|block| block.chunks_mut(PART)).collect();
+    threads.map(parts.into_iter().zip(targets), |((block, range), target)| {
+        for (factor, others) in &terms {
+            for (x, y) in target.iter_mut().zip(&others[block].1[range.clone()]) {
+                *x += factor * y;
+            }
+        }
+    });
 }
 
 /// Returns the scalar products `d_i · d_j` of the differences `d_i = e_i − r`, and `d_i · r`.
 ///
 /// The differences are taken element by element, because products of the vectors themselves would
-/// lose the digits of a small difference.
-fn difference_products<V: DiisVector>(e: &[&V], r: &V) -> (Matrix, Vec<f64>) {
+/// lose the digits of a small difference. They are stored for one part of the vectors at a time.
+fn difference_products<V: DiisVector>(e: &[&V], r: &V, threads: &Threads) -> (Matrix, Vec<f64>) {
     let r = r.blocks();
     let e: Vec<_> = e.iter().map(|e_i| e_i.blocks()).collect();
     for e_i in &e {
@@ -166,19 +203,40 @@ fn difference_products<V: DiisVector>(e: &[&V], r: &V) -> (Matrix, Vec<f64>) {
             "errors of different shapes"
         );
     }
-    let mut products = Matrix::zeros(e.len(), e.len());
-    let mut with_r = vec![0.0; e.len()];
-    for (block, &(weight, r)) in r.iter().enumerate() {
-        for (i, e_i) in e.iter().enumerate() {
-            let e_i = e_i[block].1;
-            with_r[i] += weight * e_i.iter().zip(r).map(|(x, r)| (x - r) * r).sum::<f64>();
-            for (j, e_j) in e[..=i].iter().enumerate() {
-                let terms = e_i.iter().zip(e_j[block].1).zip(r).map(|((x, y), r)| (x - r) * (y - r));
-                products[(i, j)] += weight * terms.sum::<f64>();
+    let n = e.len();
+    let mut products = Matrix::zeros(n, n);
+    let mut with_r = vec![0.0; n];
+    if n == 0 {
+        return (products, with_r);
+    }
+
+    // For each part and each `i`, `d_i · r` and then `d_i · d_j` for `j ≤ i`.
+    let products_of = |differences: &mut Vec<f64>, (block, range): (usize, Range<usize>)| {
+        let (weight, r) = (r[block].0, &r[block].1[range.clone()]);
+        differences.clear();
+        for e_i in &e {
+            differences.extend(e_i[block].1[range.clone()].iter().zip(r).map(|(x, r)| x - r));
+        }
+        let mut sums = Vec::with_capacity(n * (n + 3) / 2);
+        for (i, d_i) in differences.chunks(r.len()).enumerate() {
+            sums.push(weight * dot(d_i, r));
+            sums.extend(differences.chunks(r.len()).take(i + 1).map(|d_j| weight * dot(d_i, d_j)));
+        }
+        sums
+    };
+    let parts = parts(r.iter().map(|(_, block)| block.len()));
+    let mut buffers = vec![Vec::new(); threads.n_threads()];
+    for sums in threads.map_with(&mut buffers, parts, products_of) {
+        let mut sums = sums.into_iter();
+        let mut next = || sums.next().expect("a part has all products");
+        for i in 0..n {
+            with_r[i] += next();
+            for j in 0..=i {
+                products[(i, j)] += next();
             }
         }
     }
-    for i in 0..e.len() {
+    for i in 0..n {
         for j in 0..i {
             products[(j, i)] = products[(i, j)];
         }
@@ -186,13 +244,27 @@ fn difference_products<V: DiisVector>(e: &[&V], r: &V) -> (Matrix, Vec<f64>) {
     (products, with_r)
 }
 
+/// Returns `x · y`, added in several sums so that the compiler can use vector instructions.
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    const LANES: usize = 16;
+    let ((x, x_rest), (y, y_rest)) = (x.as_chunks::<LANES>(), y.as_chunks::<LANES>());
+    let mut sums = [0.0; LANES];
+    for (x, y) in x.iter().zip(y) {
+        for lane in 0..LANES {
+            sums[lane] += x[lane] * y[lane];
+        }
+    }
+    let rest: f64 = x_rest.iter().zip(y_rest).map(|(x, y)| x * y).sum();
+    sums.iter().sum::<f64>() + rest
+}
+
 /// Returns the `c` that minimises `‖r + Σ_i c_i d_i‖` with the differences `d_i = e_i − r`.
 ///
 /// The `d_i` are scaled to unit length, because the errors of an iteration often span many orders
 /// of magnitude. Combinations of them that vanish to rounding get no weight.
-fn least_squares<V: DiisVector>(e: &[&V], r: &V) -> Result<Vec<f64>, EigenError> {
+fn least_squares<V: DiisVector>(e: &[&V], r: &V, threads: &Threads) -> Result<Vec<f64>, EigenError> {
     let n = e.len();
-    let (products, with_r) = difference_products(e, r);
+    let (products, with_r) = difference_products(e, r, threads);
     // A vanishing `d_i` has no influence. Its scale 0 leaves it out.
     let scales: Vec<f64> = (0..n)
         .map(|i| products[(i, i)].sqrt())
@@ -217,6 +289,8 @@ fn least_squares<V: DiisVector>(e: &[&V], r: &V) -> Result<Vec<f64>, EigenError>
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_utils::assert_approx_eq;
 
     use super::*;
@@ -357,6 +431,55 @@ mod tests {
             let computed = diis.extrapolate(weighted(iterate), weighted(error)).unwrap();
             let expected = expected.extrapolate(repeated(iterate), repeated(error)).unwrap();
             assert_approx_eq!(abs mat => repeated(computed.elements), expected, 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_same_bits_with_several_threads() {
+        // Blocks shorter and longer than a part, and one without elements.
+        #[derive(Clone, Debug, PartialEq)]
+        struct Blocks(Vec<Vec<f64>>);
+
+        impl DiisVector for Blocks {
+            type Error = EigenError;
+
+            fn try_clone(&self) -> Result<Self, EigenError> {
+                Ok(self.clone())
+            }
+
+            fn blocks(&self) -> Vec<(f64, &[f64])> {
+                self.0.iter().map(|block| (0.25, block.as_slice())).collect()
+            }
+
+            fn blocks_mut(&mut self) -> Vec<&mut [f64]> {
+                self.0.iter_mut().map(Vec::as_mut_slice).collect()
+            }
+        }
+
+        let lengths = [3, 0, PART, 5 * PART + 17, PART - 1];
+        let vector = |seed: f64| {
+            Blocks(
+                lengths
+                    .map(|len| (0..len).map(|n| (seed * (n + 1) as f64).sin()).collect())
+                    .into(),
+            )
+        };
+        let joined = |blocks: &Blocks| column(&blocks.0.concat());
+        let run = |n_threads| {
+            let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+            let mut diis = Diis::new(4).with_threads(&threads);
+            [0.3, 0.7, 1.1, 1.3, 1.9].map(|seed| diis.extrapolate(vector(seed), vector(2.0 * seed)).unwrap())
+        };
+        let serial = run(1);
+        assert_eq!(run(2), serial);
+        assert_eq!(run(5), serial);
+
+        // The division into blocks doesn't matter beyond rounding.
+        let mut diis = Diis::new(4);
+        for (seed, expected) in [0.3, 0.7, 1.1, 1.3, 1.9].into_iter().zip(&serial) {
+            let (iterate, error) = (joined(&vector(seed)), joined(&vector(2.0 * seed)));
+            let extrapolated = diis.extrapolate(iterate, error).unwrap();
+            assert_approx_eq!(abs mat => extrapolated, joined(expected), 1e-12);
         }
     }
 
