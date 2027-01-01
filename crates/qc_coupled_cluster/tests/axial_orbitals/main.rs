@@ -152,22 +152,53 @@ fn solve(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry, occupation: 
     let numbers = |CcsdTResult { ccsd, triples_energy }| [ccsd.correlation_energy, ccsd.t1_diagnostic, triples_energy];
     [BlockSource::from(jk.eri()), BlockSource::from(&factors)].map(|eri| {
         let mut results = vec![
-            cores
-                .each_ref()
-                .map(|core| numbers(uhf_ccsd_t(&unrestricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
-            cores
-                .each_ref()
-                .map(|core| numbers(rohf_ccsd_t(&restricted_open, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
             cores.each_ref().map(|core| {
-                numbers(rohf_rccsd_t(&restricted_open, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())
+                numbers(
+                    uhf_ccsd_t(
+                        &unrestricted,
+                        core,
+                        eri,
+                        &TIGHT,
+                        &budget,
+                        &Threads::serial(),
+                        &Threads::serial(),
+                    )
+                    .unwrap(),
+                )
+            }),
+            cores.each_ref().map(|core| {
+                numbers(
+                    rohf_ccsd_t(
+                        &restricted_open,
+                        core,
+                        eri,
+                        &TIGHT,
+                        &budget,
+                        &Threads::serial(),
+                        &Threads::serial(),
+                    )
+                    .unwrap(),
+                )
+            }),
+            cores.each_ref().map(|core| {
+                numbers(
+                    rohf_rccsd_t(
+                        &restricted_open,
+                        core,
+                        eri,
+                        &TIGHT,
+                        &budget,
+                        &Threads::serial(),
+                        &Threads::serial(),
+                    )
+                    .unwrap(),
+                )
             }),
         ];
         if let Some(restricted) = &restricted {
-            results.push(
-                cores
-                    .each_ref()
-                    .map(|core| numbers(rhf_ccsd_t(restricted, core, eri, &TIGHT, &budget, &Threads::serial()).unwrap())),
-            );
+            results.push(cores.each_ref().map(|core| {
+                numbers(rhf_ccsd_t(restricted, core, eri, &TIGHT, &budget, &Threads::serial(), &Threads::serial()).unwrap())
+            }));
         }
         results
     })

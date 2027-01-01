@@ -248,6 +248,13 @@ pub enum ScanOccupation {
 /// The electron-repulsion integrals, the Coulomb and exchange matrices of Hartree–Fock and the
 /// extrapolation (DIIS) in its iterations, the transformation of the integrals to orbitals, MP2,
 /// the iterations of CCSD, and the correction (T) use several threads, everything else one.
+///
+/// ```json5
+/// {
+///   threads: 12,
+///   stages: { scf: { threads: 4 }, correlation: { threads: 6 } },  // the others have 12
+/// }
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ParallelInput {
@@ -265,6 +272,86 @@ pub struct ParallelInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "SimultaneousPoints")]
     pub points: Option<SimultaneousPoints>,
+    /// Limits for single stages of the calculation. Without it, each uses all threads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StagesInput")]
+    pub stages: Option<StagesInput>,
+}
+
+/// The `stages` entry of the `parallel` section: what single stages of a calculation may use.
+///
+/// More threads can make a stage slower, above all if the molecule is small or if there are more
+/// threads than processor cores. A stage that isn't given uses all threads. A limit for a stage
+/// that the calculation doesn't have is ignored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct StagesInput {
+    /// The electron-repulsion integrals: the exact ones, or their Cholesky decomposition or density
+    /// fitting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StageInput")]
+    pub electron_repulsion: Option<StageInput>,
+    /// The iterations of Hartree–Fock and the analysis of its stability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StageInput")]
+    pub scf: Option<StageInput>,
+    /// The correlation energy without the correction (T): the transformation of the integrals to
+    /// orbitals, MP2 and the iterations of CCSD.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StageInput")]
+    pub correlation: Option<StageInput>,
+    /// The correction (T) of CCSD(T). Each thread needs memory of its own here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "StageInput")]
+    pub triples: Option<StageInput>,
+}
+
+/// What one of the [`StagesInput`] may use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StageInput {
+    /// The largest number of threads. If the calculation has fewer, for example because several
+    /// points of a scan share them, the stage uses all of these.
+    pub threads: NonZeroUsize,
+}
+
+/// The threads of each stage of a calculation, see [`StagesInput`].
+#[derive(Clone, Debug)]
+pub(crate) struct StageThreads {
+    pub(crate) electron_repulsion: Threads,
+    pub(crate) scf: Threads,
+    pub(crate) correlation: Threads,
+    pub(crate) triples: Threads,
+}
+
+impl StageThreads {
+    /// Returns `threads` for the stages without a lower limit in `stages`. The others get threads
+    /// of their own, which sleep during the other stages. Using only some of `threads` instead was
+    /// measured to be up to 15 % slower than having no more threads than these.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ThreadsError`] if the operating system refuses to start the threads.
+    pub(crate) fn new(stages: &StagesInput, threads: &Threads) -> Result<Self, ThreadsError> {
+        let mut started = vec![threads.clone()];
+        let mut limited = |stage: Option<StageInput>| {
+            let Some(StageInput { threads: most }) = stage.filter(|stage| stage.threads.get() < threads.n_threads()) else {
+                return Ok(threads.clone());
+            };
+            if let Some(same) = started.iter().find(|started| started.n_threads() == most.get()) {
+                return Ok(same.clone());
+            }
+            let own = Threads::new(most)?;
+            started.push(own.clone());
+            Ok(own)
+        };
+        Ok(Self {
+            electron_repulsion: limited(stages.electron_repulsion)?,
+            scf: limited(stages.scf)?,
+            correlation: limited(stages.correlation)?,
+            triples: limited(stages.triples)?,
+        })
+    }
 }
 
 /// The `points` entry of the `parallel` section: `"auto"` or a number.
@@ -531,9 +618,27 @@ impl ResolvedCalculation {
 pub(crate) struct Resources {
     memory: MemoryBudget,
     threads: Threads,
+    stages: StagesInput,
+    stage_threads: StageThreads,
 }
 
 impl Resources {
+    /// Returns resources with a budget of `memory_limit` bytes and `n_threads` threads, of which
+    /// the `stages` may use as many as they say. The threads are started.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ThreadsError`] if the operating system refuses to start them.
+    fn new(memory_limit: usize, n_threads: NonZeroUsize, stages: StagesInput) -> Result<Self, ThreadsError> {
+        let threads = Threads::new(n_threads)?;
+        Ok(Self {
+            memory: MemoryBudget::new(memory_limit),
+            stage_threads: StageThreads::new(&stages, &threads)?,
+            threads,
+            stages,
+        })
+    }
+
     /// Returns the limit of the memory in bytes.
     pub(crate) fn memory_limit(&self) -> usize {
         self.memory.limit()
@@ -548,7 +653,7 @@ impl Resources {
     pub(crate) fn with_own_budget(&self) -> Self {
         Self {
             memory: MemoryBudget::new(self.memory.limit()),
-            threads: self.threads.clone(),
+            ..self.clone()
         }
     }
 
@@ -567,10 +672,8 @@ impl Resources {
         (0..n_parts)
             .map(|part| {
                 let share = n_threads / n_parts + usize::from(part < n_threads % n_parts);
-                Ok(Self {
-                    memory: MemoryBudget::new(self.memory.limit() / n_parts),
-                    threads: Threads::new(NonZeroUsize::new(share).unwrap_or(NonZeroUsize::MIN))?,
-                })
+                let share = NonZeroUsize::new(share).unwrap_or(NonZeroUsize::MIN);
+                Self::new(self.memory.limit() / n_parts, share, self.stages)
             })
             .collect()
     }
@@ -696,10 +799,8 @@ impl CalculationInput {
             Some(memory) => memory,
             None => *self.memory.insert(default_memory()?),
         };
-        let resources = Resources {
-            memory: MemoryBudget::new(memory.bytes()?),
-            threads: Threads::new(*self.parallel.threads.get_or_insert_with(default_threads))?,
-        };
+        let n_threads = *self.parallel.threads.get_or_insert_with(default_threads);
+        let resources = Resources::new(memory.bytes()?, n_threads, self.parallel.stages.unwrap_or_default())?;
 
         Ok(match scan {
             None => ResolvedCalculation::SinglePoint(ResolvedInput::new(self, base_dir, basis_set, &integrals, resources)?),
@@ -900,6 +1001,12 @@ impl ResolvedInput {
         &self.resources.threads
     }
 
+    /// Returns the threads of each stage, [`threads`](Self::threads) unless the stage has a lower
+    /// limit.
+    pub(crate) fn stage_threads(&self) -> &StageThreads {
+        &self.resources.stage_threads
+    }
+
     /// Returns the method and its settings.
     pub fn method(&self) -> &Method {
         &self.method
@@ -1008,12 +1115,53 @@ pub(crate) mod tests {
         assert!(matches!(error, CalculationInputError::PointsWithoutScan), "{error:?}");
     }
 
+    fn stage_numbers(threads: &StageThreads) -> [usize; 4] {
+        [
+            &threads.electron_repulsion,
+            &threads.scf,
+            &threads.correlation,
+            &threads.triples,
+        ]
+        .map(Threads::n_threads)
+    }
+
+    #[test]
+    fn test_threads_of_stages() {
+        let numbers = |parallel: &str| {
+            let resolved = resolve(&water_input(&format!("parallel: {{ {parallel} }}"))).unwrap();
+            stage_numbers(resolved.stage_threads())
+        };
+        assert_eq!(numbers("threads: 4"), [4; 4]);
+        assert_eq!(numbers("threads: 4, stages: {}"), [4; 4]);
+        let each = "electron_repulsion: { threads: 5 }, scf: { threads: 1 }, correlation: { threads: 2 }, \
+                    triples: { threads: 3 }";
+        assert_eq!(numbers(&format!("threads: 4, stages: {{ {each} }}")), [4, 1, 2, 3]);
+        assert_eq!(numbers("threads: 4, stages: { scf: { threads: 2 } }"), [4, 2, 4, 4]);
+
+        // Written as given, without the stages that have no limit.
+        let stages = json!({ "scf": { "threads": 2 } });
+        let input = parse(&water_input(&format!("parallel: {{ stages: {stages} }}"))).unwrap();
+        assert_eq!(serde_json::to_value(input.parallel).unwrap(), json!({ "stages": stages }));
+
+        for (stages, path) in [
+            ("{ scf: { threads: 0 } }", "parallel.stages.scf.threads"),
+            ("{ scf: {} }", "parallel.stages.scf"),
+            ("{ scf: 2 }", "parallel.stages.scf"),
+            ("{ mp2: { threads: 2 } }", "parallel.stages"),
+        ] {
+            let paths = violation_paths(&water_input(&format!("parallel: {{ stages: {stages} }}")));
+            assert_eq!(paths, [path], "{stages}");
+        }
+    }
+
     #[test]
     fn test_divided_resources() {
-        let resources = Resources {
-            memory: MemoryBudget::new(1000),
-            threads: Threads::new(NonZeroUsize::new(5).unwrap()).unwrap(),
+        let number = |n| NonZeroUsize::new(n).unwrap();
+        let stages = StagesInput {
+            scf: Some(StageInput { threads: number(2) }),
+            ..StagesInput::default()
         };
+        let resources = Resources::new(1000, number(5), stages).unwrap();
         let shares = |n: usize| -> Vec<(usize, usize)> {
             let parts = resources.divide(NonZeroUsize::new(n).unwrap()).unwrap();
             parts.iter().map(|part| (part.memory_limit(), part.n_threads())).collect()
@@ -1021,6 +1169,11 @@ pub(crate) mod tests {
         assert_eq!(shares(1), [(1000, 5)]);
         assert_eq!(shares(3), [(333, 2), (333, 2), (333, 1)]);
         assert_eq!(shares(5), [(200, 1); 5]);
+        // The limit of a stage is that of each part.
+        let parts = resources.divide(number(2)).unwrap();
+        let stages: Vec<_> = parts.iter().map(|part| stage_numbers(&part.stage_threads)).collect();
+        assert_eq!(stages, [[3, 2, 3, 3], [2; 4]]);
+        assert_eq!(stage_numbers(&resources.with_own_budget().stage_threads), [5, 2, 5, 5]);
     }
 
     #[test]

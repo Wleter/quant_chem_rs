@@ -413,7 +413,9 @@ fn bench_triples(c: &mut Criterion) {
                 b.iter(|| rhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/with"), |b| {
-                b.iter(|| rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
+                b.iter(|| {
+                    rhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads, &threads).unwrap()
+                })
             });
         }
         let reference = uhf(&system, &mut jk, &UhfSettings::new(CONVERGENCE)).unwrap();
@@ -421,7 +423,7 @@ fn bench_triples(c: &mut Criterion) {
             b.iter(|| uhf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
         });
         group.bench_function(format!("{name}/uhf_with"), |b| {
-            b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
+            b.iter(|| uhf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads, &threads).unwrap())
         });
         if !is_closed {
             let result = rohf(&system, &mut jk, &RohfSettings::new(CONVERGENCE)).unwrap();
@@ -430,13 +432,17 @@ fn bench_triples(c: &mut Criterion) {
                 b.iter(|| rohf_ccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/rohf_with"), |b| {
-                b.iter(|| rohf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
+                b.iter(|| {
+                    rohf_ccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads, &threads).unwrap()
+                })
             });
             group.bench_function(format!("{name}/rccsd_without"), |b| {
                 b.iter(|| rohf_rccsd(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
             });
             group.bench_function(format!("{name}/rccsd_with"), |b| {
-                b.iter(|| rohf_rccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads).unwrap())
+                b.iter(|| {
+                    rohf_rccsd_t(black_box(&reference), &core, jk.eri(), &settings, &budget, &threads, &threads).unwrap()
+                })
             });
         }
     }

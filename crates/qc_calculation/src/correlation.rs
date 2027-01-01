@@ -40,7 +40,6 @@ use qc_orbital_integrals::{
     FrozenCore,
     FrozenCoreError,
 };
-use qc_parallel::Threads;
 use qc_scf::ScfSystem;
 use qc_utils::input::{
     choice_by_type,
@@ -60,7 +59,10 @@ use unit_systems::{
     units_converter,
 };
 
-use crate::input::MethodInput;
+use crate::input::{
+    MethodInput,
+    StageThreads,
+};
 use crate::integrals::ComputedIntegrals;
 
 /// The `correlation` section of an input file: how the correlation energy is computed from the
@@ -454,8 +456,8 @@ impl Correlation {
     }
 
     /// Computes the correlation energy of `reference`, a solution of `system`, from the `integrals`
-    /// over the basis functions, within the memory `budget` and with the `threads`. Returns it in
-    /// Eₕ with its details.
+    /// over the basis functions, within the memory `budget` and with the `threads` of its stages.
+    /// Returns it in Eₕ with its details.
     pub(crate) fn energy(
         &self,
         reference: &Reference,
@@ -463,8 +465,13 @@ impl Correlation {
         system: &ScfSystem<'_>,
         integrals: &mut ComputedIntegrals<'_>,
         budget: &MemoryBudget,
-        threads: &Threads,
+        threads: &StageThreads,
     ) -> Result<(f64, CorrelationSummary), Box<dyn Error>> {
+        let StageThreads {
+            correlation: threads,
+            triples: triples_threads,
+            ..
+        } = threads;
         let n_frozen_orbitals = core.n_orbitals();
         let is_restricted_open = matches!(reference, Reference::Rohf(_));
         match &self.method {
@@ -495,7 +502,7 @@ impl Correlation {
                     Reference::Rhf(result) => {
                         let eri = integrals.source();
                         if *with_triples {
-                            corrected(rhf_ccsd_t(result, core, eri, settings, budget, threads)?)
+                            corrected(rhf_ccsd_t(result, core, eri, settings, budget, threads, triples_threads)?)
                         } else {
                             (rhf_ccsd(result, core, eri, settings, budget, threads)?, None)
                         }
@@ -503,7 +510,7 @@ impl Correlation {
                     Reference::Uhf(result) => {
                         let eri = integrals.source();
                         if *with_triples {
-                            corrected(uhf_ccsd_t(result, core, eri, settings, budget, threads)?)
+                            corrected(uhf_ccsd_t(result, core, eri, settings, budget, threads, triples_threads)?)
                         } else {
                             (uhf_ccsd(result, core, eri, settings, budget, threads)?, None)
                         }
@@ -515,15 +522,27 @@ impl Correlation {
                             (CcsdVariant::RohfUccsd, false) => {
                                 (rohf_ccsd(&reference, core, eri, settings, budget, threads)?, None)
                             }
-                            (CcsdVariant::RohfUccsd, true) => {
-                                corrected(rohf_ccsd_t(&reference, core, eri, settings, budget, threads)?)
-                            }
+                            (CcsdVariant::RohfUccsd, true) => corrected(rohf_ccsd_t(
+                                &reference,
+                                core,
+                                eri,
+                                settings,
+                                budget,
+                                threads,
+                                triples_threads,
+                            )?),
                             (CcsdVariant::RohfRccsd, false) => {
                                 (rohf_rccsd(&reference, core, eri, settings, budget, threads)?, None)
                             }
-                            (CcsdVariant::RohfRccsd, true) => {
-                                corrected(rohf_rccsd_t(&reference, core, eri, settings, budget, threads)?)
-                            }
+                            (CcsdVariant::RohfRccsd, true) => corrected(rohf_rccsd_t(
+                                &reference,
+                                core,
+                                eri,
+                                settings,
+                                budget,
+                                threads,
+                                triples_threads,
+                            )?),
                         }
                     }
                 };

@@ -93,6 +93,8 @@ pub use input::{
     ScanSection,
     ScanStart,
     SimultaneousPoints,
+    StageInput,
+    StagesInput,
 };
 pub use integrals::{
     AuxiliaryBasisInput,

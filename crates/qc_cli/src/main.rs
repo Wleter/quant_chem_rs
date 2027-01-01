@@ -112,7 +112,8 @@ enum Command {
         #[arg(long)]
         retry_failed: bool,
         /// The number of threads, whatever the input file says [default: `parallel.threads` of the
-        /// input, or else all that the computer can run at the same time].
+        /// input, or else all that the computer can run at the same time]. Limits for single stages
+        /// in `parallel.stages` still apply.
         #[arg(short, long, value_name = "N")]
         threads: Option<NonZeroUsize>,
     },

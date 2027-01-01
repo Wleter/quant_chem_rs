@@ -1136,7 +1136,16 @@ fn triples<J: JkBuilder>(
 ) -> f64 {
     let budget = MemoryBudget::unlimited();
     let reference = rhf(system, jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
-    let result = rhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap();
+    let result = rhf_ccsd_t(
+        &reference,
+        core,
+        eri(jk),
+        &TIGHT,
+        &budget,
+        &Threads::serial(),
+        &Threads::serial(),
+    )
+    .unwrap();
     assert_eq!(
         result.ccsd,
         rhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()).unwrap()
@@ -1279,7 +1288,7 @@ fn test_triples_fit_in_the_memory_of_ccsd() {
     };
     let budget = MemoryBudget::new(smallest_limit(fits));
     let many = Threads::new(NonZeroUsize::new(64).unwrap()).unwrap();
-    let result = rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &many).unwrap();
+    let result = rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &many, &many).unwrap();
     assert_approx_eq!(abs => result.triples_energy, H2O_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 }
@@ -1298,7 +1307,15 @@ fn open_shell_triples<J: JkBuilder>(
     let (result, ccsd) = if let Method::Uhf = method {
         let reference = uhf(system, jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
         (
-            uhf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+            uhf_ccsd_t(
+                &reference,
+                core,
+                eri(jk),
+                &TIGHT,
+                &budget,
+                &Threads::serial(),
+                &Threads::serial(),
+            ),
             uhf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
         )
     } else {
@@ -1306,11 +1323,27 @@ fn open_shell_triples<J: JkBuilder>(
         let reference = result.with_fock_matrices(system, jk);
         match method {
             Method::Rohf => (
-                rohf_ccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+                rohf_ccsd_t(
+                    &reference,
+                    core,
+                    eri(jk),
+                    &TIGHT,
+                    &budget,
+                    &Threads::serial(),
+                    &Threads::serial(),
+                ),
                 rohf_ccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
             ),
             Method::RohfRestricted => (
-                rohf_rccsd_t(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
+                rohf_rccsd_t(
+                    &reference,
+                    core,
+                    eri(jk),
+                    &TIGHT,
+                    &budget,
+                    &Threads::serial(),
+                    &Threads::serial(),
+                ),
                 rohf_rccsd(&reference, core, eri(jk), &TIGHT, &budget, &Threads::serial()),
             ),
             Method::Rhf | Method::Uhf => panic!("{method:?} is not a method for restricted open shells"),
@@ -1546,7 +1579,16 @@ fn test_open_shell_triples_fit_in_the_memory_of_ccsd() {
         .is_ok()
     };
     let budget = MemoryBudget::new(smallest_limit(fits));
-    let result = uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial()).unwrap();
+    let result = uhf_ccsd_t(
+        &reference,
+        &core,
+        jk.eri(),
+        &TIGHT,
+        &budget,
+        &Threads::serial(),
+        &Threads::serial(),
+    )
+    .unwrap();
     assert_approx_eq!(abs => result.triples_energy, OH_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 
@@ -1564,7 +1606,16 @@ fn test_open_shell_triples_fit_in_the_memory_of_ccsd() {
         .is_ok()
     };
     let budget = MemoryBudget::new(smallest_limit(fits));
-    let result = rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial()).unwrap();
+    let result = rohf_ccsd_t(
+        &reference,
+        &core,
+        jk.eri(),
+        &TIGHT,
+        &budget,
+        &Threads::serial(),
+        &Threads::serial(),
+    )
+    .unwrap();
     assert_approx_eq!(abs => result.triples_energy, ROHF_OH_CC_PVDZ_TRIPLES, PYSCF_TOLERANCE);
     assert_eq!(budget.used(), 0);
 }
@@ -1582,22 +1633,22 @@ fn test_same_bits_with_several_threads() {
     let (system, mut jk) = setup(&water, &basis, &Symmetry::None);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT_SCF)).unwrap();
     same("RHF", &|threads| {
-        rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+        rhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads, threads).unwrap()
     });
 
     let (hydroxyl, basis) = OH_CC_PVDZ.system(CC_PVDZ_HCNO);
     let (system, mut jk) = setup(&hydroxyl, &basis, &Symmetry::None);
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT_SCF)).unwrap();
     same("UHF", &|threads| {
-        uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+        uhf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads, threads).unwrap()
     });
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT_SCF)).unwrap();
     let reference = result.with_fock_matrices(&system, &mut jk);
     same("ROHF", &|threads| {
-        rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+        rohf_ccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads, threads).unwrap()
     });
     same("RCCSD", &|threads| {
-        rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads).unwrap()
+        rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, threads, threads).unwrap()
     });
 }
 
@@ -1610,7 +1661,15 @@ fn test_memory_budget_of_triples_from_restricted_amplitudes() {
     let core = FrozenCore::none();
     let run = |limit| {
         let budget = MemoryBudget::new(limit);
-        let result = rohf_rccsd_t(&reference, &core, jk.eri(), &TIGHT, &budget, &Threads::serial());
+        let result = rohf_rccsd_t(
+            &reference,
+            &core,
+            jk.eri(),
+            &TIGHT,
+            &budget,
+            &Threads::serial(),
+            &Threads::serial(),
+        );
         assert_eq!(budget.used(), 0, "{limit} bytes");
         result
     };

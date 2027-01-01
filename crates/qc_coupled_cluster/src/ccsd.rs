@@ -345,8 +345,9 @@ pub fn rhf_ccsd<'a>(
 /// perturbation theory with triple excitations and one of fifth order that couples them to the
 /// single ones (Raghavachari, Trucks, Pople and Head-Gordon,
 /// <https://doi.org/10.1016/S0009-2614(89)87395-6>). It takes of the order of `n_occ³ n_empty⁴`
-/// operations, which are divided among the `threads`. For two electrons it is zero. For
-/// the same amplitudes it is the same for any number of threads.
+/// operations, which are divided among the `triples_threads`, while `threads` are those of the
+/// iterations. For two electrons it is zero. For the same amplitudes it is the same for any number
+/// of threads.
 ///
 /// # Accuracy
 ///
@@ -376,12 +377,13 @@ pub fn rhf_ccsd_t<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
     threads: &Threads,
+    triples_threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
     let equations = ClosedShellEquations::new(&orbitals, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
-    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(triples_threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -462,11 +464,12 @@ pub fn uhf_ccsd_t<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
     threads: &Threads,
+    triples_threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let equations = unrestricted_equations(reference, core, eri.into(), budget, threads)?;
     let solution = solve(&equations, settings, threads)?;
     let ccsd = solution.result(&equations);
-    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(threads)?;
+    let triples_energy = equations.into_triples(solution.amplitudes)?.energy(triples_threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -553,9 +556,10 @@ pub fn rohf_ccsd_t<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
     threads: &Threads,
+    triples_threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let (equations, amplitudes, ccsd) = solve_restricted_open(reference, core, eri.into(), settings, budget, threads)?;
-    let triples_energy = equations.into_triples(amplitudes)?.energy(threads)?;
+    let triples_energy = equations.into_triples(amplitudes)?.energy(triples_threads)?;
     Ok(CcsdTResult::new(ccsd, triples_energy))
 }
 
@@ -683,13 +687,14 @@ pub fn rohf_rccsd_t<'a>(
     settings: &CcsdSettings,
     budget: &MemoryBudget,
     threads: &Threads,
+    triples_threads: &Threads,
 ) -> Result<CcsdTResult, CcsdError> {
     let eri = eri.into();
     let (equations, amplitudes, ccsd) = solve_spin_restricted(reference, core, eri, settings, budget, threads)?;
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
     let focks = [&reference.fock_alpha, &reference.fock_beta];
     let triples = equations.into_triples(amplitudes, [&alpha, &beta], focks, eri)?;
-    Ok(CcsdTResult::new(ccsd, triples.energy(threads)?))
+    Ok(CcsdTResult::new(ccsd, triples.energy(triples_threads)?))
 }
 
 /// Returns the equations with restricted amplitudes for the orbitals of `reference` without `core`,

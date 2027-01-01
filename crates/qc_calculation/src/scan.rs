@@ -509,7 +509,12 @@ mod tests {
     #[test]
     fn test_lines_run_apart_as_in_order() {
         let scan = atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]");
-        let scan = resolve(&input(&scan, "cc-pvdz_h_he", "parallel: { threads: 2, points: 2 }")).unwrap();
+        let scan = resolve(&input(
+            &scan,
+            "cc-pvdz_h_he",
+            "parallel: { threads: 2, points: 2, stages: { scf: { threads: 2 } } }",
+        ))
+        .unwrap();
         let in_order = run_points(&scan, &[0, 1, 2, 3, 4, 5]);
         let lines = scan.lines([0, 1, 2, 3, 4, 5]);
         let mut runners = scan.runners(&lines, &program(), &run_info()).unwrap();
@@ -532,6 +537,8 @@ mod tests {
             let input = output.input.as_ref().unwrap();
             assert_eq!(input.parallel.threads, NonZeroUsize::new(1));
             assert_eq!(input.parallel.points, None);
+            // The limits of stages stay, also above the share of threads.
+            assert_eq!(input.parallel.stages, scan.input().parallel.stages);
         }
     }
 

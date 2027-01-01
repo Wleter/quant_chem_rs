@@ -26,7 +26,6 @@ use qc_jk::{
 };
 use qc_molecule::Molecule;
 use qc_orbital_integrals::BlockSource;
-use qc_parallel::Threads;
 use qc_shell::AoBasis;
 use qc_symmetry::{
     Block,
@@ -40,6 +39,8 @@ use serde::{
     Serialize,
 };
 use thiserror::Error;
+
+use crate::input::StageThreads;
 
 /// The `integrals` section of an input file: how the electron-repulsion integrals are held in
 /// memory.
@@ -275,7 +276,8 @@ impl Integrals<BasisSet> {
 }
 
 impl Integrals<AoBasis> {
-    /// Computes the integrals over the functions of `adapted` within the memory `budget`.
+    /// Computes the integrals over the functions of `adapted` within the memory `budget`, and the
+    /// builder of the matrices for the SCF, each with the `threads` of its stage.
     ///
     /// They are held in the symmetry blocks of `adapted`. The integrals themselves are over
     /// [functions with a definite angular momentum](EriBlocks::compute_axial) for linear molecules,
@@ -288,8 +290,13 @@ impl Integrals<AoBasis> {
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
         budget: &MemoryBudget,
-        threads: &Threads,
+        threads: &StageThreads,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
+        let StageThreads {
+            electron_repulsion: threads,
+            scf: scf_threads,
+            ..
+        } = threads;
         let has_axial_orbitals = adapted.symmetry().has_axial_orbitals();
         let exact = |elements: &[f64]| IntegralsSummary {
             storage: IntegralStorage::Exact,
@@ -305,7 +312,7 @@ impl Integrals<AoBasis> {
                 n_vectors: Some(factors.n_vectors()),
                 n_auxiliary_functions,
             };
-            let mut jk = FactorizedBlockJk::new(factors).with_threads(threads);
+            let mut jk = FactorizedBlockJk::new(factors).with_threads(scf_threads);
             if has_axial_orbitals {
                 jk = jk.for_axial_densities();
             }
@@ -316,7 +323,7 @@ impl Integrals<AoBasis> {
             &Self::Exact { schwarz_threshold } => {
                 let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget, threads)?;
                 let summary = exact(eri.as_slice());
-                let mut jk = BlockJk::new(eri).with_threads(threads);
+                let mut jk = BlockJk::new(eri).with_threads(scf_threads);
                 if has_axial_orbitals {
                     jk = jk.for_axial_densities();
                 }
@@ -407,10 +414,13 @@ fn dependence_warning(n_dropped: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_molecule::{
         Atom,
         Element,
     };
+    use qc_parallel::Threads;
     use qc_shell::{
         Shell,
         ShellKind,
@@ -429,6 +439,8 @@ mod tests {
     use crate::{
         CalculationInputError,
         ResolvedInput,
+        StageInput,
+        StagesInput,
     };
 
     const JKFIT: &str = "file: 'qc_basis/test_data/def2-universal-jkfit_h_o.json'";
@@ -574,6 +586,25 @@ mod tests {
     }
 
     #[test]
+    fn test_scf_has_the_threads_of_its_stage() {
+        let number = |n| NonZeroUsize::new(n).unwrap();
+        let stages = StagesInput {
+            scf: Some(StageInput { threads: number(2) }),
+            ..StagesInput::default()
+        };
+        let threads = StageThreads::new(&stages, &Threads::new(number(3)).unwrap()).unwrap();
+        for storage in ["exact", "cholesky"] {
+            let resolved = resolve(&format!("storage: '{storage}'")).unwrap();
+            let adapted = SymmetryAdaptedBasis::new(resolved.symmetry(), resolved.ao_basis());
+            let (mut computed, ..) = resolved
+                .integrals()
+                .compute(&adapted, &MemoryBudget::unlimited(), &threads)
+                .unwrap();
+            assert_eq!(computed.jk().threads().n_threads(), 2, "{storage}");
+        }
+    }
+
+    #[test]
     fn test_warning_about_dropped_functions() {
         // Two s functions and a p shell for H2, whose basis functions are of s type, so that the
         // products have no irreps of functions perpendicular to the axis.
@@ -589,12 +620,13 @@ mod tests {
         let atoms = [0.0, 1.4].map(|z| Atom::new(hydrogen, center(z)));
         let hydrogen = Molecule::new(atoms.to_vec(), 0, 1).unwrap();
         let detected = Symmetry::detect(&hydrogen, &basis);
+        let threads = StageThreads::new(&StagesInput::default(), &Threads::serial()).unwrap();
         for (symmetry, n_vectors, n_dropped) in [(&detected, 4, 4), (&Symmetry::None, 8, 8)] {
             let adapted = SymmetryAdaptedBasis::new(symmetry, &basis);
             for (shells, expected) in [(&single, None), (&double, Some(n_dropped))] {
                 let auxiliary = AoBasis::new(shells.clone());
                 let (_, summary, warning) = Integrals::DensityFitting { auxiliary }
-                    .compute(&adapted, &MemoryBudget::unlimited(), &Threads::serial())
+                    .compute(&adapted, &MemoryBudget::unlimited(), &threads)
                     .unwrap();
                 assert_eq!(
                     (summary.n_vectors, summary.n_auxiliary_functions),

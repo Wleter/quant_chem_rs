@@ -336,7 +336,7 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals().compute(&adapted, self.memory(), self.threads())
+            self.integrals().compute(&adapted, self.memory(), self.stage_threads())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);
@@ -367,7 +367,14 @@ impl ResolvedInput {
         let mut energy = result.energy;
         if let (Some(correlation), Some(core)) = (self.correlation(), &core) {
             let (correlation_energy, summary) = timed(correlation.description(), &mut timings.correlation, || {
-                correlation.energy(&result.reference, core, &system, &mut eri, self.memory(), self.threads())
+                correlation.energy(
+                    &result.reference,
+                    core,
+                    &system,
+                    &mut eri,
+                    self.memory(),
+                    self.stage_threads(),
+                )
             })?;
             energy = with_correlation(&energy, correlation_energy);
             output.correlation = Some(summary);
@@ -1022,6 +1029,25 @@ pub(crate) mod tests {
             let mut entries: Vec<&str> = json.as_object().unwrap().keys().map(String::as_str).collect();
             entries.sort_unstable();
             assert_eq!(entries, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_threads_of_stages_change_no_result() {
+        let run_with = |parallel: &str| {
+            let correlation = ccsd("").replace("'ccsd'", "'ccsd(t)'");
+            let output = run(&input(
+                H2O,
+                "cc-pvdz_h_o",
+                &format!("{correlation}, parallel: {{ {parallel} }}"),
+            ));
+            (output.energy.unwrap(), output.correlation.unwrap().triples.unwrap())
+        };
+        let (expected, expected_triples) = run_with("threads: 1");
+        for stage in ["electron_repulsion", "scf", "correlation", "triples"] {
+            let (energy, triples) = run_with(&format!("threads: 3, stages: {{ {stage}: {{ threads: 1 }} }}"));
+            assert_approx_eq!(abs => energy.total, expected.total, 1e-11);
+            assert_approx_eq!(abs => triples, expected_triples, 1e-11);
         }
     }
 
