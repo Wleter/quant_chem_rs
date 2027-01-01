@@ -61,7 +61,7 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   acceleration (author, 2026-12-15; roadmap D15). The prerequisite is done: faer is hidden
   behind the `qc_matrix` types (D26, all crates migrated). Still open: how distributed or GPU
   matrices fit in (separate types beside `Matrix`, or a backend trait that `qc_matrix`
-  operations dispatch on). Threads: `qc_parallel`, used by integrals, J/K, the transformation, MP2, CCSD iterations, (T) and DIIS so far (M9). (added: 0a70140)
+  operations dispatch on). Threads: `qc_parallel`, used by integrals, J/K, the transformation, MP2, CCSD iterations, (T) and DIIS (M9). Nodes: on hold, F41. (added: 0a70140)
 - [ ] **workspace** — relativistic extensions (author, 2026-12-16; roadmap D27, F20, F31–F33). Keep
   in mind now: symmetry labels as an own type, because spin-orbit coupling replaces `Λ`, `S` by
   `Ω` (double groups, Kramers pairs), and complex matrices (next entry). (added: a309e41)

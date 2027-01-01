@@ -335,3 +335,58 @@ Method: (T) of Watts, Gauss, Bartlett over spin orbitals in the parts ααα, α
 3. [x] Reference values of Π states with `m = ±1`. (done: 9acf912)
 4. [x] Profile and speed: energy sum over `abc` 2.0–3.1 times faster with `m` (873d52a), ladders and pairs 1.1–2 times. (done: 2ee26ac)
 5. [x] Input, output, scans, interaction energies, H–H2 example, size-consistency error of `rohf_rccsd` documented at the variant. (done: hash in the status table of `roadmap.md`)
+
+### M9 Performance and parallelism — done e72b492 (agreed 2027-01-01); D15, D90–D93
+Extended by the author (2027-01-01) to MP2, CCSD and CCSD(T), all variants, and several nodes. Profiled and prototyped first; the numbers below are those of the prototype.
+Prototype: `quant_chem_rs_testing/m9/prototype.patch` on da517b7 (39 files), scripts and their use in `m9/README.md`. Crate `qc_parallel`: tasks on `rayon`, and ranks over TCP with all-reduce and all-gather.
+
+**Correct:** 14 calculations over all methods within 3e-13 Eₕ of the serial code, equal to the last bit for 1 and 6 threads; all ranks agree to the last bit. Workspace tests pass with `QC_THREADS=4` (1001).
+Equal bits come from parts that don't depend on the threads, added in order. Matrix products are the exception (one part per thread, since each part packs its factors again: 24 parts cost 15 % on one thread): equal in all cases tried, not guaranteed.
+
+**Profile, 1 thread:** HF with vectors: integrals 58 %, SCF 40 %. CCSD: products 50–60 %, reordering 10–20 %, DIIS 6–9 %. Allocation is no problem (system time 2 %).
+
+**Threads** (i7-9750H, 6 cores, cc-pVDZ water clusters, `o` = one H less, best of 2, noise 10–15 %: the CPU throttles). Ceiling: 6 independent serial copies.
+
+| | serial, s | 6 threads, s | speed-up | ceiling |
+|---|---|---|---|---|
+| RHF, 6 water, vectors | 3.53 | 1.51 | 2.3 | 2.8–3.2 |
+| RHF, 6 water, exact | 3.41 | 1.37 | 2.5 | 4.1 |
+| UHF / ROHF, o3 | 0.49 / 0.47 | 0.25 / 0.23 | 2.0 | 3.8 |
+| RHF-MP2, 4 water | 1.03 | 0.46 | 2.3 | 3.4–3.7 |
+| UHF- / ROHF-MP2, o3 | 0.54 / 0.54 | 0.28 / 0.27 | 2.0 | – |
+| RHF-CCSD(T), 3 water | 8.87 | 3.22 | 2.8 | ~3 |
+| UHF- / ROHF-UCCSD(T), o2 | 3.20 / 3.21 | 1.40 / 1.35 | 2.3 / 2.4 | ~3.2 |
+| ROHF-RCCSD(T), o2 | 2.74 | 1.45 | 1.9 | 3.2 |
+| N2 aug-cc-pVTZ CCSD(T), blocks by `m` | 0.50 | 0.33 | 1.5 | 4.1 |
+
+Scans of 12 points, processes × threads: N2 CCSD(T) 1×6 1.5, 2×3 2.4, 3×2 2.9, 6×1 3.6; HF 2.4, 3.2, 3.5, 3.8. So points first, threads inside only when the memory doesn't allow one point per core.
+
+**PySCF, 1 thread:** RHF exact 6 water 4.4 s (here 3.4); CCSD + (T) 3 water 6.4 + 6.7 s (here 8.9 in total); UCCSD + (T) o2 7.7 + 2.4 s (here 3.2). Not the same convergence criteria. Its times with 6 threads were erratic (UCCSD slower than with 1) and are not used.
+Its default UHF guess for o2 ends at a saddle point; after following the instability CCSD(T) agrees to 1.4e-6 Eₕ (Cholesky threshold).
+
+**Decided (author, 2027-01-01):**
+1. Input `parallel: { threads, level: "auto" }` (`"auto"`: a scan uses points first, as many as fit in memory; a single point its tasks), and fine-grained control of the threads and of the division between nodes for each stage. The names of those entries are to be proposed in increment 6.
+2. Default: all threads that are available, also with a flag of the program that doesn't need a change of the input.
+3. Same bits for any number of threads: try, not necessary.
+4. Nodes after threads: now F41.
+
+Increments:
+1. [x] `qc_parallel` with (T) and DIIS, `parallel.threads` and `--threads`, which were planned for 6, since threads can't be used without them (done: 011fdb0). (T) 3.0 times faster with 6 threads (3 H2O), DIIS 3 times faster on one thread.
+2. [x] J/K, and DIIS of the SCF (done: 26cf0cd). One build of J/K is 3.3–3.5 times faster with 6 threads (exact, 4–6 H2O), all of Hartree–Fock except the integrals 1.9–2.4 times; from vectors on one thread 5–13 % faster through smaller batches. DIIS was not timed alone; its matrices are small, so little is expected.
+3. [x] Integrals, Cholesky and density fitting (done: f72fb6e). With 6 threads 3.3 times faster than before (6 H2O, exact and Cholesky), 2.0 (fitting, limited by the eigensolver for `(P|Q)`); on one thread as fast, Cholesky of 6 H2O 20 % faster.
+   Left serial: one-electron integrals (45 ms of 6 H2O, against 731 ms of the others with 6 threads), the eigensolver, the plain `EriTensor` and `EriFactors`.
+4. [x] Products and reordering in `qc_matrix`, `qc_tensor`, ladder (done: 23e16ef). One iteration of CCSD with 6 threads 2.1 times faster (RHF, 3 H2O), 1.7 (UHF, ROHF-UCCSD, o2), 1.5 (RCCSD, o2); on one thread as fast. N2 in blocks by `m` and one H2O gain nothing
+   (small blocks; up to 0.3 ms per iteration slower). Left serial: many small sub-blocks, `add_elements` of RCCSD, zeroing of buffers, norms and division by energies; the transformation (5).
+5. [x] Transformation and MP2, and with them the integrals of CCSD before its iterations (done: 4b2dd33). With 6 threads MP2 is 2.1–2.3 times faster (RHF, 3 and 4 H2O, exact and Cholesky), 1.9–2.2 (UHF, ROHF, o3), the setup of CCSD 1.3 (o2) to 1.9 (3 H2O); on one thread as fast.
+   Small molecules gain nothing (one H2O 0.2 ms, N2 aug-cc-pVTZ 1 ms). Left serial: zeroing of large tensors (`filled_vec`, 2.9 % of CCSD of 3 H2O), filling the ladder's integrals, `Plain` integrals over basis functions, the frozen core.
+6. [x] Points of a scan at the same time (6a): `parallel.points: "auto" | n` (D90–D92), default memory from the cgroup limit, `peak_memory_bytes` in the output, a point is a start as soon as its SCF has converged (done: c3f185e). Speed not measured (the computer was busy; ask the author first).
+   - Lines of the scan run at the same time, the first point of each from that of the line before; threads and memory in equal shares. One variable: one point at a time, all threads inside.
+   - `"auto"` (author, 2027-01-01): deliberately simple, not for clusters, where a number is given: as many lines as fit by a somewhat pessimistic formula, the other threads inside the points.
+   - Measured before (`m9/memory.py`, Cholesky, CCSD(T)): the smallest limit that works equals the peak within 1 %; points of one scan differ by 2–4 % (He–H2); MP2 takes up to 2 times more with 12 threads, if there is room.
+   - Left: threads that become free at the end of a scan don't join running points.
+6b. [x] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all (done: 1c53806).
+   - A stage with a lower limit has threads of its own. A handle that used 6 of 12 threads was up to 15 % slower than 6 threads (CCSD, integrals), with its own threads it is as fast.
+   - Times of the stages with 1–12 threads in `qc_calculation.md`. 12 threads on 6 cores lose 5–8 % in CCSD and 10–15 % in the SCF against 6, small molecules gain only in the integrals and (T). So limits help a little; points of a scan at the same time much more (6a, now measured: 12 points of N2 CCSD(T) 6.2 s in order, 3.9 with 12 threads inside, 1.5 with 12 processes).
+   - Default stays all threads (author, 2027-01-01): that one thread per core is as fast or faster holds for the author's computer (6 cores, 12 threads); on clusters it is always best to use all threads. Here `parallel.threads`, `--threads` or limits of stages help.
+   - Time of (T) apart in `timings.triples`, no longer in `timings.correlation`, so that the times belong to the stages (asked for by the author) (done: e72b492).
+7. Moved to feature F41 (author, 2027-01-01): calculations on several nodes, with the experiments and the decisions D94–D96 on hold.

@@ -3,7 +3,7 @@
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
 integrals, Hartree–Fock, coupled cluster (CCSD, CCSD(T)), and potential energy curves/surfaces
-built from single-point energies. M1–M8, M10, M11 (CCSD), M12 and M16 (CCSD(T)), M14 and M15 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2, CCSD or CCSD(T), single points and scans through
+built from single-point energies. M1–M10, M11 (CCSD), M12 and M16 (CCSD(T)), M14 and M15 (symmetry blocks) are done: RHF, UHF and ROHF, optionally with MP2, CCSD or CCSD(T), single points and scans through
 `qc_cli`, with stability analysis, dipole moment and charges. Principles, decisions, features and
 milestones are in `roadmap.md`.
 
@@ -177,8 +177,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
 - Parallelism (D15, 2026-12-27; 2027-01-01): input section `parallel` with `threads` (default: all that the computer can run at once; `--threads` of `qc_cli run` replaces it). `points: "auto" | n`: lines of a scan at the same time, threads and memory divided
-  among them (D90–D92); `"auto"` stays simple, on clusters a number is given. Agreed but not built: `stages.<electron_repulsion|scf|correlation|triples>.threads` (D93). Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
-  So far the integrals, J/K, DIIS, transformation, MP2, CCSD iterations and (T) use threads. Several nodes: agreed, way open (MPI or something without bindings, to be tried). GPU open.
+  among them (D90–D92); `"auto"` stays simple, on clusters a number is given. `stages.<electron_repulsion|scf|correlation|triples>.threads` limits single stages (D93). Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
+  So far the integrals, J/K, DIIS, transformation, MP2, CCSD iterations and (T) use threads. Several nodes: on hold as feature F41, MPI and TCP tried (D94–D96). GPU open.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.
 See `skills/rust-dev-workflow/references/quantum-chemistry.md` for what each convention means.

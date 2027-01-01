@@ -56,7 +56,7 @@ changes are noted as `Deviation: <what and why>`.
 | D12 | SCF convergence acceleration | M5 | decided: DIIS first, then damping and level shifting (2026-12-16) |
 | D13 | Point-group symmetry | M5 | decided: orbitals only for now; diatomics, then atom + diatom; speed-up from symmetry with high priority later, general groups after that (2026-12-16); design 2026-12-18: user frame kept, all linear and planar molecules, explicit `Symmetry` (default detect) |
 | D14 | Tensor storage for post-HF | M10 | decided: own thin tensor type, contractions as `qc_matrix` products (2026-12-26) |
-| D15 | Parallelism model | M0 | shared memory decided (2026-12-27): selectable level (input entry, default `"auto"`), levels combinable, `rayon` behind an own type; input `parallel.threads`, all by default (2027-01-01); being built in M9. Nodes: agreed, way open; GPU open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
+| D15 | Parallelism model | M0 | shared memory decided (2026-12-27): selectable level (input entry, default `"auto"`), levels combinable, `rayon` behind an own type; input `parallel.threads`, all by default (2027-01-01); built in M9. Nodes: agreed, on hold as F41; GPU open; direction (2026-12-15): shared-memory and distributed CPU plus GPU acceleration wanted; faer is now behind `qc_matrix` (D26) |
 | D16 | Coupled-cluster formulation | M11 | decided: all, in the order spin-orbital → closed-shell spin-adapted → open-shell (2026-12-26) |
 | D17 | Frozen core | M10 | decided: nothing frozen by default; keyword or orbitals per element; `"standard"` is a small core (2026-12-27) |
 | D18 | Input file format | M6 | decided: JSON5 (+ TOML, JSON, JSONC), generated JSON Schemas, as `coupled_chan_cli` (2026-12-14) |
@@ -103,6 +103,7 @@ changes are noted as `Deviation: <what and why>`.
 | D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | decided: command `extrapolate` on finished results; `X⁻³`, two points; two points with `exp(−1.63 X)`; numbers given explicitly (2026-12-31) |
 | D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | decided: `method: "ccsd(t)"`; fixed `ijk`; one thread, but written as independent tasks so that threads are easy to add; own function `rhf_ccsd_t` (2026-12-31) |
 | D90–D93 | Points at the same time, `"auto"`, start points, threads per stage | M9.6 | decided: `parallel.points`; simple pessimistic estimate; whole lines; `parallel.stages` (6b) (2027-01-01) |
+| D94–D96 | Nodes: way between them, starting a run, which stages | F41 | on hold (author, 2027-01-01) |
 | D85–D89 | Open-shell CCSD(T): definition for ROHF, for RCCSD, one code, `m = ±1`, default variant | M16 | decided: Watts, Gauss, Bartlett with `f_ia`; RCCSD amplitudes in semi-canonical orbitals; one module; included; stays `rohf_uccsd` (2026-12-31) |
 
 | Milestone | Status |
@@ -118,7 +119,7 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 6 done; 7 left |
+| M9 Performance and parallelism, all methods | done e72b492 (agreed 2027-01-01), threads and points of scans; several nodes are now F41 (author, 2027-01-01) |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
@@ -132,71 +133,8 @@ changes are noted as `Deviation: <what and why>`.
 
 ## Milestones
 
-M0–M8 and M10–M16 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
+M0–M16 are in `roadmap_done.md`; the others are proposals, refined in each milestone's design step.
 Increment size: about 400 changed lines of non-test code as a guide (see the skill).
-
-### M9 Performance and parallelism
-Extended by the author (2027-01-01) to MP2, CCSD and CCSD(T), all variants, and several nodes. Profiled and prototyped first; the numbers below are those of the prototype.
-Prototype: `quant_chem_rs_testing/m9/prototype.patch` on da517b7 (39 files), scripts and their use in `m9/README.md`. Crate `qc_parallel`: tasks on `rayon`, and ranks over TCP with all-reduce and all-gather.
-
-**Correct:** 14 calculations over all methods within 3e-13 Eₕ of the serial code, equal to the last bit for 1 and 6 threads; all ranks agree to the last bit. Workspace tests pass with `QC_THREADS=4` (1001).
-Equal bits come from parts that don't depend on the threads, added in order. Matrix products are the exception (one part per thread, since each part packs its factors again: 24 parts cost 15 % on one thread): equal in all cases tried, not guaranteed.
-
-**Profile, 1 thread:** HF with vectors: integrals 58 %, SCF 40 %. CCSD: products 50–60 %, reordering 10–20 %, DIIS 6–9 %. Allocation is no problem (system time 2 %).
-
-**Threads** (i7-9750H, 6 cores, cc-pVDZ water clusters, `o` = one H less, best of 2, noise 10–15 %: the CPU throttles). Ceiling: 6 independent serial copies.
-
-| | serial, s | 6 threads, s | speed-up | ceiling |
-|---|---|---|---|---|
-| RHF, 6 water, vectors | 3.53 | 1.51 | 2.3 | 2.8–3.2 |
-| RHF, 6 water, exact | 3.41 | 1.37 | 2.5 | 4.1 |
-| UHF / ROHF, o3 | 0.49 / 0.47 | 0.25 / 0.23 | 2.0 | 3.8 |
-| RHF-MP2, 4 water | 1.03 | 0.46 | 2.3 | 3.4–3.7 |
-| UHF- / ROHF-MP2, o3 | 0.54 / 0.54 | 0.28 / 0.27 | 2.0 | – |
-| RHF-CCSD(T), 3 water | 8.87 | 3.22 | 2.8 | ~3 |
-| UHF- / ROHF-UCCSD(T), o2 | 3.20 / 3.21 | 1.40 / 1.35 | 2.3 / 2.4 | ~3.2 |
-| ROHF-RCCSD(T), o2 | 2.74 | 1.45 | 1.9 | 3.2 |
-| N2 aug-cc-pVTZ CCSD(T), blocks by `m` | 0.50 | 0.33 | 1.5 | 4.1 |
-
-Scans of 12 points, processes × threads: N2 CCSD(T) 1×6 1.5, 2×3 2.4, 3×2 2.9, 6×1 3.6; HF 2.4, 3.2, 3.5, 3.8. So points first, threads inside only when the memory doesn't allow one point per core.
-
-**Nodes** (network namespaces, `veth` + `netem`; cores shared, so the reference are as many independent copies at once). Real TCP adds 40–80 µs per step and stays below 8 Gbit/s: like 1 and 10 Gbit Ethernet, not InfiniBand.
-Speed-up of 6 nodes with 1 thread, 10 Gbit/s: SCF with vectors 4.6 (6 water), (T) 5.0–5.9, Cholesky 1.5, CCSD iterations 2.1 (3 water, closed shell), 1.0 (o2, UHF). 2 nodes with 3 threads, 4 water CCSD(T): 1.7; (T) 2.0, iterations 1.6.
-- (T) is ready for it: one all-reduce at the end. SCF too: `N²` numbers per iteration.
-- CCSD is limited by what every node repeats (reordering, small products), not by the network (10 % of the time). It needs distributed amplitudes and intermediates, a design of its own; gathering after each product isn't enough.
-- At 1 Gbit/s (3 nodes with 2 threads) Cholesky is slower than without nodes (0.3–0.4), and so is the SCF of small systems (0.4–0.6; 6 water 2.2): every distributed part needs an estimate whether it pays off.
-- The exact tensor was summed over the nodes (`N⁴/8` numbers); it should stay distributed by rows, which also divides the memory. The prototype divides no memory at all.
-
-**PySCF, 1 thread:** RHF exact 6 water 4.4 s (here 3.4); CCSD + (T) 3 water 6.4 + 6.7 s (here 8.9 in total); UCCSD + (T) o2 7.7 + 2.4 s (here 3.2). Not the same convergence criteria. Its times with 6 threads were erratic (UCCSD slower than with 1) and are not used.
-Its default UHF guess for o2 ends at a saddle point; after following the instability CCSD(T) agrees to 1.4e-6 Eₕ (Cholesky threshold).
-
-**Decided (author, 2027-01-01):**
-1. Input `parallel: { threads, level: "auto" }` (`"auto"`: a scan uses points first, as many as fit in memory; a single point its tasks), and fine-grained control of the threads and of the division between nodes for each stage. The names of those entries are to be proposed in increment 6.
-2. Default: all threads that are available, also with a flag of the program that doesn't need a change of the input.
-3. Same bits for any number of threads: try, not necessary.
-4. Nodes after threads, in the order (T), SCF, then CCSD with its own design.
-5. Way between nodes: experiment with MPI or something without bindings (open until then). MPI is a C library, so it would be an exception to "no bindings", which is meant for quantum-chemistry libraries.
-
-Increments:
-1. [x] `qc_parallel` with (T) and DIIS, `parallel.threads` and `--threads`, which were planned for 6, since threads can't be used without them (done: 011fdb0). (T) 3.0 times faster with 6 threads (3 H2O), DIIS 3 times faster on one thread.
-2. [x] J/K, and DIIS of the SCF (done: 26cf0cd). One build of J/K is 3.3–3.5 times faster with 6 threads (exact, 4–6 H2O), all of Hartree–Fock except the integrals 1.9–2.4 times; from vectors on one thread 5–13 % faster through smaller batches. DIIS was not timed alone; its matrices are small, so little is expected.
-3. [x] Integrals, Cholesky and density fitting (done: f72fb6e). With 6 threads 3.3 times faster than before (6 H2O, exact and Cholesky), 2.0 (fitting, limited by the eigensolver for `(P|Q)`); on one thread as fast, Cholesky of 6 H2O 20 % faster.
-   Left serial: one-electron integrals (45 ms of 6 H2O, against 731 ms of the others with 6 threads), the eigensolver, the plain `EriTensor` and `EriFactors`.
-4. [x] Products and reordering in `qc_matrix`, `qc_tensor`, ladder (done: 23e16ef). One iteration of CCSD with 6 threads 2.1 times faster (RHF, 3 H2O), 1.7 (UHF, ROHF-UCCSD, o2), 1.5 (RCCSD, o2); on one thread as fast. N2 in blocks by `m` and one H2O gain nothing
-   (small blocks; up to 0.3 ms per iteration slower). Left serial: many small sub-blocks, `add_elements` of RCCSD, zeroing of buffers, norms and division by energies; the transformation (5).
-5. [x] Transformation and MP2, and with them the integrals of CCSD before its iterations (done: 4b2dd33). With 6 threads MP2 is 2.1–2.3 times faster (RHF, 3 and 4 H2O, exact and Cholesky), 1.9–2.2 (UHF, ROHF, o3), the setup of CCSD 1.3 (o2) to 1.9 (3 H2O); on one thread as fast.
-   Small molecules gain nothing (one H2O 0.2 ms, N2 aug-cc-pVTZ 1 ms). Left serial: zeroing of large tensors (`filled_vec`, 2.9 % of CCSD of 3 H2O), filling the ladder's integrals, `Plain` integrals over basis functions, the frozen core.
-6. [x] Points of a scan at the same time (6a): `parallel.points: "auto" | n` (D90–D92), default memory from the cgroup limit, `peak_memory_bytes` in the output, a point is a start as soon as its SCF has converged (done: c3f185e). Speed not measured (the computer was busy; ask the author first).
-   - Lines of the scan run at the same time, the first point of each from that of the line before; threads and memory in equal shares. One variable: one point at a time, all threads inside.
-   - `"auto"` (author, 2027-01-01): deliberately simple, not for clusters, where a number is given: as many lines as fit by a somewhat pessimistic formula, the other threads inside the points.
-   - Measured before (`m9/memory.py`, Cholesky, CCSD(T)): the smallest limit that works equals the peak within 1 %; points of one scan differ by 2–4 % (He–H2); MP2 takes up to 2 times more with 12 threads, if there is room.
-   - Left: threads that become free at the end of a scan don't join running points.
-6b. [x] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all (done: 1c53806).
-   - A stage with a lower limit has threads of its own. A handle that used 6 of 12 threads was up to 15 % slower than 6 threads (CCSD, integrals), with its own threads it is as fast.
-   - Times of the stages with 1–12 threads in `qc_calculation.md`. 12 threads on 6 cores lose 5–8 % in CCSD and 10–15 % in the SCF against 6, small molecules gain only in the integrals and (T). So limits help a little; points of a scan at the same time much more (6a, now measured: 12 points of N2 CCSD(T) 6.2 s in order, 3.9 with 12 threads inside, 1.5 with 12 processes).
-   - Default stays all threads (author, 2027-01-01): that one thread per core is as fast or faster holds for the author's computer (6 cores, 12 threads); on clusters it is always best to use all threads. Here `parallel.threads`, `--threads` or limits of stages help.
-   - Time of (T) apart in `timings.triples`, no longer in `timings.correlation`, so that the times belong to the stages (asked for by the author) (done: e72b492).
-7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine
 Next after M16 (author, 2026-12-31). Proposed; the design comes when it starts, since it needs a profile first.

@@ -125,7 +125,7 @@ Decided (author, 2026-12-27):
 - **Library:** `rayon`, behind a small own type, so that it can be replaced (e.g. by teams that the caller owns and splits, as in `threadteam`, which
   colmat uses, see D26). No public API names `rayon`.
 
-Decided (author, 2027-01-01), details in M9 of `roadmap.md`:
+Decided (author, 2027-01-01), details in M9 of `roadmap_done.md`:
 - **Input:** `parallel: { threads, points }` (D90, `points` in place of `level`), and control of threads and nodes for each stage.
 - **Default:** all available threads (`available_parallelism`), also set by `--threads`. The author saw slowdowns from taking all in another project, but not on clusters. Confirmed after M9.6b showed one thread per core to be faster on the author's computer: on clusters all threads are always best.
 - **Same bits** for any number of threads: a goal, not a requirement.
@@ -145,6 +145,17 @@ Author direction (2026-12-15): parallel shared-memory and distributed CPU calcul
 as GPU acceleration are wanted eventually, so distributed memory is in scope. Dense linear
 algebra already goes through `qc_matrix` (D26); how distributed/GPU matrices fit in is in the
 todo list. The MPI library and the GPU API are still open.
+
+### D94–D96 Several nodes — on hold (author, 2027-01-01), for F41
+Measurements: F41 in `roadmap_features.md`. Before F41 starts, ask again, also which cluster and network the author uses (InfiniBand speaks for MPI). In all cases the crates see only a type of `qc_parallel` (as `Threads`), so the way can be replaced.
+- **D94 Way between nodes.**
+  A. Own TCP (recommended first): about 200 lines of Rust, nothing to install, the same binary everywhere. As fast as MPI on Ethernet. On InfiniBand only through its slower IP mode; needs open ports between nodes and a secret, so that no one else connects.
+  B. MPI: uses the fast network of a cluster and its launcher. A C library: needed to build (crate `mpi` also needs libclang, not tried) or loaded at run time through a small C file per MPI library, as in the experiment. MPI 5 standardises the binary interface, which would
+     remove that file, but the Nix build of MPICH 5.0.1 doesn't have it. Exception to "no bindings".
+  C. Both behind the type: A now, B when CCSD is distributed, which moves far more data.
+- **D95 Starting a run.** A. `srun qc_cli run …`, rank and nodes read from SLURM's variables (recommended, with `--nodes-file`-like options for other systems). B. `qc_cli` starts the others itself over ssh. With MPI its launcher does it.
+  Scans are already shared by processes on several nodes through file locks; that stays the better way for many points.
+- **D96 Which stages.** A. (T) and SCF, each only if an estimate says that it pays off (recommended). B. always when there are several nodes. C. only as given in `parallel.stages.<stage>.nodes`, for which D93 left room; also possible beside A.
 
 ### D16 Coupled-cluster formulation — decided (2026-12-26)
 All of them, in this order: spin-orbital CCSD (<https://doi.org/10.1063/1.460620>; any reference, simplest, stays the correctness reference), closed-shell

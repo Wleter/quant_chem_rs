@@ -47,6 +47,7 @@ CC + PES. `recommended` = strongly useful. `later`/`optional` = depends on resea
 | F38 | CCSD without integrals over four empty orbitals in memory | Basis sets from quintuple zeta on: ways C, D (vectors) and E (exact integrals) of D47, the best one picked by the numbers of orbitals. To ask before it: the input entry, and whether the default picks by memory and numbers of orbitals | later | wanted by the author, moved from M11.10 (2026-12-28), D47 |
 | F39 | Open-shell CCSD with purer spin | Wave function closer to a spin eigenfunction than in RCCSD. Spin equations of Szalay and Gauss (correct ⟨S²⟩ within a truncated space), or fully spin-adapted (<https://arxiv.org/abs/2111.04186>; published energies for tests in its table VII, long equations, probably generated) | later | found promising by the author (2026-12-28), D52; needs an own design |
 | F40 | Reusable plans of tensor contractions | Speed of CCSD iterations and of further calculations with the same orbital spaces, e.g. scans | recommended | postponed (author, 2026-12-31), design proposed (`roadmap.md`) |
+| F41 | Calculations on several nodes | Large single calculations: (T) and the SCF over the nodes of a cluster, later CCSD. Many points of a scan need it less, since processes on several nodes share a scan already | later | on hold (author, 2027-01-01) with D94–D96, experiments done |
 
 Notes on the less obvious ones:
 - **F11** Along a PES, SCF can converge to a different (higher, or symmetry-broken) solution
@@ -86,3 +87,34 @@ Notes on the less obvious ones:
   chosen order, the layouts and the list of positions and strides, and be made once for all iterations and for all calculations with the same numbers of orbitals per irrep (points of a scan). What it can save in a run of N2 cc-pVDZ
   (SCF included, profile of 2026-12-30): layouts 5 %, finding sub-blocks 6 %, allocations about 5 %, against 16 % for copying. To be decided in its design: plans held by the equations, or a cache with spaces and labels as key;
   who owns it across scan points; its memory (three numbers per index and sub-block); whether buffers of the copies are reused too.
+
+### F41 Calculations on several nodes — on hold (author, 2027-01-01)
+Was increment 7 of M9. Waits for D94–D96 (`roadmap_decisions.md`): way between nodes, starting a run, which stages.
+Agreed before (author, 2027-01-01): in the order (T), SCF, then CCSD with a design of its own. Nothing of it is in the code; `parallel.stages.<stage>` has room for `nodes` (D93).
+
+**First prototype**, all methods over TCP (`quant_chem_rs_testing/m9/prototype.patch` on da517b7).
+**Nodes** (network namespaces, `veth` + `netem`; cores shared, so the reference are as many independent copies at once). Real TCP adds 40–80 µs per step and stays below 8 Gbit/s: like 1 and 10 Gbit Ethernet, not InfiniBand.
+Speed-up of 6 nodes with 1 thread, 10 Gbit/s: SCF with vectors 4.6 (6 water), (T) 5.0–5.9, Cholesky 1.5, CCSD iterations 2.1 (3 water, closed shell), 1.0 (o2, UHF). 2 nodes with 3 threads, 4 water CCSD(T): 1.7; (T) 2.0, iterations 1.6.
+- (T) is ready for it: one all-reduce at the end. SCF too: `N²` numbers per iteration.
+- CCSD is limited by what every node repeats (reordering, small products), not by the network (10 % of the time). It needs distributed amplitudes and intermediates, a design of its own; gathering after each product isn't enough.
+- At 1 Gbit/s (3 nodes with 2 threads) Cholesky is slower than without nodes (0.3–0.4), and so is the SCF of small systems (0.4–0.6; 6 water 2.2): every distributed part needs an estimate whether it pays off.
+- The exact tensor was summed over the nodes (`N⁴/8` numbers); it should stay distributed by rows, which also divides the memory. The prototype divides no memory at all.
+
+**Second experiment**, TCP against MPI for (T) and J/K only (`m9/ways/prototype.patch` on e72b492, use in `m9/README.md`).
+- One binary with the TCP ring of the prototype, MPICH 5.0.1 or Open MPI 5.0.10 (`quant_chem_rs_testing/m9/ways`, patch on e72b492). Emulated nodes, 25 µs, 10 Gbit/s unless noted. Speed-up of 3 nodes with 2 threads over 3 independent copies, best of 4 (first row), 2, or 1 (last row):
+
+  | | TCP | MPICH | Open MPI |
+  |---|---|---|---|
+  | SCF, 6 H2O, vectors | 1.61 | 1.65 | 1.55 |
+  | SCF, 6 H2O, exact | 1.80 | 1.77 | 1.73 |
+  | SCF, o3, UHF | 1.39 | 1.28 | 1.09 |
+  | (T), 3 H2O, tasks dealt in turns | 2.11 | 2.29 | 1.79 |
+  | SCF, 6 H2O, vectors, 1 Gbit/s | 1.30 | 1.18 | 1.34 |
+
+- All-reduce between 2 nodes: 1 number 81 / 37 / 37 µs, 10⁶ numbers 14.7 / 13.6 / 14.3 ms. On one computer MPI uses shared memory: 15.5 / 3.4 / 1.3 µs, 8.7 / 3.0 / 3.1 ms. InfiniBand could not be tried; there MPI should be well ahead.
+- Energies within 2e-12 Eₕ of one node, all ranks equal to the last bit in every run. MPI only recommends the latter, so a loop must take its decision to stop from one rank.
+- Starting: TCP 2 ms, MPI 140–160 ms. A killed rank ends the run on all nodes with each of them.
+- (T): tasks dealt in turns (`rank`, `rank + p`, …) are uneven, 1.07–1.70 s of work per rank; scattered by a hash of their index 1.61, 1.72, 1.72 s (the computer was busy then, so no speed-up). Use the scattered order, and sort by cost if that is not enough.
+- Small SCF gain nothing (o2, 0.08 s). Integrals, CCSD iterations and memory are not divided, so whole calculations gain 1.2–1.4 here at most.
+
+**If taken up:** a type for the nodes in `qc_parallel` with (T) first (scattered tasks), then J/K of the SCF with an estimate whether it pays off.
