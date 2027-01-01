@@ -1,10 +1,10 @@
-<!-- synced: f72fb6e -->
+<!-- synced: 4b2dd33 -->
 # qc_mp2
 
 MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `rhf_mp2`, `uhf_mp2`, `rohf_mp2`, all return `Mp2Energy`
 (same-spin, opposite-spin and singles parts; singles only for ROHF).
 
-**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_parallel`, `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
+**Depends on (internal):** `qc_hartree_fock`, `qc_orbital_integrals`, `qc_parallel`, `qc_symmetry` (`Irrep`), `qc_tensor`, `qc_utils` (dev: `qc_scf`, `qc_basis`, `qc_integral`, `qc_jk`,
 `qc_molecule`, `qc_operator`, `qc_shell`, `criterion`) · **Used by:** `qc_calculation`
 
 ## Modules
@@ -32,8 +32,11 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - No check for a small gap: near-degenerate orbitals give a huge energy, exactly degenerate ones a non-finite one (documented).
 - Only the number of functions is checked against the integrals, because the SCF results don't hold a basis.
 
+- Threads (M9.5): the last argument. The transformation and the sum over pairs, divided by the orbitals `b` of each combination of irreps and added in order (same bits).
+
 ## Verification
 
+- 2 and 6 threads against one (1e-13): OH⁻ and OH beside H2O, RHF, UHF, ROHF, exact and Cholesky.
 - `tests/axial_orbitals` (`axial_mp2.py`: the formulas of `mp2.py` with complex orbitals, checked there for CO and O2 against real ones, 1e-9; PySCF's MP2 is real only): OH, CH, O2⁺, UHF and ROHF, all parts, three cores, exact and
   Cholesky 1e-11, all 1e-9; `m = ±1`, tilted; N2 and O2 equal to real orbitals (1e-10, Cartesian too); parts by the budget (1e-13); plain and real integrals panic.
 
@@ -51,6 +54,19 @@ MP2 correlation energies (F14, M10) of Hartree–Fock solutions. Entry points: `
 - UHF = RHF for H2O, He2 at 100 bohr = 2 He, one electron, no empty orbitals, memory budget.
 
 ## Performance
+
+Threads (M9.5, 2027-01-01, i7-9750H, 6 cores, load 3–7), MP2 step of the CLI, ms, cc-pVDZ, best of 3 (small ones 25), o3 = 3 H2O without one H, 23e16ef → 1 / 2 / 6 / 12 threads. Energies equal to the last bit for all numbers of threads:
+
+| | before | 1 | 2 | 6 | 12 |
+|---|---|---|---|---|---|
+| RHF, 4 H2O, Cholesky | 89.6 | 88.3 | 56.5 | 41.9 | 41.8 |
+| RHF, 3 H2O, Cholesky | 26.1 | 25.2 | 15.3 | 11.2 | 12.6 |
+| RHF, 3 H2O, exact | 78.7 | 74.8 | 51.5 | 35.2 | 47.2 |
+| UHF, o3, Cholesky | 62.8 | 61.9 | 40.6 | 33.8 | 33.4 |
+| UHF, o3, exact | 139.7 | 137.3 | 90.2 | 63.6 | 90.3 |
+| ROHF, o3, Cholesky | 71.9 | 71.0 | 50.6 | 38.4 | 40.1 |
+| RHF, 1 H2O, Cholesky / exact | 0.17 / 0.32 | 0.18 / 0.32 | 0.15 / 0.29 | 0.16 / 0.34 | 0.16 / 0.36 |
+| RHF, N2 aug-cc-pVTZ, `m`, Cholesky | 0.81 | 0.86 | 0.88 | 0.93 | 0.90 |
 
 Conjugated sets (M15.10c) against 96009b7, 2026-12-31, load 4–9, lowest median of 3 rounds, new/old: water 1.03, He2 and N2 with `m` exact 1.00 and 1.01, vectors 1.02 and 1.05 (N2, 181 → 191 µs, spread 1.02; not profiled).
 

@@ -117,7 +117,7 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 4 of 7 done |
+| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 5 of 7 done |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
@@ -183,7 +183,8 @@ Increments:
    Left serial: one-electron integrals (45 ms of 6 H2O, against 731 ms of the others with 6 threads), the eigensolver, the plain `EriTensor` and `EriFactors`.
 4. [x] Products and reordering in `qc_matrix`, `qc_tensor`, ladder (done: 23e16ef). One iteration of CCSD with 6 threads 2.1 times faster (RHF, 3 H2O), 1.7 (UHF, ROHF-UCCSD, o2), 1.5 (RCCSD, o2); on one thread as fast. N2 in blocks by `m` and one H2O gain nothing
    (small blocks; up to 0.3 ms per iteration slower). Left serial: many small sub-blocks, `add_elements` of RCCSD, zeroing of buffers, norms and division by energies; the transformation (5).
-5. [ ] Transformation and MP2.
+5. [x] Transformation and MP2, and with them the integrals of CCSD before its iterations (done: 4b2dd33). With 6 threads MP2 is 2.1–2.3 times faster (RHF, 3 and 4 H2O, exact and Cholesky), 1.9–2.2 (UHF, ROHF, o3), the setup of CCSD 1.3 (o2) to 1.9 (3 H2O); on one thread as fast.
+   Small molecules gain nothing (one H2O 0.2 ms, N2 aug-cc-pVTZ 1 ms). Left serial: zeroing of large tensors (`filled_vec`, 2.9 % of CCSD of 3 H2O), filling the ladder's integrals, `Plain` integrals over basis functions, the frozen core.
 6. [ ] `level` with `"auto"`, control per stage. Until then a scan with several processes needs `--threads`, or each takes all threads.
 7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.
 

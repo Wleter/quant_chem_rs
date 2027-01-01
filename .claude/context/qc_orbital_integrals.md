@@ -1,10 +1,10 @@
-<!-- synced: f72fb6e -->
+<!-- synced: 4b2dd33 -->
 # qc_orbital_integrals
 
 Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`, `EriSource` (exact tensor or vectors), `BlockHalfTransformed` and `TransformedVectors` (symmetry blocks, M14.5, M14.7b), and the frozen core (D17, D35):
 `FrozenCore`, `CoreSelection`, `CoreSeparation`, `CorrelatedOrbitals`, `RestrictedOpenOrbitals`, each made of `OrbitalSet`s (coefficients, energies, irreps; `energies_by_irrep` for sorted ones).
 
-**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_parallel`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** `qc_core_potential`, `qc_hartree_fock`, `qc_integral`, `qc_matrix`, `qc_molecule`, `qc_parallel`, `qc_scf`, `qc_shell`, `qc_symmetry`, `qc_tensor`, `qc_utils` (dev: `qc_basis`, `qc_jk`, `qc_operator`, `criterion`) · **Used by:** `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 
@@ -35,7 +35,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
   (`is_self_conjugate`), `±M` is stored once in the first half, and in the second half `−M` is copied from `M`. Mixed cases (only bra or only ket) work too.
   `OrbitalSet::conjugated` gives the set of the conjugates, sorted by irrep: same coefficients, inverse irreps (M15.8).
 - `TransformedVectors` and `transform_factors` over `χ_m` (M15.7): `B_pq,P` for `M` and `−M`; stored once if the sets are self-conjugate, then `of_product(−M)` gives the stored vectors with the places of the conjugate pairs
-  (`StoredVectors::pairs`). Otherwise both are transformed from the vectors for `M`. `for_each_matrix` computes the matrices with `M ≥ 0` and copies the others, for exact integrals and vectors.
+  (`StoredVectors::pairs`). Otherwise both are transformed from the vectors for `M`. `fill_matrices` has the matrices with `M ≥ 0` computed and copies the others, for exact integrals and vectors.
 
 - The pair `kl` is transformed first, for each packed pair `ij`, then `ij` for each `rs`: the result of the second half is then contiguous in `Tensor4`.
 - `unpack_symmetric` puts the batch index between the two function indices, so each half is two matrix products per batch, without a loop over pairs.
@@ -46,6 +46,10 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 - Blocks: `C̃ = U⁻¹ C`, only rows of the orbital's own irrep. Others must be below 1e-10 of its largest coefficient (panic, also for unsorted sets). Per triangle of `EriBlocks` and batch, each rectangle
   `K × L` of `kl` is unpacked once as `(l, batch, k)`, from which either index can be transformed first (the cheaper one), and gives both `(R, S) = (K, L)` and `(L, K)`; triangles give one.
   `gather_columns` and `BATCH_SIZE` are shared with `transform`. Neither half splits by the budget; scratch of a batch is not reserved, as in `transform`.
+
+- Threads (M9.5): an argument of `BlockSource::transform`, `BlockHalfTransformed`, `TransformedVectors`. Items are batches of 16 matrices of all products of irreps together (vectors: of one product), so equal bits for both halves and `B_pq,P`; the
+  products of vectors use `qc_matrix`'s `add_products`/`add_gram`, equal bits in all cases tried. `Workspaces` holds the scratch of each thread: that of the others is reserved, at most a quarter of what the budget has left, otherwise fewer threads; that of
+  the calling one is not, so a budget that is enough for one thread is enough for several. `fill_matrices` gives all matrices of a tensor at once. `Plain` stays serial, as reference.
 
 - Frozen core: `"standard"` is a table of shells per `l`, minus the shells an ECP replaces (`qc_core_potential::replaced_shells`), so filled 4f is never taken for 5p. Numbers per element take the lowest levels by energy.
   With ECP60 the Xe shells 5s5p stay in the standard core (Au: 4 orbitals). ECPs with other electron counts than in the table are an error.
@@ -58,6 +62,7 @@ Electron-repulsion integrals over orbitals (F13, M10). Entry points: `transform`
 
 ## Verification
 
+- 2 and 5 threads against one in all comparisons of blocks: equal bits for exact integrals, 1e-12 for vectors; number of threads for a given budget.
 - `m`: `(pq|r̄s̄)` against complex sums over real integrals from `EriTensor` (2e-12, imaginary parts below 1e-12): CO, tilted N2 (both kinds); also with different orbitals for `±m` in bra, ket or both, and sets without some conjugates;
   exact memory of the first half.
 

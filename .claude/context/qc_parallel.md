@@ -1,10 +1,10 @@
-<!-- synced: 23e16ef -->
+<!-- synced: 4b2dd33 -->
 # qc_parallel
 
 Threads that share the work of a calculation (D15, M9). The only crate that uses `rayon`, which no public item names.
 Entry point: `Threads`.
 
-**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_matrix`, `qc_tensor`, `qc_iteration`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_coupled_cluster`, `qc_calculation`
+**Depends on (internal):** none · `rayon`, `thiserror` · **Used by:** `qc_matrix`, `qc_tensor`, `qc_iteration`, `qc_jk`, `qc_scf`, `qc_hartree_fock`, `qc_orbital_integrals`, `qc_mp2`, `qc_coupled_cluster`, `qc_calculation`
 
 ## Modules
 
@@ -23,5 +23,5 @@ Entry point: `Threads`.
 
 - `sum_parts`: order of the additions, reuse of cleared parts. `divide`: no items, costs of zero, one large item, shares of a triangle.
 - Order, every thread at work at once (barrier), mutable parts, limit by states, panics passed on with their message, nested use of the same threads.
-- `SharedSums` (M9.3): several threads add to scattered elements of one slice, each to its own. The only `unsafe` of the workspace: one cast of `&mut [f64]` to `&[AtomicU64]`. Relaxed load and store, so as fast as a plain
+- `SharedSums` (M9.3, `set` M9.5): several threads add to or replace scattered elements of one slice, each its own. The only `unsafe` of the workspace: one cast of `&mut [f64]` to `&[AtomicU64]`. Relaxed load and store, so as fast as a plain
   addition; if two threads hit the same element, a value can be lost, but nothing is undefined. Used where the elements of an item can't be cut out as a slice (integrals by sets of shell pairs).
