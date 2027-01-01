@@ -370,7 +370,7 @@ impl BlockIntegrals {
         v: &OrbitalSet,
         spaces: &OrbitalSpaces<'_>,
     ) -> Result<Self, MemoryError> {
-        let budget = spaces.budget;
+        let (budget, threads) = (spaces.budget, spaces.threads);
         let [o_conjugates, v_conjugates] = [o, v].map(|set| (!spaces.self_conjugate).then(|| set.conjugated()));
         let sets = PairedSets {
             o,
@@ -383,16 +383,16 @@ impl BlockIntegrals {
         let (vvvv, by_pairs) = match eri {
             BlockSource::FactorBlocks(factors) => {
                 // Both need the vectors for the pairs of empty orbitals.
-                let vv = conjugate_pair_vectors(factors, v, budget)?;
-                let vvvv = BlockLadder::from_vectors(&vv, &spaces.empty, budget)?;
-                (vvvv, ByPairs::from_vectors(factors, &vv, &sets, budget)?)
+                let vv = conjugate_pair_vectors(factors, v, budget, threads)?;
+                let vvvv = BlockLadder::from_vectors(&vv, &spaces.empty, budget, threads)?;
+                (vvvv, ByPairs::from_vectors(factors, &vv, &sets, budget, threads)?)
             }
             BlockSource::Blocks(blocks) => {
-                let vvvv = BlockLadder::new(eri, v, budget)?;
-                (vvvv, ByPairs::from_blocks(blocks, &sets, budget)?)
+                let vvvv = BlockLadder::new(eri, v, budget, threads)?;
+                (vvvv, ByPairs::from_blocks(blocks, &sets, budget, threads)?)
             }
             BlockSource::Plain(plain) => {
-                let vvvv = BlockLadder::new(eri, v, budget)?;
+                let vvvv = BlockLadder::new(eri, v, budget, threads)?;
                 (vvvv, ByPairs::from_plain(plain, [o, v], spaces)?)
             }
         };
@@ -515,6 +515,7 @@ impl ByPairs {
         vv: &TransformedVectors,
         sets: &PairedSets<'_>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let &PairedSets {
             o,
@@ -524,26 +525,31 @@ impl ByPairs {
             self_conjugate,
         } = sets;
         // The vectors for the columns, and those for the rows if they are different.
-        let ov = TransformedVectors::new(factors, [o_conjugates, v], budget)?;
-        let oo = TransformedVectors::new(factors, [o_conjugates, o], budget)?;
+        let ov = TransformedVectors::new(factors, [o_conjugates, v], budget, threads)?;
+        let oo = TransformedVectors::new(factors, [o_conjugates, o], budget, threads)?;
         let rows = |sets| {
-            let vectors = (!self_conjugate).then(|| TransformedVectors::new(factors, sets, budget));
+            let vectors = (!self_conjugate).then(|| TransformedVectors::new(factors, sets, budget, threads));
             vectors.transpose()
         };
         let (ov_rows, oo_rows) = (rows([o, v_conjugates])?, rows([o, o_conjugates])?);
         let (ov_rows, oo_rows) = (ov_rows.as_ref().unwrap_or(&ov), oo_rows.as_ref().unwrap_or(&oo));
         Ok(Self {
-            vvov: vv.integrals(&ov, budget)?,
-            ovov: ov_rows.integrals(&ov, budget)?,
-            voov: (!self_conjugate).then(|| ov.integrals(&ov, budget)).transpose()?,
-            ovoo: ov_rows.integrals(&oo, budget)?,
-            vvoo: vv.integrals(&oo, budget)?,
-            oooo: oo_rows.integrals(&oo, budget)?,
+            vvov: vv.integrals(&ov, budget, threads)?,
+            ovov: ov_rows.integrals(&ov, budget, threads)?,
+            voov: (!self_conjugate).then(|| ov.integrals(&ov, budget, threads)).transpose()?,
+            ovoo: ov_rows.integrals(&oo, budget, threads)?,
+            vvoo: vv.integrals(&oo, budget, threads)?,
+            oooo: oo_rows.integrals(&oo, budget, threads)?,
         })
     }
 
     /// Computes the integrals from `eri` over the orbitals of `sets`, sorted by irrep.
-    fn from_blocks(eri: &EriBlocks<'_>, sets: &PairedSets<'_>, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    fn from_blocks(
+        eri: &EriBlocks<'_>,
+        sets: &PairedSets<'_>,
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<Self, MemoryError> {
         let &PairedSets {
             o,
             v,
@@ -551,20 +557,20 @@ impl ByPairs {
             v_conjugates,
             self_conjugate,
         } = sets;
-        let half = BlockHalfTransformed::new(eri, [o_conjugates, v], budget)?;
-        let vvov = half.transform([v, v_conjugates], budget)?;
-        let ovov = half.transform([o, v_conjugates], budget)?;
-        let voov = (!self_conjugate).then(|| half.transform([o_conjugates, v], budget));
+        let half = BlockHalfTransformed::new(eri, [o_conjugates, v], budget, threads)?;
+        let vvov = half.transform([v, v_conjugates], budget, threads)?;
+        let ovov = half.transform([o, v_conjugates], budget, threads)?;
+        let voov = (!self_conjugate).then(|| half.transform([o_conjugates, v], budget, threads));
         let voov = voov.transpose()?;
         drop(half);
-        let half = BlockHalfTransformed::new(eri, [o_conjugates, o], budget)?;
+        let half = BlockHalfTransformed::new(eri, [o_conjugates, o], budget, threads)?;
         Ok(Self {
             vvov,
             ovov,
             voov,
-            ovoo: half.transform([o, v_conjugates], budget)?,
-            vvoo: half.transform([v, v_conjugates], budget)?,
-            oooo: half.transform([o, o_conjugates], budget)?,
+            ovoo: half.transform([o, v_conjugates], budget, threads)?,
+            vvoo: half.transform([v, v_conjugates], budget, threads)?,
+            oooo: half.transform([o, o_conjugates], budget, threads)?,
         })
     }
 

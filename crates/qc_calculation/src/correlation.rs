@@ -441,11 +441,11 @@ impl Correlation {
         match &self.method {
             MethodSettings::Mp2 => {
                 let energy = finite(match reference {
-                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.source(), budget)?,
-                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.source(), budget)?,
+                    Reference::Rhf(result) => rhf_mp2(result, core, integrals.source(), budget, threads)?,
+                    Reference::Uhf(result) => uhf_mp2(result, core, integrals.source(), budget, threads)?,
                     Reference::Rohf(result) => {
                         let reference = result.with_fock_matrices(system, integrals.jk());
-                        rohf_mp2(&reference, core, integrals.source(), budget)?
+                        rohf_mp2(&reference, core, integrals.source(), budget, threads)?
                     }
                 })?;
                 let summary = CorrelationSummary {

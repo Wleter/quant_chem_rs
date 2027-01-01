@@ -78,18 +78,18 @@ impl Integrals {
         let mut classes = IntegralClasses::new(eri, orbitals, budget);
         let vvvv = if let BlockSource::FactorBlocks(factors) = eri {
             // Other integrals need the vectors for the pairs of empty orbitals too.
-            let vv = orbitals.map(|orbitals| conjugate_pair_vectors(factors, &orbitals.empty, budget));
+            let vv = orbitals.map(|orbitals| conjugate_pair_vectors(factors, &orbitals.empty, budget, threads));
             let [alpha, beta] = vv;
             let (alpha, beta) = (alpha?, beta?);
             let [alpha_space, beta_space] = &spaces.empty;
-            let vvvv = OpenShellLadder::from_vectors([(&alpha, alpha_space), (&beta, beta_space)], budget)?;
+            let vvvv = OpenShellLadder::from_vectors([(&alpha, alpha_space), (&beta, beta_space)], budget, threads)?;
             for (spin, vectors) in [(Spin::Alpha, alpha), (Spin::Beta, beta)] {
                 let pair = classes.pair_sets(([Space::Empty; 2], spin), Conjugated::Second);
                 classes.vectors.insert(pair, vectors);
             }
             vvvv
         } else {
-            OpenShellLadder::new(eri, orbitals.map(|orbitals| &orbitals.empty), budget)?
+            OpenShellLadder::new(eri, orbitals.map(|orbitals| &orbitals.empty), budget, threads)?
         };
         let zeros = |labels| SpinTensor::zeros(labels, spaces, budget);
         let mut vvov = zeros("efmb")?;
@@ -262,6 +262,7 @@ impl<'a> IntegralClasses<'a> {
     fn for_each(
         mut self,
         mut classes: Vec<IntegralClass>,
+        threads: &Threads,
         mut f: impl FnMut(IntegralClass, &BlockTensor),
     ) -> Result<(), MemoryError> {
         let budget = self.budget;
@@ -269,9 +270,9 @@ impl<'a> IntegralClasses<'a> {
             BlockSource::Blocks(eri) => {
                 classes.sort_unstable();
                 for classes in classes.chunk_by(|class, next| class.rs == next.rs) {
-                    let half = BlockHalfTransformed::new(eri, self.sets(self.rs_sets(classes[0])), budget)?;
+                    let half = BlockHalfTransformed::new(eri, self.sets(self.rs_sets(classes[0])), budget, threads)?;
                     for &class in classes {
-                        f(class, &half.transform(self.sets(class.pq), budget)?);
+                        f(class, &half.transform(self.sets(class.pq), budget, threads)?);
                     }
                 }
             }
@@ -279,13 +280,13 @@ impl<'a> IntegralClasses<'a> {
                 let pairs: Vec<PairSets> = classes.iter().flat_map(|&class| [class.pq, self.rs_sets(class)]).collect();
                 for pair in pairs {
                     if !self.vectors.contains_key(&pair) {
-                        let vectors = TransformedVectors::new(factors, self.sets(pair), budget)?;
+                        let vectors = TransformedVectors::new(factors, self.sets(pair), budget, threads)?;
                         self.vectors.insert(pair, vectors);
                     }
                 }
                 for class in classes {
                     let [pq, rs] = [class.pq, self.rs_sets(class)].map(|pair| &self.vectors[&pair]);
-                    f(class, &pq.integrals(rs, budget)?);
+                    f(class, &pq.integrals(rs, budget, threads)?);
                 }
             }
             BlockSource::Plain(eri) => {
@@ -393,7 +394,7 @@ fn add_antisymmetrized(
             }
         }
     }
-    classes.for_each(uses.keys().copied().collect(), |class, integrals| {
+    classes.for_each(uses.keys().copied().collect(), threads, |class, integrals| {
         for Use {
             tensor,
             block,

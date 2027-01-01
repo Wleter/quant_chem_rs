@@ -263,15 +263,20 @@ impl OpenShellLadder {
     ///
     /// If the memory for intermediate quantities doesn't fit in `budget` beside the result, the
     /// integrals are computed in more parts, which takes longer.
-    pub(crate) fn new(eri: BlockSource<'_>, empty: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub(crate) fn new(
+        eri: BlockSource<'_>,
+        empty: [&OrbitalSet; 2],
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<Self, MemoryError> {
         let [alpha, beta] = empty;
         let spaces = empty.map(|set| IndexSpace::from_irreps(&set.irreps));
         let mut ladder = Self::zeros(spaces.each_ref(), budget)?;
-        for_each_pair(eri, alpha, &[alpha], budget, |_, b, d, ac, matrix| {
+        for_each_pair(eri, alpha, &[alpha], budget, threads, |_, b, d, ac, matrix| {
             ladder.same_spin[0].integrals.add(b, d, ac, matrix);
         })?;
         // The integrals with b and d of spin down share the transformation of this pair.
-        for_each_pair(eri, beta, &[alpha, beta], budget, |spin, b, d, ac, matrix| {
+        for_each_pair(eri, beta, &[alpha, beta], budget, threads, |spin, b, d, ac, matrix| {
             ladder.add_with_beta(spin, b, d, ac, matrix);
         })?;
         Ok(ladder)
@@ -283,13 +288,14 @@ impl OpenShellLadder {
     pub(crate) fn from_vectors(
         vectors: [(&TransformedVectors, &IndexSpace); 2],
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let [alpha, beta] = vectors;
         let mut ladder = Self::zeros([alpha.1, beta.1], budget)?;
-        for_each_factor_pair(alpha, &[alpha], budget, |_, b, d, ac, matrix| {
+        for_each_factor_pair(alpha, &[alpha], budget, threads, |_, b, d, ac, matrix| {
             ladder.same_spin[0].integrals.add(b, d, ac, matrix);
         })?;
-        for_each_factor_pair(beta, &[alpha, beta], budget, |spin, b, d, ac, matrix| {
+        for_each_factor_pair(beta, &[alpha, beta], budget, threads, |spin, b, d, ac, matrix| {
             ladder.add_with_beta(spin, b, d, ac, matrix);
         })?;
         Ok(ladder)
@@ -401,7 +407,8 @@ mod tests {
 
             let mut computed = SpinSum::new("ijab", &spaces, &budget, &threads).unwrap();
             computed.add("", 1.0, &other_term, "ijab");
-            let ladder = OpenShellLadder::new((&eri).into(), [&alpha.empty, &beta.empty], &budget).unwrap();
+            let ladder =
+                OpenShellLadder::new((&eri).into(), [&alpha.empty, &beta.empty], &budget, &Threads::serial()).unwrap();
             ladder.add_to(&mut computed, &tau, &budget, &threads).unwrap();
 
             let mut expected = SpinSum::new("ijab", &spaces, &budget, &threads).unwrap();
@@ -435,11 +442,14 @@ mod tests {
             (BlockSource::from(&eri), stored + 5 * 15 + 5 * 5),
             (BlockSource::from(&factors), stored + (5 + 25) * n_vectors + 5 * 5),
         ] {
-            let expected = OpenShellLadder::new(source, [&alpha, &beta], &unlimited).unwrap();
-            assert!(OpenShellLadder::new(source, [&alpha, &beta], &MemoryBudget::new(8 * least - 1)).is_err());
+            let expected = OpenShellLadder::new(source, [&alpha, &beta], &unlimited, &Threads::serial()).unwrap();
+            assert!(
+                OpenShellLadder::new(source, [&alpha, &beta], &MemoryBudget::new(8 * least - 1), &Threads::serial())
+                    .is_err()
+            );
             for numbers in (least..2 * least).step_by(20) {
                 let budget = MemoryBudget::new(8 * numbers);
-                let ladder = OpenShellLadder::new(source, [&alpha, &beta], &budget).unwrap();
+                let ladder = OpenShellLadder::new(source, [&alpha, &beta], &budget, &Threads::serial()).unwrap();
                 assert_eq!(budget.used(), 8 * stored);
                 compare(&ladder, &expected, 1e-13, &format!("{numbers} numbers"));
             }
@@ -465,7 +475,7 @@ mod tests {
         let unlimited = MemoryBudget::unlimited();
         let check = |name: &str, sources: [BlockSource<'_>; 2], [empty, beta]: [&OrbitalSet; 2]| {
             for eri in sources {
-                let expected = OpenShellLadder::new(eri, [empty, beta], &unlimited).unwrap();
+                let expected = OpenShellLadder::new(eri, [empty, beta], &unlimited, &Threads::serial()).unwrap();
                 let stored = expected
                     .same_spin
                     .iter()
@@ -477,7 +487,7 @@ mod tests {
                 let [mut n_failed, mut n_computed] = [0; 2];
                 for numbers in (stored..30 * stored).step_by(stored / 4 + 1) {
                     let budget = MemoryBudget::new(8 * numbers);
-                    let Ok(ladder) = OpenShellLadder::new(eri, [empty, beta], &budget) else {
+                    let Ok(ladder) = OpenShellLadder::new(eri, [empty, beta], &budget, &Threads::serial()) else {
                         n_failed += 1;
                         continue;
                     };

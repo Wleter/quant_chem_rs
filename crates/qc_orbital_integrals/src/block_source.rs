@@ -7,6 +7,7 @@ use qc_integral::{
     EriTensor,
 };
 use qc_matrix::Matrix;
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 use qc_symmetry::Irrep;
 use qc_tensor::{
@@ -143,6 +144,9 @@ impl<'a> BlockSource<'a> {
     /// the same as the first and the second one in memory, that is done only once, and the products
     /// take half the operations. Copies of the same orbitals only cost time.
     ///
+    /// The work is divided among `threads`, except for [`Plain`](Self::Plain). With
+    /// [`FactorBlocks`](Self::FactorBlocks) their number can change the rounding errors.
+    ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the result and the intermediate quantities don't fit in
@@ -156,11 +160,16 @@ impl<'a> BlockSource<'a> {
     ///
     /// Panics if the orbitals are not arranged, or if the coefficients of a set don't have one row
     /// per basis function.
-    pub fn transform(self, orbitals: [&OrbitalSet; 4], budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
+    pub fn transform(
+        self,
+        orbitals: [&OrbitalSet; 4],
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<BlockTensor, MemoryError> {
         let [p, q, r, s] = orbitals;
         match self {
-            Self::Blocks(eri) => BlockHalfTransformed::new(eri, [r, s], budget)?.transform([p, q], budget),
-            Self::FactorBlocks(factors) => transform_factors(factors, orbitals, budget),
+            Self::Blocks(eri) => BlockHalfTransformed::new(eri, [r, s], budget, threads)?.transform([p, q], budget, threads),
+            Self::FactorBlocks(factors) => transform_factors(factors, orbitals, budget, threads),
             Self::Plain(eri) => {
                 assert!(
                     orbitals

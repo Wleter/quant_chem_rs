@@ -17,6 +17,7 @@ use qc_orbital_integrals::{
     FrozenCoreError,
     OrbitalSet,
 };
+use qc_parallel::Threads;
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -28,6 +29,10 @@ use qc_utils::memory::{
     MemoryError,
 };
 use thiserror::Error;
+
+/// The smallest number of integrals for each thread of the sum over pairs. They take some 20 µs,
+/// longer than waking a thread.
+const MIN_PART: usize = 1 << 14;
 
 /// The MP2 correlation energy in Eₕ, to be added to the Hartree–Fock energy.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +104,12 @@ pub enum Mp2Error {
 /// those over orbitals that vanish by symmetry are not stored, and if the budget is tight, only
 /// some orbitals `j` are taken at a time, or some vectors, which takes longer.
 ///
+/// # Threads
+///
+/// The integrals and the sum over pairs are computed by the `threads`, except for integrals over
+/// basis functions without symmetry blocks, [`BlockSource::Plain`]. The number of threads can
+/// change the rounding errors of the energy.
+///
 /// # Errors
 ///
 /// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
@@ -124,6 +135,7 @@ pub enum Mp2Error {
 /// use qc_mp2::rhf_mp2;
 /// use qc_operator::CorePotentials;
 /// use qc_orbital_integrals::FrozenCore;
+/// use qc_parallel::Threads;
 /// use qc_scf::{
 ///     Convergence,
 ///     ScfSettings,
@@ -171,7 +183,13 @@ pub enum Mp2Error {
 ///     max_iterations: 100,
 /// });
 /// let reference = rhf(&system, &mut jk, &settings)?;
-/// let correlation = rhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &budget)?;
+/// let correlation = rhf_mp2(
+///     &reference,
+///     &FrozenCore::none(),
+///     jk.eri(),
+///     &budget,
+///     &Threads::serial(),
+/// )?;
 ///
 /// // PySCF gives −0.0131579. The two electrons have opposite spins.
 /// assert!((correlation.total() - (-0.0131579)).abs() < 1e-7);
@@ -183,12 +201,13 @@ pub fn rhf_mp2<'a>(
     core: &FrozenCore,
     eri: impl Into<BlockSource<'a>>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<Mp2Energy, Mp2Error> {
     let eri = eri.into();
     let orbitals = CorrelatedOrbitals::new(&reference.orbitals, &reference.occupied, core)?;
     let orbitals = arranged(&orbitals, eri);
     let spins = [Spins::Equal, Spins::Opposite];
-    let [same_spin, opposite_spin] = sum_over_parts(&orbitals, &orbitals, spins, eri, budget)?;
+    let [same_spin, opposite_spin] = sum_over_parts(&orbitals, &orbitals, spins, eri, budget, threads)?;
     Ok(Mp2Energy {
         // Spin up and spin down contribute equally.
         same_spin: 2.0 * same_spin,
@@ -221,6 +240,10 @@ pub fn rhf_mp2<'a>(
 ///
 /// As for [`rhf_mp2`], for the integrals `(ia|jb)` of one combination of spins after the other.
 ///
+/// # Threads
+///
+/// As for [`rhf_mp2`].
+///
 /// # Errors
 ///
 /// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
@@ -236,11 +259,12 @@ pub fn uhf_mp2<'a>(
     core: &FrozenCore,
     eri: impl Into<BlockSource<'a>>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<Mp2Energy, Mp2Error> {
     let eri = eri.into();
     let correlated = |set: &SpinOrbitals| CorrelatedOrbitals::new(&set.orbitals, &set.occupied, core);
     let (alpha, beta) = (correlated(&reference.alpha)?, correlated(&reference.beta)?);
-    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri, budget)?;
+    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri, budget, threads)?;
     Ok(Mp2Energy {
         same_spin,
         opposite_spin,
@@ -278,6 +302,10 @@ pub fn uhf_mp2<'a>(
 ///
 /// As for [`uhf_mp2`].
 ///
+/// # Threads
+///
+/// As for [`rhf_mp2`].
+///
 /// # Errors
 ///
 /// Returns an [`Mp2Error`] if the integrals don't fit in the budget, or if `core` can't be
@@ -293,9 +321,10 @@ pub fn rohf_mp2<'a>(
     core: &FrozenCore,
     eri: impl Into<BlockSource<'a>>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<Mp2Energy, Mp2Error> {
     let [alpha, beta] = CorrelatedOrbitals::semicanonical(reference, core)?;
-    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri.into(), budget)?;
+    let (same_spin, opposite_spin) = pair_energies(&alpha, &beta, eri.into(), budget, threads)?;
     Ok(Mp2Energy {
         same_spin,
         opposite_spin,
@@ -323,18 +352,19 @@ fn pair_energies(
     beta: &CorrelatedOrbitals,
     eri: BlockSource<'_>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<(f64, f64), MemoryError> {
     let [alpha, beta] = [alpha, beta].map(|orbitals| arranged(orbitals, eri));
     let mut same_spin = 0.0;
     for orbitals in [&alpha, &beta] {
         // A single electron has no partner of the same spin.
         if orbitals.occupied.len() > 1 {
-            let [energy] = sum_over_parts(orbitals, orbitals, [Spins::Equal], eri, budget)?;
+            let [energy] = sum_over_parts(orbitals, orbitals, [Spins::Equal], eri, budget, threads)?;
             same_spin += energy;
         }
     }
     // The transformation is cheapest with the smaller occupied set, that of spin down, second.
-    let [opposite_spin] = sum_over_parts(&alpha, &beta, [Spins::Opposite], eri, budget)?;
+    let [opposite_spin] = sum_over_parts(&alpha, &beta, [Spins::Opposite], eri, budget, threads)?;
     Ok((same_spin, opposite_spin))
 }
 
@@ -355,6 +385,7 @@ fn sum_over_parts<const N: usize>(
     spins: [Spins; N],
     eri: BlockSource<'_>,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<[f64; N], MemoryError> {
     let n = second.occupied.len();
     let part = |start: usize, len: usize| {
@@ -390,9 +421,9 @@ fn sum_over_parts<const N: usize>(
     for start in (0..n).step_by(len) {
         let occupied = part(start, len);
         let sets = [i, a, &occupied, b];
-        let integrals = eri.transform(sets, budget)?;
+        let integrals = eri.transform(sets, budget, threads)?;
         for (sum, &spins) in sums.iter_mut().zip(&spins) {
-            *sum += energy_of_pairs(&integrals, sets, spins);
+            *sum += energy_of_pairs(&integrals, sets, spins, threads);
         }
     }
     Ok(sums)
@@ -423,40 +454,71 @@ enum Spins {
 /// `integrals` are those over the `sets` `ī`, `a`, `j`, `b̄`, as [`BlockSource::transform`] gives
 /// them: the columns are the pairs of the conjugates of the third and the fourth set. For equal
 /// spins `a` and `b` are the same orbitals, so `(īb|j̄a)` is an element of the same tensor.
-fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins) -> f64 {
+///
+/// The `threads` share the orbitals `b`. Their number doesn't change the result.
+fn energy_of_pairs(integrals: &BlockTensor, sets: [&OrbitalSet; 4], spins: Spins, threads: &Threads) -> f64 {
     // The orbital energies of each irrep.
     let energies = sets.map(OrbitalSet::energies_by_irrep);
     let space = |index| integrals.spaces().nth(index).expect("the integrals have four indices");
     // For equal spins, the position of each irrep of a among those of b, and the other way round.
     let positions = (spins == Spins::Equal).then(|| [positions(space(1), space(3)), positions(space(3), space(1))]);
-    let mut sum = 0.0;
-    for direct in integrals.sub_blocks() {
+    let blocks = integrals.sub_blocks().map(|direct| {
         let irreps = <[usize; 4]>::try_from(direct.irreps.as_slice()).expect("the integrals have four indices");
         let [i, a, j, b] = irreps;
         // (īb|j̄a), with a and b in each other's place.
         let exchange = positions
             .as_ref()
             .map(|[of_a, of_b]| integrals.sub_block(&[i, of_b[b], j, of_a[a]]));
-        let [energies_i, energies_a, energies_j, energies_b] = [0, 1, 2, 3].map(|x| energies[x][irreps[x]]);
-        for (b, energy_b) in energies_b.iter().enumerate() {
-            for (j, energy_j) in energies_j.iter().enumerate() {
-                for (a, energy_a) in energies_a.iter().enumerate() {
-                    let others = energy_j - energy_a - energy_b;
-                    let terms = column(&direct, [a, j, b]).iter().zip(energies_i);
-                    sum += match &exchange {
-                        None => terms.map(|(x, energy_i)| x * x / (energy_i + others)).sum::<f64>(),
-                        Some(exchange) => terms
-                            .zip(column(exchange, [b, j, a]))
-                            .map(|((x, energy_i), y)| x * (x - y) / (energy_i + others))
-                            .sum(),
-                    };
-                }
-            }
+        PairSums {
+            direct,
+            exchange,
+            energies: [0, 1, 2, 3].map(|x| energies[x][irreps[x]]),
         }
-    }
+    });
+    let blocks: Vec<PairSums<'_>> = blocks.collect();
+    let parts = blocks.iter().flat_map(|block| {
+        let [.., energies_b] = block.energies;
+        (0..energies_b.len()).map(move |b| (block, b))
+    });
+    let parts: Vec<(&PairSums<'_>, usize)> = parts.collect();
+    let n_threads = (integrals.as_slice().len() / MIN_PART).clamp(1, threads.n_threads());
+    let sums = threads.map_with(&mut vec![(); n_threads], parts, |(), (block, b)| block.sum(b));
+    let sum: f64 = sums.iter().sum();
     match spins {
         Spins::Equal => 0.5 * sum,
         Spins::Opposite => sum,
+    }
+}
+
+/// The integrals for one combination of irreps of `i`, `a`, `j` and `b` in [`energy_of_pairs`].
+struct PairSums<'a> {
+    /// `(īa|j̄b)`
+    direct: SubBlock<'a>,
+    /// `(īb|j̄a)`, for equal spins only.
+    exchange: Option<SubBlock<'a>>,
+    /// The energies of the orbitals `i`, `a`, `j` and `b`.
+    energies: [&'a [f64]; 4],
+}
+
+impl PairSums<'_> {
+    /// Returns the sum over `i`, `a` and `j` for one orbital `b`, without the factor ½.
+    fn sum(&self, b: usize) -> f64 {
+        let [energies_i, energies_a, energies_j, energies_b] = self.energies;
+        let mut sum = 0.0;
+        for (j, energy_j) in energies_j.iter().enumerate() {
+            for (a, energy_a) in energies_a.iter().enumerate() {
+                let others = energy_j - energy_a - energies_b[b];
+                let terms = column(&self.direct, [a, j, b]).iter().zip(energies_i);
+                sum += match &self.exchange {
+                    None => terms.map(|(x, energy_i)| x * x / (energy_i + others)).sum::<f64>(),
+                    Some(exchange) => terms
+                        .zip(column(exchange, [b, j, a]))
+                        .map(|((x, energy_i), y)| x * (x - y) / (energy_i + others))
+                        .sum(),
+                };
+            }
+        }
+        sum
     }
 }
 

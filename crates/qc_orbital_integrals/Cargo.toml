@@ -9,6 +9,7 @@ qc_hartree_fock.workspace = true
 qc_integral.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true
+qc_parallel.workspace = true
 qc_scf.workspace = true
 qc_shell.workspace = true
 qc_symmetry.workspace = true
@@ -23,7 +24,6 @@ criterion.workspace = true
 qc_basis = { workspace = true, features = ["test-utils"] }
 qc_jk.workspace = true
 qc_operator.workspace = true
-qc_parallel.workspace = true
 serde_json.workspace = true
 
 [[bench]]

@@ -166,8 +166,8 @@ fn bench_blocks(c: &mut Criterion) {
             ] {
                 group.bench_function(format!("{integrals}/{kind}"), |b| {
                     b.iter(|| {
-                        let half = BlockHalfTransformed::new(black_box(&eri), ket, &budget).unwrap();
-                        half.transform(bra, &budget).unwrap()
+                        let half = BlockHalfTransformed::new(black_box(&eri), ket, &budget, &Threads::serial()).unwrap();
+                        half.transform(bra, &budget, &Threads::serial()).unwrap()
                     })
                 });
             }

@@ -244,7 +244,7 @@ impl Threads {
     }
 }
 
-/// Numbers that several threads add to at the same time, each to elements of its own.
+/// Numbers that several threads add to or replace at the same time, each its own elements.
 ///
 /// This is for results whose elements are scattered over a slice, so that it can't be cut into a
 /// part for each item of the work. Otherwise `chunks_mut` is simpler, and if the items contribute
@@ -305,6 +305,18 @@ impl<'a> SharedSums<'a> {
         let element = &self.values[index];
         let sum = f64::from_bits(element.load(Ordering::Relaxed)) + value;
         element.store(sum.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Replaces the element with the given `index` by `value`.
+    ///
+    /// If other threads change the same element at the same time, it gets one of their values.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no such element.
+    #[inline]
+    pub fn set(&self, index: usize, value: f64) {
+        self.values[index].store(value.to_bits(), Ordering::Relaxed);
     }
 }
 

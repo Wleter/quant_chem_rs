@@ -15,6 +15,10 @@ use qc_matrix::{
     interleave_columns,
     unpack_symmetric,
 };
+use qc_parallel::{
+    SharedSums,
+    Threads,
+};
 use qc_symmetry::Irrep;
 use qc_tensor::{
     BlockTensor,
@@ -38,6 +42,10 @@ use crate::transform::{
 /// For orbitals with the right irreps these coefficients are rounding errors, about 1e-15. An
 /// orbital with a wrong irrep has all its coefficients there.
 const IRREP_TOLERANCE: f64 = 1e-10;
+
+/// The smallest number of multiplications for each thread of a transformation. With the other work
+/// on these integrals they take some 20 µs, longer than waking a thread.
+const MIN_COST: usize = 1 << 17;
 
 /// Electron-repulsion integrals `(ij|rs)` with the pair `rs` over orbitals and the pair `ij` still
 /// over symmetry-adapted functions, without those that vanish by symmetry.
@@ -77,10 +85,13 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 /// `(pq|rs) = Σ_ijkl C̃_ip C̃_jq C̃_kr C̃_ls (ij|kl)`
 ///
 /// is computed for each product of irreps separately, by matrix products over one irrep of `k` and
-/// `l` at a time and then of `i` and `j`, on one thread. With `n` irreps of similar size this takes
+/// `l` at a time and then of `i` and `j`. With `n` irreps of similar size this takes
 /// about `1/n²` of the operations of [`transform`](crate::transform). Within a pair, the index
 /// that is cheaper to transform comes first, so the order of the sets in a pair doesn't matter for
 /// the time.
+///
+/// The threads share batches of pairs `ij` in the first half and of pairs `rs` in the second one.
+/// Their number doesn't change the results.
 ///
 /// An orbital with the angular momentum `m` has the same real coefficients in the functions `χ_m`
 /// as the real function `√2 Re ψ` that it is given by has in the functions `c` with
@@ -127,8 +138,9 @@ const IRREP_TOLERANCE: f64 = 1e-10;
 ///     form: OrbitalForm::Real,
 /// };
 ///
-/// let half = BlockHalfTransformed::new(&eri, [&orbitals, &orbitals], &budget)?;
-/// let integrals = half.transform([&orbitals, &orbitals], &budget)?;
+/// let threads = Threads::serial();
+/// let half = BlockHalfTransformed::new(&eri, [&orbitals, &orbitals], &budget, &threads)?;
+/// let integrals = half.transform([&orbitals, &orbitals], &budget, &threads)?;
 /// // (pq|rs) with even products of p and q: xx, yx, xy, yy and zz.
 /// let (irrep, matrix) = integrals.matrices().next().unwrap();
 /// assert_eq!((irrep, matrix.nrows(), matrix.ncols()), (even, 5, 5));
@@ -196,20 +208,26 @@ impl Half {
 }
 
 impl<'a> BlockHalfTransformed<'a> {
-    /// Transforms the pair `rs` to the orbitals in `ket`.
+    /// Transforms the pair `rs` to the orbitals in `ket`, with the work divided among `threads`.
     ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the result doesn't fit in `budget`. For each product of irreps
     /// it has the number of pairs of functions `i ≥ j` times that of pairs of orbitals `rs`, where
     /// a product and its inverse count once if the sets have the conjugates of all their orbitals.
-    /// The work is not split to fit.
+    /// The work is not split to fit, but fewer threads work if the budget has no memory left for
+    /// their intermediate results.
     ///
     /// # Panics
     ///
     /// Panics if the orbitals of a set are not sorted by irrep, if one doesn't have the irrep given
     /// for it, or if the coefficients don't have one row per basis function.
-    pub fn new(eri: &'a EriBlocks<'a>, ket: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub fn new(
+        eri: &'a EriBlocks<'a>,
+        ket: [&OrbitalSet; 2],
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<Self, MemoryError> {
         let inverse = eri.adapted_basis().inverse_transform();
         let orbitals = OrbitalPairs::new(eri.irreps(), &inverse, ket);
         let halves = Half::all(eri, |product| orbitals.n_pairs(product), orbitals.is_self_conjugate);
@@ -217,28 +235,29 @@ impl<'a> BlockHalfTransformed<'a> {
         let (mut values, reservation) = budget.filled_vec(len, 0.0, "half-transformed integrals")?;
 
         let triangles: Vec<EriTriangle<'_>> = eri.triangles().collect();
-        let mut columns = Vec::new();
-        let mut workspace = Workspace::default();
-        for half in &halves {
-            let (triangle, n_pairs) = (&triangles[half.triangle], half.n_pairs);
-            let target = &mut values[half.range.clone()];
-            if target.is_empty() {
-                continue;
-            }
-            for start in (0..n_pairs).step_by(BATCH_SIZE) {
-                let batch = start..(start + BATCH_SIZE).min(n_pairs);
-                columns.resize(n_pairs * batch.len(), 0.0);
-                gather_columns(triangle.values, n_pairs, batch.clone(), &mut columns);
-                let functions = PackedPairs {
-                    blocks: triangle.pair_blocks,
-                    n_pairs,
-                    is_conjugated: half.is_conjugated,
-                };
-                orbitals.transform(&columns, functions, &mut workspace, |block| {
-                    block.copy_to_rows(target, n_pairs, batch.clone());
-                });
-            }
+        let functions = |half: &Half| PackedPairs {
+            blocks: triangles[half.triangle].pair_blocks,
+            n_pairs: half.n_pairs,
+            is_conjugated: half.is_conjugated,
+        };
+        let (mut cost, mut batches) = (0, Vec::new());
+        for half in halves.iter().filter(|half| !half.range.is_empty()) {
+            // Gathering the columns takes time for each integral too.
+            cost += half.n_pairs * (orbitals.cost(functions(half)) + half.n_pairs);
+            let starts = (0..half.n_pairs).step_by(BATCH_SIZE);
+            batches.extend(starts.map(|start| (half, start..half.n_pairs.min(start + BATCH_SIZE))));
         }
+        let target = SharedSums::new(&mut values);
+        Workspaces::new([&orbitals], budget, threads).for_each(cost, batches, |workspace, (half, batch)| {
+            let n_pairs = half.n_pairs;
+            let mut columns = std::mem::take(&mut workspace.gathered);
+            columns.resize(n_pairs * batch.len(), 0.0);
+            gather_columns(triangles[half.triangle].values, n_pairs, batch.clone(), &mut columns);
+            orbitals.transform(&columns, functions(half), workspace, |block| {
+                block.copy_to_rows(target, half.range.start, n_pairs, batch.clone());
+            });
+            workspace.gathered = columns;
+        });
         Ok(Self {
             eri,
             inverse,
@@ -266,7 +285,8 @@ impl<'a> BlockHalfTransformed<'a> {
             .map_or(0, |half| half.range.end)
     }
 
-    /// Returns the integrals `(pq|rs)` with the orbitals `p` and `q` in `bra`.
+    /// Returns the integrals `(pq|rs)` with the orbitals `p` and `q` in `bra`, computed by the
+    /// `threads`.
     ///
     /// The tensor has the pairs `pq` as rows and `rs` as columns. The space of `p` and `q` is
     /// [`IndexSpace::from_irreps`] of the irreps of the set, and that of `r` and `s` its
@@ -280,41 +300,53 @@ impl<'a> BlockHalfTransformed<'a> {
     /// # Panics
     ///
     /// Panics for the same sets of orbitals as [`new`](Self::new).
-    pub fn transform(&self, bra: [&OrbitalSet; 2], budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
+    pub fn transform(
+        &self,
+        bra: [&OrbitalSet; 2],
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<BlockTensor, MemoryError> {
         let orbitals = OrbitalPairs::new(self.eri.irreps(), &self.inverse, bra);
         let columns = self.ket.spaces().map(|space| space.inverse());
         let mut integrals = BlockTensor::zeros(&orbitals.spaces(), &columns, budget, "transformed integrals")?;
-        let mut workspace = Workspace::default();
-        for_each_matrix(&mut integrals, [&orbitals, &self.ket], |irrep, n_rows, matrix| {
-            self.transform_matrix(&orbitals, irrep, n_rows, matrix, &mut workspace);
+        fill_matrices(&mut integrals, [&orbitals, &self.ket], |matrices| {
+            let (mut cost, mut batches) = (0, Vec::new());
+            for matrix in matrices {
+                let n_columns = matrix.n_columns();
+                let of_matrix = self.batches(matrix);
+                cost += of_matrix
+                    .first()
+                    .map_or(0, |batch| n_columns * orbitals.cost(batch.functions));
+                batches.extend(of_matrix);
+            }
+            Workspaces::new([&orbitals], budget, threads).for_each(cost, batches, |workspace, mut batch| {
+                orbitals.transform(batch.halves, batch.functions, workspace, |block| {
+                    block.copy_to_columns(&mut batch.columns);
+                });
+            });
             Ok(())
         })?;
         Ok(integrals)
     }
 
-    /// Computes the matrix of the tensor in which the irreps of the pairs `pq` have the product
-    /// `irrep`.
-    fn transform_matrix(
-        &self,
-        orbitals: &OrbitalPairs,
-        irrep: Irrep,
-        n_rows: usize,
-        matrix: &mut [f64],
-        workspace: &mut Workspace,
-    ) {
+    /// Divides the computation of a matrix of the tensor into batches of columns.
+    fn batches<'b>(&'b self, matrix: ProductMatrix<'b>) -> Vec<HalfBatch<'b>> {
+        let n_columns = matrix.n_columns();
+        let ProductMatrix { product, n_rows, values } = matrix;
         let find = |product: Irrep| self.halves.iter().find(|half| half.product == product);
-        let n_columns = matrix.len() / n_rows;
-        let mut columns: Vec<usize> = (0..n_columns).collect();
-        let (half, is_conjugated) = if let Some(half) = find(irrep) {
+        let mut columns: Vec<&mut [f64]> = values.chunks_exact_mut(n_rows).collect();
+        let (half, is_conjugated) = if let Some(half) = find(product) {
             (half, half.is_conjugated)
         } else {
             // The integrals for the conjugates of r and s are stored in the order of these.
-            for [from, to, len] in self.ket.conjugate_pairs(irrep.inverse()) {
+            let mut stored: Vec<&mut [f64]> = (0..n_columns).map(|_| Default::default()).collect();
+            for [from, to, len] in self.ket.conjugate_pairs(product.inverse()) {
                 for column in 0..len {
-                    columns[from + column] = to + column;
+                    stored[from + column] = std::mem::take(&mut columns[to + column]);
                 }
             }
-            (find(irrep.inverse()).expect("the orbitals have irreps of functions"), true)
+            columns = stored;
+            (find(product.inverse()).expect("the orbitals have irreps of functions"), true)
         };
         let triangle = self.eri.triangles().nth(half.triangle).expect("each half has a triangle");
         let functions = PackedPairs {
@@ -322,25 +354,52 @@ impl<'a> BlockHalfTransformed<'a> {
             n_pairs: half.n_pairs,
             is_conjugated,
         };
-        let batches = self.values[half.range.clone()].chunks(half.n_pairs * BATCH_SIZE);
-        for (batch, columns) in batches.zip(columns.chunks(BATCH_SIZE)) {
-            orbitals.transform(batch, functions, workspace, |block| {
-                block.copy_to_columns(matrix, n_rows, columns);
-            });
-        }
+        let mut columns = columns.into_iter();
+        let halves = self.values[half.range.clone()].chunks(half.n_pairs * BATCH_SIZE);
+        halves
+            .map(|halves| HalfBatch {
+                functions,
+                halves,
+                columns: columns.by_ref().take(BATCH_SIZE).collect(),
+            })
+            .collect()
+    }
+}
+
+/// Half-transformed integrals `(ij|rs)` for some pairs `rs`, and where `(pq|rs)` belong.
+struct HalfBatch<'a> {
+    functions: PackedPairs<'a>,
+    /// The integrals with the pair `ij` running fastest.
+    halves: &'a [f64],
+    /// The column of the result for each pair `rs`.
+    columns: Vec<&'a mut [f64]>,
+}
+
+/// A matrix of a [`BlockTensor`] of integrals `(pq|rs)`.
+pub(crate) struct ProductMatrix<'a> {
+    /// The product of the irreps of `p` and `q`.
+    pub(crate) product: Irrep,
+    pub(crate) n_rows: usize,
+    /// The elements, column by column.
+    pub(crate) values: &'a mut [f64],
+}
+
+impl ProductMatrix<'_> {
+    pub(crate) fn n_columns(&self) -> usize {
+        self.values.len() / self.n_rows
     }
 }
 
 /// Fills the matrices of `integrals` with the pairs `pq` of `bra` as rows and the conjugates of the
 /// pairs `rs` of `ket` as columns.
 ///
-/// `compute` is called with the product of the irreps of `p` and `q`, the number of rows and the
-/// elements of a matrix. If the sets have the conjugates of all orbitals, the matrix for a product
-/// is also that for the inverse product, up to the order of the pairs, and is copied.
-pub(crate) fn for_each_matrix(
+/// `compute` is called once with the matrices to be computed, which are zero. If the sets have the
+/// conjugates of all orbitals, the matrix for a product of irreps is also that for the inverse
+/// product, up to the order of the pairs, and is copied.
+pub(crate) fn fill_matrices(
     integrals: &mut BlockTensor,
     [bra, ket]: [&OrbitalPairs; 2],
-    mut compute: impl FnMut(Irrep, usize, &mut [f64]) -> Result<(), MemoryError>,
+    compute: impl FnOnce(Vec<ProductMatrix<'_>>) -> Result<(), MemoryError>,
 ) -> Result<(), MemoryError> {
     // Of an irrep and its inverse, the first one is computed.
     let is_copied = |irrep: Irrep| irrep > irrep.inverse() && bra.is_self_conjugate && ket.is_self_conjugate;
@@ -350,11 +409,16 @@ pub(crate) fn for_each_matrix(
         end += matrix.nrows() * matrix.ncols();
         (irrep, matrix.nrows(), start..end)
     });
-    let (copied, computed): (Vec<_>, Vec<_>) = matrices.partition(|&(irrep, ..)| is_copied(irrep));
+    let matrices: Vec<(Irrep, usize, Range<usize>)> = matrices.collect();
     let values = integrals.as_mut_slice();
-    for &(irrep, n_rows, ref range) in &computed {
-        compute(irrep, n_rows, &mut values[range.clone()])?;
-    }
+    let mut rest = &mut *values;
+    let slices = matrices.iter().map(|&(product, n_rows, ref range)| {
+        let (values, others) = std::mem::take(&mut rest).split_at_mut(range.len());
+        rest = others;
+        ProductMatrix { product, n_rows, values }
+    });
+    compute(slices.filter(|matrix| !is_copied(matrix.product)).collect())?;
+    let (copied, computed): (Vec<_>, Vec<_>) = matrices.into_iter().partition(|&(irrep, ..)| is_copied(irrep));
     for (irrep, n_rows, range) in copied {
         let inverse = irrep.inverse();
         let source = computed.iter().find(|&&(other, ..)| other == inverse);
@@ -419,9 +483,47 @@ pub(crate) struct PackedPairs<'a> {
 /// Memory for the intermediate results of [`OrbitalPairs::transform`], reused by the batches.
 #[derive(Default)]
 pub(crate) struct Workspace {
+    /// Matrices over functions that are not stored one after the other.
+    gathered: Vec<f64>,
     unpacked: Vec<f64>,
     partial: Vec<f64>,
     transformed: Vec<f64>,
+}
+
+/// Threads that transform batches of matrices, with a [`Workspace`] for each.
+pub(crate) struct Workspaces<'a> {
+    threads: &'a Threads,
+    each: Vec<Workspace>,
+    /// For the workspaces of all threads but the first one.
+    _reservation: Option<MemoryReservation>,
+}
+
+impl<'a> Workspaces<'a> {
+    /// Prepares the transformation to any of the `orbitals`.
+    ///
+    /// The workspaces of other threads than the calling one take at most a quarter of what is left
+    /// of `budget`. If this is not enough for all `threads`, fewer are used. The one of the calling
+    /// thread is always needed, and not reserved.
+    pub(crate) fn new<const N: usize>(orbitals: [&OrbitalPairs; N], budget: &MemoryBudget, threads: &'a Threads) -> Self {
+        let size = orbitals.iter().map(|orbitals| orbitals.workspace_size()).max().unwrap_or(0);
+        let bytes = (size * size_of::<f64>()).max(1);
+        let available = budget.limit().saturating_sub(budget.used()) / 4;
+        let n_others = (threads.n_threads() - 1).min(available / bytes);
+        let reservation = budget.reserve(n_others * bytes, "workspaces of the transformation").ok();
+        let n_threads = if reservation.is_some() { 1 + n_others } else { 1 };
+        Self {
+            threads,
+            each: (0..n_threads).map(|_| Workspace::default()).collect(),
+            _reservation: reservation,
+        }
+    }
+
+    /// Calls `transform` for each of the `batches`, which take about `cost` multiplications
+    /// together.
+    pub(crate) fn for_each<T: Send>(&mut self, cost: usize, batches: Vec<T>, transform: impl Fn(&mut Workspace, T) + Sync) {
+        let n_threads = (cost / MIN_COST).clamp(1, self.each.len());
+        self.threads.map_with(&mut self.each[..n_threads], batches, transform);
+    }
 }
 
 /// Matrices over orbitals `x` and `y` with one irrep each, from [`OrbitalPairs::transform`].
@@ -503,6 +605,45 @@ impl OrbitalPairs {
             .collect()
     }
 
+    /// Returns an upper bound for the numbers in a [`Workspace`], if there are no more orbitals
+    /// than functions.
+    fn workspace_size(&self) -> usize {
+        let n_functions = self.sets[0].coefficients.iter().map(Matrix::nrows);
+        let (largest, total) = (n_functions.clone().max().unwrap_or(0), n_functions.sum::<usize>());
+        BATCH_SIZE * (3 * largest * largest + total * (total + 1) / 2)
+    }
+
+    /// Returns the number of multiplications in [`transform`](Self::transform) for one matrix.
+    pub(crate) fn cost(&self, functions: PackedPairs<'_>) -> usize {
+        let blocks = functions.blocks.iter();
+        let costs = blocks.flat_map(|block| {
+            self.factors(block, functions.is_conjugated)
+                .map(|(_, [left, right])| multiplications(left, right).into_iter().min().unwrap_or(0))
+        });
+        costs.sum()
+    }
+
+    /// Returns the coefficients with which the matrices over the functions `l` and `k` of a block
+    /// are multiplied from the left and from the right, and the set of the left ones.
+    ///
+    /// The orbitals of either set can belong to the irrep of `k`, and those of the other one to
+    /// that of `l`. If both irreps are the same, this is only one case. Cases without orbitals are
+    /// left out.
+    fn factors(&self, block: &PairBlock, is_conjugated: bool) -> impl Iterator<Item = (usize, [&Matrix; 2])> {
+        let [k, l] = self.irreps_of(block, is_conjugated);
+        (0..if k == l { 1 } else { 2 })
+            .map(move |set_of_l| {
+                let (left, right) = (&self.sets[set_of_l], &self.sets[1 - set_of_l]);
+                (set_of_l, [&left.coefficients[l], &right.coefficients[k]])
+            })
+            .filter(|(_, [left, right])| left.ncols() * right.ncols() > 0)
+    }
+
+    /// Returns the irreps of the functions `k` and `l` of a block, or of their conjugates.
+    fn irreps_of(&self, block: &PairBlock, is_conjugated: bool) -> [usize; 2] {
+        [block.p, block.q].map(|irrep| if is_conjugated { self.inverses[irrep] } else { irrep })
+    }
+
     /// Transforms both indices of symmetric matrices `A_b` over functions to orbitals, and calls
     /// `write` with the results for each pair of irreps that has orbitals.
     ///
@@ -516,26 +657,13 @@ impl OrbitalPairs {
         mut write: impl FnMut(TransformedBlock<'_>),
     ) {
         let n_matrices = packed.len() / functions.n_pairs;
-        for &PairBlock { p: k, q: l, start } in functions.blocks {
-            let [k, l] = [k, l].map(|irrep| {
-                if functions.is_conjugated {
-                    self.inverses[irrep]
-                } else {
-                    irrep
-                }
-            });
-            // The orbitals of either set can belong to the irrep of k, and those of the other one
-            // to that of l. If both irreps are the same, this is only one case.
+        for block in functions.blocks {
+            let [k, l] = self.irreps_of(block, functions.is_conjugated);
             let mut is_unpacked = false;
-            for set_of_l in 0..if k == l { 1 } else { 2 } {
-                let left = &self.sets[set_of_l].coefficients[l];
-                let right = &self.sets[1 - set_of_l].coefficients[k];
+            for (set_of_l, [left, right]) in self.factors(block, functions.is_conjugated) {
                 let (n_left, n_right) = (left.ncols(), right.ncols());
-                if n_left == 0 || n_right == 0 {
-                    continue;
-                }
                 if !is_unpacked {
-                    let packed = packed.chunks_exact(functions.n_pairs).map(|matrix| &matrix[start..]);
+                    let packed = packed.chunks_exact(functions.n_pairs).map(|matrix| &matrix[block.start..]);
                     unpack(packed, [left.nrows(), right.nrows()], k == l, &mut workspace.unpacked);
                     is_unpacked = true;
                 }
@@ -578,6 +706,14 @@ fn unpack<'a>(
     }
 }
 
+/// Returns the number of multiplications in `leftᵀ A right` if `A` is multiplied by `left` first,
+/// and if by `right` first.
+fn multiplications(left: &Matrix, right: &Matrix) -> [usize; 2] {
+    let [n_l, n_left] = [left.nrows(), left.ncols()];
+    let [n_k, n_right] = [right.nrows(), right.ncols()];
+    [n_left * n_k * (n_l + n_right), n_right * n_l * (n_k + n_left)]
+}
+
 impl Workspace {
     /// Computes `leftᵀ A_b right` for all matrices `A_b` in `unpacked`, and writes them to
     /// `transformed`, with the columns of `left` running fastest, then `b`, then those of `right`.
@@ -586,7 +722,8 @@ impl Workspace {
         let [n_k, n_right] = [right.nrows(), right.ncols()];
         let unpacked = self.unpacked.as_slice();
         self.transformed.resize(n_left * n_matrices * n_right, 0.0);
-        if n_left * n_k * (n_l + n_right) <= n_right * n_l * (n_k + n_left) {
+        let [left_first, right_first] = multiplications(left, right);
+        if left_first <= right_first {
             self.partial.resize(n_left * n_matrices * n_k, 0.0);
             MatrixMut::from_column_major_slice(&mut self.partial, n_left, n_matrices * n_k).copy_from_product(
                 left.transpose(),
@@ -611,26 +748,23 @@ impl Workspace {
 }
 
 impl TransformedBlock<'_> {
-    /// Copies the matrices to the `rows` of `columns`, one row for each matrix. There is a column
-    /// with `n_rows` elements for each pair `xy`.
-    pub(crate) fn copy_to_rows(&self, columns: &mut [f64], n_rows: usize, rows: Range<usize>) {
+    /// Copies the matrices to the `rows` of a matrix, one row for each of them. It has a column
+    /// with `n_rows` elements for each pair `xy`, and begins at the position `first` in `target`.
+    pub(crate) fn copy_to_rows(&self, target: SharedSums<'_>, first: usize, n_rows: usize, rows: Range<usize>) {
         let [n_x, n_y] = self.dims;
         for (x, y) in (0..n_y).flat_map(|y| (0..n_x).map(move |x| (x, y))) {
             let xy = self.start + x + n_x * y;
             let elements = &self.values[x * self.strides[0] + y * self.strides[1]..];
-            let elements = elements.chunks(self.matrix_stride);
-            for (target, elements) in columns[xy * n_rows..][rows.clone()].iter_mut().zip(elements) {
-                *target = elements[0];
+            for (row, value) in rows.clone().zip(elements.iter().step_by(self.matrix_stride)) {
+                target.set(first + xy * n_rows + row, *value);
             }
         }
     }
 
-    /// Copies every matrix to the rows of its pairs `xy` in one of the `columns` of `target`, which
-    /// have `n_rows` elements each.
-    fn copy_to_columns(&self, target: &mut [f64], n_rows: usize, columns: &[usize]) {
+    /// Copies every matrix to the rows of its pairs `xy` in one of the `columns`.
+    fn copy_to_columns(&self, columns: &mut [&mut [f64]]) {
         let [n_x, n_y] = self.dims;
-        for (b, &column) in columns.iter().enumerate() {
-            let column = &mut target[column * n_rows..][..n_rows];
+        for (b, column) in columns.iter_mut().enumerate() {
             let matrix = &self.values[b * self.matrix_stride..];
             let targets = column[self.start..][..n_x * n_y].chunks_exact_mut(n_x);
             for (y, target) in targets.enumerate() {

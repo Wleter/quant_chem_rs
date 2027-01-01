@@ -456,10 +456,15 @@ impl BlockLadder {
     /// If the memory for intermediate quantities doesn't fit in `budget` beside the result, the
     /// integrals are computed in more parts, which takes longer. Vectors transformed to all pairs
     /// of empty orbitals have to fit in any case.
-    pub(crate) fn new(eri: BlockSource<'_>, empty: &OrbitalSet, budget: &MemoryBudget) -> Result<Self, MemoryError> {
+    pub(crate) fn new(
+        eri: BlockSource<'_>,
+        empty: &OrbitalSet,
+        budget: &MemoryBudget,
+        threads: &Threads,
+    ) -> Result<Self, MemoryError> {
         let space = IndexSpace::from_irreps(&empty.irreps);
         let mut ladder = Self::zeros(&space, budget)?;
-        for_each_pair(eri, empty, &[empty], budget, |_, b, d, ac, matrix| {
+        for_each_pair(eri, empty, &[empty], budget, threads, |_, b, d, ac, matrix| {
             ladder.add(b, d, ac, matrix)
         })?;
         Ok(ladder)
@@ -471,10 +476,13 @@ impl BlockLadder {
         vectors: &TransformedVectors,
         space: &IndexSpace,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let mut ladder = Self::zeros(space, budget)?;
         let ket = (vectors, space);
-        for_each_factor_pair(ket, &[ket], budget, |_, b, d, ac, matrix| ladder.add(b, d, ac, matrix))?;
+        for_each_factor_pair(ket, &[ket], budget, threads, |_, b, d, ac, matrix| {
+            ladder.add(b, d, ac, matrix)
+        })?;
         Ok(ladder)
     }
 
@@ -761,13 +769,14 @@ pub(crate) fn for_each_pair(
     ket: &OrbitalSet,
     bras: &[&OrbitalSet],
     budget: &MemoryBudget,
+    threads: &Threads,
     mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
     match eri {
-        BlockSource::Blocks(eri) => for_each_block_pair(eri, ket, bras, budget, add),
+        BlockSource::Blocks(eri) => for_each_block_pair(eri, ket, bras, budget, threads, add),
         BlockSource::FactorBlocks(factors) => {
             let with_vectors = |set: &OrbitalSet| {
-                let vectors = conjugate_pair_vectors(factors, set, budget)?;
+                let vectors = conjugate_pair_vectors(factors, set, budget, threads)?;
                 Ok::<_, MemoryError>((vectors, IndexSpace::from_irreps(&set.irreps)))
             };
             let (ket_vectors, ket_space) = with_vectors(ket)?;
@@ -783,7 +792,7 @@ pub(crate) fn for_each_pair(
                     None => (&ket_vectors, &ket_space),
                 })
                 .collect();
-            for_each_factor_pair((&ket_vectors, &ket_space), &bras, budget, add)
+            for_each_factor_pair((&ket_vectors, &ket_space), &bras, budget, threads, add)
         }
         // All orbitals are real and have the same irrep.
         BlockSource::Plain(eri) => {
@@ -803,11 +812,12 @@ pub(crate) fn conjugate_pair_vectors(
     factors: &EriFactorBlocks<'_>,
     set: &OrbitalSet,
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<TransformedVectors, MemoryError> {
     if set.is_self_conjugate() {
-        TransformedVectors::new(factors, [set, set], budget)
+        TransformedVectors::new(factors, [set, set], budget, threads)
     } else {
-        TransformedVectors::new(factors, [set, &set.conjugated()], budget)
+        TransformedVectors::new(factors, [set, &set.conjugated()], budget, threads)
     }
 }
 
@@ -817,6 +827,7 @@ fn for_each_block_pair(
     ket: &OrbitalSet,
     bras: &[&OrbitalSet],
     budget: &MemoryBudget,
+    threads: &Threads,
     mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
     let n = ket.len();
@@ -869,7 +880,7 @@ fn for_each_block_pair(
         let len = (1..=max_len).rev().find(fits).unwrap_or(1);
         let s_set = part(start..start + len);
         // (pq|r̄s̄) = (pq|s̄r̄)
-        let half = BlockHalfTransformed::new(eri, [&s_set, &r_set], budget)?;
+        let half = BlockHalfTransformed::new(eri, [&s_set, &r_set], budget, threads)?;
 
         // The orbitals of each irrep of a set, which are some of `orbitals`.
         let by_irrep = |range: Range<usize>| -> Vec<&[Orbital]> {
@@ -885,7 +896,7 @@ fn for_each_block_pair(
             conjugate_irreps(&r_space, &space(&part(start..n)))
         };
         for (index, (&bra, both_orders)) in bras.iter().zip(&mut both_orders).enumerate() {
-            let integrals = half.transform(bra, budget)?;
+            let integrals = half.transform(bra, budget, threads)?;
             for block in integrals.sub_blocks() {
                 let [p_irrep, q_irrep, s_irrep, r_irrep] = four(&block.irreps);
                 // The first two indices are the rows, so the elements for each pair sr are
@@ -919,6 +930,7 @@ pub(crate) fn for_each_factor_pair(
     (ket, ket_space): (&TransformedVectors, &IndexSpace),
     bras: &[(&TransformedVectors, &IndexSpace)],
     budget: &MemoryBudget,
+    threads: &Threads,
     mut add: impl FnMut(usize, Orbital, Orbital, [usize; 2], &[f64]),
 ) -> Result<(), MemoryError> {
     let irreps = ket_space.blocks();
@@ -974,7 +986,7 @@ pub(crate) fn for_each_factor_pair(
                         let values = &mut values[..n_pq * s_part.len()];
                         let first = sr_pairs.position((s_irrep, 0), (r_irrep, r));
                         let columns = first + s_part.start..first + s_part.end;
-                        bra.write_columns(ket, product, columns, values);
+                        bra.write_columns(ket, product, columns, values, threads);
                         for (s, values) in s_part.zip(values.chunks_exact(*n_pq)) {
                             for &([p, q], start) in parts {
                                 let n_p = pq_pairs.dims[0][p];
@@ -1041,18 +1053,19 @@ mod tests {
         // Added to something that is not zero.
         let start = |indices: &[usize]| indices.iter().fold(0.3, |x, &index| (x + index as f64).sin());
         let [mut computed, mut expected] = [(); 2].map(|()| spaces.tensor_from_fn("ij|ab", start));
-        let ladder = BlockLadder::new(eri, empty, &budget).unwrap();
+        let ladder = BlockLadder::new(eri, empty, &budget, &threads).unwrap();
         ladder
             .add_to(&mut computed, &tau, &spaces.occupied, &budget, &threads)
             .unwrap();
         // Divided among threads, if there are enough orbitals.
         let several = Threads::new(NonZeroUsize::new(3).unwrap()).unwrap();
         let mut divided = spaces.tensor_from_fn("ij|ab", start);
-        ladder
+        BlockLadder::new(eri, empty, &budget, &several)
+            .unwrap()
             .add_to(&mut divided, &tau, &spaces.occupied, &budget, &several)
             .unwrap();
         assert_approx_eq!(abs iter => divided.as_slice(), computed.as_slice(), 1e-12, "{name}, 3 threads");
-        let integrals = eri.transform([empty; 4], &budget).unwrap();
+        let integrals = eri.transform([empty; 4], &budget, &threads).unwrap();
         add_block_contraction(
             expected.labelled_mut("ijab"),
             1.0,
@@ -1109,14 +1122,14 @@ mod tests {
         let unlimited = MemoryBudget::unlimited();
         let check = |name: &str, sources: &[BlockSource<'_>], empty: &OrbitalSet| {
             for &blocks in sources {
-                let expected = BlockLadder::new(blocks, empty, &unlimited).unwrap();
+                let expected = BlockLadder::new(blocks, empty, &unlimited, &Threads::serial()).unwrap();
                 let stored: usize = expected.integrals.iter().map(|integrals| integrals.values.len()).sum();
                 // From too little memory to that for the largest parts. With few orbitals the
                 // vectors take several times the memory of the integrals.
                 let [mut n_failed, mut n_computed] = [0; 2];
                 for numbers in (stored..12 * stored).step_by(stored / 10 + 1) {
                     let budget = MemoryBudget::new(8 * numbers);
-                    let Ok(ladder) = BlockLadder::new(blocks, empty, &budget) else {
+                    let Ok(ladder) = BlockLadder::new(blocks, empty, &budget, &Threads::serial()) else {
                         n_failed += 1;
                         continue;
                     };
@@ -1147,8 +1160,8 @@ mod tests {
         let factors = EriFactors::cholesky(&basis, 1e-12, &budget).unwrap();
         let coefficients = Matrix::from_fn(5, 4, |i, p| (0.8 + 1.3 * i as f64 + 2.9 * p as f64).sin());
         let empty = orbital_set(coefficients, vec![0.0; 4]);
-        let [exact, vectors] =
-            [BlockSource::from(&eri), (&factors).into()].map(|eri| BlockLadder::new(eri, &empty, &budget).unwrap());
+        let [exact, vectors] = [BlockSource::from(&eri), (&factors).into()]
+            .map(|eri| BlockLadder::new(eri, &empty, &budget, &Threads::serial()).unwrap());
         for (computed, expected) in vectors.integrals.iter().zip(&exact.integrals) {
             assert_approx_eq!(abs iter => computed.values, expected.values, 1e-10);
         }

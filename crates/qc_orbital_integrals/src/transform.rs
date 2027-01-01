@@ -443,8 +443,8 @@ mod tests {
         let budget = MemoryBudget::unlimited();
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
         let eri = EriBlocks::compute(&adapted, 0.0, &budget, &Threads::serial()).unwrap();
-        let half = BlockHalfTransformed::new(&eri, [r, s], &budget).unwrap();
-        let integrals = half.transform([p, q], &budget).unwrap();
+        let half = BlockHalfTransformed::new(&eri, [r, s], &budget, &Threads::serial()).unwrap();
+        let integrals = half.transform([p, q], &budget, &Threads::serial()).unwrap();
         assert_approx_eq!(abs iter => integrals.as_slice(), H2O_INTEGRALS, PYSCF_TOLERANCE);
     }
 

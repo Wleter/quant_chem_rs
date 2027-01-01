@@ -6,6 +6,8 @@ use std::ops::{
     Sub,
 };
 
+use faer::reborrow::ReborrowMut;
+
 use crate::{
     Matrix,
     MatrixMut,
@@ -42,6 +44,34 @@ pub(crate) fn multiply_into(
     b: MatrixRef<'_>,
 ) {
     faer::linalg::matmul::matmul(target, accum, a.to_faer(), b.to_faer(), factor, faer::Par::Seq);
+}
+
+/// Adds `factor · aᵀ · a` to the symmetric matrix `target` by faer's matrix multiplication on one
+/// thread. The elements on and below the diagonal are computed and copied to those above it. The
+/// shapes must match.
+pub(crate) fn add_gram_into(mut target: faer::MatMut<'_, f64>, factor: f64, a: MatrixRef<'_>) {
+    use faer::linalg::matmul::triangular::{
+        BlockStructure,
+        matmul,
+    };
+
+    matmul(
+        target.rb_mut(),
+        BlockStructure::TriangularLower,
+        faer::Accum::Add,
+        a.transpose().to_faer(),
+        BlockStructure::Rectangular,
+        a.to_faer(),
+        BlockStructure::Rectangular,
+        factor,
+        faer::Par::Seq,
+    );
+    let n = a.ncols();
+    for j in 0..n {
+        for i in j + 1..n {
+            target[(j, i)] = target[(i, j)];
+        }
+    }
 }
 
 /// An operand of a matrix product: anything that can be viewed as a [`MatrixRef`].
@@ -184,12 +214,12 @@ impl MatrixMut<'_> {
     /// # Panics
     ///
     /// Panics if this view is not `a.ncols() × a.ncols()`.
-    pub fn add_gram(mut self, factor: f64, a: MatrixRef<'_>) {
-        use faer::linalg::matmul::triangular::{
-            BlockStructure,
-            matmul,
-        };
+    pub fn add_gram(self, factor: f64, a: MatrixRef<'_>) {
+        self.assert_shape_of_gram(a);
+        add_gram_into(self.into_faer(), factor, a);
+    }
 
+    pub(crate) fn assert_shape_of_gram(&self, a: MatrixRef<'_>) {
         let n = a.ncols();
         assert_eq!(
             (self.nrows(), self.ncols()),
@@ -198,22 +228,6 @@ impl MatrixMut<'_> {
             self.nrows(),
             self.ncols()
         );
-        matmul(
-            self.reborrow().into_faer(),
-            BlockStructure::TriangularLower,
-            faer::Accum::Add,
-            a.transpose().to_faer(),
-            BlockStructure::Rectangular,
-            a.to_faer(),
-            BlockStructure::Rectangular,
-            factor,
-            faer::Par::Seq,
-        );
-        for j in 0..n {
-            for i in j + 1..n {
-                self[(j, i)] = self[(i, j)];
-            }
-        }
     }
 }
 

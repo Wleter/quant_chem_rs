@@ -9,6 +9,13 @@ use qc_integral::{
 use qc_matrix::{
     MatrixMut,
     MatrixRef,
+    Product,
+    add_gram,
+    add_products,
+};
+use qc_parallel::{
+    SharedSums,
+    Threads,
 };
 use qc_symmetry::Irrep;
 use qc_tensor::BlockTensor;
@@ -22,8 +29,9 @@ use crate::OrbitalSet;
 use crate::block_half_transform::{
     OrbitalPairs,
     PackedPairs,
-    Workspace,
-    for_each_matrix,
+    ProductMatrix,
+    Workspaces,
+    fill_matrices,
 };
 use crate::transform::{
     BATCH_SIZE,
@@ -93,8 +101,9 @@ use crate::transform::{
 ///     form: OrbitalForm::Real,
 /// };
 ///
-/// let vectors = TransformedVectors::new(&factors, [&orbitals, &orbitals], &budget)?;
-/// let integrals = vectors.integrals(&vectors, &budget)?;
+/// let threads = Threads::serial();
+/// let vectors = TransformedVectors::new(&factors, [&orbitals, &orbitals], &budget, &threads)?;
+/// let integrals = vectors.integrals(&vectors, &budget, &threads)?;
 /// // (pq|rs) with even products of p and q: xx, yx, xy, yy and zz.
 /// let (irrep, matrix) = integrals.matrices().next().unwrap();
 /// assert_eq!((irrep, matrix.nrows(), matrix.ncols()), (even, 5, 5));
@@ -124,13 +133,15 @@ struct TransformedBlock {
 }
 
 impl TransformedVectors {
-    /// Transforms the vectors `factors` to the pairs `pq` of the `orbitals`.
+    /// Transforms the vectors `factors` to the pairs `pq` of the `orbitals`, in batches that are
+    /// divided among `threads`. Their number doesn't change the result.
     ///
     /// # Errors
     ///
     /// Returns a [`MemoryError`] if the result doesn't fit in `budget`. For each irrep it has the
     /// number of vectors times that of pairs of orbitals, where an irrep and its inverse count once
-    /// if the sets have the conjugates of all their orbitals. The work is not split to fit.
+    /// if the sets have the conjugates of all their orbitals. The work is not split to fit, but
+    /// fewer threads work if the budget has no memory left for their intermediate results.
     ///
     /// # Panics
     ///
@@ -140,6 +151,7 @@ impl TransformedVectors {
         factors: &EriFactorBlocks<'_>,
         orbitals: [&OrbitalSet; 2],
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<Self, MemoryError> {
         let inverse = factors.adapted_basis().inverse_transform();
         let orbitals = OrbitalPairs::new(factors.irreps(), &inverse, orbitals);
@@ -159,16 +171,17 @@ impl TransformedVectors {
             }
         }
         let (mut values, reservation) = budget.filled_vec(len, 0.0, "transformed vectors")?;
-        let mut workspace = Workspace::default();
+        let mut workspaces = Workspaces::new([&orbitals], budget, threads);
         for block in &blocks {
             let source = VectorsOfProduct::new(factors, block.irrep);
             source.transform(
                 0..block.n_vectors,
                 &orbitals,
-                &mut workspace,
+                &mut workspaces,
                 &mut values[block.range.clone()],
             );
         }
+        drop(workspaces);
         Ok(Self {
             orbitals,
             blocks,
@@ -180,7 +193,8 @@ impl TransformedVectors {
     /// Returns the integrals `(pq|rs)` with the pairs `pq` of these vectors as rows and the pairs
     /// `rs` of `ket` as columns, `(pq|r̄s̄)` for [complex orbitals](#complex-orbitals).
     ///
-    /// If `ket` is `self`, this takes half the operations.
+    /// If `ket` is `self`, this takes half the operations. The `threads` share the products of
+    /// matrices, as in [`add_products`], so their number can change the rounding errors.
     ///
     /// # Errors
     ///
@@ -190,18 +204,22 @@ impl TransformedVectors {
     ///
     /// Panics if both are not from the same [`EriFactorBlocks`], as far as their numbers of vectors
     /// differ.
-    pub fn integrals(&self, ket: &Self, budget: &MemoryBudget) -> Result<BlockTensor, MemoryError> {
+    pub fn integrals(&self, ket: &Self, budget: &MemoryBudget, threads: &Threads) -> Result<BlockTensor, MemoryError> {
         let columns = ket.orbitals.spaces().map(|space| space.inverse());
         let mut integrals = BlockTensor::zeros(&self.orbitals.spaces(), &columns, budget, "transformed integrals")?;
-        for_each_matrix(&mut integrals, [&self.orbitals, &ket.orbitals], |product, n_rows, matrix| {
-            let n_columns = matrix.len() / n_rows;
-            if std::ptr::eq(self, ket) {
-                // If the vectors for the inverse product are not stored, its matrix is a copy.
-                let stored = self.of_product(product);
-                let vectors = MatrixRef::from_column_major_slice(stored.values, stored.n_vectors, n_rows);
-                MatrixMut::from_column_major_slice(matrix, n_rows, n_columns).add_gram(1.0, vectors);
-            } else {
-                self.write_columns(ket, product, 0..n_columns, matrix);
+        fill_matrices(&mut integrals, [&self.orbitals, &ket.orbitals], |matrices| {
+            for matrix in matrices {
+                let n_columns = matrix.n_columns();
+                let ProductMatrix { product, n_rows, values } = matrix;
+                if std::ptr::eq(self, ket) {
+                    // If the vectors for the inverse product are not stored, its matrix is a copy.
+                    let stored = self.of_product(product);
+                    let vectors = MatrixRef::from_column_major_slice(stored.values, stored.n_vectors, n_rows);
+                    let matrix = MatrixMut::from_column_major_slice(values, n_rows, n_columns);
+                    add_gram(matrix, 1.0, vectors, threads);
+                } else {
+                    self.write_columns(ket, product, 0..n_columns, values, threads);
+                }
             }
             Ok(())
         })?;
@@ -210,19 +228,21 @@ impl TransformedVectors {
 
     /// Writes some columns of a matrix of [`integrals`](Self::integrals) to `target`, column by
     /// column: the integrals `(pq|rs)` for all pairs `pq` whose irreps have the given `product`,
-    /// and for the pairs `rs` with the positions `columns` in this matrix.
+    /// and for the pairs `rs` with the positions `columns` in this matrix. The `threads` share the
+    /// work as in `integrals`.
     ///
     /// # Panics
     ///
     /// Panics if there are fewer pairs `rs`, if `target` doesn't have the length of the result, or
     /// for the same vectors as [`integrals`](Self::integrals).
-    pub fn write_columns(&self, ket: &Self, product: Irrep, columns: Range<usize>, target: &mut [f64]) {
+    pub fn write_columns(&self, ket: &Self, product: Irrep, columns: Range<usize>, target: &mut [f64], threads: &Threads) {
         let n_columns = ket.orbitals.n_pairs(product);
         assert!(
             columns.start <= columns.end && columns.end <= n_columns,
             "the pairs {columns:?} are not among the {n_columns} pairs of orbitals"
         );
         let n_rows = self.orbitals.n_pairs(product);
+        target.fill(0.0);
         let mut target = MatrixMut::from_column_major_slice(target, n_rows, columns.len());
         if n_rows * columns.len() == 0 {
             return;
@@ -235,10 +255,13 @@ impl TransformedVectors {
             }
             let ket = ket.vectors(ket_stored + part.start - ket_pair, part.len());
             for &[bra_stored, bra_pair, bra_len] in bra.pairs.iter().filter(|[.., len]| *len > 0) {
-                target
-                    .reborrow()
-                    .into_submatrix(bra_pair, part.start - columns.start, bra_len, part.len())
-                    .copy_from_product(bra.vectors(bra_stored, bra_len).transpose(), ket);
+                let target = target.reborrow();
+                let product = Product {
+                    target: target.into_submatrix(bra_pair, part.start - columns.start, bra_len, part.len()),
+                    a: bra.vectors(bra_stored, bra_len).transpose(),
+                    b: ket,
+                };
+                add_products(1.0, [product], threads);
             }
         }
     }
@@ -313,7 +336,13 @@ impl<'a> VectorsOfProduct<'a> {
 
     /// Writes `B_xy,P` for the given `vectors` `P` and the pairs `xy` of `orbitals` to
     /// `transformed`, with `P` running fastest.
-    fn transform(&self, vectors: Range<usize>, orbitals: &OrbitalPairs, workspace: &mut Workspace, transformed: &mut [f64]) {
+    fn transform(
+        &self,
+        vectors: Range<usize>,
+        orbitals: &OrbitalPairs,
+        workspaces: &mut Workspaces<'_>,
+        transformed: &mut [f64],
+    ) {
         if transformed.is_empty() {
             return;
         }
@@ -324,13 +353,16 @@ impl<'a> VectorsOfProduct<'a> {
             is_conjugated: self.is_conjugated,
         };
         let packed = &self.block.as_slice()[n_pairs * vectors.start..n_pairs * vectors.end];
-        for (batch, packed) in packed.chunks(n_pairs * BATCH_SIZE).enumerate() {
+        let transformed = SharedSums::new(transformed);
+        let batches: Vec<(usize, &[f64])> = packed.chunks(n_pairs * BATCH_SIZE).enumerate().collect();
+        let cost = vectors.len() * orbitals.cost(functions);
+        workspaces.for_each(cost, batches, |workspace, (batch, packed)| {
             let start = batch * BATCH_SIZE;
             let rows = start..start + packed.len() / n_pairs;
             orbitals.transform(packed, functions, workspace, |block| {
-                block.copy_to_rows(transformed, vectors.len(), rows.clone());
+                block.copy_to_rows(transformed, 0, vectors.len(), rows.clone());
             });
-        }
+        });
     }
 }
 
@@ -343,6 +375,7 @@ pub(crate) fn transform_factors(
     factors: &EriFactorBlocks<'_>,
     [p, q, r, s]: [&OrbitalSet; 4],
     budget: &MemoryBudget,
+    threads: &Threads,
 ) -> Result<BlockTensor, MemoryError> {
     let inverse = factors.adapted_basis().inverse_transform();
     let bra = OrbitalPairs::new(factors.irreps(), &inverse, [p, q]);
@@ -351,26 +384,30 @@ pub(crate) fn transform_factors(
     let ket_pairs = ket.as_ref().unwrap_or(&bra);
     let columns = ket_pairs.spaces().map(|space| space.inverse());
     let mut integrals = BlockTensor::zeros(&bra.spaces(), &columns, budget, "transformed integrals")?;
-    let mut workspace = Workspace::default();
-    for_each_matrix(&mut integrals, [&bra, ket_pairs], |product, n_pq, matrix| {
-        let source = VectorsOfProduct::new(factors, product);
-        let (n_rs, n_vectors) = (matrix.len() / n_pq, source.block.vectors.ncols());
-        let mut matrix = MatrixMut::from_column_major_slice(matrix, n_pq, n_rs);
-        let per_vector = if same_pairs { n_pq } else { n_pq + n_rs };
-        let part = part_size(budget, per_vector, n_vectors);
-        let (mut transformed, _reservation) = budget.filled_vec(per_vector * part, 0.0, "transformed vectors")?;
-        for start in (0..n_vectors).step_by(part) {
-            let vectors = start..(start + part).min(n_vectors);
-            let n_part = vectors.len();
-            let (left, right) = transformed[..per_vector * n_part].split_at_mut(n_pq * n_part);
-            source.transform(vectors.clone(), &bra, &mut workspace, left);
-            let left = MatrixRef::from_column_major_slice(left, n_part, n_pq);
-            if let Some(ket) = &ket {
-                source.transform(vectors, ket, &mut workspace, right);
-                let right = MatrixRef::from_column_major_slice(right, n_part, n_rs);
-                matrix.reborrow().add_product(1.0, left.transpose(), right);
-            } else {
-                matrix.reborrow().add_gram(1.0, left);
+    let mut workspaces = Workspaces::new([&bra, ket_pairs], budget, threads);
+    fill_matrices(&mut integrals, [&bra, ket_pairs], |matrices| {
+        for matrix in matrices {
+            let source = VectorsOfProduct::new(factors, matrix.product);
+            let (n_pq, n_rs, n_vectors) = (matrix.n_rows, matrix.n_columns(), source.block.vectors.ncols());
+            let mut matrix = MatrixMut::from_column_major_slice(matrix.values, n_pq, n_rs);
+            let per_vector = if same_pairs { n_pq } else { n_pq + n_rs };
+            let part = part_size(budget, per_vector, n_vectors);
+            let (mut transformed, _reservation) = budget.filled_vec(per_vector * part, 0.0, "transformed vectors")?;
+            for start in (0..n_vectors).step_by(part) {
+                let vectors = start..(start + part).min(n_vectors);
+                let n_part = vectors.len();
+                let (left, right) = transformed[..per_vector * n_part].split_at_mut(n_pq * n_part);
+                source.transform(vectors.clone(), &bra, &mut workspaces, left);
+                let left = MatrixRef::from_column_major_slice(left, n_part, n_pq);
+                let target = matrix.reborrow();
+                if let Some(ket) = &ket {
+                    source.transform(vectors, ket, &mut workspaces, right);
+                    let right = MatrixRef::from_column_major_slice(right, n_part, n_rs);
+                    let (a, b) = (left.transpose(), right);
+                    add_products(1.0, [Product { target, a, b }], threads);
+                } else {
+                    add_gram(target, 1.0, left, threads);
+                }
             }
         }
         Ok(())

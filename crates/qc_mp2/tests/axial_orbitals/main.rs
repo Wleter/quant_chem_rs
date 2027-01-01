@@ -135,10 +135,10 @@ fn solve(
     let with_budget = |budget: &MemoryBudget| -> Result<Vec<[[f64; 3]; 3]>, Mp2Error> {
         let mut energies = vec![[[0.0; 3]; 3]; if restricted.is_some() { 3 } else { 2 }];
         for (k, core) in cores.iter().enumerate() {
-            energies[0][k] = parts(uhf_mp2(&unrestricted, core, eri, budget)?);
-            energies[1][k] = parts(rohf_mp2(&restricted_open, core, eri, budget)?);
+            energies[0][k] = parts(uhf_mp2(&unrestricted, core, eri, budget, &Threads::serial())?);
+            energies[1][k] = parts(rohf_mp2(&restricted_open, core, eri, budget, &Threads::serial())?);
             if let Some(restricted) = &restricted {
-                energies[2][k] = parts(rhf_mp2(restricted, core, eri, budget)?);
+                energies[2][k] = parts(rhf_mp2(restricted, core, eri, budget, &Threads::serial())?);
             }
         }
         Ok(energies)
@@ -279,7 +279,7 @@ fn test_integrals_over_basis_functions_panic() {
         let budget = MemoryBudget::unlimited();
         let solution = uhf(system, jk, &UhfSettings::new(TIGHT)).unwrap();
         let eri = EriTensor::compute(basis, 0.0, &budget).unwrap();
-        let _ = uhf_mp2(&solution, &FrozenCore::none(), &eri, &budget);
+        let _ = uhf_mp2(&solution, &FrozenCore::none(), &eri, &budget, &Threads::serial());
     });
 }
 
@@ -290,6 +290,6 @@ fn test_integrals_over_real_functions_panic() {
         let budget = MemoryBudget::unlimited();
         let solution = uhf(system, jk, &UhfSettings::new(TIGHT)).unwrap();
         let eri = EriBlocks::compute(eri.adapted_basis(), 0.0, &budget, &Threads::serial()).unwrap();
-        let _ = uhf_mp2(&solution, &FrozenCore::none(), &eri, &budget);
+        let _ = uhf_mp2(&solution, &FrozenCore::none(), &eri, &budget, &Threads::serial());
     });
 }

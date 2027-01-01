@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_1_SQRT_2;
+use std::num::NonZeroUsize;
 
 use qc_basis::test_utils::{
     CC_PVDZ_HCNO,
@@ -101,8 +102,40 @@ fn with_orbitals<T>(
 
 fn compute(blocks: &EriBlocks<'_>, [p, q, r, s]: [&OrbitalSet; 4]) -> BlockTensor {
     let budget = MemoryBudget::unlimited();
-    let half = BlockHalfTransformed::new(blocks, [r, s], &budget).unwrap();
-    half.transform([p, q], &budget).unwrap()
+    let half = BlockHalfTransformed::new(blocks, [r, s], &budget, &Threads::serial()).unwrap();
+    half.transform([p, q], &budget, &Threads::serial()).unwrap()
+}
+
+fn threads(n: usize) -> Threads {
+    Threads::new(NonZeroUsize::new(n).unwrap()).unwrap()
+}
+
+/// Compares the results of several threads with those of a single one.
+fn check_threads(blocks: &EriBlocks<'_>, factors: &EriFactorBlocks<'_>, sets: [&OrbitalSet; 4], case: &str) {
+    let budget = MemoryBudget::unlimited();
+    let from_both = |threads: &Threads| {
+        let pairs = [[sets[0], sets[1]], [sets[2], sets[3]]];
+        let [bra, ket] = pairs.map(|pair| TransformedVectors::new(factors, pair, &budget, threads).unwrap());
+        // The second one uses the symmetry of the result.
+        [&ket, &bra].map(|ket| bra.integrals(ket, &budget, threads).unwrap())
+    };
+    let at_once = |threads: &Threads| BlockSource::from(factors).transform(sets, &budget, threads).unwrap();
+    let serial = Threads::serial();
+    let exact = compute(blocks, sets);
+    let (expected_at_once, [expected, expected_symmetric]) = (at_once(&serial), from_both(&serial));
+    for n in [2, 5] {
+        let threads = threads(n);
+        let computed = BlockSource::from(blocks).transform(sets, &budget, &threads).unwrap();
+        assert!(computed.as_slice() == exact.as_slice(), "{case}, {n} threads");
+        let (at_once, [computed, symmetric]) = (at_once(&threads), from_both(&threads));
+        for (computed, expected) in [
+            (at_once, &expected_at_once),
+            (computed, &expected),
+            (symmetric, &expected_symmetric),
+        ] {
+            assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-12, "{case}, vectors, {n} threads");
+        }
+    }
 }
 
 /// Returns the pairs of orbitals whose irreps have the given product, in the order that
@@ -145,14 +178,17 @@ fn check(integrals: &Integrals<'_>, sets: [&OrbitalSet; 4], case: &str) {
     assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-12, "{case}");
 
     let budget = MemoryBudget::unlimited();
-    let at_once = BlockSource::from(integrals.factors).transform(sets, &budget).unwrap();
+    let at_once = BlockSource::from(integrals.factors)
+        .transform(sets, &budget, &Threads::serial())
+        .unwrap();
     let [bra, ket] = [[sets[0], sets[1]], [sets[2], sets[3]]]
-        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
-    let from_both = bra.integrals(&ket, &budget).unwrap();
+        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget, &Threads::serial()).unwrap());
+    let from_both = bra.integrals(&ket, &budget, &Threads::serial()).unwrap();
     for (name, computed) in [("vectors", at_once), ("transformed vectors", from_both)] {
         let computed = all_elements(&computed, sets);
         assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-11, "{case}, {name}");
     }
+    check_threads(integrals.blocks, integrals.factors, sets, case);
 }
 
 fn check_molecule(atoms: Atoms<'_>, kind: ShellKind, has_symmetry: bool, n_irreps: usize) {
@@ -255,19 +291,52 @@ fn test_memory() {
         let is_for = |error: &MemoryError, expected: &str| matches!(error, MemoryError::ExceedsBudget { purpose, .. } if purpose == expected);
 
         let budget = MemoryBudget::new(half_size + size);
-        let half = BlockHalfTransformed::new(integrals.blocks, [&o, &v], &budget).unwrap();
+        let half = BlockHalfTransformed::new(integrals.blocks, [&o, &v], &budget, &Threads::serial()).unwrap();
         assert_eq!(budget.used(), half_size);
-        let tensor = half.transform([&o, &v], &budget).unwrap();
+        let tensor = half.transform([&o, &v], &budget, &Threads::serial()).unwrap();
         assert_eq!(budget.used(), half_size + size);
-        let error = half.transform([&o, &v], &budget).unwrap_err();
+        let error = half.transform([&o, &v], &budget, &Threads::serial()).unwrap_err();
         assert!(is_for(&error, "transformed integrals"), "{error:?}");
         drop((half, tensor));
         assert_eq!(budget.used(), 0);
 
         let budget = MemoryBudget::new(half_size - 1);
-        let error = BlockHalfTransformed::new(integrals.blocks, [&o, &v], &budget).unwrap_err();
+        let error = BlockHalfTransformed::new(integrals.blocks, [&o, &v], &budget, &Threads::serial()).unwrap_err();
         assert!(is_for(&error, "half-transformed integrals"), "{error:?}");
         assert_eq!(budget.used(), 0);
+    });
+}
+
+#[test]
+fn test_memory_of_threads() {
+    with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
+        let inverse = integrals.blocks.adapted_basis().inverse_transform();
+        let pairs = OrbitalPairs::new(integrals.blocks.irreps(), &inverse, [&o, &v]);
+        // Batches of 16 matrices: three intermediate results for the 18 even functions, and the
+        // pairs of all 24.
+        let workspace = 8 * 16 * (3 * 18 * 18 + 24 * 25 / 2);
+        let threads = threads(3);
+        for (limit, n_threads) in [(0, 1), (4 * workspace - 1, 1), (4 * workspace, 2), (100 * workspace, 3)] {
+            let budget = MemoryBudget::new(limit);
+            let workspaces = Workspaces::new([&pairs], &budget, &threads);
+            assert_eq!(workspaces.each.len(), n_threads, "{limit} bytes");
+            assert_eq!(budget.used(), (n_threads - 1) * workspace, "{limit} bytes");
+            drop(workspaces);
+            assert_eq!(budget.used(), 0);
+        }
+
+        // Several threads don't need more memory than a single one.
+        let sets = [&o, &v, &o, &v];
+        let expected = compute(integrals.blocks, sets);
+        let least = 8 * (expected.as_slice().len() + BlockHalfTransformed::size(integrals.blocks, [&o, &v]));
+        for limit in [least, 2 * least] {
+            let budget = MemoryBudget::new(limit);
+            let computed = BlockSource::from(integrals.blocks)
+                .transform(sets, &budget, &threads)
+                .unwrap();
+            assert_eq!(computed.as_slice(), expected.as_slice(), "{limit} bytes");
+            assert_eq!(budget.used(), 8 * expected.as_slice().len());
+        }
     });
 }
 
@@ -275,15 +344,16 @@ fn test_memory() {
 fn test_columns_from_vectors() {
     with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, v]| {
         let budget = MemoryBudget::unlimited();
-        let [ov, vv] = [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
+        let [ov, vv] = [[&o, &v], [&v, &v]]
+            .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget, &Threads::serial()).unwrap());
         // From the same vectors, half of the integrals are copies.
         for (bra, ket) in [(&vv, &ov), (&ov, &ov)] {
-            for (irrep, matrix) in bra.integrals(ket, &budget).unwrap().matrices() {
+            for (irrep, matrix) in bra.integrals(ket, &budget, &Threads::serial()).unwrap().matrices() {
                 let (n_rows, n_columns) = (matrix.nrows(), matrix.ncols());
                 for columns in [0..n_columns, 0..1, n_columns / 3..n_columns, 2..2] {
                     // Overwritten, whatever it is.
                     let mut computed = vec![f64::NAN; n_rows * columns.len()];
-                    bra.write_columns(ket, irrep, columns.clone(), &mut computed);
+                    bra.write_columns(ket, irrep, columns.clone(), &mut computed, &Threads::serial());
                     let expected = Matrix::from_fn(n_rows, columns.len(), |i, j| matrix[(i, columns.start + j)]);
                     assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-13, "{irrep:?}, {columns:?}");
                 }
@@ -297,8 +367,9 @@ fn test_columns_from_vectors() {
 fn test_too_many_columns_panic() {
     with_orbitals(H2O, ShellKind::Spherical, true, |integrals, [o, v]| {
         // 4 · 14 + 1 · 5 pairs are even.
-        let vectors = TransformedVectors::new(integrals.factors, [&o, &v], &MemoryBudget::unlimited()).unwrap();
-        vectors.write_columns(&vectors, Irrep::IDENTITY, 60..62, &mut vec![0.0; 2 * 61]);
+        let vectors =
+            TransformedVectors::new(integrals.factors, [&o, &v], &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
+        vectors.write_columns(&vectors, Irrep::IDENTITY, 60..62, &mut vec![0.0; 2 * 61], &Threads::serial());
     });
 }
 
@@ -312,7 +383,9 @@ fn test_vectors_in_parts() {
             ("copies", [&o, &v, &copies[0], &copies[1]]),
             ("different pairs", [&v, &v, &o, &v]),
         ] {
-            let expected = source.transform(sets, &MemoryBudget::unlimited()).unwrap();
+            let expected = source
+                .transform(sets, &MemoryBudget::unlimited(), &Threads::serial())
+                .unwrap();
             let size = 8 * expected.as_slice().len();
             // The pairs with the even product of irreps are the most.
             let n_pairs = |matrix: MatrixRef<'_>| {
@@ -325,13 +398,16 @@ fn test_vectors_in_parts() {
             let per_vector = 8 * expected.matrices().map(|(_, matrix)| n_pairs(matrix)).max().unwrap();
             for n_vectors in [1, 7, 16, 40] {
                 let budget = MemoryBudget::new(size + n_vectors * per_vector);
-                let computed = source.transform(sets, &budget).unwrap();
+                let computed = source.transform(sets, &budget, &Threads::serial()).unwrap();
                 assert_eq!(budget.used(), size);
                 assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-13, "{name}, {n_vectors}");
             }
             for limit in [size - 1, size + per_vector - 1] {
                 let budget = MemoryBudget::new(limit);
-                assert!(source.transform(sets, &budget).is_err(), "{name}, {limit}");
+                assert!(
+                    source.transform(sets, &budget, &Threads::serial()).is_err(),
+                    "{name}, {limit}"
+                );
                 assert_eq!(budget.used(), 0);
             }
         }
@@ -348,16 +424,16 @@ fn test_memory_of_vectors() {
         let size = 8 * ((4 * 14 + 5) * (4 * 14 + 5) + (4 * 5 + 14) * (4 * 5 + 14));
 
         let budget = MemoryBudget::new(half_size + size);
-        let vectors = TransformedVectors::new(integrals.factors, [&o, &v], &budget).unwrap();
+        let vectors = TransformedVectors::new(integrals.factors, [&o, &v], &budget, &Threads::serial()).unwrap();
         assert_eq!(budget.used(), half_size);
-        let tensor = vectors.integrals(&vectors, &budget).unwrap();
+        let tensor = vectors.integrals(&vectors, &budget, &Threads::serial()).unwrap();
         assert_eq!(budget.used(), half_size + size);
-        assert!(vectors.integrals(&vectors, &budget).is_err());
+        assert!(vectors.integrals(&vectors, &budget, &Threads::serial()).is_err());
         drop((vectors, tensor));
         assert_eq!(budget.used(), 0);
 
         let budget = MemoryBudget::new(half_size - 1);
-        assert!(TransformedVectors::new(integrals.factors, [&o, &v], &budget).is_err());
+        assert!(TransformedVectors::new(integrals.factors, [&o, &v], &budget, &Threads::serial()).is_err());
         assert_eq!(budget.used(), 0);
     });
 }
@@ -373,12 +449,15 @@ fn test_irrep_without_vectors() {
         let auxiliary = SymmetryAdaptedBasis::new(adapted.symmetry(), &auxiliary);
         let factors = EriFactorBlocks::density_fitting(adapted, &auxiliary, &budget, &Threads::serial()).unwrap();
         assert_eq!(factors.blocks().nth(1).unwrap().vectors.ncols(), 0);
-        let [ov, vv] = [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(&factors, pair, &budget).unwrap());
+        let [ov, vv] =
+            [[&o, &v], [&v, &v]].map(|pair| TransformedVectors::new(&factors, pair, &budget, &Threads::serial()).unwrap());
         for (sets, from_both) in [
-            ([&o, &v, &o, &v], ov.integrals(&ov, &budget)),
-            ([&v, &v, &o, &v], vv.integrals(&ov, &budget)),
+            ([&o, &v, &o, &v], ov.integrals(&ov, &budget, &Threads::serial())),
+            ([&v, &v, &o, &v], vv.integrals(&ov, &budget, &Threads::serial())),
         ] {
-            let at_once = BlockSource::from(&factors).transform(sets, &budget).unwrap();
+            let at_once = BlockSource::from(&factors)
+                .transform(sets, &budget, &Threads::serial())
+                .unwrap();
             for tensor in [at_once, from_both.unwrap()] {
                 let matrices: Vec<Matrix> = tensor.matrices().map(|(_, matrix)| matrix.to_owned()).collect();
                 assert!(matrices[0].max_abs() > 0.1);
@@ -387,9 +466,16 @@ fn test_irrep_without_vectors() {
         }
         // The columns replace what was in the target before.
         let odd = factors.blocks().nth(1).unwrap().irrep;
-        let n_rows = vv.integrals(&ov, &budget).unwrap().matrices().nth(1).unwrap().1.nrows();
+        let n_rows = vv
+            .integrals(&ov, &budget, &Threads::serial())
+            .unwrap()
+            .matrices()
+            .nth(1)
+            .unwrap()
+            .1
+            .nrows();
         let mut columns = vec![1.0; 2 * n_rows];
-        vv.write_columns(&ov, odd, 0..2, &mut columns);
+        vv.write_columns(&ov, odd, 0..2, &mut columns, &Threads::serial());
         assert!(n_rows > 0 && columns.iter().all(|&x| x == 0.0));
     });
 }
@@ -556,17 +642,24 @@ fn check_axial(integrals: &AxialIntegrals<'_>, real: [&OrbitalSet; 4], sets: [&A
     let spaces = sets.map(|set| IndexSpace::from_irreps(&set.irreps));
     let [p, q, r, s] = &spaces;
     let [bra, ket] = [[sets[0], sets[1]], [sets[2], sets[3]]]
-        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget).unwrap());
-    let at_once = BlockSource::from(integrals.factors).transform(sets, &budget).unwrap();
+        .map(|pair| TransformedVectors::new(integrals.factors, pair, &budget, &Threads::serial()).unwrap());
+    let at_once = BlockSource::from(integrals.factors)
+        .transform(sets, &budget, &Threads::serial())
+        .unwrap();
     for (name, tensor, tolerance) in [
         ("exact", compute(integrals.blocks, sets), 2e-12),
         ("vectors", at_once, 1e-11),
-        ("transformed vectors", bra.integrals(&ket, &budget).unwrap(), 1e-11),
+        (
+            "transformed vectors",
+            bra.integrals(&ket, &budget, &Threads::serial()).unwrap(),
+            1e-11,
+        ),
     ] {
         assert!(tensor.spaces().eq([p, q, &r.inverse(), &s.inverse()]), "{case}, {name}");
         let computed = all_elements(&tensor, sets);
         assert_approx_eq!(abs iter => &computed, &expected, tolerance, "{case}, {name}");
     }
+    check_threads(integrals.blocks, integrals.factors, sets, case);
 }
 
 #[test]
@@ -627,7 +720,10 @@ fn test_axial_orbitals_vs_real_ones() {
         let [o_arranged, v_arranged] = [o_real, v_real].map(|set| source.arranged(set));
         let sets = [&o_arranged, &v_arranged, &o_arranged, &v_arranged];
         let expected = compute(&eri, [&o.set, &v.set, &o.set, &v.set]);
-        assert_eq!(source.transform(sets, &budget).unwrap().as_slice(), expected.as_slice());
+        assert_eq!(
+            source.transform(sets, &budget, &Threads::serial()).unwrap().as_slice(),
+            expected.as_slice()
+        );
         let arranged = BlockSource::from(&factors).arranged(v_real);
         assert_eq!(
             (&arranged.irreps, &arranged.coefficients),
@@ -656,7 +752,8 @@ fn test_columns_from_axial_vectors() {
         let budget = MemoryBudget::unlimited();
         // The vectors for M and −M are stored once for all orbitals and twice for some of them.
         let part = all.select(&(all.len() / 4..all.len() / 2).collect::<Vec<_>>());
-        let [both, some] = [[all, all], [&part, all]].map(|pair| TransformedVectors::new(factors, pair, &budget).unwrap());
+        let [both, some] = [[all, all], [&part, all]]
+            .map(|pair| TransformedVectors::new(factors, pair, &budget, &Threads::serial()).unwrap());
         assert!(both.is_self_conjugate() && !some.is_self_conjugate());
         for (name, bra, ket) in [
             ("all", &both, &both),
@@ -664,11 +761,11 @@ fn test_columns_from_axial_vectors() {
             ("part in bra", &some, &both),
             ("part", &some, &some),
         ] {
-            for (irrep, matrix) in bra.integrals(ket, &budget).unwrap().matrices() {
+            for (irrep, matrix) in bra.integrals(ket, &budget, &Threads::serial()).unwrap().matrices() {
                 let (n_rows, n_columns) = (matrix.nrows(), matrix.ncols());
                 for columns in [0..n_columns, 0..1, n_columns / 3..n_columns, 2..2] {
                     let mut computed = vec![f64::NAN; n_rows * columns.len()];
-                    bra.write_columns(ket, irrep, columns.clone(), &mut computed);
+                    bra.write_columns(ket, irrep, columns.clone(), &mut computed, &Threads::serial());
                     let expected = Matrix::from_fn(n_rows, columns.len(), |i, j| matrix[(i, columns.start + j)]);
                     let case = format!("{name}, {irrep:?}, {columns:?}");
                     assert_approx_eq!(abs iter => &computed, expected.as_slice(), 1e-13, "{case}");
@@ -687,17 +784,22 @@ fn test_axial_vectors_in_parts() {
             ("equal pairs", [&part, all, &part, all]),
             ("other pairs", [all, all, &part, all]),
         ] {
-            let expected = source.transform(sets, &MemoryBudget::unlimited()).unwrap();
+            let expected = source
+                .transform(sets, &MemoryBudget::unlimited(), &Threads::serial())
+                .unwrap();
             let size = 8 * expected.as_slice().len();
             let n_pairs = expected.matrices().map(|(_, matrix)| matrix.nrows() + matrix.ncols());
             let n_pairs = n_pairs.max().unwrap();
             for n_vectors in [1, 7, 40] {
                 let budget = MemoryBudget::new(size + 8 * n_vectors * n_pairs);
-                let computed = source.transform(sets, &budget).unwrap();
+                let computed = source.transform(sets, &budget, &Threads::serial()).unwrap();
                 assert_eq!(budget.used(), size);
                 assert_approx_eq!(abs iter => computed.as_slice(), expected.as_slice(), 1e-13, "{name}, {n_vectors}");
             }
-            assert!(source.transform(sets, &MemoryBudget::new(size)).is_err(), "{name}");
+            assert!(
+                source.transform(sets, &MemoryBudget::new(size), &Threads::serial()).is_err(),
+                "{name}"
+            );
         }
     });
 }
@@ -720,7 +822,7 @@ fn test_memory_of_axial_vectors() {
             ([&pair, &one], n_vectors(0) + n_vectors(2)),
         ] {
             let budget = MemoryBudget::new(8 * size);
-            let _vectors = TransformedVectors::new(factors, orbitals, &budget).unwrap();
+            let _vectors = TransformedVectors::new(factors, orbitals, &budget, &Threads::serial()).unwrap();
             assert_eq!(budget.used(), 8 * size);
         }
     });
@@ -758,7 +860,7 @@ fn test_memory_of_axial_integrals() {
     ] {
         assert_eq!(BlockHalfTransformed::size(&eri, ket), size);
         let budget = MemoryBudget::new(8 * size);
-        let _half = BlockHalfTransformed::new(&eri, ket, &budget).unwrap();
+        let _half = BlockHalfTransformed::new(&eri, ket, &budget, &Threads::serial()).unwrap();
         assert_eq!(budget.used(), 8 * size);
     }
 }
@@ -770,6 +872,6 @@ fn test_irreps_of_other_functions_panic() {
     with_orbitals(N2, ShellKind::Spherical, true, |integrals, [o, _]| {
         let budget = MemoryBudget::unlimited();
         let eri = EriBlocks::compute_axial(integrals.blocks.adapted_basis(), 0.0, &budget, &Threads::serial()).unwrap();
-        BlockHalfTransformed::new(&eri, [&o, &o], &budget).unwrap();
+        BlockHalfTransformed::new(&eri, [&o, &o], &budget, &Threads::serial()).unwrap();
     });
 }

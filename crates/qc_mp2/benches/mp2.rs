@@ -93,24 +93,78 @@ fn bench_mp2(c: &mut Criterion) {
         let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
         println!("{} functions, {} vectors", basis.n_functions(), factors.n_vectors());
         group.bench_function(BenchmarkId::new("rhf_cholesky", n_molecules), |b| {
-            b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), &factors, &budget).unwrap())
+            b.iter(|| {
+                rhf_mp2(
+                    black_box(&restricted),
+                    &FrozenCore::none(),
+                    &factors,
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
         group.bench_function(BenchmarkId::new("uhf_cholesky", n_molecules), |b| {
-            b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), &factors, &budget).unwrap())
+            b.iter(|| {
+                uhf_mp2(
+                    black_box(&unrestricted),
+                    &FrozenCore::none(),
+                    &factors,
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
         let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
         let one_block = EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         group.bench_function(BenchmarkId::new("rhf_cholesky_one_block", n_molecules), |b| {
-            b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), &one_block, &budget).unwrap())
+            b.iter(|| {
+                rhf_mp2(
+                    black_box(&restricted),
+                    &FrozenCore::none(),
+                    &one_block,
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
         group.bench_function(BenchmarkId::new("uhf_cholesky_one_block", n_molecules), |b| {
-            b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), &one_block, &budget).unwrap())
+            b.iter(|| {
+                uhf_mp2(
+                    black_box(&unrestricted),
+                    &FrozenCore::none(),
+                    &one_block,
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
         group.bench_function(BenchmarkId::new("rhf", n_molecules), |b| {
-            b.iter(|| rhf_mp2(black_box(&restricted), &FrozenCore::none(), jk.eri(), &budget).unwrap())
+            b.iter(|| {
+                rhf_mp2(
+                    black_box(&restricted),
+                    &FrozenCore::none(),
+                    jk.eri(),
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
         group.bench_function(BenchmarkId::new("uhf", n_molecules), |b| {
-            b.iter(|| uhf_mp2(black_box(&unrestricted), &FrozenCore::none(), jk.eri(), &budget).unwrap())
+            b.iter(|| {
+                uhf_mp2(
+                    black_box(&unrestricted),
+                    &FrozenCore::none(),
+                    jk.eri(),
+                    &budget,
+                    &Threads::serial(),
+                )
+                .unwrap()
+            })
         });
     }
     group.finish();
@@ -139,25 +193,25 @@ fn bench_symmetry(c: &mut Criterion) {
         let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
         let factors = EriFactors::cholesky(&basis, threshold, &budget).unwrap();
         group.bench_function(format!("{name}/vectors/plain"), |b| {
-            b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+            b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget, &Threads::serial()).unwrap())
         });
         let adapted = SymmetryAdaptedBasis::new(&symmetry, &basis);
         let factors = EriFactorBlocks::cholesky(&adapted, threshold, &budget, &Threads::serial()).unwrap();
         group.bench_function(format!("{name}/vectors/blocks"), |b| {
-            b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+            b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget, &Threads::serial()).unwrap())
         });
         let blocks = EriBlocks::compute(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
         group.bench_function(format!("{name}/exact/blocks"), |b| {
-            b.iter(|| rhf_mp2(black_box(&reference), &core, &blocks, &budget).unwrap())
+            b.iter(|| rhf_mp2(black_box(&reference), &core, &blocks, &budget, &Threads::serial()).unwrap())
         });
         if let Symmetry::Linear(linear) = &symmetry {
             let axial = EriBlocks::compute_axial(&adapted, 1e-12, &budget, &Threads::serial()).unwrap();
             group.bench_function(format!("{name}/exact/axial"), |b| {
-                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget, &Threads::serial()).unwrap())
             });
             let factors = EriFactorBlocks::cholesky_axial(&adapted, threshold, &budget, &Threads::serial()).unwrap();
             group.bench_function(format!("{name}/vectors/axial"), |b| {
-                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget, &Threads::serial()).unwrap())
             });
 
             let symmetry = Symmetry::Linear(linear.clone().with_axial_orbitals());
@@ -167,10 +221,10 @@ fn bench_symmetry(c: &mut Criterion) {
             let mut jk = BlockJk::new(eri).for_axial_densities();
             let reference = rhf(&system, &mut jk, &ScfSettings::new(CONVERGENCE)).unwrap();
             group.bench_function(format!("{name}/exact/axial_orbitals"), |b| {
-                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget).unwrap())
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &axial, &budget, &Threads::serial()).unwrap())
             });
             group.bench_function(format!("{name}/vectors/axial_orbitals"), |b| {
-                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget).unwrap())
+                b.iter(|| rhf_mp2(black_box(&reference), &core, &factors, &budget, &Threads::serial()).unwrap())
             });
         }
     }

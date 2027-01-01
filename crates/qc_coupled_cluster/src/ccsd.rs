@@ -923,7 +923,7 @@ mod tests {
                 let equations = ClosedShellEquations::new(&orbitals, jk.eri().into(), &budget, &threads).unwrap();
                 (
                     first_energy(equations),
-                    rhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
+                    rhf_mp2(&reference, &none, jk.eri(), &budget, &threads).unwrap(),
                 )
             } else {
                 let reference = uhf(&system, &mut jk, &UhfSettings::new(convergence)).unwrap();
@@ -932,7 +932,7 @@ mod tests {
                 let equations = CcsdEquations::unrestricted(&alpha, &beta, jk.eri().into(), &budget, &threads).unwrap();
                 (
                     first_energy(equations),
-                    uhf_mp2(&reference, &none, jk.eri(), &budget).unwrap(),
+                    uhf_mp2(&reference, &none, jk.eri(), &budget, &threads).unwrap(),
                 )
             };
             assert_approx_eq!(abs => computed, expected.total(), 1e-13, "multiplicity {multiplicity}");

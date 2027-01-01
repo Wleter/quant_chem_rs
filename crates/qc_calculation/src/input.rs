@@ -237,8 +237,8 @@ pub enum ScanOccupation {
 /// The `parallel` section of an input file: how the work is divided among the processors.
 ///
 /// The electron-repulsion integrals, the Coulomb and exchange matrices of Hartree–Fock and the
-/// extrapolation (DIIS) in its iterations, the iterations of CCSD, and the correction (T) use
-/// several threads, everything else one.
+/// extrapolation (DIIS) in its iterations, the transformation of the integrals to orbitals, MP2,
+/// the iterations of CCSD, and the correction (T) use several threads, everything else one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ParallelInput {

@@ -1,6 +1,8 @@
 //! MP2 correlation energies against PySCF, and the relations between them that hold for every
 //! molecule.
 
+use std::num::NonZeroUsize;
+
 use qc_basis::BasisSet;
 use qc_basis::test_utils::{
     CC_PVDZ,
@@ -171,11 +173,11 @@ impl FrozenCoreReference {
             .map(|separation| FrozenCore::new(&system, selection, separation, &budget).unwrap());
         if self.multiplicity == 1 {
             let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
-            let energies = cores.map(|core| rhf_mp2(&reference, &core, jk.eri(), &budget));
+            let energies = cores.map(|core| rhf_mp2(&reference, &core, jk.eri(), &budget, &Threads::serial()));
             (reference.energy, energies)
         } else {
             let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-            let energies = cores.map(|core| uhf_mp2(&reference, &core, jk.eri(), &budget));
+            let energies = cores.map(|core| uhf_mp2(&reference, &core, jk.eri(), &budget, &Threads::serial()));
             (reference.energy, energies)
         }
     }
@@ -218,7 +220,7 @@ fn restricted_open<const N: usize>(
     let reference = result.with_fock_matrices(&system, &mut jk);
     let energies = cores.map(|(selection, separation)| {
         let core = FrozenCore::new(&system, &selection, separation, &budget).unwrap();
-        rohf_mp2(&reference, &core, jk.eri(), &budget).unwrap()
+        rohf_mp2(&reference, &core, jk.eri(), &budget, &Threads::serial()).unwrap()
     });
     (result.energy, energies)
 }
@@ -251,13 +253,13 @@ fn factorized(molecule: &Molecule, basis: &AoBasis, factors: EriFactors<'_>) -> 
         let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
         (
             reference.energy,
-            rhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget).unwrap(),
+            rhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap(),
         )
     } else {
         let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
         (
             reference.energy,
-            uhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget).unwrap(),
+            uhf_mp2(&reference, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap(),
         )
     }
 }
@@ -266,7 +268,14 @@ fn factorized(molecule: &Molecule, basis: &AoBasis, factors: EriFactors<'_>) -> 
 fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (RhfResult, Mp2Energy) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
-    let correlation = rhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &MemoryBudget::unlimited()).unwrap();
+    let correlation = rhf_mp2(
+        &reference,
+        &FrozenCore::none(),
+        jk.eri(),
+        &MemoryBudget::unlimited(),
+        &Threads::serial(),
+    )
+    .unwrap();
     (reference, correlation)
 }
 
@@ -274,7 +283,14 @@ fn restricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (Rhf
 fn unrestricted(molecule: &Molecule, basis: &AoBasis, symmetry: &Symmetry) -> (UhfResult, Mp2Energy) {
     let (system, mut jk) = setup(molecule, basis, symmetry);
     let reference = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-    let correlation = uhf_mp2(&reference, &FrozenCore::none(), jk.eri(), &MemoryBudget::unlimited()).unwrap();
+    let correlation = uhf_mp2(
+        &reference,
+        &FrozenCore::none(),
+        jk.eri(),
+        &MemoryBudget::unlimited(),
+        &Threads::serial(),
+    )
+    .unwrap();
     (reference, correlation)
 }
 
@@ -384,7 +400,7 @@ fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
     assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
     let solution = result.with_fock_matrices(&system, &mut jk);
-    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap();
+    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap();
     check_parts("OH fitted", energy, reference.all_electrons, PYSCF_TOLERANCE);
 
     // The same in symmetry blocks, from their own Hartree–Fock solution.
@@ -396,7 +412,7 @@ fn test_restricted_open_shell_with_fitted_integrals_vs_pyscf() {
     let result = rohf(&system, &mut jk, &RohfSettings::new(TIGHT)).unwrap();
     assert_approx_eq!(abs => result.energy, reference.hartree_fock, PYSCF_TOLERANCE);
     let solution = result.with_fock_matrices(&system, &mut jk);
-    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap();
+    let energy = rohf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap();
     check_parts("OH fitted, blocks", energy, reference.all_electrons, PYSCF_TOLERANCE);
 }
 
@@ -495,19 +511,19 @@ fn test_blocks_vs_plain_integrals() {
 
         // From the same orbitals, so that only the integrals differ.
         let unrestricted = uhf(&system, &mut blocks, &UhfSettings::new(TIGHT)).unwrap();
-        let energy = uhf_mp2(&unrestricted, &FrozenCore::none(), blocks.eri(), &budget).unwrap();
+        let energy = uhf_mp2(&unrestricted, &FrozenCore::none(), blocks.eri(), &budget, &Threads::serial()).unwrap();
         reference.check(name, unrestricted.energy, energy);
         let restricted_open = rohf(&system, &mut blocks, &RohfSettings::new(TIGHT)).unwrap();
         let restricted_open = restricted_open.with_fock_matrices(&system, &mut plain);
         for core in cores(&system) {
             let pairs = [
                 (
-                    uhf_mp2(&unrestricted, &core, blocks.eri(), &budget).unwrap(),
-                    uhf_mp2(&unrestricted, &core, plain.eri(), &budget).unwrap(),
+                    uhf_mp2(&unrestricted, &core, blocks.eri(), &budget, &Threads::serial()).unwrap(),
+                    uhf_mp2(&unrestricted, &core, plain.eri(), &budget, &Threads::serial()).unwrap(),
                 ),
                 (
-                    rohf_mp2(&restricted_open, &core, blocks.eri(), &budget).unwrap(),
-                    rohf_mp2(&restricted_open, &core, plain.eri(), &budget).unwrap(),
+                    rohf_mp2(&restricted_open, &core, blocks.eri(), &budget, &Threads::serial()).unwrap(),
+                    rohf_mp2(&restricted_open, &core, plain.eri(), &budget, &Threads::serial()).unwrap(),
                 ),
             ];
             for (blocks, plain) in pairs {
@@ -515,12 +531,12 @@ fn test_blocks_vs_plain_integrals() {
             }
             let pairs = [
                 (
-                    uhf_mp2(&unrestricted, &core, &factors, &budget).unwrap(),
-                    uhf_mp2(&unrestricted, &core, &plain_factors, &budget).unwrap(),
+                    uhf_mp2(&unrestricted, &core, &factors, &budget, &Threads::serial()).unwrap(),
+                    uhf_mp2(&unrestricted, &core, &plain_factors, &budget, &Threads::serial()).unwrap(),
                 ),
                 (
-                    rohf_mp2(&restricted_open, &core, &factors, &budget).unwrap(),
-                    rohf_mp2(&restricted_open, &core, &plain_factors, &budget).unwrap(),
+                    rohf_mp2(&restricted_open, &core, &factors, &budget, &Threads::serial()).unwrap(),
+                    rohf_mp2(&restricted_open, &core, &plain_factors, &budget, &Threads::serial()).unwrap(),
                 ),
             ];
             for (blocks, plain) in pairs {
@@ -530,11 +546,11 @@ fn test_blocks_vs_plain_integrals() {
         if molecule.multiplicity() == 1 {
             let restricted = rhf(&system, &mut blocks, &ScfSettings::new(TIGHT)).unwrap();
             for core in cores(&system) {
-                let plain = rhf_mp2(&restricted, &core, plain.eri(), &budget).unwrap();
-                let blocks = rhf_mp2(&restricted, &core, blocks.eri(), &budget).unwrap();
+                let plain = rhf_mp2(&restricted, &core, plain.eri(), &budget, &Threads::serial()).unwrap();
+                let blocks = rhf_mp2(&restricted, &core, blocks.eri(), &budget, &Threads::serial()).unwrap();
                 check_parts(name, blocks, all_parts(plain), 1e-12);
-                let plain = rhf_mp2(&restricted, &core, &plain_factors, &budget).unwrap();
-                let blocks = rhf_mp2(&restricted, &core, &factors, &budget).unwrap();
+                let plain = rhf_mp2(&restricted, &core, &plain_factors, &budget, &Threads::serial()).unwrap();
+                let blocks = rhf_mp2(&restricted, &core, &factors, &budget, &Threads::serial()).unwrap();
                 check_parts(&format!("{name}, fitted"), blocks, all_parts(plain), 1e-10);
             }
         }
@@ -577,11 +593,11 @@ fn test_orbitals_with_angular_momentum_vs_plain_integrals() {
         for core in cores(&system) {
             let solve = |eri: BlockSource<'_>, budget: &MemoryBudget| {
                 let mut energies = vec![
-                    uhf_mp2(&unrestricted, &core, eri, budget)?,
-                    rohf_mp2(&restricted_open, &core, eri, budget)?,
+                    uhf_mp2(&unrestricted, &core, eri, budget, &Threads::serial())?,
+                    rohf_mp2(&restricted_open, &core, eri, budget, &Threads::serial())?,
                 ];
                 if let Some(restricted) = &restricted {
-                    energies.push(rhf_mp2(restricted, &core, eri, budget)?);
+                    energies.push(rhf_mp2(restricted, &core, eri, budget, &Threads::serial())?);
                 }
                 Ok::<_, Mp2Error>(energies)
             };
@@ -634,10 +650,10 @@ fn test_vectors_in_blocks_vs_exact_integrals() {
                 let mut jk = FactorizedBlockJk::new(compute(&adapted, threshold, &budget, &Threads::serial()).unwrap());
                 let correlation = if molecule.multiplicity() == 1 {
                     let solution = rhf(&system, &mut jk, &ScfSettings::new(TIGHT)).unwrap();
-                    rhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
+                    rhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap()
                 } else {
                     let solution = uhf(&system, &mut jk, &UhfSettings::new(TIGHT)).unwrap();
-                    uhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget).unwrap()
+                    uhf_mp2(&solution, &FrozenCore::none(), jk.factors(), &budget, &Threads::serial()).unwrap()
                 };
                 for (part, computed, expected) in [
                     ("same spin", correlation.same_spin, reference.same_spin),
@@ -671,7 +687,7 @@ fn test_blocks_in_parts() {
     let factors = EriFactorBlocks::cholesky(&adapted, 1e-8, &MemoryBudget::unlimited(), &Threads::serial()).unwrap();
     let solve = |bytes: usize| {
         let budget = MemoryBudget::new(bytes);
-        let energy = rhf_mp2(&restricted, &none, &factors, &budget);
+        let energy = rhf_mp2(&restricted, &none, &factors, &budget, &Threads::serial());
         assert_eq!(budget.used(), 0);
         energy
     };
@@ -692,8 +708,8 @@ fn test_blocks_in_parts() {
     for limit in [all, all - 1, all / 2, one] {
         let budget = MemoryBudget::new(limit);
         let energies = [
-            rhf_mp2(&restricted, &none, jk.eri(), &budget).unwrap(),
-            uhf_mp2(&unrestricted, &none, jk.eri(), &budget).unwrap(),
+            rhf_mp2(&restricted, &none, jk.eri(), &budget, &Threads::serial()).unwrap(),
+            uhf_mp2(&unrestricted, &none, jk.eri(), &budget, &Threads::serial()).unwrap(),
         ];
         assert_eq!(budget.used(), 0);
         let expected = *expected.get_or_insert(energies);
@@ -706,11 +722,61 @@ fn test_blocks_in_parts() {
             );
         }
     }
-    let error = rhf_mp2(&restricted, &none, jk.eri(), &MemoryBudget::new(one - 1)).unwrap_err();
+    let error = rhf_mp2(&restricted, &none, jk.eri(), &MemoryBudget::new(one - 1), &Threads::serial()).unwrap_err();
     assert!(
         matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),
         "{error:?}"
     );
+}
+
+#[test]
+fn test_threads_do_not_change_the_energy() {
+    // OH⁻ and OH beside H2O, with enough orbitals that the transformation and the sum are divided.
+    let atoms = [
+        ("O", [0.0, -0.1432, 0.0]),
+        ("H", [1.638, 1.1365, 0.0]),
+        ("H", [-1.638, 1.1365, 0.0]),
+        ("O", [0.3, 0.2, 5.5]),
+        ("H", [0.1, 1.9, 6.2]),
+    ];
+    let [anion, radical] = [(-1, 1), (0, 2)].map(|(charge, multiplicity)| molecule(&atoms, charge, multiplicity));
+    let basis = ao_basis(&radical, CC_PVDZ, ShellKind::Spherical);
+    let adapted = SymmetryAdaptedBasis::new(&Symmetry::None, &basis);
+    let (budget, core) = (MemoryBudget::unlimited(), FrozenCore::none());
+    let mut jk = BlockJk::new(EriBlocks::compute(&adapted, 1e-12, &budget, &Threads::serial()).unwrap());
+    let factors = EriFactorBlocks::cholesky(&adapted, 1e-6, &budget, &Threads::serial()).unwrap();
+    let system = |molecule| ScfSystem::new(molecule, &basis, &CorePotentials::default(), &Symmetry::None, 1e-8).unwrap();
+    let convergence = Convergence {
+        energy: 1e-8,
+        commutator: 1e-6,
+        max_iterations: 100,
+    };
+
+    let restricted = rhf(&system(&anion), &mut jk, &ScfSettings::new(convergence)).unwrap();
+    let system = system(&radical);
+    let unrestricted = uhf(&system, &mut jk, &UhfSettings::new(convergence)).unwrap();
+    let open = rohf(&system, &mut jk, &RohfSettings::new(convergence)).unwrap();
+    let open = open.with_fock_matrices(&system, &mut jk);
+    for (name, eri) in [("exact", BlockSource::from(jk.eri())), ("vectors", (&factors).into())] {
+        let energies = |threads: &Threads| {
+            [
+                rhf_mp2(&restricted, &core, eri, &budget, threads).unwrap(),
+                uhf_mp2(&unrestricted, &core, eri, &budget, threads).unwrap(),
+                rohf_mp2(&open, &core, eri, &budget, threads).unwrap(),
+            ]
+        };
+        let expected = energies(&Threads::serial());
+        for n_threads in [2, 6] {
+            let threads = Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap();
+            for (method, (computed, expected)) in ["RHF", "UHF", "ROHF"]
+                .iter()
+                .zip(energies(&threads).into_iter().zip(expected))
+            {
+                let expected = [expected.same_spin, expected.opposite_spin, expected.singles];
+                check_parts(&format!("{method}, {name}, {n_threads} threads"), computed, expected, 1e-13);
+            }
+        }
+    }
 }
 
 #[test]
@@ -777,18 +843,18 @@ fn test_memory_budget() {
     // 28 pairs of functions times 5 for a single orbital.
     let enough = 8 * (100 + 28 * 5);
     let budget = MemoryBudget::new(enough);
-    rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
+    rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap();
     assert_eq!(budget.used(), 0);
     // The three combinations of spins aren't held together.
-    uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap();
-    rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget).unwrap();
+    uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap();
+    rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap();
     assert_eq!(budget.used(), 0);
 
     let budget = MemoryBudget::new(enough - 1);
     for error in [
-        rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
-        uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
-        rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget).unwrap_err(),
+        rhf_mp2(&restricted, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap_err(),
+        uhf_mp2(&unrestricted, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap_err(),
+        rohf_mp2(&restricted_open, &FrozenCore::none(), jk.eri(), &budget, &Threads::serial()).unwrap_err(),
     ] {
         assert!(
             matches!(error, Mp2Error::Memory(MemoryError::ExceedsBudget { .. })),

@@ -1,10 +1,15 @@
 //! Matrix products that are divided among threads.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 
+use faer::reborrow::ReborrowMut;
 use qc_parallel::Threads;
 
-use crate::ops::multiply_into;
+use crate::ops::{
+    add_gram_into,
+    multiply_into,
+};
 use crate::{
     MatrixMut,
     MatrixRef,
@@ -133,6 +138,105 @@ fn divide<'a>(product: Product<'a>, n: usize, parts: &mut Vec<Part<'a>>) {
     }
 }
 
+/// Adds `factor · aᵀ · a` to the symmetric matrix `target`, with the work divided among `threads`.
+///
+/// This does the same as [`MatrixMut::add_gram`], in the same number of operations. All is computed
+/// by the calling thread if there is too little work for several. As for [`add_products`], the
+/// results for different numbers of threads may differ by rounding errors.
+///
+/// # Panics
+///
+/// Panics if `target` is not `a.ncols() × a.ncols()`.
+///
+/// # Examples
+///
+/// ```
+/// use qc_matrix::{
+///     Matrix,
+///     add_gram,
+/// };
+/// use qc_parallel::Threads;
+///
+/// let a = Matrix::from_fn(2, 2, |i, j| (i + 2 * j) as f64); // [0 2; 1 3]
+/// let mut gram = Matrix::zeros(2, 2);
+/// add_gram(gram.as_mut(), 1.0, a.as_ref(), &Threads::serial());
+/// assert_eq!(gram.as_slice(), [1.0, 3.0, 3.0, 13.0]);
+/// ```
+pub fn add_gram(target: MatrixMut<'_>, factor: f64, a: MatrixRef<'_>, threads: &Threads) {
+    target.assert_shape_of_gram(a);
+    let n = a.ncols();
+    let n_parts = (n * n * a.nrows() / 2 / MIN_COST).min(threads.n_threads());
+    let target = target.into_faer();
+    if n_parts <= 1 {
+        add_gram_into(target, factor, a);
+        return;
+    }
+    // With `n` tiles in a row there are about `n² / 2` of them, which cost the same but for those
+    // on the diagonal.
+    let tiles = symmetric_tiles(target, n.div_ceil(n_parts).next_multiple_of(ROW_STEP));
+    threads.map(
+        tiles,
+        |SymmetricTile {
+             rows,
+             columns,
+             lower,
+             upper,
+         }| {
+            let (left, right) = (a.columns(rows), a.columns(columns));
+            let Some(upper) = upper else {
+                add_gram_into(lower, factor, right);
+                return;
+            };
+            let mut lower = lower;
+            multiply_into(lower.rb_mut(), faer::Accum::Add, factor, left.transpose(), right);
+            upper.transpose_mut().copy_from(lower);
+        },
+    );
+}
+
+/// A block of a symmetric matrix below the diagonal and its mirror image, or a block on the
+/// diagonal.
+struct SymmetricTile<'a> {
+    rows: Range<usize>,
+    columns: Range<usize>,
+    lower: faer::MatMut<'a, f64>,
+    /// `None` on the diagonal.
+    upper: Option<faer::MatMut<'a, f64>>,
+}
+
+/// Divides a symmetric matrix into tiles with `step` rows and columns, except for the last ones.
+/// Those on the diagonal, which take half the operations, are the last ones in the result.
+fn symmetric_tiles(matrix: faer::MatMut<'_, f64>, step: usize) -> Vec<SymmetricTile<'_>> {
+    let n = matrix.nrows();
+    let (mut tiles, mut diagonal) = (Vec::new(), Vec::new());
+    let mut rest = matrix;
+    for start in (0..n).step_by(step) {
+        let columns = start..n.min(start + step);
+        let (corner, mut above, mut below, others) = rest.split_at_mut(columns.len(), columns.len());
+        rest = others;
+        for start in (columns.end..n).step_by(step) {
+            let rows = start..n.min(start + step);
+            let (lower, upper);
+            (lower, below) = below.split_at_row_mut(rows.len());
+            (upper, above) = above.split_at_col_mut(rows.len());
+            tiles.push(SymmetricTile {
+                rows,
+                columns: columns.clone(),
+                lower,
+                upper: Some(upper),
+            });
+        }
+        diagonal.push(SymmetricTile {
+            rows: columns.clone(),
+            columns,
+            lower: corner,
+            upper: None,
+        });
+    }
+    tiles.append(&mut diagonal);
+    tiles
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
@@ -213,6 +317,31 @@ mod tests {
         assert_eq!(n_blocks([10, 1000], 6), 6);
         assert_eq!(n_blocks([50, 10], 6), 3);
         assert_eq!(n_blocks([10, 10], 1), 1);
+    }
+
+    #[test]
+    fn test_gram_vs_one_thread() {
+        // Divided into tiles of different numbers, with and without a smaller last one, and not at
+        // all.
+        for [n_rows, n] in [[90, 301], [300, 96], [60_000, 7], [20, 30], [3, 0], [0, 200]] {
+            let a = matrix(n_rows, n, 1);
+            // The viewed block has to be symmetric.
+            let start = Matrix::from_fn(n + 3, n + 2, |i, j| ((i + 4 + j) % 5) as f64);
+            let mut expected = start.clone();
+            expected.submatrix_mut(1, 0, n, n).add_gram(-2.0, a.as_ref());
+            for n_threads in [1, 2, 3, 6] {
+                let mut computed = start.clone();
+                add_gram(computed.submatrix_mut(1, 0, n, n), -2.0, a.as_ref(), &threads(n_threads));
+                assert!(computed == expected, "{n_rows} × {n}, {n_threads} threads");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot add the 200 × 200 products of columns to a 200 × 100 matrix")]
+    fn test_gram_shape_mismatch_panics() {
+        let (a, mut target) = (Matrix::zeros(200, 200), Matrix::zeros(200, 100));
+        add_gram(target.as_mut(), 1.0, a.as_ref(), &threads(2));
     }
 
     #[test]

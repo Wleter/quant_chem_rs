@@ -58,6 +58,7 @@ pub use packed::{
 };
 pub use products::{
     Product,
+    add_gram,
     add_products,
 };
 pub use view::{
