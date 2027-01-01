@@ -127,7 +127,7 @@ Decided (author, 2026-12-27):
 
 Decided (author, 2027-01-01), details in M9 of `roadmap.md`:
 - **Input:** `parallel: { threads, points }` (D90, `points` in place of `level`), and control of threads and nodes for each stage.
-- **Default:** all available threads (`available_parallelism`), also set by `--threads`. The author saw slowdowns from taking all in another project, but not on clusters.
+- **Default:** all available threads (`available_parallelism`), also set by `--threads`. The author saw slowdowns from taking all in another project, but not on clusters. Confirmed after M9.6b showed one thread per core to be faster on the author's computer: on clusters all threads are always best.
 - **Same bits** for any number of threads: a goal, not a requirement.
 - **Own type:** `Threads` in `qc_parallel`, passed down as an argument.
 

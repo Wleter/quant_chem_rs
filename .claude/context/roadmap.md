@@ -194,7 +194,8 @@ Increments:
 6b. [x] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all (done: 1c53806).
    - A stage with a lower limit has threads of its own. A handle that used 6 of 12 threads was up to 15 % slower than 6 threads (CCSD, integrals), with its own threads it is as fast.
    - Times of the stages with 1–12 threads in `qc_calculation.md`. 12 threads on 6 cores lose 5–8 % in CCSD and 10–15 % in the SCF against 6, small molecules gain only in the integrals and (T). So limits help a little; points of a scan at the same time much more (6a, now measured: 12 points of N2 CCSD(T) 6.2 s in order, 3.9 with 12 threads inside, 1.5 with 12 processes).
-   - Possible, not decided: default of one thread per core; the time of (T) apart in `timings`.
+   - Default stays all threads (author, 2027-01-01): that one thread per core is as fast or faster holds for the author's computer (6 cores, 12 threads); on clusters it is always best to use all threads. Here `parallel.threads`, `--threads` or limits of stages help.
+   - Time of (T) apart in `timings.triples`, no longer in `timings.correlation`, so that the times belong to the stages (asked for by the author) (done: e72b492).
 7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine
