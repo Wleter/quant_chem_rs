@@ -59,6 +59,7 @@ mod extrapolation;
 mod input;
 mod integrals;
 mod interaction;
+mod memory_estimate;
 mod output;
 mod run;
 mod scan;
@@ -91,6 +92,7 @@ pub use input::{
     ScanOccupation,
     ScanSection,
     ScanStart,
+    SimultaneousPoints,
 };
 pub use integrals::{
     AuxiliaryBasisInput,

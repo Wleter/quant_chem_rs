@@ -1,6 +1,7 @@
 //! Log messages on stderr.
 
 use std::io::Write;
+use std::thread;
 
 use log::{
     Level,
@@ -9,6 +10,10 @@ use log::{
     Metadata,
     Record,
 };
+
+/// The start of the names of threads that compute points of a scan at the same time. A number
+/// follows, which is put before their messages.
+pub(crate) const RUNNER_THREAD: &str = "runner";
 
 /// Writes the messages of the `qc_*` crates to stderr, warnings and errors marked as such.
 struct StderrLogger;
@@ -27,8 +32,11 @@ impl Log for StderrLogger {
             Level::Warn => "warning: ",
             Level::Info | Level::Debug | Level::Trace => "",
         };
+        let thread = thread::current();
+        let runner = thread.name().and_then(|name| name.strip_prefix(RUNNER_THREAD));
+        let runner = runner.map_or(String::new(), |number| format!("[{}] ", number.trim_start()));
         // A closed stderr must not end the calculation.
-        let _ = writeln!(std::io::stderr(), "{mark}{}", record.args());
+        let _ = writeln!(std::io::stderr(), "{runner}{mark}{}", record.args());
     }
 
     fn flush(&self) {}

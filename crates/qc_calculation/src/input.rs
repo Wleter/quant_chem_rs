@@ -51,7 +51,10 @@ use qc_symmetry::input::{
     SymmetryInputError,
 };
 use qc_utils::file_hash::file_sha256;
-use qc_utils::input::sections_by_tag;
+use qc_utils::input::{
+    choice_by_type,
+    sections_by_tag,
+};
 use qc_utils::memory::{
     MemoryBudget,
     MemoryInput,
@@ -64,6 +67,8 @@ use serde::{
 };
 use sysinfo::{
     MemoryRefreshKind,
+    ProcessRefreshKind,
+    ProcessesToUpdate,
     System,
 };
 use thiserror::Error;
@@ -96,7 +101,7 @@ use crate::{
 ///   molecule: { charge: 0, multiplicity: 1, xyz_file: "water.xyz" },
 ///   basis: { file: "cc-pvdz.json" },
 ///   symmetry: "detect",          // or "angular_momentum", "none", { plane: "xz" }
-///   memory: [8, "GiB"],          // default: half of the physical memory
+///   memory: [8, "GiB"],          // default: half of what the program can have
 ///   parallel: { threads: 8 },    // default: all that the computer has
 ///   integrals: { storage: "exact", schwarz_threshold: 1e-12 },  // see IntegralsInput
 ///   output: {
@@ -132,6 +137,7 @@ use crate::{
 ///     occupation: "lowest",      // or "previous_point"
 ///   },
 ///   basis: { file: "cc-pvdz.json" },
+///   parallel: { points: "auto" }, // or how many points run at the same time
 ///   method: "rhf",
 /// }
 /// ```
@@ -158,7 +164,10 @@ pub struct CalculationInput {
     #[serde(default)]
     pub symmetry: SymmetryInput,
     /// The most memory the large arrays of the calculation may take together, such as
-    /// `[8, "GiB"]`. Without it, half of the physical memory of the computer.
+    /// `[8, "GiB"]`. Without it, half of the physical memory of the computer, or of what the
+    /// program may use of it if that is less, as in a job on a cluster.
+    ///
+    /// Points of a scan that run at the same time have equal shares of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryInput")]
     pub memory: Option<MemoryInput>,
@@ -210,8 +219,8 @@ pub enum ScanStart {
     /// The converged density of the previous point, which takes fewer iterations and tends to stay
     /// in the same electronic state. Where the scan jumps back to the start of a line, for example
     /// to the first distance at the next angle, it is the density of the first point of the
-    /// previous line, if the atoms are closer to their positions there. Points that did not
-    /// converge are passed over. The first point starts from `scf.guess`.
+    /// previous line, if the atoms are closer to their positions there. Points whose Hartree–Fock
+    /// iterations did not converge are passed over. The first point starts from `scf.guess`.
     #[default]
     PreviousPoint,
     /// The guess in `scf.guess` at every point, so that no point depends on another.
@@ -251,6 +260,30 @@ pub struct ParallelInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "NonZeroUsize")]
     pub threads: Option<NonZeroUsize>,
+    /// How many points of a scan run at the same time. The threads are divided among them, and each
+    /// has an equal share of the `memory`. Only for an input with a `scan`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SimultaneousPoints")]
+    pub points: Option<SimultaneousPoints>,
+}
+
+/// The `points` entry of the `parallel` section: `"auto"` or a number.
+///
+/// Points that run at the same time are on different lines of the scan, because each point of a
+/// line starts from the one before it. So there are never more than lines, and a scan of one
+/// variable has one point at a time. With `start: "independent"`, every point is a line of its own.
+/// There are never more than threads either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(transform = choice_by_type)]
+pub enum SimultaneousPoints {
+    /// As many as fit in the `memory` by a rough estimate, which is more often too high than too
+    /// low. If points fail for lack of memory, give a smaller number.
+    #[default]
+    Auto,
+    /// This number.
+    #[serde(untagged)]
+    Number(NonZeroUsize),
 }
 
 /// The `output` section of an input file: the optional parts of a
@@ -459,6 +492,9 @@ pub enum CalculationInputError {
     /// The `memory` entry is invalid.
     #[error("`memory`: {0}")]
     Memory(#[from] MemoryInputError),
+    /// The number of points at the same time is given for a calculation of one geometry.
+    #[error("`parallel`: `points` needs a `scan`")]
+    PointsWithoutScan,
     /// The threads of the `parallel` section can't be started.
     #[error("`parallel`: {0}")]
     Threads(#[from] ThreadsError),
@@ -495,6 +531,49 @@ impl ResolvedCalculation {
 pub(crate) struct Resources {
     memory: MemoryBudget,
     threads: Threads,
+}
+
+impl Resources {
+    /// Returns the limit of the memory in bytes.
+    pub(crate) fn memory_limit(&self) -> usize {
+        self.memory.limit()
+    }
+
+    /// Returns the number of threads.
+    pub(crate) fn n_threads(&self) -> usize {
+        self.threads.n_threads()
+    }
+
+    /// Returns the same threads and as much memory, with a budget of its own.
+    pub(crate) fn with_own_budget(&self) -> Self {
+        Self {
+            memory: MemoryBudget::new(self.memory.limit()),
+            threads: self.threads.clone(),
+        }
+    }
+
+    /// Divides the memory and the number of threads into `n_parts` shares. Each has threads of its
+    /// own, unless there is only one share.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ThreadsError`] if the operating system refuses to start the threads.
+    pub(crate) fn divide(&self, n_parts: NonZeroUsize) -> Result<Vec<Self>, ThreadsError> {
+        let n_parts = n_parts.get();
+        if n_parts == 1 {
+            return Ok(vec![self.with_own_budget()]);
+        }
+        let n_threads = self.n_threads();
+        (0..n_parts)
+            .map(|part| {
+                let share = n_threads / n_parts + usize::from(part < n_threads % n_parts);
+                Ok(Self {
+                    memory: MemoryBudget::new(self.memory.limit() / n_parts),
+                    threads: Threads::new(NonZeroUsize::new(share).unwrap_or(NonZeroUsize::MIN))?,
+                })
+            })
+            .collect()
+    }
 }
 
 /// The [`CalculationInput`] of one geometry with every default filled in, and the data built from
@@ -557,10 +636,10 @@ impl CalculationInput {
     ///
     /// Relative paths are resolved against `base_dir`, normally the directory of the input file.
     /// The SHA-256 of each file is recorded beside its path in the resolved input; a hash that is
-    /// already given must match. Without `memory`, half of the physical memory is used, and without
-    /// `parallel.threads`, all threads that the computer can run at the same time. They are started
-    /// here. Nothing is computed beyond what the input needs to be checked: no integrals, no
-    /// symmetry blocks.
+    /// already given must match. Without `memory`, half of what the program can have is used, and
+    /// without `parallel.threads`, all threads that the computer can run at the same time. They are
+    /// started here. Nothing is computed beyond what the input needs to be checked: no integrals,
+    /// no symmetry blocks.
     ///
     /// # Errors
     ///
@@ -589,6 +668,7 @@ impl CalculationInput {
             correlation.fill_defaults(&self.method)?;
         }
         let scan = match &mut self.scan {
+            None if self.parallel.points.is_some() => return Err(CalculationInputError::PointsWithoutScan),
             None => None,
             Some(section) => {
                 let MoleculeInput {
@@ -606,6 +686,7 @@ impl CalculationInput {
                     return Err(CalculationInputError::OccupationWithoutStart);
                 }
                 section.geometries.fill_defaults(base_dir)?;
+                self.parallel.points.get_or_insert_default();
                 Some((section.geometries.to_scan(base_dir)?, section.start, section.occupation))
             }
         };
@@ -645,13 +726,27 @@ fn has_same_results<O: Clone + PartialEq>(scf: &ScfInput<O>, other: &ScfInput<O>
     *scf == aligned
 }
 
-/// Returns half of the physical memory, the default memory limit.
+/// Returns the default memory limit: half of the physical memory, or of what the control group of
+/// the program may use if that is less, which is how clusters and containers limit the memory.
 fn default_memory() -> Result<MemoryInput, CalculationInputError> {
     let mut system = System::new();
     system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-    match system.total_memory() / 2 {
+    let group_limit = sysinfo::get_current_pid().ok().and_then(|pid| {
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), false, ProcessRefreshKind::nothing());
+        Some(system.process(pid)?.cgroup_limits()?.total_memory)
+    });
+    match smaller_limit(system.total_memory(), group_limit) / 2 {
         0 => Err(CalculationInputError::UnknownPhysicalMemory),
         bytes => Ok(MemoryInput::from_bytes(bytes)),
+    }
+}
+
+/// Returns the smaller of the two sizes in bytes that is known. Unknown ones are 0 or `None`.
+fn smaller_limit(physical: u64, group_limit: Option<u64>) -> u64 {
+    match (physical, group_limit) {
+        (physical, None | Some(0)) => physical,
+        (0, Some(limit)) => limit,
+        (physical, Some(limit)) => physical.min(limit),
     }
 }
 
@@ -822,6 +917,7 @@ pub(crate) mod tests {
         deserialize_validated,
     };
     use qc_utils::memory::MemoryUnit;
+    use serde_json::json;
 
     use super::*;
     use crate::IntegralStorage;
@@ -873,6 +969,58 @@ pub(crate) mod tests {
             }
             other => panic!("expected schema violations, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_smaller_limit() {
+        for (physical, group_limit, expected) in [
+            (100, None, 100),
+            (100, Some(40), 40),
+            (100, Some(u64::MAX), 100),
+            (100, Some(0), 100),
+            (0, Some(40), 40),
+            (0, None, 0),
+        ] {
+            assert_eq!(smaller_limit(physical, group_limit), expected, "{physical}, {group_limit:?}");
+        }
+    }
+
+    #[test]
+    fn test_simultaneous_points() {
+        let points = |value: &str| parse(&water_input(&format!("parallel: {{ points: {value} }}")));
+        for (text, expected, written) in [
+            ("'auto'", SimultaneousPoints::Auto, json!("auto")),
+            ("3", SimultaneousPoints::Number(NonZeroUsize::new(3).unwrap()), json!(3)),
+        ] {
+            let parallel = points(text).unwrap().parallel;
+            assert_eq!(parallel.points, Some(expected));
+            assert_eq!(serde_json::to_value(parallel).unwrap(), json!({ "points": written }));
+        }
+        for text in ["0", "1.5", "'all'", "{}"] {
+            let violations = violation_paths(&water_input(&format!("parallel: {{ points: {text} }}")));
+            assert!(
+                violations.iter().all(|path| path == "parallel.points"),
+                "{text}: {violations:?}"
+            );
+        }
+        // One geometry has no points.
+        let error = resolve(&water_input("parallel: { points: 2 }")).unwrap_err();
+        assert!(matches!(error, CalculationInputError::PointsWithoutScan), "{error:?}");
+    }
+
+    #[test]
+    fn test_divided_resources() {
+        let resources = Resources {
+            memory: MemoryBudget::new(1000),
+            threads: Threads::new(NonZeroUsize::new(5).unwrap()).unwrap(),
+        };
+        let shares = |n: usize| -> Vec<(usize, usize)> {
+            let parts = resources.divide(NonZeroUsize::new(n).unwrap()).unwrap();
+            parts.iter().map(|part| (part.memory_limit(), part.n_threads())).collect()
+        };
+        assert_eq!(shares(1), [(1000, 5)]);
+        assert_eq!(shares(3), [(333, 2), (333, 2), (333, 1)]);
+        assert_eq!(shares(5), [(200, 1); 5]);
     }
 
     #[test]

@@ -24,7 +24,10 @@ use qc_hartree_fock::{
     RohfResult,
     UhfResult,
 };
-use qc_molecule::Element;
+use qc_molecule::{
+    Element,
+    Molecule,
+};
 use qc_mp2::{
     Mp2Energy,
     rhf_mp2,
@@ -409,6 +412,32 @@ impl Correlation {
                 (Some(CcsdVariant::RohfRccsd), true) => "ROHF-RCCSD(T) correlation energy",
             },
         }
+    }
+
+    /// Returns about how many numbers the arrays have together that are in memory at the same time
+    /// besides the integrals over the `n_functions` basis functions, without symmetry.
+    ///
+    /// The terms are the largest arrays of each method: for MP2 the integrals `(ia|jb)` and their
+    /// half-transformed form, for CCSD the integrals over four and three empty orbitals and the
+    /// amplitudes with the history of DIIS. The factors are a little above the measured memory.
+    /// `is_closed_shell` says whether both spins have the same orbitals.
+    pub(crate) fn estimated_size(&self, molecule: &Molecule, n_functions: usize, is_closed_shell: bool) -> f64 {
+        let [n_alpha, n_beta] = [molecule.n_alpha(), molecule.n_beta()].map(f64::from);
+        // An error here is one of the calculation too, which reports it.
+        let n_frozen = self.frozen_core.n_orbitals(molecule.atoms()).unwrap_or(0) as f64;
+        let n = n_functions as f64;
+        let o = n_alpha.max(n_beta) - n_frozen;
+        let v = n - n_alpha.min(n_beta);
+        let for_closed_shells = match self.method {
+            MethodSettings::Mp2 => 2.0 * (o * v).powi(2) + o * v * n * (n + 1.0) / 2.0,
+            MethodSettings::Ccsd { settings, .. } => {
+                let n_amplitudes = 8.0 + 2.0 * settings.diis_history as f64;
+                v.powi(4) + 4.0 * o * v.powi(3) + n_amplitudes * (o * v).powi(2)
+            }
+        };
+        // The pairs of spins αα, αβ and ββ.
+        let n_spin_pairs = if is_closed_shell { 1.0 } else { 3.0 };
+        n_spin_pairs * for_closed_shells
     }
 
     /// Computes the frozen core of the molecule of `system`, and logs its size beside that of the

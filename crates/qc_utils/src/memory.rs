@@ -67,6 +67,7 @@ pub struct MemoryBudget {
 struct BudgetState {
     limit: usize,
     used: AtomicUsize,
+    peak: AtomicUsize,
 }
 
 impl MemoryBudget {
@@ -76,6 +77,7 @@ impl MemoryBudget {
             state: Arc::new(BudgetState {
                 limit,
                 used: AtomicUsize::new(0),
+                peak: AtomicUsize::new(0),
             }),
         }
     }
@@ -96,6 +98,11 @@ impl MemoryBudget {
         self.state.used.load(Ordering::Acquire)
     }
 
+    /// Returns the most bytes that have been reserved at the same time.
+    pub fn peak(&self) -> usize {
+        self.state.peak.load(Ordering::Acquire)
+    }
+
     /// Reserves `bytes` for `purpose` (a short description used in errors, e.g.
     /// `"electron-repulsion tensor"`).
     ///
@@ -104,7 +111,8 @@ impl MemoryBudget {
     /// Returns [`MemoryError::ExceedsBudget`] if the reserved total would exceed the limit.
     pub fn reserve(&self, bytes: usize, purpose: &str) -> Result<MemoryReservation, MemoryError> {
         let limit = self.state.limit;
-        self.state
+        let used = self
+            .state
             .used
             .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
                 used.checked_add(bytes).filter(|&total| total <= limit)
@@ -115,6 +123,7 @@ impl MemoryBudget {
                 available: limit - used,
                 limit,
             })?;
+        self.state.peak.fetch_max(used + bytes, Ordering::AcqRel);
         Ok(MemoryReservation {
             budget: self.clone(),
             bytes,
@@ -276,6 +285,19 @@ mod tests {
         assert_eq!((budget.used(), third.bytes(), second.bytes()), (100, 60, 40));
         drop((second, third));
         assert_eq!(budget.used(), 0);
+    }
+
+    #[test]
+    fn test_peak() {
+        let budget = MemoryBudget::new(100);
+        assert_eq!(budget.peak(), 0);
+        let first = budget.reserve(30, "first").unwrap();
+        let second = budget.clone().reserve(40, "second").unwrap();
+        drop(first);
+        let _third = budget.reserve(20, "third").unwrap();
+        assert!(budget.reserve(50, "too large").is_err());
+        drop(second);
+        assert_eq!((budget.used(), budget.peak()), (20, 70));
     }
 
     #[test]

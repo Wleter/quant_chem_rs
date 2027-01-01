@@ -128,6 +128,12 @@ pub struct CalculationOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Timings")]
     pub timings: Option<Timings>,
+    /// The most memory that the large arrays took at the same time, in bytes: those which `memory`
+    /// in the input limits. Absent if the calculation didn't start. It helps to choose how many
+    /// points of a scan run at the same time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
+    pub peak_memory_bytes: Option<usize>,
 }
 
 /// One point of a scan.
@@ -464,6 +470,7 @@ impl CalculationOutput {
             dipole: None,
             charges: None,
             timings: None,
+            peak_memory_bytes: None,
         }
     }
 }

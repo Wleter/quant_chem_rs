@@ -3,10 +3,13 @@
 mod runner;
 mod saved_point;
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 
+use log::info;
 use qc_basis::BasisSet;
 use qc_molecule::input::AtomInput;
+use qc_parallel::ThreadsError;
 use qc_scan::{
     Geometry,
     Scan,
@@ -24,6 +27,7 @@ use crate::{
     RunInfo,
     ScanOccupation,
     ScanStart,
+    SimultaneousPoints,
 };
 
 pub use runner::ScanRunner;
@@ -33,6 +37,9 @@ pub use saved_point::{
 };
 
 use runner::squared_distance;
+
+/// Bytes in a gibibyte.
+const GIB: f64 = (1_u64 << 30) as f64;
 
 /// The input of a scan with every default filled in, and the geometries it computes.
 ///
@@ -105,7 +112,7 @@ impl ResolvedScan {
     ///
     /// Panics if the grid has no point `index`.
     pub fn point(&self, index: usize) -> Result<ResolvedInput, CalculationInputError> {
-        self.resolve_point(self.point_input(self.scan.geometry(index)))
+        self.resolve_point(self.point_input(self.scan.geometry(index)), self.resources.clone())
     }
 
     /// Returns the number of points.
@@ -128,16 +135,93 @@ impl ResolvedScan {
             .map(|(_, other)| other)
     }
 
-    /// Returns a runner of the points, which knows no converged point yet. `program` and `run` are
-    /// recorded in every output.
+    /// Divides the `points` into lines, which can run at the same time, in their order.
+    ///
+    /// Along a line each point starts from the one before it. A new line begins where the atoms are
+    /// closer to their positions at the start of the current line than to those at the last point,
+    /// as where a scan jumps back to the first distance at the next angle. Its first point starts
+    /// from the first one of the line before, see [`ScanRunner::start_line`]. If the points are
+    /// independent, each is a line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grid has no point of one of the indices.
+    pub fn lines(&self, points: impl IntoIterator<Item = usize>) -> Vec<Vec<usize>> {
+        if self.start == ScanStart::Independent {
+            return points.into_iter().map(|index| vec![index]).collect();
+        }
+        let atoms = |index: usize| self.scan.geometry(index).atoms;
+        let mut lines: Vec<Vec<usize>> = Vec::new();
+        let (mut first, mut previous) = (Vec::new(), Vec::new());
+        for index in points {
+            let current = atoms(index);
+            match lines.last_mut() {
+                Some(line) if squared_distance(&first, &current) >= squared_distance(&previous, &current) => {
+                    line.push(index);
+                }
+                _ => {
+                    lines.push(vec![index]);
+                    first.clone_from(&current);
+                }
+            }
+            previous = current;
+        }
+        lines
+    }
+
+    /// Returns a runner of points with all the memory and threads, which knows no converged point
+    /// yet. `program` and `run` are recorded in every output.
     pub fn runner(&self, program: ProgramInfo, run: RunInfo) -> ScanRunner<'_> {
-        ScanRunner::new(self, program, run)
+        ScanRunner::new(self, program, run, self.resources.with_own_budget())
+    }
+
+    /// Returns runners for the [`lines`](Self::lines), as many as points run at the same time
+    /// according to [`SimultaneousPoints`], at least one. They have equal shares of the memory and
+    /// the threads, and know no converged point yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ThreadsError`] if the operating system refuses to start the threads.
+    pub fn runners(
+        &self,
+        lines: &[Vec<usize>],
+        program: &ProgramInfo,
+        run: &RunInfo,
+    ) -> Result<Vec<ScanRunner<'_>>, ThreadsError> {
+        let most = lines.len().min(self.resources.n_threads());
+        let n_runners = match self.input.parallel.points.unwrap_or_default() {
+            SimultaneousPoints::Number(number) => most.min(number.get()),
+            SimultaneousPoints::Auto if most > 1 => most.min(self.n_points_in_memory(lines)),
+            SimultaneousPoints::Auto => most,
+        };
+        let n_runners = NonZeroUsize::new(n_runners).unwrap_or(NonZeroUsize::MIN);
+        let shares = self.resources.divide(n_runners)?;
+        Ok(shares
+            .into_iter()
+            .map(|resources| ScanRunner::new(self, program.clone(), run.clone(), resources))
+            .collect())
+    }
+
+    /// Returns how many points of the `lines` fit in the memory at the same time by the estimate
+    /// for the largest one. This can be 0.
+    fn n_points_in_memory(&self, lines: &[Vec<usize>]) -> usize {
+        // The points can differ in their symmetry. Those that can't be computed take no memory.
+        let points = lines.iter().flatten().filter_map(|&index| self.point(index).ok());
+        let largest = points.map(|point| point.estimated_memory()).fold(1.0, f64::max);
+        let limit = self.resources.memory_limit();
+        info!(
+            "a point needs about {:.2} GiB, {:.2} GiB can be used",
+            largest / GIB,
+            limit as f64 / GIB
+        );
+        (limit as f64 / largest) as usize
     }
 
     /// Returns the input of a single calculation of `geometry`.
     fn point_input(&self, geometry: Geometry) -> CalculationInput {
         let mut input = self.input.clone();
         input.scan = None;
+        input.parallel.points = None;
         input.molecule.unit = Some("bohr".to_owned());
         let atoms = geometry.atoms.into_iter().map(|atom| AtomInput {
             element: atom.element,
@@ -152,14 +236,8 @@ impl ResolvedScan {
     }
 
     /// Resolves the `input` of a point, which names no files but those of the basis sets.
-    fn resolve_point(&self, input: CalculationInput) -> Result<ResolvedInput, CalculationInputError> {
-        ResolvedInput::new(
-            input,
-            Path::new(""),
-            self.basis_set.clone(),
-            &self.integrals,
-            self.resources.clone(),
-        )
+    fn resolve_point(&self, input: CalculationInput, resources: Resources) -> Result<ResolvedInput, CalculationInputError> {
+        ResolvedInput::new(input, Path::new(""), self.basis_set.clone(), &self.integrals, resources)
     }
 
     fn point_summary(&self, index: usize, start_point: Option<usize>) -> PointSummary {
@@ -387,6 +465,86 @@ mod tests {
         assert_approx_eq!(abs => energies[0], energies[3], 1e-10);
         assert_approx_eq!(abs => energies[1], energies[2], 1e-10);
         assert!((energies[0] - energies[1]).abs() > 1e-5, "{energies:?}");
+    }
+
+    #[test]
+    fn test_lines() {
+        let scan = |extra: &str| {
+            let scan = atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]").replace("values: [1.4]", "values: [1.4, 1.5]");
+            resolve(&input(&format!("{scan}, {extra}"), "cc-pvdz_h_he", "")).unwrap()
+        };
+
+        let continued = scan("start: 'previous_point'");
+        assert_eq!(continued.lines(0..12), [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]]);
+        assert_eq!(continued.lines([1, 2, 4, 9]), [[1, 2], [4, 9]]);
+        assert!(continued.lines([]).is_empty());
+        assert_eq!(scan("start: 'independent'").lines([0, 1, 5]), [[0], [1], [5]]);
+        // One variable, and lines of a single point.
+        let h2 = resolve(&input(&diatomic("H", "[1, 2, 3, 4]"), "cc-pvdz_h_he", "")).unwrap();
+        assert_eq!(h2.lines([0, 1, 2, 3]), [[0, 1, 2, 3]]);
+    }
+
+    #[test]
+    fn test_runners_divide_resources() {
+        // Two lines of three points.
+        let runners = |parallel: &str, memory: &str| -> Vec<(usize, usize)> {
+            let extra = format!("parallel: {{ {parallel} }}, memory: {memory}, correlation: {{ method: 'ccsd' }}");
+            let scan = resolve(&input(&atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]"), "cc-pvdz_h_he", &extra)).unwrap();
+            let lines = scan.lines([0, 1, 2, 3, 4, 5]);
+            let runners = scan.runners(&lines, &program(), &run_info()).unwrap();
+            runners.iter().map(ScanRunner::shares).collect()
+        };
+        let mib = 1 << 20;
+        // A point needs somewhat more than 64 MiB.
+        assert_eq!(runners("threads: 5", "[1, 'GiB']"), [(512 * mib, 3), (512 * mib, 2)]);
+        assert_eq!(runners("threads: 5", "[100, 'MiB']"), [(100 * mib, 5)]);
+        assert_eq!(runners("threads: 5", "[1, 'MiB']"), [(mib, 5)]);
+        assert_eq!(runners("threads: 1", "[1, 'GiB']"), [(1024 * mib, 1)]);
+        // A given number doesn't depend on the memory, but there are no more than lines.
+        assert_eq!(runners("threads: 4, points: 2", "[2, 'MiB']"), [(mib, 2), (mib, 2)]);
+        assert_eq!(runners("threads: 4, points: 9", "[2, 'MiB']"), [(mib, 2), (mib, 2)]);
+        assert_eq!(runners("threads: 4, points: 1", "[1, 'GiB']"), [(1024 * mib, 4)]);
+    }
+
+    #[test]
+    fn test_lines_run_apart_as_in_order() {
+        let scan = atom_h2("He", 1.4, "[0, 30]", "[4, 5, 6]");
+        let scan = resolve(&input(&scan, "cc-pvdz_h_he", "parallel: { threads: 2, points: 2 }")).unwrap();
+        let in_order = run_points(&scan, &[0, 1, 2, 3, 4, 5]);
+        let lines = scan.lines([0, 1, 2, 3, 4, 5]);
+        let mut runners = scan.runners(&lines, &program(), &run_info()).unwrap();
+        let [first, second] = runners.as_mut_slice() else {
+            panic!("there are two runners");
+        };
+
+        let mut start = None;
+        let mut outputs = vec![first.run_point_with(0, |saved| start = Some(saved.clone())).0];
+        // The second line begins before the first one goes on.
+        assert!(!second.has_start());
+        second.start_line(start).unwrap();
+        assert!(second.has_start());
+        let second_line: Vec<_> = lines[1].iter().map(|&index| second.run_point(index).0).collect();
+        outputs.extend(lines[0][1..].iter().map(|&index| first.run_point(index).0));
+        outputs.extend(second_line);
+        assert_eq!(start_points(&outputs), start_points(&in_order));
+        for (output, expected) in outputs.iter().zip(&in_order) {
+            assert_approx_eq!(abs => energy(output), energy(expected), 1e-12);
+            let input = output.input.as_ref().unwrap();
+            assert_eq!(input.parallel.threads, NonZeroUsize::new(1));
+            assert_eq!(input.parallel.points, None);
+        }
+    }
+
+    #[test]
+    fn test_start_without_correlation_energy() {
+        // CCSD doesn't converge in one iteration, but the density of Hartree–Fock is a start.
+        let limited = "correlation: { method: 'ccsd', convergence: { max_iterations: 1 } }";
+        let scan = resolve(&input(&diatomic("H", "[1.4, 2.0]"), "cc-pvdz_h_he", limited)).unwrap();
+        let mut runner = scan.runner(program(), run_info());
+        let (first, saved) = runner.run_point(0);
+        assert_eq!((first.status, first.energy), (Status::NotConverged, None));
+        assert_eq!(saved.unwrap().index(), 0);
+        assert_eq!(start_points(&[runner.run_point(1).0]), [Some(1)]);
     }
 
     #[test]

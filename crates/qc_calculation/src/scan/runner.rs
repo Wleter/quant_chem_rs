@@ -1,13 +1,17 @@
 //! Running the points of a scan one after the other.
 
+use std::num::NonZeroUsize;
+
 use log::info;
 use qc_molecule::Atom;
+use qc_utils::memory::MemoryInput;
 
 use super::{
     ResolvedScan,
     SavedPoint,
     SavedPointError,
 };
+use crate::input::Resources;
 use crate::run::Solution;
 use crate::{
     CalculationOutput,
@@ -22,7 +26,8 @@ use crate::{
 
 /// Runs points of a [`ResolvedScan`], each starting from a converged one before it.
 ///
-/// Created by [`ResolvedScan::runner`]. What a point starts from is chosen by [`ScanStart`] among
+/// Created by [`ResolvedScan::runner`], or by [`ResolvedScan::runners`] for several lines at the
+/// same time. What a point starts from is chosen by [`ScanStart`] among
 /// the points this runner knows: those it has run, and those given to [`start_from`]. Which
 /// orbitals it occupies is chosen by [`ScanOccupation`].
 ///
@@ -32,22 +37,28 @@ pub struct ScanRunner<'a> {
     scan: &'a ResolvedScan,
     program: ProgramInfo,
     run: RunInfo,
+    /// What a point may use of the computer.
+    resources: Resources,
+    /// Where the first point of the current line starts from, if it was given.
+    line_before: Option<ConvergedPoint>,
     converged: Option<ConvergedPoints>,
 }
 
 impl<'a> ScanRunner<'a> {
-    pub(super) fn new(scan: &'a ResolvedScan, program: ProgramInfo, run: RunInfo) -> Self {
+    pub(super) fn new(scan: &'a ResolvedScan, program: ProgramInfo, run: RunInfo, resources: Resources) -> Self {
         Self {
             scan,
             program,
             run,
+            resources,
+            line_before: None,
             converged: None,
         }
     }
 
     /// Returns whether a converged point is known that the next one can start from.
     pub fn has_start(&self) -> bool {
-        self.converged.is_some()
+        self.converged.is_some() || self.line_before.is_some()
     }
 
     /// Takes `saved` for the last point that was run.
@@ -64,21 +75,51 @@ impl<'a> ScanRunner<'a> {
     /// tell which method for open shells it is from; compare the inputs of the scans for that
     /// ([`CalculationInput::difference`](crate::CalculationInput::difference)).
     pub fn start_from(&mut self, saved: SavedPoint) -> Result<(), SavedPointError> {
+        let point = self.check(saved)?;
+        if self.scan.start == ScanStart::PreviousPoint {
+            self.add_converged(point);
+        }
+        Ok(())
+    }
+
+    /// Begins a new [line](ResolvedScan::lines): forgets the points that were run, and lets the next
+    /// one start from `start`, normally the first converged point of the line before. Without it,
+    /// the next point starts from the guess. If the points of the scan are independent, `start` has
+    /// no effect.
+    ///
+    /// # Errors
+    ///
+    /// The same as for [`start_from`](Self::start_from).
+    pub fn start_line(&mut self, start: Option<SavedPoint>) -> Result<(), SavedPointError> {
+        self.converged = None;
+        self.line_before = None;
+        let start = start.map(|saved| self.check(saved)).transpose()?;
+        if self.scan.start == ScanStart::PreviousPoint {
+            self.line_before = start;
+        }
+        Ok(())
+    }
+
+    /// Returns the memory in bytes and the number of threads for a point.
+    #[cfg(test)]
+    pub(super) fn shares(&self) -> (usize, usize) {
+        (self.resources.memory_limit(), self.resources.n_threads())
+    }
+
+    /// Returns `saved` with its geometry if it can be one of this scan.
+    fn check(&self, saved: SavedPoint) -> Result<ConvergedPoint, SavedPointError> {
         let SavedPoint { index, solution } = saved;
         let fits = index < self.scan.n_points() && self.scan.point(index).is_ok_and(|point| fits(&solution, &point));
         if !fits {
             return Err(SavedPointError::OtherScan);
         }
-        if self.scan.start == ScanStart::PreviousPoint {
-            let atoms = self.scan.scan().geometry(index).atoms;
-            self.add_converged(ConvergedPoint { index, atoms, solution });
-        }
-        Ok(())
+        let atoms = self.scan.scan().geometry(index).atoms;
+        Ok(ConvergedPoint { index, atoms, solution })
     }
 
     /// Runs the calculation at the point `index`, counted from 0. Returns its output, and what
-    /// other points can start from: `None` if it did not converge, or if the points of the scan
-    /// are independent.
+    /// other points can start from: `None` if Hartree–Fock did not converge, or if the points of
+    /// the scan are independent. A point without a correlation energy can be a start.
     ///
     /// A failure is part of the output, and later points start from the converged ones before it.
     /// The occupation taken over is part of the input recorded in the output, and the number of
@@ -88,11 +129,33 @@ impl<'a> ScanRunner<'a> {
     ///
     /// Panics if the grid has no point `index`.
     pub fn run_point(&mut self, index: usize) -> (CalculationOutput, Option<SavedPoint>) {
+        self.run_point_with(index, |_| ())
+    }
+
+    /// Does the same as [`run_point`](Self::run_point), and calls `on_start` with what other points
+    /// can start from as soon as it is known, before the correlation energy is computed.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grid has no point `index`.
+    pub fn run_point_with(
+        &mut self,
+        index: usize,
+        mut on_start: impl FnMut(&SavedPoint),
+    ) -> (CalculationOutput, Option<SavedPoint>) {
         let geometry = self.scan.scan().geometry(index);
         let atoms = geometry.atoms.clone();
         let mut input = self.scan.point_input(geometry);
+        // The shares if several points run at the same time, otherwise the values of the scan.
+        input.parallel.threads = NonZeroUsize::new(self.resources.n_threads());
+        if self.resources.memory_limit() != self.scan.resources.memory_limit() {
+            input.memory = Some(MemoryInput::from_bytes(self.resources.memory_limit() as u64));
+        }
 
-        let start = self.converged.as_ref().map(|converged| converged.start_for(&atoms).0);
+        let start = match &self.converged {
+            Some(converged) => Some(converged.start_for(&atoms).0),
+            None => self.line_before.as_ref(),
+        };
         if let (ScanOccupation::PreviousPoint, Some(start)) = (self.scan.occupation, start) {
             input.keep_occupation(&start.solution);
         }
@@ -105,28 +168,27 @@ impl<'a> ScanRunner<'a> {
             None => info!("point {number} of {n_points}"),
         }
         let (program, run) = (self.program.clone(), self.run.clone());
-        let (mut output, solution) = match self.scan.resolve_point(input.clone()) {
+        let mut saved = None;
+        let keeps_solution = self.scan.start == ScanStart::PreviousPoint;
+        let mut on_solution = |solution| {
+            if keeps_solution {
+                on_start(saved.insert(SavedPoint { index, solution }));
+            }
+        };
+        let mut output = match self.scan.resolve_point(input.clone(), self.resources.with_own_budget()) {
             Ok(mut calculation) => {
                 if let Some(start) = start {
                     calculation.start_from(&start.solution);
                 }
-                calculation.run_to_solution(program, run)
+                calculation.run_to_solution(program, run, &mut on_solution)
             }
-            Err(error) => (CalculationOutput::failed(program, run, Some(input), &error), None),
+            Err(error) => CalculationOutput::failed(program, run, Some(input), &error),
         };
         output.point = Some(self.scan.point_summary(index, start_point));
 
-        let saved = match (self.scan.start, solution) {
-            (ScanStart::PreviousPoint, Some(solution)) => {
-                self.add_converged(ConvergedPoint {
-                    index,
-                    atoms,
-                    solution: solution.clone(),
-                });
-                Some(SavedPoint { index, solution })
-            }
-            (ScanStart::Independent, _) | (_, None) => None,
-        };
+        if let Some(SavedPoint { index, solution }) = saved.clone() {
+            self.add_converged(ConvergedPoint { index, atoms, solution });
+        }
         (output, saved)
     }
 

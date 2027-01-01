@@ -91,7 +91,9 @@ enum Command {
     /// Run a calculation and write its output file, or a scan and write a directory of outputs.
     ///
     /// The points of a scan that have a result already are skipped, so that the same command
-    /// continues an interrupted scan. Several processes can run the same scan at the same time.
+    /// continues an interrupted scan. Points on different lines of a scan run at the same time if
+    /// the memory is enough (`parallel.points` in the input). Several processes can run the same
+    /// scan at the same time too.
     Run {
         /// The input file (.json5, .jsonc, .json or .toml).
         input: PathBuf,

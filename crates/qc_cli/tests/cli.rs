@@ -407,6 +407,51 @@ fn test_point_of_another_process_is_left_out() {
 }
 
 #[test]
+fn test_points_at_the_same_time() {
+    let directory = directory("simultaneous_points", "cc-pvdz_h_he.json");
+    let run = |name: &str, parallel: &str| {
+        let input = HE_H2_SCAN.replace("method:", &format!("parallel: {{ {parallel} }}, method:"));
+        fs::write(directory.join(format!("{name}.json5")), input).unwrap();
+        let process = qc_cli(&directory, &["run", &format!("{name}.json5")]);
+        assert_eq!(process.status.code(), Some(0), "{}", stderr(&process));
+        (read_points(&directory.join(format!("{name}.scan"))), stderr(&process))
+    };
+    let (in_order, messages) = run("in_order", "threads: 1");
+    assert!(!messages.contains("at the same time"), "{messages}");
+    // Three lines, so never more than three points.
+    for (name, parallel, n_points) in [
+        ("two", "threads: 2, points: 2", 2),
+        ("auto", "threads: 4, points: 'auto'", 3),
+        ("many", "threads: 5, points: 5", 3),
+    ] {
+        let (outputs, messages) = run(name, parallel);
+        assert!(
+            messages.contains(&format!("{n_points} points at the same time")),
+            "{messages}"
+        );
+        assert!(messages.contains(&format!("[{n_points}] point")), "{messages}");
+        assert_eq!(outputs.len(), 18, "{name}");
+        // Every point starts from the same one as without others at the same time.
+        assert_eq!(start_points(&outputs), start_points(&in_order), "{name}");
+        for (energy, expected) in energies(&outputs).into_iter().zip(energies(&in_order)) {
+            assert_approx_eq!(abs => energy, expected, 1e-12, "{name}");
+        }
+    }
+}
+
+#[test]
+fn test_lines_without_converged_points() {
+    // No line gives a start to the next one, which must not wait for it.
+    let directory = directory("lines_without_start", "cc-pvdz_h_he.json");
+    let limited = "parallel: { threads: 3, points: 3 }, scf: { convergence: { max_iterations: 1 } }, method:";
+    fs::write(directory.join("he_h2.json5"), HE_H2_SCAN.replace("method:", limited)).unwrap();
+    let process = qc_cli(&directory, &["run", "he_h2.json5"]);
+    assert_eq!(process.status.code(), Some(1), "{}", stderr(&process));
+    let outputs = read_points(&directory.join("he_h2.scan"));
+    assert_eq!(start_points(&outputs), [None; 18]);
+}
+
+#[test]
 fn test_processes_share_points() {
     let directory = directory("shared_points", "cc-pvdz_h_he.json");
     fs::write(directory.join("he_h2.json5"), HE_H2_SCAN).unwrap();

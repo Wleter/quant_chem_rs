@@ -179,14 +179,20 @@ impl ResolvedInput {
     /// `program` and `run` are recorded in the output as they are. The start of each part is logged
     /// at info level.
     pub fn run(&self, program: ProgramInfo, run: RunInfo) -> CalculationOutput {
-        self.run_to_solution(program, run).0
+        self.run_to_solution(program, run, &mut |_| ())
     }
 
-    /// Runs the calculation and returns its output, and the solution if it converged.
+    /// Runs the calculation and returns its output. Calls `on_solution` with the solution of
+    /// Hartree–Fock if it converged, before the correlation energy is computed.
     ///
     /// The fragments for the interaction energy come first: the memory of each is free again for
     /// the next, and nothing is computed for a molecule that lacks one of them.
-    pub(crate) fn run_to_solution(&self, program: ProgramInfo, run: RunInfo) -> (CalculationOutput, Option<Solution>) {
+    pub(crate) fn run_to_solution(
+        &self,
+        program: ProgramInfo,
+        run: RunInfo,
+        on_solution: &mut dyn FnMut(Solution),
+    ) -> CalculationOutput {
         let start = Instant::now();
         let mut output = CalculationOutput::empty(Status::Converged, program, run, Some(self.input().clone()));
         let mut timings = Timings::default();
@@ -202,9 +208,15 @@ impl ResolvedInput {
         if output.interaction.is_some() && failed_fragment.is_none() {
             info!("whole molecule");
         }
+        let mut on_solution = |solution| {
+            on_solution(Solution {
+                fragments: std::mem::take(&mut fragments),
+                ..solution
+            });
+        };
         let result = match failed_fragment {
             Some(failure) => Err(failure),
-            None => self.run_method(&mut output, &mut timings).map_err(|error| {
+            None => self.run_method(&mut output, &mut timings, &mut on_solution).map_err(|error| {
                 let is_not_converged = matches!(
                     error.downcast_ref(),
                     Some(HartreeFockError::Scf(ScfError::NotConverged { .. }))
@@ -217,27 +229,32 @@ impl ResolvedInput {
                 (status, error_text(&*error))
             }),
         };
-        let solution = match result {
-            Ok(solution) => {
+        match result {
+            Ok(()) => {
                 if let (Some(interaction), Some(energy)) = (&mut output.interaction, &output.energy) {
                     interaction.add_energy(energy, output.correlation.as_ref());
                 }
-                Some(Solution { fragments, ..solution })
             }
             Err((status, error)) => {
                 output.status = status;
                 output.error = Some(error);
-                None
             }
-        };
+        }
+        output.peak_memory_bytes = Some(self.memory().peak());
         timings.total = start.elapsed().as_secs_f64();
         output.timings = self.input().output.timings.then_some(timings);
-        (output, solution)
+        output
     }
 
     /// Adds the results of the method to `output` and the times of its parts to `timings`. After an
-    /// error they hold what was found before it.
-    fn run_method(&self, output: &mut CalculationOutput, timings: &mut Timings) -> Result<Solution, Box<dyn Error>> {
+    /// error they hold what was found before it. Calls `on_solution` as
+    /// [`run_to_solution`](Self::run_to_solution), but without fragments.
+    fn run_method(
+        &self,
+        output: &mut CalculationOutput,
+        timings: &mut Timings,
+        on_solution: &mut dyn FnMut(Solution),
+    ) -> Result<(), Box<dyn Error>> {
         self.log_core_potentials();
         if self.input().output.system {
             output.system = Some(self.summary()?);
@@ -247,21 +264,21 @@ impl ResolvedInput {
                 settings,
                 overlap_threshold,
                 stability,
-            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, on_solution, |system, jk, timings| {
                 solve_rhf(system, jk, settings, *stability, timings)
             }),
             Method::Uhf {
                 settings,
                 overlap_threshold,
                 stability,
-            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, on_solution, |system, jk, timings| {
                 solve_uhf(system, jk, settings, *stability, timings)
             }),
             Method::Rohf {
                 settings,
                 overlap_threshold,
                 stability,
-            } => self.run_hartree_fock(*overlap_threshold, output, timings, |system, jk, timings| {
+            } => self.run_hartree_fock(*overlap_threshold, output, timings, on_solution, |system, jk, timings| {
                 solve_rohf(system, jk, settings, *stability, timings)
             }),
         }
@@ -287,8 +304,9 @@ impl ResolvedInput {
         overlap_threshold: f64,
         output: &mut CalculationOutput,
         timings: &mut Timings,
+        on_solution: &mut dyn FnMut(Solution),
         solve: impl FnOnce(&ScfSystem<'_>, &mut dyn JkBuilder, &mut Timings) -> Result<HartreeFockSolution, HartreeFockError>,
-    ) -> Result<Solution, Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error>> {
         let switches = &self.input().output;
 
         let system = timed("one-electron integrals", &mut timings.one_electron, || {
@@ -341,6 +359,11 @@ impl ResolvedInput {
             .charges
             .then(|| atomic_charges(&system, self.molecule(), &result.density))
             .transpose()?;
+        on_solution(Solution {
+            occupation: result.occupation.clone(),
+            density: result.density.clone(),
+            fragments: Vec::new(),
+        });
         let mut energy = result.energy;
         if let (Some(correlation), Some(core)) = (self.correlation(), &core) {
             let (correlation_energy, summary) = timed(correlation.description(), &mut timings.correlation, || {
@@ -374,17 +397,13 @@ impl ResolvedInput {
             output.orbitals = Some(result.orbitals);
         }
         if switches.occupation_per_symmetry {
-            output.occupation_per_symmetry = Some(result.occupation.clone());
+            output.occupation_per_symmetry = Some(result.occupation);
         }
         if switches.dipole {
             output.dipole = Some(dipole_moment(self.molecule(), self.ao_basis(), &result.density, [0.0; 3]));
         }
         output.charges = charges;
-        Ok(Solution {
-            occupation: result.occupation,
-            density: result.density,
-            fragments: Vec::new(),
-        })
+        Ok(())
     }
 }
 
@@ -1766,6 +1785,7 @@ pub(crate) mod tests {
             "energy",
             "input",
             "integrals",
+            "peak_memory_bytes",
             "program",
             "run",
             "status",
@@ -1852,6 +1872,7 @@ pub(crate) mod tests {
                 "history",
                 "input",
                 "integrals",
+                "peak_memory_bytes",
                 "program",
                 "run",
                 "status",

@@ -415,19 +415,20 @@ pub(crate) fn run_fragments(
     let mut solutions = Vec::with_capacity(fragments.len());
     for (index, fragment) in fragments.iter().enumerate() {
         info!("fragment {} of {}", index + 1, fragments.len());
-        let (output, solution) = fragment.calculation.run_to_solution(program.clone(), run.clone());
+        let mut keep = |solution| solutions.push(solution);
+        let output = fragment.calculation.run_to_solution(program.clone(), run.clone(), &mut keep);
+        let status = output.status;
         summaries.push(FragmentSummary {
             atoms: fragment.atoms.clone(),
-            status: output.status,
+            status,
             error: output.error,
             warnings: output.warnings,
             energy: output.energy,
             correlation: output.correlation,
             convergence: output.convergence,
         });
-        match solution {
-            Some(solution) => solutions.push(solution),
-            None => break,
+        if status != Status::Converged {
+            break;
         }
     }
     let summary = InteractionSummary {
