@@ -15,6 +15,7 @@
 
 mod adapted;
 mod axial;
+mod division;
 mod factorized;
 mod factorized_blocks;
 mod in_core;

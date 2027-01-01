@@ -6,6 +6,7 @@ use qc_matrix::{
     EigenError,
     Matrix,
 };
+use qc_parallel::Threads;
 use qc_symmetry::SymmetryLabel;
 use thiserror::Error;
 
@@ -42,6 +43,12 @@ pub trait ScfMethod {
     /// The density is that of [`occupy`](Self::occupy) or the one of [`Guess::Density`], which can
     /// come from another method.
     fn evaluate(&mut self, density: &Density) -> ScfStep;
+
+    /// Returns the threads that share the work of the iterations outside of the method, only the
+    /// calling one unless the method says otherwise.
+    fn threads(&self) -> Threads {
+        Threads::serial()
+    }
 }
 
 /// The occupied orbitals of an [`ScfMethod`].
@@ -244,7 +251,7 @@ pub fn iterate<O>(
     let convergence = &settings.convergence;
     let mut diis = match settings.acceleration {
         Acceleration::None => None,
-        Acceleration::Diis { history } => Some(Diis::new(history)),
+        Acceleration::Diis { history } => Some(Diis::new(history).with_threads(&method.threads())),
     };
     // The matrices whose orbitals are filled next, without the level shift.
     let mut effective_focks = match &settings.guess {

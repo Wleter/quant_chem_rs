@@ -1,6 +1,7 @@
 //! Unrestricted Hartree–Fock for open shells.
 
 use qc_jk::JkBuilder;
+use qc_parallel::Threads;
 use qc_scf::{
     Density,
     FilledOrbitals,
@@ -263,6 +264,10 @@ impl ScfMethod for Unrestricted<'_> {
                 .collect(),
             focks: focks.into(),
         }
+    }
+
+    fn threads(&self) -> Threads {
+        self.jk.threads()
     }
 }
 

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
+use qc_parallel::Threads;
 use qc_scf::{
     Density,
     FilledOrbitals,
@@ -353,6 +354,10 @@ impl ScfMethod for RestrictedOpen<'_> {
             commutators: vec![self.system.commutator(&fock, &half)],
             focks: vec![fock],
         }
+    }
+
+    fn threads(&self) -> Threads {
+        self.jk.threads()
     }
 }
 

@@ -14,12 +14,17 @@ use qc_matrix::{
     interleave_columns,
     unpack_symmetric,
 };
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 
 use crate::adapted::BlockDensity;
 use crate::axial::{
     AxialFunctions,
     Part,
+};
+use crate::division::{
+    Division,
+    add_and_clear,
 };
 use crate::factorized::{
     BATCH_SIZE,
@@ -36,6 +41,14 @@ use crate::{
     JkRequest,
 };
 
+/// The largest number of elements of the unpacked vectors that enter one matrix product of the
+/// exchange matrix, unless two vectors have more. There are at most [`BATCH_SIZE`] vectors.
+///
+/// Each thread goes several times through its unpacked vectors, 640 KiB with this number. If those
+/// of all threads together don't fit in the cache that the cores share, the threads wait for the
+/// memory. Two vectors at a time are faster than one even if they are larger than this.
+const BATCH_ELEMENTS: usize = 80 << 10;
+
 /// A [`JkBuilder`] for integrals in the form `(pq|rs) ≈ Σ_P L_pq,P L_rs,P` over symmetry-adapted
 /// functions, held as [`EriFactorBlocks`].
 ///
@@ -50,7 +63,8 @@ use crate::{
 /// as long as without blocks.
 ///
 /// Each [`build`](JkBuilder::build) allocates a few matrices of `N²` times a constant number of
-/// elements for `N` functions, which no memory budget counts.
+/// elements for `N` functions, and about as many more for each thread. No memory budget counts
+/// them.
 ///
 /// # Method
 ///
@@ -121,6 +135,7 @@ pub struct FactorizedBlockJk<'a> {
     functions: AxialFunctions,
     /// The pairs of functions of each block of vectors.
     pairs: Vec<Vec<(usize, usize)>>,
+    division: Division,
 }
 
 impl<'a> FactorizedBlockJk<'a> {
@@ -135,6 +150,18 @@ impl<'a> FactorizedBlockJk<'a> {
             factors,
             functions,
             pairs,
+            division: Division::serial(),
+        }
+    }
+
+    /// Returns the builder with `threads` that share the work of each
+    /// [`build`](JkBuilder::build). Without them only the calling thread works. The matrices are the
+    /// same for any number of threads.
+    #[must_use]
+    pub fn with_threads(self, threads: &Threads) -> Self {
+        Self {
+            division: self.division.with_threads(threads),
+            ..self
         }
     }
 
@@ -179,29 +206,59 @@ impl JkBuilder for FactorizedBlockJk<'_> {
     fn density_form(&self) -> DensityForm {
         self.functions.form()
     }
+
+    fn threads(&self) -> Threads {
+        self.division.threads.clone()
+    }
 }
 
 impl FactorizedBlockJk<'_> {
     /// Returns the Coulomb matrix of each part of a density over the functions of the vectors.
     fn coulomb(&self, densities: &[(Part, BlockDensity)]) -> Vec<Matrix> {
         let n = self.basis().n_functions();
-        let mut coulomb = vec![Matrix::zeros(n, n); densities.len()];
+        let mut needed = Vec::new();
         for (block, pairs) in self.factors.blocks().zip(&self.pairs) {
             let is_needed = |density: &(Part, BlockDensity)| {
                 let mut pair_blocks = block.pair_blocks.iter();
                 pair_blocks.any(|pairs| self.functions.is_needed_for_coulomb(density, pairs))
             };
-            let needed: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d])).collect();
-            if needed.is_empty() || block.vectors.ncols() == 0 {
+            let of_block: Vec<usize> = (0..densities.len()).filter(|&d| is_needed(&densities[d])).collect();
+            if of_block.is_empty() || block.vectors.ncols() == 0 {
                 continue;
             }
             // One column per density, so that all of them are done with one pass over the vectors.
-            let packed = needed
+            let packed = of_block
                 .iter()
                 .flat_map(|&d| self.functions.packed_density(&densities[d].1.matrix, pairs));
-            let packed = Matrix::from_column_major(block.n_pairs, needed.len(), packed.collect());
-            let sums = block.vectors * (block.vectors.transpose() * packed);
-            for (&d, sums) in needed.iter().zip(sums.as_slice().chunks_exact(block.n_pairs)) {
+            let packed = Matrix::from_column_major(block.n_pairs, of_block.len(), packed.collect());
+            needed.push((block, pairs, of_block, packed));
+        }
+
+        let parts = needed.iter().enumerate().flat_map(|(index, (block, _, _, packed))| {
+            let n_elements = packed.as_slice().len();
+            let costs = vec![2 * n_elements; block.vectors.ncols()];
+            let parts = self.division.parts(&costs, n_elements).into_iter();
+            parts.map(move |vectors| (index, vectors))
+        });
+        let parts: Vec<(usize, Range<usize>)> = parts.collect();
+        let products = self.division.threads.map(&parts, |(index, vectors)| {
+            let (block, _, _, packed) = &needed[*index];
+            let vectors = block.vectors.columns(vectors.clone());
+            vectors * (vectors.transpose() * packed)
+        });
+
+        let mut sums: Vec<Option<Matrix>> = vec![None; needed.len()];
+        for ((index, _), product) in parts.iter().zip(products) {
+            let sum = &mut sums[*index];
+            *sum = Some(match sum.take() {
+                Some(sum) => sum + &product,
+                None => product,
+            });
+        }
+        let mut coulomb = vec![Matrix::zeros(n, n); densities.len()];
+        for ((block, pairs, of_block, _), sums) in needed.iter().zip(&sums) {
+            let sums = sums.as_ref().expect("a block with vectors has a part");
+            for (&d, sums) in of_block.iter().zip(sums.as_slice().chunks_exact(block.n_pairs)) {
                 self.functions.unpack(densities[d].0, sums, pairs, &mut coulomb[d]);
             }
         }
@@ -216,46 +273,73 @@ impl FactorizedBlockJk<'_> {
             .iter()
             .map(|(part, density)| BlockTerms::new(*part, density, irreps));
         let terms: Vec<Vec<BlockTerms>> = terms.collect();
-        let mut exchange = vec![Matrix::zeros(n, n); densities.len()];
         let mut is_needed = vec![false; irreps.len()];
-        for terms in terms.iter().flatten() {
-            for (irrep, _) in terms.vectors.iter().chain(terms.partners.iter().flatten()) {
-                is_needed[*irrep] = true;
+        for (irrep, _) in terms.iter().flatten().flat_map(BlockTerms::all_vectors) {
+            is_needed[*irrep] = true;
+        }
+
+        let blocks: Vec<(EriFactorBlock, Rectangles)> = self
+            .factors
+            .blocks()
+            .map(|block| {
+                let rectangles = Rectangles::new(&block, irreps, &is_needed);
+                (block, rectangles)
+            })
+            .collect();
+        // Batches of vectors with the indices of their blocks, and the cost of each.
+        let (mut batches, mut costs) = (Vec::new(), Vec::new());
+        for (index, (block, rectangles)) in blocks.iter().enumerate() {
+            let of_vector: usize = terms.iter().flatten().map(|terms| terms.cost(rectangles, irreps)).sum();
+            if of_vector == 0 {
+                continue;
+            }
+            let batch_size = (BATCH_ELEMENTS / rectangles.len).clamp(2, BATCH_SIZE);
+            for start in (0..block.vectors.ncols()).step_by(batch_size) {
+                let batch = start..(start + batch_size).min(block.vectors.ncols());
+                costs.push(batch.len() * of_vector);
+                batches.push((index, batch));
             }
         }
 
-        let (mut unpacked, mut half) = (Vec::new(), Vec::new());
-        for block in self.factors.blocks() {
-            // At the end the contributions of the conjugates of all functions are added. Vectors
-            // with M = 0 have the pairs of these already, so they count half before.
-            let has_conjugate_pairs = block.irrep == block.irrep.inverse();
-            let weight = if has_conjugate_pairs && !self.functions.is_real() {
-                0.5
-            } else {
-                1.0
-            };
-            let rectangles = Rectangles::new(&block, irreps, &is_needed);
-            for start in (0..block.vectors.ncols()).step_by(BATCH_SIZE) {
-                let batch = start..(start + BATCH_SIZE).min(block.vectors.ncols());
-                let n_vectors = batch.len();
-                rectangles.unpack(&block, batch, &mut unpacked);
+        let parts = self.division.parts(&costs, n * n * densities.len());
+        let zeros = || vec![Matrix::zeros(n, n); densities.len()];
+        let mut sums = zeros();
+        // Each thread has its matrices, and scratch space for the vectors and products of a batch.
+        let new_part = || (zeros(), Vec::new(), Vec::new());
+        let compute = |(exchange, unpacked, half): &mut (Vec<Matrix>, Vec<f64>, Vec<f64>), part: Range<usize>| {
+            for (index, batch) in &batches[part] {
+                let (block, rectangles) = &blocks[*index];
+                // At the end the contributions of the conjugates of all functions are added.
+                // Vectors with M = 0 have the pairs of these already, so they count half before.
+                let has_conjugate_pairs = block.irrep == block.irrep.inverse();
+                let weight = if has_conjugate_pairs && !self.functions.is_real() {
+                    0.5
+                } else {
+                    1.0
+                };
+                rectangles.unpack(block, batch.clone(), unpacked);
                 let unpacked = UnpackedVectors {
-                    rectangles: &rectangles,
-                    values: &unpacked,
-                    n_vectors,
+                    rectangles,
+                    values: unpacked,
+                    n_vectors: batch.len(),
                     irreps,
                 };
-                for (terms, exchange) in terms.iter().zip(&mut exchange) {
+                for (terms, exchange) in terms.iter().zip(&mut *exchange) {
                     for terms in terms {
-                        terms.add_exchange(weight, &unpacked, &mut half, exchange);
+                        terms.add_exchange(weight, &unpacked, half, exchange);
                     }
                 }
             }
-        }
+        };
+        self.division.threads.sum_parts(parts, new_part, compute, |(exchange, _, _)| {
+            for (sum, part) in sums.iter_mut().zip(exchange) {
+                add_and_clear(sum.as_mut_slice(), part.as_mut_slice());
+            }
+        });
         if self.functions.is_real() {
-            return exchange;
+            return sums;
         }
-        let exchange = exchange.iter().zip(densities);
+        let exchange = sums.iter().zip(densities);
         exchange
             .map(|(exchange, &(part, _))| self.functions.with_conjugate(part, exchange))
             .collect()
@@ -325,6 +409,21 @@ impl BlockTerms {
                 terms.collect()
             }
         }
+    }
+
+    /// Returns the `c_a` and the `d_a`.
+    fn all_vectors(&self) -> impl Iterator<Item = &(usize, Matrix)> {
+        self.vectors.iter().chain(self.partners.iter().flatten())
+    }
+
+    /// Returns about how many multiplications [`add_exchange`](Self::add_exchange) takes for one
+    /// vector with the given `rectangles`, zero if it adds nothing.
+    fn cost(&self, rectangles: &Rectangles, irreps: &[Range<usize>]) -> usize {
+        let costs = self.all_vectors().filter_map(|(irrep, vectors)| {
+            let n_p = irreps[rectangles.of_irrep[*irrep].as_ref()?.other].len();
+            Some(n_p * vectors.ncols() * (vectors.nrows() + n_p))
+        });
+        costs.sum()
     }
 
     /// Adds `weight` times the contributions of these terms and of the vectors `L_P` in `unpacked`
@@ -520,6 +619,8 @@ impl Rectangles {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         DEF2_UNIVERSAL_JKFIT,
@@ -565,19 +666,33 @@ mod tests {
         InCoreJk,
     };
 
+    /// Returns the builder with its work in many parts, as for a large problem, for `n_threads`
+    /// threads.
+    fn in_small_parts(builder: FactorizedBlockJk<'_>, n_threads: usize) -> FactorizedBlockJk<'_> {
+        let builder = builder.with_threads(&Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap());
+        FactorizedBlockJk {
+            division: builder.division.with_small_parts(),
+            ..builder
+        }
+    }
+
     /// As [`with_builder`], for vectors over functions with a definite angular momentum.
-    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut FactorizedBlockJk<'_>)) {
+    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut FactorizedBlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let factors = EriFactorBlocks::cholesky_axial(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
-        check(&mut FactorizedBlockJk::new(factors));
+        let mut builder = FactorizedBlockJk::new(factors);
+        check(&mut builder);
+        check(&mut in_small_parts(builder, 3));
     }
 
     /// Calls `check` with the builder of vectors over `basis` with `symmetry`, which reproduce the
-    /// integrals nearly to rounding errors.
-    fn with_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut FactorizedBlockJk<'_>)) {
+    /// integrals nearly to rounding errors, and again with it [`in_small_parts`].
+    fn with_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut FactorizedBlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let factors = EriFactorBlocks::cholesky(&adapted, 1e-13, &MemoryBudget::unlimited()).unwrap();
-        check(&mut FactorizedBlockJk::new(factors));
+        let mut builder = FactorizedBlockJk::new(factors);
+        check(&mut builder);
+        check(&mut in_small_parts(builder, 3));
     }
 
     /// Returns densities over the basis functions with their names, for vectors over real
@@ -763,6 +878,28 @@ mod tests {
             let mut builder = FactorizedBlockJk::new(factors).for_axial_densities();
             check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-12);
             check_equal_blocks(name, &mut builder, &adapted, 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_same_bits_with_several_threads() {
+        for atoms in [H2O.as_slice(), &N2] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            let run = |n_threads| {
+                let builder = FactorizedBlockJk::new(
+                    EriFactorBlocks::cholesky_axial(&adapted, 1e-8, &MemoryBudget::unlimited()).unwrap(),
+                );
+                let densities = densities(builder.factors().adapted_basis(), builder.factors().irreps());
+                let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
+                let mut builder = in_small_parts(builder, n_threads);
+                assert_eq!(builder.threads().n_threads(), n_threads);
+                builder.build(&densities, JkRequest::JK)
+            };
+            let serial = run(1);
+            assert_eq!(run(2), serial);
+            assert_eq!(run(5), serial);
         }
     }
 

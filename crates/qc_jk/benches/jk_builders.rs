@@ -6,6 +6,7 @@
 //! PySCF for the same numbers of functions, vectors and orbitals.
 
 use std::hint::black_box;
+use std::num::NonZeroUsize;
 
 use criterion::{
     BenchmarkId,
@@ -33,6 +34,7 @@ use qc_jk::{
     JkRequest,
 };
 use qc_matrix::Matrix;
+use qc_parallel::Threads;
 use qc_shell::{
     AoBasis,
     Shell,
@@ -127,9 +129,10 @@ fn bench_jk_builders(c: &mut Criterion) {
 
 /// Times both matrices of one density with the symmetry of the molecule: with the plain tensor
 /// (`plain`), with one block (`one_block`) and with the blocks of `symmetry` (`blocks`), each also
-/// with the vectors of a Cholesky decomposition. For linear molecules also with both over functions
-/// with a definite angular momentum (`axial`), and for a density with different blocks for `m` and
-/// `−m` (`axial_different_m`).
+/// with the vectors of a Cholesky decomposition. One block also with six threads (`6_threads`),
+/// which a small molecule should not be slower with. For linear molecules also with both over
+/// functions with a definite angular momentum (`axial`), and for a density with different blocks
+/// for `m` and `−m` (`axial_different_m`).
 fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Symmetry) {
     let budget = MemoryBudget::unlimited();
     let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
@@ -154,6 +157,8 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
 
     let without = SymmetryAdaptedBasis::new(&Symmetry::None, basis);
     let one_block = EriBlocks::compute(&without, 0.0, &budget).unwrap();
+    let one_block_again = EriBlocks::compute(&without, 0.0, &budget).unwrap();
+    let threads = Threads::new(NonZeroUsize::new(6).unwrap()).unwrap();
     let tensor = EriTensor::compute(basis, 0.0, &budget).unwrap();
     let threshold = EriFactors::DEFAULT_CHOLESKY_THRESHOLD;
     let factors = EriFactors::cholesky(basis, threshold, &budget).unwrap();
@@ -164,6 +169,14 @@ fn bench_symmetry(c: &mut Criterion, name: &str, basis: &AoBasis, symmetry: &Sym
         ("one_block", Box::new(BlockJk::new(one_block))),
         ("vectors/plain", Box::new(FactorizedJk::new(factors))),
         ("vectors/one_block", Box::new(factor_blocks(&without))),
+        (
+            "one_block/6_threads",
+            Box::new(BlockJk::new(one_block_again).with_threads(&threads)),
+        ),
+        (
+            "vectors/one_block/6_threads",
+            Box::new(factor_blocks(&without).with_threads(&threads)),
+        ),
     ];
     if *symmetry != Symmetry::None {
         builders.push(("blocks", Box::new(BlockJk::new(blocks))));

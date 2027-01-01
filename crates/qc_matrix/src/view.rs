@@ -3,6 +3,7 @@
 use std::ops::{
     Index,
     IndexMut,
+    Range,
 };
 
 use crate::Matrix;
@@ -66,6 +67,31 @@ impl<'a> MatrixRef<'a> {
             ncols: self.nrows,
             row_stride: self.col_stride,
             col_stride: self.row_stride,
+        }
+    }
+
+    /// Returns the view of the given columns.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the matrix doesn't have all of these columns.
+    pub fn columns(self, columns: Range<usize>) -> Self {
+        assert!(
+            columns.start <= columns.end && columns.end <= self.ncols,
+            "columns {columns:?} of a matrix with {}",
+            self.ncols
+        );
+        let data = if columns.is_empty() || self.nrows == 0 {
+            &[]
+        } else {
+            let start = columns.start * self.col_stride;
+            let last = start + (self.nrows - 1) * self.row_stride + (columns.len() - 1) * self.col_stride;
+            &self.data[start..=last]
+        };
+        Self {
+            data,
+            ncols: columns.len(),
+            ..self
         }
     }
 
@@ -244,6 +270,28 @@ mod tests {
             MatrixRef::from_column_major_slice(&data, 3, 2).to_owned(),
             transposed.to_owned()
         );
+    }
+
+    #[test]
+    fn test_columns() {
+        let m = Matrix::from_fn(3, 5, |i, j| (10 * i + j) as f64);
+        let transposed = m.transpose().to_owned();
+        for view in [m.as_ref(), transposed.transpose()] {
+            for columns in [0..5, 1..3, 4..5, 2..2, 5..5] {
+                let (start, len) = (columns.start, columns.len());
+                let expected = Matrix::from_fn(3, len, |i, j| (10 * i + start + j) as f64);
+                let part = view.columns(columns);
+                assert_eq!(part.to_owned(), expected);
+                // Also for the backend.
+                assert_eq!(part * Matrix::identity(len), expected);
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "columns 2..4 of a matrix with 3")]
+    fn test_columns_out_of_range_panics() {
+        let _ = Matrix::zeros(2, 3).as_ref().columns(2..4);
     }
 
     #[test]

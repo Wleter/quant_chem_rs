@@ -26,6 +26,7 @@ use qc_jk::{
 };
 use qc_molecule::Molecule;
 use qc_orbital_integrals::BlockSource;
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 use qc_symmetry::{
     Block,
@@ -287,6 +288,7 @@ impl Integrals<AoBasis> {
         &self,
         adapted: &'a SymmetryAdaptedBasis<'a>,
         budget: &MemoryBudget,
+        threads: &Threads,
     ) -> Result<(ComputedIntegrals<'a>, IntegralsSummary, Option<String>), Box<dyn Error>> {
         let has_axial_orbitals = adapted.symmetry().has_axial_orbitals();
         let exact = |elements: &[f64]| IntegralsSummary {
@@ -303,7 +305,7 @@ impl Integrals<AoBasis> {
                 n_vectors: Some(factors.n_vectors()),
                 n_auxiliary_functions,
             };
-            let mut jk = FactorizedBlockJk::new(factors);
+            let mut jk = FactorizedBlockJk::new(factors).with_threads(threads);
             if has_axial_orbitals {
                 jk = jk.for_axial_densities();
             }
@@ -314,7 +316,7 @@ impl Integrals<AoBasis> {
             &Self::Exact { schwarz_threshold } => {
                 let eri = EriBlocks::compute_axial(adapted, schwarz_threshold, budget)?;
                 let summary = exact(eri.as_slice());
-                let mut jk = BlockJk::new(eri);
+                let mut jk = BlockJk::new(eri).with_threads(threads);
                 if has_axial_orbitals {
                     jk = jk.for_axial_densities();
                 }
@@ -592,7 +594,7 @@ mod tests {
             for (shells, expected) in [(&single, None), (&double, Some(n_dropped))] {
                 let auxiliary = AoBasis::new(shells.clone());
                 let (_, summary, warning) = Integrals::DensityFitting { auxiliary }
-                    .compute(&adapted, &MemoryBudget::unlimited())
+                    .compute(&adapted, &MemoryBudget::unlimited(), &Threads::serial())
                     .unwrap();
                 assert_eq!(
                     (summary.n_vectors, summary.n_auxiliary_functions),

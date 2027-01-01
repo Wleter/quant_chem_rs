@@ -24,7 +24,9 @@
 //! # Ok::<(), qc_parallel::ThreadsError>(())
 //! ```
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::{
     Arc,
     Mutex,
@@ -158,6 +160,121 @@ impl Threads {
         results.sort_unstable_by_key(|&(index, _)| index);
         results.into_iter().map(|(_, result)| result).collect()
     }
+
+    /// Calls `compute(part, item)` for each of the `items`, and then `add(part)` in the order of
+    /// the items, where `part` is memory for the result of an item.
+    ///
+    /// This is for sums of large results, such as matrices: `add` adds the result to the sum as
+    /// soon as those of all earlier items are added, and clears `part`, which is then used for
+    /// another item. So there are few `part`s at the same time, usually less than twice the number
+    /// of threads, but up to one for each item if an early one takes much longer than the others.
+    /// Each is made by `new_part`, in the state that `add` leaves.
+    ///
+    /// # Panics
+    ///
+    /// Panics if one of the functions panics. Some results may not be added then.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::num::NonZeroUsize;
+    ///
+    /// use qc_parallel::Threads;
+    ///
+    /// // The histogram of the last digits of the squares.
+    /// let threads = Threads::new(NonZeroUsize::new(4).unwrap())?;
+    /// let mut counts = [0; 10];
+    /// threads.sum_parts(
+    ///     [0..50, 50..100],
+    ///     || [0; 10],
+    ///     |part, numbers| numbers.for_each(|n| part[n * n % 10] += 1),
+    ///     |part| {
+    ///         counts
+    ///             .iter_mut()
+    ///             .zip(&*part)
+    ///             .for_each(|(sum, count)| *sum += count);
+    ///         part.fill(0);
+    ///     },
+    /// );
+    /// assert_eq!(counts, [10, 20, 0, 0, 20, 10, 20, 0, 0, 20]);
+    /// # Ok::<(), qc_parallel::ThreadsError>(())
+    /// ```
+    pub fn sum_parts<I, P>(
+        &self,
+        items: I,
+        new_part: impl Fn() -> P + Sync,
+        compute: impl Fn(&mut P, I::Item) + Sync,
+        add: impl FnMut(&mut P) + Send,
+    ) where
+        I: IntoIterator<IntoIter: ExactSizeIterator + Send>,
+        P: Send,
+    {
+        struct Sum<P, F> {
+            add: F,
+            /// How many results are added, which is the index of the next one.
+            n_added: usize,
+            /// Results that wait for an earlier one.
+            waiting: BTreeMap<usize, P>,
+            unused: Vec<P>,
+        }
+        let sum = Mutex::new(Sum {
+            add,
+            n_added: 0,
+            waiting: BTreeMap::new(),
+            unused: Vec::new(),
+        });
+        let lock = || sum.lock().expect("another thread panicked while adding a result");
+        self.map(items.into_iter().enumerate(), |(index, item)| {
+            let unused = lock().unused.pop();
+            let mut part = unused.unwrap_or_else(&new_part);
+            compute(&mut part, item);
+            let sum = &mut *lock();
+            sum.waiting.insert(index, part);
+            while let Some(mut part) = sum.waiting.remove(&sum.n_added) {
+                (sum.add)(&mut part);
+                sum.unused.push(part);
+                sum.n_added += 1;
+            }
+        });
+    }
+}
+
+/// Divides the items with the given `costs` into at most `n_parts` consecutive ranges of about
+/// equal cost.
+///
+/// The ranges have all items, in their order. None is empty, so there are fewer of them if there
+/// are fewer items, or if single items cost more than an equal share.
+///
+/// # Panics
+///
+/// Panics if `n_parts` is zero.
+///
+/// # Examples
+///
+/// ```
+/// use qc_parallel::divide;
+///
+/// assert_eq!(divide(&[1, 1, 1, 1, 4], 2), [0..4, 4..5]);
+/// assert_eq!(divide(&[9, 1, 1], 3), [0..1, 1..3]);
+/// ```
+pub fn divide(costs: &[usize], n_parts: usize) -> Vec<Range<usize>> {
+    assert!(n_parts > 0, "no parts to divide the items into");
+    let total: usize = costs.iter().sum();
+    let mut ranges = Vec::new();
+    let (mut start, mut sum, mut n_shares) = (0, 0, 1);
+    for (index, cost) in costs.iter().enumerate() {
+        sum += cost;
+        // A range ends with the item that completes the next share of the total.
+        if sum * n_parts >= total * n_shares && sum < total {
+            ranges.push(start..index + 1);
+            start = index + 1;
+            n_shares = sum * n_parts / total + 1;
+        }
+    }
+    if start < costs.len() {
+        ranges.push(start..costs.len());
+    }
+    ranges
 }
 
 #[cfg(test)]
@@ -168,7 +285,12 @@ mod tests {
         catch_unwind,
     };
     use std::sync::Barrier;
+    use std::sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    };
     use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
@@ -221,6 +343,30 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::single_range_in_vec_init, reason = "the lists have one range")]
+    fn test_divide() {
+        assert_eq!(divide(&[], 3), []);
+        assert_eq!(divide(&[0, 0], 3), [0..2]);
+        assert_eq!(divide(&[5], 3), [0..1]);
+        assert_eq!(divide(&[1; 6], 1), [0..6]);
+        assert_eq!(divide(&[1; 6], 3), [0..2, 2..4, 4..6]);
+        assert_eq!(divide(&[1, 1, 0, 0], 2), [0..1, 1..4]);
+
+        // Growing costs, as the rows of a triangle: no range exceeds its share by more than an
+        // item.
+        let costs: Vec<usize> = (1..=1000).collect();
+        let total: usize = costs.iter().sum();
+        let ranges = divide(&costs, 24);
+        assert_eq!(ranges.len(), 24);
+        assert_eq!((ranges[0].start, ranges[23].end), (0, 1000));
+        assert!(ranges.windows(2).all(|pair| pair[0].end == pair[1].start));
+        for range in ranges {
+            let cost: usize = costs[range].iter().sum();
+            assert!(cost.abs_diff(total / 24) <= 1000, "{cost}");
+        }
+    }
+
+    #[test]
     fn test_states_limit_the_threads() {
         let threads = threads(4);
         for n_states in [1, 2, 4, 7] {
@@ -241,6 +387,46 @@ mod tests {
     #[should_panic(expected = "a state for the items")]
     fn test_no_states_panics() {
         threads(2).map_with(&mut [(); 0], 0..1, |(), _| ());
+    }
+
+    #[test]
+    fn test_sum_parts() {
+        for n_threads in [1, 2, 5] {
+            let threads = threads(n_threads);
+            for n_items in [0, 1, 3, 200] {
+                let n_parts = AtomicUsize::new(0);
+                let new_part = || {
+                    n_parts.fetch_add(1, Ordering::Relaxed);
+                    None
+                };
+                let compute = |part: &mut Option<usize>, item| assert_eq!(part.replace(item), None, "not cleared");
+                let mut added = Vec::new();
+                threads.sum_parts(0..n_items, new_part, compute, |part| added.extend(part.take()));
+                assert!(added.into_iter().eq(0..n_items), "{n_items} items, {n_threads} threads");
+                if n_threads == 1 {
+                    assert_eq!(n_parts.into_inner(), n_items.min(1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_sum_parts_waits_for_the_first() {
+        // The first item is finished after the second one.
+        let barrier = Barrier::new(2);
+        let compute = |part: &mut usize, item| {
+            if item == 1 {
+                *part = item;
+                barrier.wait();
+            } else {
+                barrier.wait();
+                thread::sleep(Duration::from_millis(5));
+                *part = item;
+            }
+        };
+        let mut added = Vec::new();
+        threads(2).sum_parts(0..2, || 7, compute, |part| added.push(*part));
+        assert_eq!(added, [0, 1]);
     }
 
     #[test]

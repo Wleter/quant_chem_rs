@@ -10,6 +10,7 @@ qc_iteration.workspace = true
 qc_matrix.workspace = true
 qc_molecule.workspace = true
 qc_operator.workspace = true
+qc_parallel.workspace = true
 qc_shell.workspace = true
 qc_symmetry.workspace = true
 qc_utils = { workspace = true, features = ["input"] }

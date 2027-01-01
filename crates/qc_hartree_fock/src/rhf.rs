@@ -2,6 +2,7 @@
 
 use qc_jk::JkBuilder;
 use qc_matrix::Matrix;
+use qc_parallel::Threads;
 use qc_scf::{
     Density,
     FilledOrbitals,
@@ -226,6 +227,10 @@ impl ScfMethod for Restricted<'_> {
         let mut half = Matrix::zeros(total.nrows(), total.ncols());
         half.add_scaled(0.5, &total);
         restricted_step(self.system, self.jk, &half)
+    }
+
+    fn threads(&self) -> Threads {
+        self.jk.threads()
     }
 }
 

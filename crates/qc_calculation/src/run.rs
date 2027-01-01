@@ -318,7 +318,7 @@ impl ResolvedInput {
 
         let adapted = SymmetryAdaptedBasis::new(self.symmetry(), self.ao_basis());
         let (mut eri, integrals, warning) = timed("electron-repulsion integrals", &mut timings.electron_repulsion, || {
-            self.integrals().compute(&adapted, self.memory())
+            self.integrals().compute(&adapted, self.memory(), self.threads())
         })?;
         output.warnings.extend(warning);
         output.integrals = Some(integrals);

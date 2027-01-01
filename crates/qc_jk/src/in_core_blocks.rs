@@ -11,6 +11,7 @@ use qc_matrix::{
     Matrix,
     MatrixRef,
 };
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 
 use crate::adapted::BlockDensity;
@@ -18,6 +19,10 @@ use crate::axial::{
     AxialFunctions,
     DensityParts,
     Part,
+};
+use crate::division::{
+    Division,
+    add_and_clear,
 };
 use crate::factorized::by_density;
 use crate::in_core::{
@@ -45,7 +50,8 @@ use crate::{
 /// symmetry it takes all that are stored, `1/n`.
 ///
 /// Each [`build`](JkBuilder::build) goes at most once through the integrals, whatever the number of
-/// densities, and runs on one thread. Integrals screened out count as zero.
+/// densities. Integrals screened out count as zero. Every thread adds to matrices of its own, which
+/// no memory budget counts.
 ///
 /// # Method
 ///
@@ -108,6 +114,7 @@ pub struct BlockJk<'a> {
     functions: AxialFunctions,
     /// The pairs of functions of each triangle of the integrals.
     pairs: Vec<Vec<(usize, usize)>>,
+    division: Division,
 }
 
 impl<'a> BlockJk<'a> {
@@ -118,7 +125,23 @@ impl<'a> BlockJk<'a> {
             .triangles()
             .map(|triangle| functions.adapted.pairs(triangle.pair_blocks))
             .collect();
-        Self { eri, functions, pairs }
+        Self {
+            eri,
+            functions,
+            pairs,
+            division: Division::serial(),
+        }
+    }
+
+    /// Returns the builder with `threads` that share the work of each
+    /// [`build`](JkBuilder::build). Without them only the calling thread works. The matrices are the
+    /// same for any number of threads.
+    #[must_use]
+    pub fn with_threads(self, threads: &Threads) -> Self {
+        Self {
+            division: self.division.with_threads(threads),
+            ..self
+        }
     }
 
     /// Returns the builder for densities and matrices in the form [`DensityForm::Axial`], which
@@ -161,6 +184,10 @@ impl JkBuilder for BlockJk<'_> {
     fn density_form(&self) -> DensityForm {
         self.functions.form()
     }
+
+    fn threads(&self) -> Threads {
+        self.division.threads.clone()
+    }
 }
 
 impl BlockJk<'_> {
@@ -169,41 +196,58 @@ impl BlockJk<'_> {
     fn matrices(&self, parts: &DensityParts, request: JkRequest) -> [Option<Vec<Matrix>>; 2] {
         let n = self.basis().n_functions();
         let densities = &parts.parts;
-        let mut coulomb: Vec<Option<Matrix>> = densities
-            .iter()
-            .map(|_| request.includes_j().then(|| Matrix::zeros(n, n)))
+        let mut triangles: Vec<NeededTriangle> = self
+            .eri
+            .triangles()
+            .zip(&self.pairs)
+            .map(|(triangle, pairs)| self.needed(triangle, pairs, densities, request))
             .collect();
-        let mut exchange: Vec<Option<Exchange>> = densities
-            .iter()
-            .map(|(_, density)| request.includes_k().then(|| Exchange::new(&density.matrix)))
-            .collect();
+        triangles.sort_by_key(|triangle| !triangle.is_halved);
 
-        // The triangles that also have the pairs of the conjugate functions come first. Their
-        // contributions to K are halved, because at the end those of the conjugates are added to
-        // all.
-        let triangles = || self.eri.triangles().zip(&self.pairs);
-        for (triangle, pairs) in triangles().filter(|(triangle, _)| self.has_conjugate_pairs(triangle)) {
-            self.add_triangle(&triangle, pairs, densities, &mut coulomb, &mut exchange);
-        }
-        if !self.functions.is_real() {
-            for exchange in exchange.iter_mut().flatten() {
-                exchange.half.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
-            }
-            for (triangle, pairs) in triangles().filter(|(triangle, _)| !self.has_conjugate_pairs(triangle)) {
-                self.add_triangle(&triangle, pairs, densities, &mut coulomb, &mut exchange);
-            }
-        }
-
-        let exchange = exchange.into_iter().zip(densities).map(|(exchange, &(part, _))| {
-            let exchange = exchange?.into_matrix(part.index_symmetry());
-            Some(if self.functions.is_real() {
-                exchange
-            } else {
-                self.functions.with_conjugate(part, &exchange)
+        // All rows that are needed, and their division among the threads.
+        let rows = triangles.iter().enumerate().flat_map(|(t, triangle)| {
+            let blocks = triangle.blocks.iter().enumerate();
+            blocks.flat_map(move |(b, block)| {
+                block.rows.clone().map(move |pq| Row {
+                    triangle: t,
+                    block: b,
+                    pq,
+                })
             })
         });
-        // `None` if they are not requested.
-        let [coulomb, exchange]: [Option<Vec<Matrix>>; 2] = [coulomb.into_iter().collect(), exchange.collect()];
+        let rows: Vec<Row> = rows.collect();
+        let costs: Vec<usize> = rows.iter().map(|row| triangles[row.triangle].cost(row)).collect();
+        let parts_of_rows = self.division.parts(&costs, n * n * densities.len());
+        let mut sum = Contributions::new(&triangles, densities, request);
+        self.division.threads.sum_parts(
+            parts_of_rows,
+            || Contributions::new(&triangles, densities, request),
+            |part, range| part.add_rows(&rows[range], &triangles),
+            |part| sum.add(part),
+        );
+
+        let coulomb = request.includes_j().then(|| {
+            let mut matrices = vec![Matrix::zeros(n, n); densities.len()];
+            for (triangle, packed) in triangles.iter().zip(&sum.coulomb) {
+                for ((matrix, packed), &(part, _)) in matrices.iter_mut().zip(packed).zip(densities) {
+                    if let Some(packed) = packed {
+                        self.functions.unpack(part, &packed.values, triangle.pairs, matrix);
+                    }
+                }
+            }
+            matrices
+        });
+        let exchange = request.includes_k().then(|| {
+            let exchange = sum.exchange.into_iter().zip(densities).map(|(exchange, &(part, _))| {
+                let exchange = exchange.into_matrix(part.index_symmetry());
+                if self.functions.is_real() {
+                    exchange
+                } else {
+                    self.functions.with_conjugate(part, &exchange)
+                }
+            });
+            exchange.collect()
+        });
         [coulomb, exchange].map(|matrices| Some(self.functions.matrices(parts, matrices?)))
     }
 
@@ -217,61 +261,47 @@ impl BlockJk<'_> {
         })
     }
 
-    /// Adds the contributions of the integrals in `triangle`, between the given `pairs`, to the
-    /// matrices of all `densities` in the functions of the storage.
-    ///
-    /// The element of the pairs `pq` and `rs` is `(pq|r̄s̄)`, with the conjugates of `r` and `s`. In
-    /// terms of the Hermitian matrices of [`axial`](crate::axial), it contributes `(pq|r̄s̄) Z_qs` to
-    /// the exchange matrix `L_pr`, as `(pq|rs)` does for real functions.
-    fn add_triangle(
+    /// Returns what the matrices of `densities` need of the integrals in `triangle`, between the
+    /// given `pairs`.
+    fn needed<'t>(
         &self,
-        triangle: &EriTriangle<'_>,
-        pairs: &[(usize, usize)],
+        triangle: EriTriangle<'t>,
+        pairs: &'t [(usize, usize)],
         densities: &[(Part, BlockDensity)],
-        coulomb: &mut [Option<Matrix>],
-        exchange: &mut [Option<Exchange<'_>>],
-    ) {
+        request: JkRequest,
+    ) -> NeededTriangle<'t> {
         let blocks = triangle.pair_blocks;
         // An element contributes to J only if the density connects p̄ with q or r̄ with s, whose
         // irreps have the same product.
-        let mut packed: Vec<Option<Coulomb>> = densities
-            .iter()
-            .zip(&*coulomb)
-            .map(|(density, coulomb)| {
-                let is_needed = |block| self.functions.is_needed_for_coulomb(density, block);
-                let is_needed = coulomb.is_some() && blocks.iter().any(is_needed);
-                is_needed.then(|| Coulomb::new(self.functions.packed_density(&density.1.matrix, pairs)))
-            })
-            .collect();
+        let packed = densities.iter().map(|density| {
+            let is_needed = |block| self.functions.is_needed_for_coulomb(density, block);
+            let is_needed = request.includes_j() && blocks.iter().any(is_needed);
+            is_needed.then(|| self.functions.packed_density(&density.1.matrix, pairs))
+        });
+        let packed: Vec<Option<Vec<f64>>> = packed.collect();
 
         let ends = blocks.iter().skip(1).map(|block| block.start).chain([pairs.len()]);
-        for (index, (bra, end)) in blocks.iter().zip(ends).enumerate() {
-            let kets: Vec<Vec<KetBlock>> = densities
-                .iter()
-                .zip(&*exchange)
-                .map(|((_, density), exchange)| match exchange {
-                    Some(_) => self.exchange_kets(density, &blocks[..=index]),
-                    None => Vec::new(),
-                })
-                .collect();
-            if packed.iter().all(Option::is_none) && kets.iter().all(Vec::is_empty) {
-                continue;
-            }
-            for pq in bra.start..end {
-                let row = &triangle.values[pq * (pq + 1) / 2..][..=pq];
-                for packed in packed.iter_mut().flatten() {
-                    packed.add_row(pq, row);
+        let needed = blocks.iter().zip(ends).enumerate().map(|(index, (bra, end))| {
+            let kets = densities.iter().map(|(_, density)| {
+                if request.includes_k() {
+                    self.exchange_kets(density, &blocks[..=index])
+                } else {
+                    Vec::new()
                 }
-                for (exchange, kets) in exchange.iter_mut().flatten().zip(&kets) {
-                    exchange.add_row_of_blocks(pairs[pq], row, kets);
-                }
+            });
+            NeededBlock {
+                rows: bra.start..end,
+                kets: kets.collect(),
             }
-        }
-
-        for ((coulomb, packed), &(part, _)) in coulomb.iter_mut().zip(packed).zip(densities) {
-            if let (Some(coulomb), Some(packed)) = (coulomb, packed) {
-                self.functions.unpack(part, &packed.values, pairs, coulomb);
-            }
+        });
+        let needed =
+            needed.filter(|block| packed.iter().any(Option::is_some) || block.kets.iter().any(|kets| !kets.is_empty()));
+        NeededTriangle {
+            blocks: needed.collect(),
+            packed,
+            is_halved: !self.functions.is_real() && self.has_conjugate_pairs(&triangle),
+            values: triangle.values,
+            pairs,
         }
     }
 
@@ -290,10 +320,16 @@ impl BlockJk<'_> {
                 (false, true) => 1..2,
                 (false, false) => return None,
             };
+            let [r, s] = [ket.p, ket.q].map(|irrep| self.functions.adapted.irreps[irrep].clone());
             Some(KetBlock {
                 start: ket.start,
-                r: self.functions.adapted.irreps[ket.p].clone(),
-                s: self.functions.adapted.irreps[ket.q].clone(),
+                n_pairs: if r == s {
+                    r.len() * (r.len() + 1) / 2
+                } else {
+                    r.len() * s.len()
+                },
+                r,
+                s,
                 orders,
                 is_bra: ket == bra,
             })
@@ -302,10 +338,134 @@ impl BlockJk<'_> {
     }
 }
 
+/// The integrals of a triangle that contribute to the matrices of some densities.
+struct NeededTriangle<'a> {
+    values: &'a [f64],
+    /// The functions of each pair.
+    pairs: &'a [(usize, usize)],
+    /// Each density over the pairs, `None` where its Coulomb matrix doesn't need the triangle.
+    packed: Vec<Option<Vec<f64>>>,
+    /// The blocks with at least one contribution.
+    blocks: Vec<NeededBlock>,
+    /// Whether the contributions to `K` count half. This is so if the triangle also has the pairs
+    /// of the conjugate functions, because at the end the contributions of those are added to all.
+    is_halved: bool,
+}
+
+/// The rows `pq` of a block of pairs.
+struct NeededBlock {
+    rows: Range<usize>,
+    /// For each density, the pairs `rs` that contribute to its exchange matrix.
+    kets: Vec<Vec<KetBlock>>,
+}
+
+/// A row of a [`NeededTriangle`].
+struct Row {
+    /// The index of the triangle.
+    triangle: usize,
+    /// The index of the [`NeededBlock`].
+    block: usize,
+    /// The pair.
+    pq: usize,
+}
+
+impl NeededTriangle<'_> {
+    /// Returns how many times an element of `row` is multiplied with one of a density, without
+    /// regard to its two places in the triangle.
+    fn cost(&self, row: &Row) -> usize {
+        let coulomb = self.packed.iter().flatten().count() * (row.pq + 1);
+        let kets = self.blocks[row.block].kets.iter().flatten();
+        let exchange = kets.map(|ket| {
+            let n_pairs = if ket.is_bra { row.pq + 1 - ket.start } else { ket.n_pairs };
+            ket.orders.len() * n_pairs
+        });
+        coulomb + exchange.sum::<usize>()
+    }
+}
+
+/// The matrices of all densities over the functions of the storage, from some of the rows.
+struct Contributions<'a> {
+    /// For each triangle, the packed Coulomb matrix of each density over its pairs. The triangles
+    /// without contributions have empty lists.
+    coulomb: Vec<Vec<Option<Coulomb<'a>>>>,
+    /// The exchange matrix of each density, nothing if they are not requested.
+    exchange: Vec<Exchange<'a>>,
+}
+
+impl<'a> Contributions<'a> {
+    /// Returns matrices that are zero.
+    fn new(triangles: &[NeededTriangle<'_>], densities: &'a [(Part, BlockDensity)], request: JkRequest) -> Self {
+        let n_exchange = if request.includes_k() { densities.len() } else { 0 };
+        let densities = densities.iter().take(n_exchange);
+        Self {
+            coulomb: triangles.iter().map(|_| Vec::new()).collect(),
+            exchange: densities.map(|(_, density)| Exchange::new(&density.matrix)).collect(),
+        }
+    }
+
+    /// Adds the contributions of `rows`, which are sorted by their triangle. The matrices must be
+    /// zero before.
+    ///
+    /// The element of the pairs `pq` and `rs` is `(pq|r̄s̄)`, with the conjugates of `r` and `s`. In
+    /// terms of the Hermitian matrices of [`axial`](crate::axial), it contributes `(pq|r̄s̄) Z_qs` to
+    /// the exchange matrix `L_pr`, as `(pq|rs)` does for real functions.
+    fn add_rows(&mut self, rows: &[Row], triangles: &'a [NeededTriangle<'_>]) {
+        let (halved, others) = rows.split_at(rows.partition_point(|row| triangles[row.triangle].is_halved));
+        if !halved.is_empty() {
+            self.add_whole_rows(halved, triangles);
+            for exchange in &mut self.exchange {
+                exchange.half.as_mut_slice().iter_mut().for_each(|x| *x *= 0.5);
+            }
+        }
+        self.add_whole_rows(others, triangles);
+    }
+
+    /// As [`add_rows`](Self::add_rows), but without halving any contribution.
+    fn add_whole_rows(&mut self, rows: &[Row], triangles: &'a [NeededTriangle<'_>]) {
+        for rows in rows.chunk_by(|x, y| x.triangle == y.triangle) {
+            let index = rows[0].triangle;
+            let triangle = &triangles[index];
+            let coulomb = &mut self.coulomb[index];
+            if coulomb.is_empty() {
+                let densities = triangle.packed.iter();
+                coulomb.extend(densities.map(|density| density.as_deref().map(Coulomb::new)));
+            }
+            for row in rows {
+                let pq = row.pq;
+                let values = &triangle.values[pq * (pq + 1) / 2..][..=pq];
+                for coulomb in coulomb.iter_mut().flatten() {
+                    coulomb.add_row(pq, values);
+                }
+                for (exchange, kets) in self.exchange.iter_mut().zip(&triangle.blocks[row.block].kets) {
+                    exchange.add_row_of_blocks(triangle.pairs[pq], values, kets);
+                }
+            }
+        }
+    }
+
+    /// Adds the matrices of `part` to these and sets them to zero.
+    fn add(&mut self, part: &mut Self) {
+        for (sums, parts) in self.coulomb.iter_mut().zip(&mut part.coulomb) {
+            if sums.is_empty() {
+                // The memory of the part becomes that of the sum.
+                std::mem::swap(sums, parts);
+                continue;
+            }
+            for (sum, part) in sums.iter_mut().flatten().zip(parts.iter_mut().flatten()) {
+                add_and_clear(&mut sum.values, &mut part.values);
+            }
+        }
+        for (sum, part) in self.exchange.iter_mut().zip(&mut part.exchange) {
+            add_and_clear(sum.half.as_mut_slice(), part.half.as_mut_slice());
+        }
+    }
+}
+
 /// Pairs `rs` whose integrals with the pairs `pq` of a block contribute to an exchange matrix.
 struct KetBlock {
     /// The index of the first pair in the triangle.
     start: usize,
+    n_pairs: usize,
     /// The functions of the irrep of `r`.
     r: Range<usize>,
     /// The functions of the irrep of `s`.
@@ -434,6 +594,8 @@ fn dot_axpy_twice(v: &[f64], x: [&[f64]; 2], alpha: [f64; 2], y0: &mut [f64], y1
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::num::NonZeroUsize;
+
     use qc_basis::test_utils::{
         CC_PVDZ_HCNO,
         STO_3G,
@@ -483,19 +645,34 @@ pub(crate) mod tests {
     pub(crate) const O2: [(&str, [f64; 3]); 2] = [("O", [0.0, 0.0, -1.141]), ("O", [0.0, 0.0, 1.141])];
     pub(crate) const ATOM: [(&str, [f64; 3]); 1] = [("O", [0.1, 0.2, 0.3])];
 
-    /// Calls `check` with the builder of the integrals over functions of `basis` with a definite
-    /// angular momentum.
-    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut BlockJk<'_>)) {
-        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
-        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
-        check(&mut BlockJk::new(eri));
+    /// Returns the builder with its work in many parts, as for a large problem, for `n_threads`
+    /// threads.
+    fn in_small_parts(builder: BlockJk<'_>, n_threads: usize) -> BlockJk<'_> {
+        let builder = builder.with_threads(&Threads::new(NonZeroUsize::new(n_threads).unwrap()).unwrap());
+        BlockJk {
+            division: builder.division.with_small_parts(),
+            ..builder
+        }
     }
 
-    /// Calls `check` with the builder of the integrals over `basis` with `symmetry`.
-    fn with_builder(basis: &AoBasis, symmetry: &Symmetry, check: impl FnOnce(&mut BlockJk<'_>)) {
+    /// Calls `check` with the builder of the integrals over functions of `basis` with a definite
+    /// angular momentum.
+    fn with_axial_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut BlockJk<'_>)) {
+        let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
+        let eri = EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
+        let mut builder = BlockJk::new(eri);
+        check(&mut builder);
+        check(&mut in_small_parts(builder, 3));
+    }
+
+    /// Calls `check` with the builder of the integrals over `basis` with `symmetry`, and again with
+    /// it [`in_small_parts`].
+    fn with_builder(basis: &AoBasis, symmetry: &Symmetry, mut check: impl FnMut(&mut BlockJk<'_>)) {
         let adapted = SymmetryAdaptedBasis::new(symmetry, basis);
         let eri = EriBlocks::compute(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap();
-        check(&mut BlockJk::new(eri));
+        let mut builder = BlockJk::new(eri);
+        check(&mut builder);
+        check(&mut in_small_parts(builder, 3));
     }
 
     /// Returns the elements of `matrix`, over the adapted functions, between those whose irreps
@@ -697,6 +874,26 @@ pub(crate) mod tests {
             let mut builder = BlockJk::new(eri).for_axial_densities();
             check_axial_densities(name, &mut builder, &adapted, &irreps, 1e-13);
             check_equal_blocks(name, &mut builder, &adapted, 1e-13);
+        }
+    }
+
+    #[test]
+    fn test_same_bits_with_several_threads() {
+        for atoms in [H2O.as_slice(), &N2] {
+            let molecule = molecule(atoms, 0, 1);
+            let basis = ao_basis(&molecule, CC_PVDZ_HCNO, ShellKind::Spherical);
+            let adapted = SymmetryAdaptedBasis::new(&Symmetry::detect(&molecule, &basis), &basis);
+            let run = |n_threads| {
+                let builder = BlockJk::new(EriBlocks::compute_axial(&adapted, 0.0, &MemoryBudget::unlimited()).unwrap());
+                let densities = densities(builder.eri().adapted_basis(), builder.eri().irreps());
+                let densities: Vec<MatrixRef<'_>> = densities.iter().map(Matrix::as_ref).collect();
+                let mut builder = in_small_parts(builder, n_threads);
+                assert_eq!(builder.threads().n_threads(), n_threads);
+                builder.build(&densities, JkRequest::JK)
+            };
+            let serial = run(1);
+            assert_eq!(run(2), serial);
+            assert_eq!(run(5), serial);
         }
     }
 

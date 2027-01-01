@@ -4,6 +4,7 @@ use qc_matrix::{
     Matrix,
     MatrixRef,
 };
+use qc_parallel::Threads;
 use qc_shell::AoBasis;
 
 /// Builds Coulomb matrices `J` and exchange matrices `K` from density matrices.
@@ -59,6 +60,13 @@ pub trait JkBuilder {
     /// [`DensityForm::Real`] unless a builder says otherwise.
     fn density_form(&self) -> DensityForm {
         DensityForm::Real
+    }
+
+    /// Returns the threads that share the work of [`build`](Self::build), only the calling one
+    /// unless a builder says otherwise. They are free between two calls, for other work of the code
+    /// that uses the matrices.
+    fn threads(&self) -> Threads {
+        Threads::serial()
     }
 }
 

@@ -80,9 +80,10 @@ impl JkBuilder for InCoreJk<'_> {
     fn build(&mut self, densities: &[MatrixRef<'_>], request: JkRequest) -> Vec<Jk> {
         let n = self.eri.n_functions();
         let densities = symmetrised_all(densities, n, IndexSymmetry::Symmetric);
-        let mut coulomb: Vec<Option<Coulomb>> = densities
+        let packed: Vec<Vec<f64>> = densities.iter().map(packed_density).collect();
+        let mut coulomb: Vec<Option<Coulomb>> = packed
             .iter()
-            .map(|density| request.includes_j().then(|| Coulomb::new(packed_density(density))))
+            .map(|density| request.includes_j().then(|| Coulomb::new(density)))
             .collect();
         let mut exchange: Vec<Option<Exchange>> = densities
             .iter()
@@ -143,16 +144,16 @@ impl InCoreJk<'_> {
 ///
 /// Both matrices are packed over the function pairs `kl` with `k ≥ l`, in the order of the
 /// triangle.
-pub(crate) struct Coulomb {
+pub(crate) struct Coulomb<'a> {
     /// The density as given by [`packed_density`] or, for another order of the pairs, by
     /// [`packed_over`](crate::symmetric::packed_over).
-    density: Vec<f64>,
+    density: &'a [f64],
     /// `J_kl`.
     pub(crate) values: Vec<f64>,
 }
 
-impl Coulomb {
-    pub(crate) fn new(density: Vec<f64>) -> Self {
+impl<'a> Coulomb<'a> {
+    pub(crate) fn new(density: &'a [f64]) -> Self {
         Self {
             values: vec![0.0; density.len()],
             density,
