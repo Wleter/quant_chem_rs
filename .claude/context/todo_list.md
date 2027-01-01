@@ -23,10 +23,6 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   PySCF's screening integrals (large `Σ|c_k|`); confirm the same for C and N with mpmath
   three-centre integrals. Test `test_linear_sap_vs_pyscf` is `#[ignore]`d until then.
   (found: 27f2c54)
-- [ ] **qc_calculation** `src/input.rs` (`default_memory`) — the default memory limit is half of the
-  host's physical memory from `sysinfo`, ignoring cgroup limits (SLURM jobs, containers), so it
-  can exceed what the job may use and the process is killed instead of a `MemoryError`. Possible
-  fix: take the smaller of the host total and `System::cgroup_limits()` (Linux). (found: 5d1bdd0)
 
 - [ ] **qc_hartree_fock** `src/stability/follow.rs` — DIIS can climb back to the saddle point after a rotation: N2⁺ (doublet, cc-pVDZ, R = 2.1 bohr, plane, `rohf`,
   `follow`), second step: −108.3759283 Eₕ in iteration 6, then back to the start, −108.3757455 (eigenvalue −3.4e-3), which is returned as unstable with a warning. Small
@@ -43,6 +39,9 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 
 ## Planned work (author's requests)
+
+- [ ] **qc_coupled_cluster** — possible (proposed 2027-01-01, not decided): continue CCSD and (T) after a job's time limit. Now a point that is stopped starts again from nothing, which matters for points that
+  take a day. Amplitudes and the finished tasks of (T) would be written to the scan directory. (added: 4b2dd33)
 
 - [ ] **qc_tensor** — postponed (author, 2026-12-31; roadmap F40): plans of contractions and reordered copies that are made once and reused, in all iterations and in further calculations with the same
   spaces (scan points). (added: be44141)

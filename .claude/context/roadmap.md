@@ -102,6 +102,7 @@ changes are noted as `Deviation: <what and why>`.
 | D72–D76 | Interaction energies: fragments in the input, uncorrected energies, output, symmetry with Cholesky, settings per fragment | M13.1 | decided: `interaction.fragments` by atom number; corrected only; summary per fragment; common symmetry with Cholesky; charge, multiplicity, occupation per fragment (2026-12-31) |
 | D77–D80 | Extrapolation to the basis-set limit: where, correlation energy, Hartree–Fock energy, cardinal numbers | M13.3 | decided: command `extrapolate` on finished results; `X⁻³`, two points; two points with `exp(−1.63 X)`; numbers given explicitly (2026-12-31) |
 | D81–D84 | CCSD(T): input and output, loop over the triples, threads, library interface | M12 | decided: `method: "ccsd(t)"`; fixed `ijk`; one thread, but written as independent tasks so that threads are easy to add; own function `rhf_ccsd_t` (2026-12-31) |
+| D90–D93 | Points at the same time, `"auto"`, start points, threads per stage | M9.6 | decided: `parallel.points`; simple pessimistic estimate; whole lines; `parallel.stages` (6b) (2027-01-01) |
 | D85–D89 | Open-shell CCSD(T): definition for ROHF, for RCCSD, one code, `m = ±1`, default variant | M16 | decided: Watts, Gauss, Bartlett with `f_ia`; RCCSD amplitudes in semi-canonical orbitals; one module; included; stays `rohf_uccsd` (2026-12-31) |
 
 | Milestone | Status |
@@ -117,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 5 of 7 done |
+| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 5 and 6a done; 6b, 7 left |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
@@ -185,7 +186,12 @@ Increments:
    (small blocks; up to 0.3 ms per iteration slower). Left serial: many small sub-blocks, `add_elements` of RCCSD, zeroing of buffers, norms and division by energies; the transformation (5).
 5. [x] Transformation and MP2, and with them the integrals of CCSD before its iterations (done: 4b2dd33). With 6 threads MP2 is 2.1–2.3 times faster (RHF, 3 and 4 H2O, exact and Cholesky), 1.9–2.2 (UHF, ROHF, o3), the setup of CCSD 1.3 (o2) to 1.9 (3 H2O); on one thread as fast.
    Small molecules gain nothing (one H2O 0.2 ms, N2 aug-cc-pVTZ 1 ms). Left serial: zeroing of large tensors (`filled_vec`, 2.9 % of CCSD of 3 H2O), filling the ladder's integrals, `Plain` integrals over basis functions, the frozen core.
-6. [ ] `level` with `"auto"`, control per stage. Until then a scan with several processes needs `--threads`, or each takes all threads.
+6. [x] Points of a scan at the same time (6a): `parallel.points: "auto" | n` (D90–D92), default memory from the cgroup limit, `peak_memory_bytes` in the output, a point is a start as soon as its SCF has converged (done: c3f185e). Speed not measured (the computer was busy; ask the author first).
+   - Lines of the scan run at the same time, the first point of each from that of the line before; threads and memory in equal shares. One variable: one point at a time, all threads inside.
+   - `"auto"` (author, 2027-01-01): deliberately simple, not for clusters, where a number is given: as many lines as fit by a somewhat pessimistic formula, the other threads inside the points.
+   - Measured before (`m9/memory.py`, Cholesky, CCSD(T)): the smallest limit that works equals the peak within 1 %; points of one scan differ by 2–4 % (He–H2); MP2 takes up to 2 times more with 12 threads, if there is room.
+   - Left: threads that become free at the end of a scan don't join running points.
+6b. [ ] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all. Needs times of the stages with 1–12 threads on an idle computer (`m9/stage_threads.py`).
 7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine

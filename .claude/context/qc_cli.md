@@ -1,4 +1,4 @@
-<!-- synced: 011fdb0 -->
+<!-- synced: c3f185e -->
 # qc_cli
 
 The command line program (binary `qc_cli`, D20): reads an input file, calls `qc_calculation`, writes
@@ -11,7 +11,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
 - `main` — `clap` types; `run <input> [-o] [--force] [-i POINTS] [--retry-failed] [-t N]`, `check <input>`, `collect <dir> [-o DIR] [--columns VAR | --flat]`, `extrapolate <smaller> <larger> -c X Y -o OUT [--force] [--columns VAR | --flat]`, `schema --out <dir>`; global `-v`/`-q`.
 - `input_file` — `InputFile::read` (format from the extension: `.json5`, `.jsonc`, `.json`, `.toml`), `parse`.
 - `output_file` — `OutputFile::create`/`write`, `write_json`.
-- `scan` — the loop over the points of a scan: claim, check for a result, run or pass on to the runner. Results to be
+- `scan` — the loop over the lines of a scan (`Job`), one runner per thread: claim, check for a result, run or pass on to the runner. `LineStarts`: a line waits for the first converged SCF of the line before; `LineStart` gives one on drop too, so nobody waits in vain. Results to be
   replaced (`--force`, `--retry-failed`) are noted at the start with their modification times, so that one
   written later by another process counts as done.
 - `scan_directory` — `ScanDirectory`: `open` (input must agree), `claim`, `record`, `write` (temporary file, sync, rename;
@@ -24,7 +24,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   `extrapolated_from` in `surface.json`. `--output` is required and never one of the calculations, so tables of a single basis set are not replaced. A point without an energy in either scan is a gap with that status;
   dipole, T₁ and iterations are absent (column `iterations` empty).
 - `selection` — `PointSelection`, `-i 1-5,8`.
-- `logger` — stderr logger, targets `qc_*` only; `warning: `/`error: ` marks.
+- `logger` — stderr logger, messages of runners at the same time begin with `[number]`, targets `qc_*` only; `warning: `/`error: ` marks.
 - `build.rs` — `QC_GIT_COMMIT`: full hash, `-modified` when `crates/` or the cargo files differ from it.
 
 ## Conventions and invariants
@@ -68,6 +68,7 @@ the output. Holds only what belongs to a program: file formats, paths, clock, gi
   1e-9); recorded input re-run gives identical energy; H2 STO-3G from TOML vs. Szabo–Ostlund; paths
   relative to the input; `--force`; output for every kind of failure; levels; `check`; files against
   the written schemas.
+- Points at the same time (M9.6): He–H2, 2 and 3 runners, same start points and energies (1e-12) as in order; lines without a converged point.
 - Scans (M7.5a): H2 point by point in any order vs. PySCF (1e-9); 3 processes compute 18 He–H2 points once each; a scan killed
   after 8 or more points continues with identical energies and start points; a locked point is left out; retry, force, other input.
 - `collect` (M7.5b): He–H2 3 × 3 grid, array and CSV vs. PySCF (1e-9); a missing and an unconverged point leave a gap that

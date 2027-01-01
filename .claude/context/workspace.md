@@ -1,4 +1,4 @@
-<!-- synced: 4b2dd33 -->
+<!-- synced: c3f185e -->
 # Workspace overview
 
 Rust workspace for quantum-chemistry electronic-structure calculations: Gaussian-basis molecular
@@ -138,7 +138,7 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
 - Interface (D20, 2026-12-21): library-first, CLI (`clap`) main for now, Python later; crates
   `qc_calculation` (input → calculation → result) and `qc_cli`. Input has sensible defaults
   (thresholds included) recorded in the resolved input; `charge`/`multiplicity` in `molecule`;
-  `memory` as `[8, "GiB"]` (binary units only), default half of total physical memory (`sysinfo`).
+  `memory` as `[8, "GiB"]` (binary units only), default half of the physical memory or of the cgroup limit if smaller (`sysinfo`).
   Progress via the `log` facade in libraries, own stderr logger in `qc_cli`; existing output
   needs `--force`.
 - Files named in inputs (author, 2026-12-21): paths stay as written in the resolved input, each
@@ -176,8 +176,8 @@ Python (`pyproject.toml`): group `analysis`, not installed by default, is for pl
   singles; D37); all integral storages, with the vectors of the SCF. Crates `qc_tensor`, `qc_orbital_integrals`, `qc_mp2`; coupled cluster gets its own.
 - ECPs (F20, D31–D34, author 2026-12-26): taken from the basis file whenever it has one; core electrons counted in `Molecule`, every nuclear
   charge is `Atom::effective_charge`; semi-local integrals by quadrature per pair of shells; SAP guess without the core's screening charges.
-- Parallelism (D15, 2026-12-27; 2027-01-01): input section `parallel` with `threads` (default: all that the computer can run at once; `--threads` of `qc_cli run` replaces it). Agreed but not built: `level` (scan points, tasks within a point,
-  inside matrix operations; default `"auto"`, levels combinable by splitting the threads) and control of threads and nodes for each stage. Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
+- Parallelism (D15, 2026-12-27; 2027-01-01): input section `parallel` with `threads` (default: all that the computer can run at once; `--threads` of `qc_cli run` replaces it). `points: "auto" | n`: lines of a scan at the same time, threads and memory divided
+  among them (D90–D92); `"auto"` stays simple, on clusters a number is given. Agreed but not built: `stages.<electron_repulsion|scf|correlation|triples>.threads` (D93). Never fix one level in a design. `qc_parallel::Threads` is passed down as an argument. Same bits for any number of threads is a goal, not a requirement.
   So far the integrals, J/K, DIIS, transformation, MP2, CCSD iterations and (T) use threads. Several nodes: agreed, way open (MPI or something without bindings, to be tried). GPU open.
 
 Each further decision from `roadmap.md` is recorded here as one line once the author makes it.

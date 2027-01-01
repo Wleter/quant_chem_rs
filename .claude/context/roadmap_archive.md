@@ -115,3 +115,11 @@ Design and increment records in full as they were in the roadmap at `claude_conf
 - **D82.** A. fixed `ijk` (chosen). B. fixed `abc`: scratch only `~o³`, but tiny, slow products for few electrons.
 - **D83.** A. one thread, independent batches (chosen). B. implement D15 now with (T) as first user: M12 grows by a design of its own and the dependency `rayon`.
 - **D84.** A. own function (chosen). B. a flag in `CcsdSettings`: UHF and ROHF would accept it and fail at run time.
+
+### D15 `parallel.level` — replaced by `parallel.points` (D90, 2027-01-01)
+An entry for the level (points, tasks, matrix operations, `"auto"`). The third level became part of the tasks in M9.4, so a number of points covers the others and their combinations.
+
+### D91, D92 More elaborate `"auto"` and order of points (rejected by the author, 2027-01-01: not everything at once)
+- **Memory from measured peaks:** of the first point, run alone, or of results in the scan directory (a test run `-i 1`). Accurate to a few %, but cores wait for the first point.
+- **Tree of starts inside a line:** every `s`-th point from the one `s` before, the others outward from these. Steps with 12 points at once, whole lines / tree / ideal: 1 × 22: 22 / 7 / 2; 6 × 27: 32 / 16 / 14 (`m9/starts.py`).
+  Same energies as in order (1e-6) for steps to 0.8 bohr: O2, N2 triplet (independent starts jump by 0.05–0.1 Eₕ there). Worth a look again if long scans of one variable matter.

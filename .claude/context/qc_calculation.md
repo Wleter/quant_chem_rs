@@ -1,4 +1,4 @@
-<!-- synced: f72fb6e -->
+<!-- synced: c3f185e -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -18,6 +18,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   input or scan) or `AoBasis` (per geometry), `compute` → `ComputedIntegrals` (J/K builder and source for the transformation) and the `IntegralsSummary` of the output (always written once computed).
   Symmetry blocks for all storages: `EriBlocks` with `BlockJk`, `EriFactorBlocks` with `FactorizedBlockJk` (M14.7b), for every method; without symmetry one block. Functions with `m` (`compute_axial`, `cholesky_axial`, `density_fitting_axial`) for Hartree–Fock, MP2 and all CCSD (M15.5–M15.9), always. The plain `EriTensor` and `EriFactors` are not used here.
   HF energies of the two agree only to rounding, those with Cholesky vectors only to about the threshold (D62). `n_auxiliary_functions` can exceed `n_vectors` by symmetry alone, so the warning about dependent functions counts only the dependent ones.
+- `memory_estimate` — `ResolvedInput::estimated_memory`, for `parallel.points: "auto"`.
 - `correlation` — `CorrelationInput` (D36), `FrozenCoreInput`, its errors and defaults, `Correlation` (resolved settings, kept in `ResolvedInput`), the MP2 or CCSD energy from the `Reference` that `run` keeps, `CorrelationSummary`.
 - `interaction` — `InteractionInput` (D72), `Fragment`: a `ResolvedInput` with the other atoms as ghosts, kept in that of the molecule; `InteractionSummary`. Reference values from `reference_scripts/interaction.py`.
 - `extrapolation` — `Extrapolation::new` checks that two resolved inputs differ only in the basis set (`difference`; auxiliary basis sets may differ, storage and thresholds not), then maps pairs of `Energies` or
@@ -37,7 +38,7 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `energy` and orbitals are present only for `converged`; a non-converged run has `convergence` (and
   `history`), so that its last energy can't be taken for a result.
 - Correlation: `energy.total` and `energy.electronic` include it, `energy.hartree_fock` and `energy.correlation` are absent without it; everything else
-  (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy and the point is no start for others.
+  (dipole, charges, components, saved densities) is Hartree–Fock. If it fails, the output is `failed` without any energy; the Hartree–Fock solution is still a start for other points (M9.6, before it was not).
 - Interaction: fragments run before the molecule, so their memory is free again and a failed one leaves no energies; the first failure stops. Only the inversion can differ between the symmetries (`equalize`, Cholesky only).
   `scf.occupation` is not passed on. In scans, `Solution::fragments` carries their densities and occupations: each fragment starts from its own, and `occupation: "previous_point"` writes `occupation` into the fragments of the recorded input.
 - ROHF: `RohfResult::with_fock_matrices` needs one more J/K build after the SCF, so `CorrelationInput::energy` takes the system and `ComputedIntegrals`. `correlation.singles` is absent for RHF and UHF, so old outputs still read.
@@ -69,7 +70,11 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
 - `symmetry: "angular_momentum"` (M15.10b): `Integrals::compute` gives J/K builders `for_axial_densities`; `scf.stability` checks all changes of `m` and follows those that keep it (M15.11–12). Other instabilities get a warning that points to real orbitals with a plane (no entry gives up only the inversion centre), and for `Λ = 2m` of a half-filled pair that it is expected (`OrbitalKind`); all correlation methods work (CCSD tested for OH vs. PySCF's equations, 1e-9).
 - `symmetry: "detect"` stays as written; the detected group is in the summary.
 - The resolved memory is written in the largest binary unit ≥ 1 (exact below 2⁵³ B).
-- Physical memory ignores cgroup limits (todo).
+- Default memory: half of the smaller of physical memory and the cgroup limit of the process with its parents (`Process::cgroup_limits`; `System::cgroup_limits` sees only the root group). Not tested in a real job.
+- Points at the same time (M9.6): `ResolvedScan::lines` are fixed by the geometries alone, by the same rule as `ConvergedPoints`, so starts don't depend on threads. `runners` have `Resources::divide` shares; each point gets its own budget, so that `peak_memory_bytes` is that of the point.
+  The recorded input of a point has its share of `threads` and `memory` and no `points` (an error without `scan`). The threads of the scan as a whole stay asleep beside those of the runners.
+- `memory_estimate`: 64 MiB + 100 N² + symmetry fraction `Σ (n_i/N)²` × (integrals + leading arrays of the method, `Correlation::estimated_size`, 3 times for open shells). Factors from measured peaks; above them by 1.1–1.7 for CCSD(T) of (H2O)2, (H2O)3, OH·H2O, He–H2, H–H2,
+  tests: peak ≤ estimate < 5 × peak for H2O and OH, all storages and methods, 1 thread. A point that fails for lack of memory is not repeated.
 - `Integrals::compute` uses the threads for the integrals and gives them to the J/K builder, which passes them on to the SCF.
 - `parallel.threads` is filled in with `available_parallelism` (hardware threads, respects affinity and cgroup quotas; author 2027-01-01) and not compared by `difference`. A recorded input run on another computer keeps the number, as with `memory`.
 

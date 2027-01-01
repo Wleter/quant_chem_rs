@@ -1,4 +1,4 @@
-<!-- synced: d636dc6 -->
+<!-- synced: c3f185e -->
 # qc_utils
 
 Small helpers shared by the `qc_*` crates: approximate floating-point comparison macros (copied
@@ -16,12 +16,12 @@ deserialisation of input sections, feature `memory`: the shared memory budget.
   absolute: `abs =>`, `abs iter =>`, `abs mat =>`). The public arms forward to internal
   `@form [mode]` arms, so relative and absolute share one implementation.
 - `input` — `deserialize_validated<T>(Value) -> Result<T, InputError>`, `SchemaViolation`. Schema transforms that keep the paths of violations:
-  `sections_by_tag` (tagged enums), `choice_by_type` (names or one object, as `symmetry` and `frozen_core`).
+  `sections_by_tag` (tagged enums), `choice_by_type` (names or one object or number, as `symmetry`, `frozen_core` and `parallel.points`).
   `sections_by_tag`: schemars transform for an internally tagged enum flattened into a section
   (`method` + its subsections, M6). `positive_quantity`, `non_negative_quantity`: field transforms
   bounding the number of a `[value, "unit"]` quantity (`prefixItems[0]`, also beside a `$ref`).
 - `file_hash` (feature `file-hash`, dependency `sha2`) — `file_sha256(path)` (64 lowercase hex digits), `check_file_sha256(path, expected)` (either case), `FileHashError::{Read, Mismatch}`, `SHA256_PATTERN` for schemas. Test file `test_data/abc.txt` (FIPS 180-2 example).
-- `memory` — `MemoryBudget` (`grow_vec` for data of unknown final size), `MemoryReservation`, `MemoryError`. With `input`:
+- `memory` — `MemoryBudget` (`peak` for the output, `grow_vec` for data of unknown final size), `MemoryReservation`, `MemoryError`. With `input`:
   `memory/input.rs`, `MemoryInput(f64, MemoryUnit)` (`[8, "GiB"]`, binary units only), `bytes()`
   (rounded down), `from_bytes` (largest unit ≥ 1, exact below 2⁵³ B, for resolved inputs).
 
