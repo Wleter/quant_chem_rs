@@ -1,4 +1,4 @@
-<!-- synced: 4b2dd33 -->
+<!-- synced: 1c53806 -->
 # qc_parallel
 
 Threads that share the work of a calculation (D15, M9). The only crate that uses `rayon`, which no public item names.
@@ -17,7 +17,7 @@ Entry point: `Threads`.
 - Same bits for any number of threads, if the items depend only on the problem and the results are added in their order. Callers keep to this; then the number of threads, or fewer for lack of memory, is never visible in a result.
 - The states are made by the caller before the threads start, so that memory comes from the budget with an ordinary error, and their number limits the threads.
 - Items come from a locked iterator, one at a time. Waking the threads costs some 10 µs; each caller chooses items large enough.
-- Different numbers of threads per stage (author, 2027-01-01) are not built yet: a handle on the same pool that uses fewer of them fits, since `map_with` can already use fewer.
+- Different numbers of threads per stage (M9.6b): another `Threads` with fewer, in `qc_calculation`. A handle that uses only some of a larger pool was tried and is up to 15 % slower (i7-9750H, 6 of 12: CCSD of o2 median 1672 vs. 1461 ms, integrals of 4 H2O 207 vs. 177).
 
 ## Verification
 

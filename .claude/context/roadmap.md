@@ -118,7 +118,7 @@ changes are noted as `Deviation: <what and why>`.
 | Charges and dipole moment | done 45c5fc7 |
 | M8 UHF / ROHF, stability analysis | done 061687c (agreed 2026-12-23/24) |
 | F19 Compressed ERIs (Cholesky / density fitting) | done 07c8800 (closed by the author 2026-12-26) |
-| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 5 and 6a done; 6b, 7 left |
+| M9 Performance and parallelism, all methods | agreed (2027-01-01), increments 1 to 6 done; 7 left |
 | M10 AO→MO transformation and MP2 | done 7f00da5 (closed by the author 2026-12-27) |
 | M11 CCSD | agreed (2026-12-27), increments 1–16 done, all that were planned; symmetry blocks are M14 |
 | M12 CCSD(T) | agreed (2026-12-31), increments 1–3 done, all that were planned (eb996ac); (T) in the tables of `collect` (b9a1d74), in interaction energies and extrapolations (done: 991c85b) |
@@ -191,7 +191,10 @@ Increments:
    - `"auto"` (author, 2027-01-01): deliberately simple, not for clusters, where a number is given: as many lines as fit by a somewhat pessimistic formula, the other threads inside the points.
    - Measured before (`m9/memory.py`, Cholesky, CCSD(T)): the smallest limit that works equals the peak within 1 %; points of one scan differ by 2–4 % (He–H2); MP2 takes up to 2 times more with 12 threads, if there is room.
    - Left: threads that become free at the end of a scan don't join running points.
-6b. [ ] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all. Needs times of the stages with 1–12 threads on an idle computer (`m9/stage_threads.py`).
+6b. [x] Control per stage, D93 (author, 2027-01-01): `parallel.stages: { electron_repulsion, scf, correlation, triples }`, each `{ threads: n }` (room for `nodes`), a maximum, default all (done: 1c53806).
+   - A stage with a lower limit has threads of its own. A handle that used 6 of 12 threads was up to 15 % slower than 6 threads (CCSD, integrals), with its own threads it is as fast.
+   - Times of the stages with 1–12 threads in `qc_calculation.md`. 12 threads on 6 cores lose 5–8 % in CCSD and 10–15 % in the SCF against 6, small molecules gain only in the integrals and (T). So limits help a little; points of a scan at the same time much more (6a, now measured: 12 points of N2 CCSD(T) 6.2 s in order, 3.9 with 12 threads inside, 1.5 with 12 processes).
+   - Possible, not decided: default of one thread per core; the time of (T) apart in `timings`.
 7. [ ] Experiment: MPI or other ways between nodes; then (T) and SCF on nodes.
 
 ### F30 Obara–Saika / Head-Gordon–Pople integral engine

@@ -38,6 +38,9 @@ Remove an entry once it is fixed (mention the fix in the change summary).
   without `strict=` (B905; a length mismatch would be cut off silently), unsorted imports (I001),
   `lru_cache(maxsize=None)` for `cache` (UP033). (found: ea645e5)
 
+- [ ] **qc_parallel** `src/lib.rs` (`map_with`) — possible: work on fewer threads than there are (few parts because it is small, as in `add_products`) may lose time as limited handles did in M9.6b
+  (6 of 12 threads 15 % slower than 6), because other threads are woken each time. Would be confirmed by CCSD of a small system with 12 threads and always the same ones woken. (found: c3f185e)
+
 ## Planned work (author's requests)
 
 - [ ] **qc_coupled_cluster** — possible (proposed 2027-01-01, not decided): continue CCSD and (T) after a job's time limit. Now a point that is stopped starts again from nothing, which matters for points that

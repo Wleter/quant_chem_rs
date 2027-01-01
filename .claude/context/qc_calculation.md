@@ -1,4 +1,4 @@
-<!-- synced: c3f185e -->
+<!-- synced: 1c53806 -->
 # qc_calculation
 
 A calculation as a whole (D20, M6): the input file (`CalculationInput`), its resolution into the
@@ -75,7 +75,8 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   The recorded input of a point has its share of `threads` and `memory` and no `points` (an error without `scan`). The threads of the scan as a whole stay asleep beside those of the runners.
 - `memory_estimate`: 64 MiB + 100 N² + symmetry fraction `Σ (n_i/N)²` × (integrals + leading arrays of the method, `Correlation::estimated_size`, 3 times for open shells). Factors from measured peaks; above them by 1.1–1.7 for CCSD(T) of (H2O)2, (H2O)3, OH·H2O, He–H2, H–H2,
   tests: peak ≤ estimate < 5 × peak for H2O and OH, all storages and methods, 1 thread. A point that fails for lack of memory is not repeated.
-- `Integrals::compute` uses the threads for the integrals and gives them to the J/K builder, which passes them on to the SCF.
+- Stages (M9.6b): `Resources` holds `StageThreads`, made once per calculation or runner (equal limits share threads), so that scan points don't start them again. `Integrals::compute` takes those of `electron_repulsion` and gives those of `scf` to the J/K builder, which passes them on to the SCF and the stability analysis.
+  `correlation` and `triples` go to `Correlation::energy`. Limits stay as written in the inputs of points and fragments, also above their share; a limit for a stage that doesn't exist is ignored.
 - `parallel.threads` is filled in with `available_parallelism` (hardware threads, respects affinity and cgroup quotas; author 2027-01-01) and not compared by `difference`. A recorded input run on another computer keeps the number, as with `memory`.
 
 - `auxiliary_basis` flattens `BasisInput`, so it has the entries of `basis`. Thresholds are `Option` and only that of the chosen storage is filled in, so inputs and
@@ -106,3 +107,16 @@ run and its output. Entry points: `CalculationInput::resolve`, `ResolvedInput::r
   energies in both directions; the O + H2 jump (D24) stays in the lower solution; occupations kept.
 - Saved points: a continued scan has bit-identical energies and start points; altered files are errors. The Python library
   `safetensors` reads them (checked once by hand).
+
+## Performance
+
+Stages by number of threads (M9.6, 2027-01-01, i7-9750H, 6 cores / 12 threads, idle), ms, cc-pVDZ, Cholesky, best of 1–10; (T) from log times, in parts from another run than the rest (`m9/stage_threads.py`, `m9/stage_limits.py`):
+
+| | threads | integrals | SCF | correlation without (T) | (T) |
+|---|---|---|---|---|---|
+| H2O, RHF-CCSD(T) | 1 / 3 / 6 / 12 | 11.8 / 5.5 / 4.4 / 4.8 | 4.3 / 4.4 / 4.5 / 4.7 | 16 / 18 / 18 / 19 | 1.8 / 0.9 / 0.8 / 1.0 |
+| o2, UHF-CCSD(T) | 1 / 3 / 6 / 12 | 53 / 24 / 21 / 21 | 61 / 42 / 45 / 50 | 2430 / 1346 / 1435 / 1510 | 364 / 156 / 107 / 110 |
+| 3 H2O, RHF-CCSD(T) | 3 / 6 / 12 | 106 / 80 / 88 | 79 / 88 / 106 | 2488 / 2125 / 2293 | 1494 / 1093 / 1105 |
+| 4 H2O, RHF-MP2 | 1 / 3 / 6 / 12 | 481 / 248 / 188 / 184 | 378 / 236 / 196 / 229 | 88 / 48 / 38 / 41 | – |
+
+N2 aug-cc-pVTZ CCSD(T): integrals 235 / 98 / 72 / 63, SCF 19 / 21 / 23 / 23, correlation with (T) 238 / 204 / 214 / 216. Scans of 12 points, processes × threads, s: N2 HF 1×1 3.29, 1×12 1.23, 3×2 0.92, 6×1 0.97, 12×1 0.76; CCSD(T) 6.24, 3.91, 2.15, 1.82, 1.50.

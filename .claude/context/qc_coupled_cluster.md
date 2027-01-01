@@ -1,4 +1,4 @@
-<!-- synced: 4b2dd33 -->
+<!-- synced: 1c53806 -->
 # qc_coupled_cluster
 
 CCSD correlation energies (F15, M11). Entry points: `rhf_ccsd`, `rhf_ccsd_t` (M12), `uhf_ccsd`, `uhf_ccsd_t` (M16), `rohf_ccsd`, `rohf_ccsd_t`, `rohf_rccsd`, `rohf_rccsd_t` (M16.2), `CcsdSettings`. Same arguments as in `qc_mp2`: a `FrozenCore`, and any `BlockSource`; all codes work in symmetry blocks (M14.6, M14.8, M14.9).
@@ -177,6 +177,8 @@ Follow-up, against 873d52a, ms, builds in turns with a rotating start (the CPU s
 `ElementReader` finds the block of each combination of spins once per tensor, and a sub-block once per pair of species, not per orbital. The first product overwrites `U` instead of zeroing it first.
 Limits: products of the shapes in (T) (703–1444 × 38, summed 48) reach 40–46 GF/s, 512³ 47–49, so better matrix code gains at most about 10 %; layouts with `p` or the pairs fastest are equal there.
 Tried without gain: adding three factor pairs of the disconnected part in one loop. Left: fewer operations (none known for separate spins).
+
+Threads of (T) (M9.6b): the last argument of the `_ccsd_t` functions, `triples_threads`, apart from `threads` of the iterations.
 
 Threads (M9.1, 2027-01-01, i7-9750H, 6 cores, idle; best of 2; the rest of CCSD is serial except DIIS). (T) alone, s:
 
